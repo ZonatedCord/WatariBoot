@@ -9,6 +9,7 @@
 #include "wel2_vgic.h"
 #include "wel2_pirq.h"
 #include "wel2_fb.h"
+#include "wel2_fbshadow.h"
 #include "wel2_maps.h"
 #include "fdt_m1.h"
 #include "wel2_chk.h"
@@ -164,6 +165,27 @@ extern unsigned g_pmlog_status;
 extern bool g_pmlog_hole;
 extern bool g_pmlog_on;                      /* util.c: the ring is live, puts_/console_bytes copy every line into it */
 void pmlog_start(void);                      /* util.c: el2_main, MMU on: reports the argument's fate, sets the ring up */
+/* F-44: the framebuffer shadow (include/wel2_fbshadow.h, fbshadow_hw.c, docs/design/watari-el2/fb-shadow.md). When the panel is x2r10g10b10 and the guest
+ * is handed (part of) it, the guest gets an x8r8g8b8 shadow in guest RAM and the layer converts it into the panel from its exception paths.
+ * off = wel2.fbshadow=off (default: on); on = carved, mapped and polled; hole = QEMU without wel2.split: guest_ranges() / guest_ram_contains() cut it
+ * (on the M1 and with wel2.split it is cut out of g_guest_ram[] itself). */
+struct fbs_hw {
+	bool off, on, hole;
+	uint64_t base, size;                 /* the carve, granule aligned: [base, base + size) */
+	uint32_t width, rows, stride;        /* the guest's part of the panel; the shadow has the same geometry and stride */
+	uint64_t panel;                      /* address of the guest's first panel row (g_fb_plan.guest_base) */
+	uint64_t line;                       /* data cache line, bytes */
+	struct wel2_fbs_sched sched;
+	uint64_t full_syncs;
+	uint64_t t_start;                    /* counter value when the scheduler started (statistics) */
+};
+extern struct fbs_hw g_fbs;
+void fbshadow_start(uint64_t fdt);           /* main.c: after the boot arguments, before stage 2: place, cut and zero the shadow (or say why not) */
+void fbshadow_arm(uint64_t base, uint64_t size);   /* fbshadow_hw.c: zero + flush the carved block, start the scheduler, g_fbs.on = true */
+void fbshadow_poll(void);                    /* end of every EL2 exit, no lock held: one converted slice when due */
+void fbshadow_final(void);                   /* convert every row now, then stop for good (the guest's final reset on hold) */
+void fbshadow_report(void);                  /* statistics line(s): slices, frames, longest slice, duty */
+void fbshadow_stop(void);                    /* fatal paths: no more slices, ever (waits a little for a slice in progress) */
 unsigned guest_ranges(struct wel2_range *out);   /* stage1.c: the ranges the guest FDT lists, out[WEL2_MAX_GUEST_RANGES] */
 bool guest_ram_contains(uint64_t pa);        /* pa is guest RAM (M1: inside one of g_guest_ram[]) */
 struct fdt_aic_info;
