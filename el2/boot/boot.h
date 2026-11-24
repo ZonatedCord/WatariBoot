@@ -13,6 +13,7 @@
 #include "wel2_maps.h"
 #include "fdt_m1.h"
 #include "wel2_chk.h"
+#include "wel2_diag.h"
 
 /* QEMU virt GICv3 windows (hw/arm/virt.c memmap). */
 #define GICD_PHYS   0x08000000UL
@@ -88,7 +89,10 @@ bool wel2_inject_undef(struct frame *f);  /* inject_undef.c: bench-only wel2.vpm
 bool catch_trap(struct frame *f);  /* catch.c: a trapped PMU/debug/IMPDEF/ACTLR_EL1 access (EC 0x18): RAZ/WI + one log line per encoding */
 void catch_cpu_init(bool log);     /* catch.c: MDCR_EL2 |= trap bits, every core before it enters the guest */
 uint64_t hvc_guest_exc_count(void);   /* main.c: WEL2_REPORT_EXC calls so far (only the first 8 were printed) */
-void catch_stats(void);            /* catch.c: summary + one line per distinct encoding (cpuif_stats) */
+void catch_stats(void);
+extern struct wel2_psci_rec g_psci_rec;   /* psci.c: every guest PSCI call, under the big lock (INTERFACES 7.6) */
+void diag_tick(bool force);        /* catch.c: refresh the PSCI / IRQ panel rows (rate limited, no-op without the catch area) */
+void diag_stats(void);             /* catch.c: the two rows as text, in the final statistics */            /* catch.c: summary + one line per distinct encoding (cpuif_stats) */
 void catch_stats_fill(struct wel2_stats *out);
 
 /* main.c: UART, locks and per-core helpers. */
@@ -237,6 +241,8 @@ void cpuif_kick_others(void);                /* kick cores with a deliverable vI
 void cpuif_irq(void);                        /* physical IRQ taken at EL2 */
 void cpuif_maint_backstop(void);             /* IRQ and FIQ exit tails, after cpuif_flush(): g_plat->maint_backstop (M1) */
 void cpuif_stats(void);
+struct wel2_intr_sum;
+void cpuif_intr_sum(struct wel2_intr_sum *s);   /* photo diagnostics: interrupt activity summed over the cores (cpuif.c) */
 struct wel2_stats;
 void cpuif_stats_fill(struct wel2_stats *out);   /* WEL2_STATS: trap counters per ICC register, system wide */
 bool cpuif_sysreg_trap(struct frame *f);     /* ICC_SGI*R_EL1 writes */

@@ -162,6 +162,20 @@ static void m1_stats(void)
     put_kv("Watari EL2: stats:   storms = ", t.storms);
 }
 
+/* Photo diagnostics (INTERFACES 7.6): the timers and spurious FIQs are counted by the FIQ module; summed here at print time. */
+static void m1_intr_sum(struct wel2_intr_sum *out)
+{
+    for (unsigned i = 0; i < g_ncpu; i++) {
+        const struct apple_fiq_stats *s = &g_afc[i].st;
+
+        out->vtimer += s->vtimer;
+        out->ptimer += s->ptimer;
+        out->maint += s->maint;
+        out->spurious += s->spurious;
+        out->unexpected += s->storms;
+    }
+}
+
 /* ---- the IRQ path (T6d) ------------------------------------------------------------------------------------- */
 
 /* There is no GIC: the physical IRQ line is the AIC's. irq_ack reports "none"; irq_post drains the AIC. */
@@ -361,4 +375,5 @@ const struct wel2_platform plat_m1 = {
     .timer_resync = m1_timer_resync,
     .maint_backstop = m1_maint_backstop,
     .stats = m1_stats,
+    .intr_sum = m1_intr_sum,
 };

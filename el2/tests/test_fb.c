@@ -522,8 +522,8 @@ static void t_catch_area(void)
 	wel2_fb_catch_enable(&s.fb);
 	CHECK_EQ(s.fb.catch_on, 1);
 	CHECK_EQ(s.fb.catch_y, ty_old - 4);
-	CHECK_EQ(s.fb.text_y, ty_old + WEL2_FB_CATCH_ROWS * cch);
-	CHECK_EQ(s.fb.text_y, ty_old + 108);
+	CHECK_EQ(s.fb.text_y, ty_old + WEL2_FB_CATCH_ROWS * cch + WEL2_FB_DIAG_ROWS * 18);   /* the two photo-diagnostic rows: scale 3 * 2 / 3 = 2, 18 pixels each */
+	CHECK_EQ(s.fb.text_y, ty_old + 108 + 36);
 	CHECK_EQ(s.fb.rows, (1600 - s.fb.text_y) / chh);
 	cy0 = s.fb.catch_y;
 	wel2_fb_checkpoint(&s.fb, 0, WEL2_RGB_GREEN);
@@ -617,7 +617,27 @@ static void t_layout_no_overlap(void)
 				}
 			}
 			if (catch && s.fb.catch_on) {
-				CHECK(s.fb.catch_y + WEL2_FB_CATCH_ROWS * 9 * (s.fb.scale > 1 ? s.fb.scale / 2 : 1) + 4 == s.fb.text_y);
+				/* the area is exactly the catch rows then the diagnostic rows (two thirds of the catch scale), contiguous, ending where the rule starts */
+				unsigned cs = s.fb.scale > 1 ? s.fb.scale / 2 : 1, ds = cs * 2 / 3 ? cs * 2 / 3 : 1, first = 0, nc = 0, nd = 0;
+
+				for (unsigned i = 0; i < n; i++) {
+					if (!strcmp(r[i].name, "catch row")) {
+						if (!nc++)
+							first = i;
+					} else if (!strcmp(r[i].name, "diag row")) {
+						nd++;
+					}
+				}
+				CHECK_EQ(nc, WEL2_FB_CATCH_ROWS);
+				CHECK_EQ(nd, WEL2_FB_DIAG_ROWS);
+				CHECK_EQ(r[first].y0, s.fb.catch_y);
+				for (unsigned i = 0; i < WEL2_FB_CATCH_ROWS; i++)
+					CHECK_EQ(r[first + i].y1 - r[first + i].y0, 9 * cs);
+				for (unsigned i = 0; i < WEL2_FB_DIAG_ROWS; i++) {
+					CHECK_EQ(r[first + WEL2_FB_CATCH_ROWS + i].y1 - r[first + WEL2_FB_CATCH_ROWS + i].y0, 9 * ds);
+					CHECK_EQ(r[first + WEL2_FB_CATCH_ROWS + i].y0, r[first + WEL2_FB_CATCH_ROWS + i - 1].y1);   /* no gap, no overlap */
+				}
+				CHECK_EQ(r[first + WEL2_FB_CATCH_ROWS + WEL2_FB_DIAG_ROWS - 1].y1 + 4, s.fb.text_y);
 				CHECK(!strcmp(r[n - 1].name, "ticker") && r[n - 1].y0 == s.fb.text_y);
 			}
 			/* the squares (0..47) end before the right edge of the first band line's field: they live in other rows */
@@ -647,10 +667,10 @@ static void t_catch_area_j293_guest_height(void)
 		CHECK_EQ(p.band_rows + p.guest_rows, 1600);
 	}
 	CHECK_EQ(wel2_fb_plan(&fb, WEL2_FBM_BAND, 14, &p), 0);
-	CHECK_EQ(p.band_rows, 472);                                      /* text_y 414 + 54, rounded up to 8 rows */
-	CHECK_EQ(p.guest_rows, 1128);
+	CHECK_EQ(p.band_rows, 504);                                      /* text_y 450 (306 + 108 catch + 36 photo-diagnostic rows) + 54, rounded up to 8 rows; was 472 before the diagnostic rows */
+	CHECK_EQ(p.guest_rows, 1096);
 	CHECK_EQ(wel2_fb_plan(&fb, WEL2_FBM_BAND, 12, &p), 0);
-	CHECK_EQ(p.guest_rows, 1132);
+	CHECK_EQ(p.guest_rows, 1096);
 }
 
 /* Too small a panel for the area: nothing changes, the text is still kept; the first decision is final. */

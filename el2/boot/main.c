@@ -756,10 +756,12 @@ static void el2_exception_body(struct frame *f, unsigned idx)
         cpuif_flush();                       /* the FIQ may have raised a vGIC line (timer, IPI): deliver it */
         cpuif_maint_backstop();              /* the maintenance signal may be the FIQ (T6e D-1) */
         cpuif_kick_others();
+        diag_tick(false);                    /* photo diagnostics: the IRQ row, at most twice a second, nothing without the catch area */
         big_unlock();
         return;
     } else if (idx == 9) {
         cpuif_irq();                         /* physical IRQ: timer / maintenance / kick / SPI */
+        diag_tick(false);
         big_unlock();
         return;
     } else {

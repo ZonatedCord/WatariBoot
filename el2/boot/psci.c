@@ -18,6 +18,9 @@
 #include "wel2_coreidx.h"
 #include "wel2_cpu_start.h"
 #include "wel2_vmpidr.h"
+#include "wel2_diag.h"
+
+struct wel2_psci_rec g_psci_rec;       /* photo diagnostics (INTERFACES 7.6): counted and kept under the big lock */
 
 #define PSCI_VERSION          0x84000000u
 #define PSCI_CPU_SUSPEND_32   0x84000001u
@@ -246,7 +249,7 @@ static int64_t features(uint32_t fid)
     }
 }
 
-bool psci_handle(struct frame *f, uint32_t fid)
+static bool psci_dispatch(struct frame *f, uint32_t fid)
 {
     int64_t ret;
 
@@ -276,11 +279,13 @@ bool psci_handle(struct frame *f, uint32_t fid)
         ret = features((uint32_t)f->x[1]);
         break;
     case PSCI_SYSTEM_OFF:
+        diag_tick(true);                   /* the panel keeps the last call, shown as not returned */
         final_stats();
         puts_(g_plat->native_psci ? "Watari EL2: PSCI SYSTEM_OFF -> halt (no firmware)\n"
                                   : "Watari EL2: PSCI SYSTEM_OFF -> forwarding to QEMU firmware (SMC)\n");
         psci_system_off();
     case PSCI_SYSTEM_RESET:                /* 5.11: EDK2 ResetSystem(); M1-4 */
+        diag_tick(true);
         final_stats();
         puts_(g_plat->native_psci ? "Watari EL2: PSCI SYSTEM_RESET -> watchdog (no firmware)\n"
                                   : "Watari EL2: PSCI SYSTEM_RESET -> forwarding to QEMU firmware (SMC)\n");
@@ -295,4 +300,25 @@ bool psci_handle(struct frame *f, uint32_t fid)
     f->x[0] = (uint64_t)ret;
     f->x[1] = f->x[2] = f->x[3] = 0;
     return true;
+}
+
+/* Photo diagnostics (INTERFACES 7.6): every guest PSCI call is counted and the last one kept; a refused call (a negative result, other
+ * than a PSCI_FEATURES probe answering NOT_SUPPORTED, which is counted apart) is also kept as the last refused one, and the first
+ * WEL2_DIAG_REFUSED_LOG of them get a console line. psci_handle answers every function id, so unknown ids and CPU_SUSPEND count here. */
+bool psci_handle(struct frame *f, uint32_t fid)
+{
+    bool ok, log;
+
+    wel2_psci_enter(&g_psci_rec, this_cpu(), fid, f->x[1], f->x[2]);
+    ok = psci_dispatch(f, fid);                    /* does not return for SYSTEM_OFF / SYSTEM_RESET / a successful CPU_OFF: LAST then shows "?" */
+    log = wel2_psci_leave(&g_psci_rec, (int64_t)f->x[0]);
+    if (log) {
+        char line[WEL2_DIAG_LINE_MAX + 32];
+
+        wel2_psci_format_refused(line, sizeof(line), &g_psci_rec.bad);
+        puts_(line);
+        puts_("\n");
+    }
+    diag_tick(log);
+    return ok;
 }

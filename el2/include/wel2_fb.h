@@ -49,6 +49,9 @@ enum wel2_fb_fmt {
 /* Catch area (wel2.catch=1, wel2_fb_catch_enable): WEL2_FB_CATCH_ROWS text rows, drawn at half the text scale (at least 1), between
  * the last-error area and the rule: "FIRST <line>", "LAST <line>" (the newest distinct catch) and the guest exception. */
 #define WEL2_FB_CATCH_ROWS 4u    /* FIRST, LAST, the status row (wel2_fb_catch_status), the guest exception */
+/* Photo-diagnostic rows (PSCI record, interrupt counters: INTERFACES 7.6), drawn below those at two thirds of the catch scale
+ * (3 -> 2 on the j293: 36 pixel rows in all), so that the guest keeps at least 1080 rows with wel2.fb=band. */
+#define WEL2_FB_DIAG_ROWS  2u
 #define WEL2_FB_CATCH_LEN  96u
 #define WEL2_FB_GUEST_BASE 16u     /* squares from here on are guest checks (WEL2_CHK_SQUARE_BASE) */
 #define WEL2_FB_GUEST_N    32u     /* guest checks counted: squares 16..47 */
@@ -99,6 +102,8 @@ struct wel2_fb {
 	uint32_t cpu_calls;                    /* CPU_ON calls seen */
 	uint32_t cpu_ok_m;                     /* bit n: core n accepted */
 	uint32_t cpu_ref;                      /* calls refused (any reason, an unknown core included) */
+	char diag_psci[WEL2_FB_CATCH_LEN];     /* photo diagnostics (INTERFACES 7.6): the PSCI record row */
+	char diag_intr[WEL2_FB_CATCH_LEN];     /* ... and the interrupt activity row */
 };
 
 /* ---- E9: framebuffer hand-over (DESIGN watari-edk2-m1 8.2, 8.3; ADR draft-edk2-m1-platform decision 6) ------------------
@@ -203,6 +208,10 @@ struct wel2_fb_region {
 	uint32_t x0, x1, y0, y1;
 };
 unsigned wel2_fb_layout(const struct wel2_fb *fb, struct wel2_fb_region *r, unsigned max);
+/* The two photo-diagnostic rows (fifth and sixth of the area: PSCI record, interrupt counters). set_diag only keeps the texts
+ * (upper case, cut at WEL2_FB_CATCH_LEN - 1); the next repaint of the area (any catch_* call, or catch_redraw) shows them. */
+void wel2_fb_catch_set_diag(struct wel2_fb *fb, const char *psci, const char *intr);
+void wel2_fb_catch_redraw(struct wel2_fb *fb);
 /* Guest counters shown in the band. */
 unsigned wel2_fb_guest_pass(const struct wel2_fb *fb);
 unsigned wel2_fb_guest_fail(const struct wel2_fb *fb);

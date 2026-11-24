@@ -246,7 +246,7 @@ static void draw_band(const struct wel2_fb *fb)
 				lw_c(&w, i < 10u ? (char)('0' + i) : (char)('A' + i - 10u));
 	}
 
-	fgs =fb->cp_state == WEL2_CPS_OK ? COL_OK : fb->cp_state == WEL2_CPS_FAIL ? COL_FAILT :
+	fgs = fb->cp_state == WEL2_CPS_OK ? COL_OK : fb->cp_state == WEL2_CPS_FAIL ? COL_FAILT :
 	      fb->cp_state == WEL2_CPS_RUNNING ? COL_RUN : WEL2_RGB_WHITE;
 	lw_start(&w, fb, fb->band_y + chh, fgs, COL_BAND);
 	lw_s(&w, "CHECKPOINT ");
@@ -303,6 +303,7 @@ static void draw_error(const struct wel2_fb *fb)
 #define COL_CATCHBG 0x301800u
 #define COL_GEXC    0xffffffu
 #define COL_GEXCBG  0xa00000u
+#define COL_DIAG    0x60e0ffu
 
 /* Half the text scale (at least 1): the area costs WEL2_FB_CATCH_ROWS * 9 * scale / 2 pixel rows, so the guest keeps its height. */
 static uint32_t catch_scale(const struct wel2_fb *fb)
@@ -310,13 +311,42 @@ static uint32_t catch_scale(const struct wel2_fb *fb)
 	return fb->scale > 1u ? fb->scale / 2u : 1u;
 }
 
+/* Top pixel row of catch row `row` (row == WEL2_FB_CATCH_ROWS: the first row below the catch rows). Used by the drawing and by wel2_fb_layout. */
+static uint32_t catch_row_top(const struct wel2_fb *fb, uint32_t row)
+{
+	return fb->catch_y + row * (FONT_H + 2u) * catch_scale(fb);
+}
+
 static void catch_row(const struct wel2_fb *fb, uint32_t row, const char *pre, const char *txt, uint32_t fg, uint32_t bg)
 {
 	struct lw w;
 	uint32_t cs = catch_scale(fb);
 
-	lw_start_s(&w, fb, fb->catch_y + row * (FONT_H + 2u) * cs, fg, bg, cs);
+	lw_start_s(&w, fb, catch_row_top(fb, row), fg, bg, cs);
 	lw_s(&w, pre);
+	lw_s(&w, txt);
+}
+
+/* The photo-diagnostic rows: two thirds of the catch scale (at least 1), below the WEL2_FB_CATCH_ROWS rows. */
+static uint32_t diag_scale(const struct wel2_fb *fb)
+{
+	uint32_t d = catch_scale(fb) * 2u / 3u;
+
+	return d ? d : 1u;
+}
+
+/* Top pixel row of diag row `row` (row == WEL2_FB_DIAG_ROWS: the first row below the area). */
+static uint32_t diag_row_top(const struct wel2_fb *fb, uint32_t row)
+{
+	return catch_row_top(fb, WEL2_FB_CATCH_ROWS) + row * (FONT_H + 2u) * diag_scale(fb);
+}
+
+static void diag_row(const struct wel2_fb *fb, uint32_t row, const char *txt)
+{
+	struct lw w;
+	uint32_t ds = diag_scale(fb);
+
+	lw_start_s(&w, fb, diag_row_top(fb, row), COL_DIAG, WEL2_RGB_BLACK, ds);
 	lw_s(&w, txt);
 }
 
@@ -340,6 +370,8 @@ static void draw_catch(const struct wel2_fb *fb)
 		catch_row(fb, 3, "", fb->gexc, COL_GEXC, COL_GEXCBG);
 	else
 		catch_row(fb, 3, "GUEST EXCEPTION: NONE", "", COL_NOERR, WEL2_RGB_BLACK);
+	diag_row(fb, 0, fb->diag_psci);
+	diag_row(fb, 1, fb->diag_intr);
 }
 
 /* ---- scrolling text --------------------------------------------------------------------------------------------- */
@@ -521,7 +553,7 @@ void wel2_fb_catch_enable(struct wel2_fb *fb)
 	if (!band_fits(fb))
 		return;
 	chh = (FONT_H + 2u) * fb->scale;
-	extra = WEL2_FB_CATCH_ROWS * (FONT_H + 2u) * catch_scale(fb);
+	extra = WEL2_FB_CATCH_ROWS * (FONT_H + 2u) * catch_scale(fb) + WEL2_FB_DIAG_ROWS * (FONT_H + 2u) * diag_scale(fb);
 	if (fb->text_y + extra + chh > fb->height)      /* the area and one scrolling row must fit */
 		return;
 	fb->catch_on = 1;
@@ -591,9 +623,26 @@ void wel2_fb_cpu_on(struct wel2_fb *fb, unsigned cpu, int accepted)
 	refresh(fb);
 }
 
+/* ---- photo diagnostics (INTERFACES 7.6) ---------------------------------------------------------------------------- */
+void wel2_fb_catch_set_diag(struct wel2_fb *fb, const char *psci, const char *intr)
+{
+	if (!fb->fmt)
+		return;
+	catch_copy(fb->diag_psci, psci);
+	catch_copy(fb->diag_intr, intr);
+}
+
+void wel2_fb_catch_redraw(struct wel2_fb *fb)
+{
+	if (!fb->fmt || !fb->catch_on || muted(fb))
+		return;
+	ensure_init(fb);
+	refresh(fb);
+}
+
 unsigned wel2_fb_layout(const struct wel2_fb *fb, struct wel2_fb_region *r, unsigned max)
 {
-	uint32_t chh = (FONT_H + 2u) * fb->scale, cch = (FONT_H + 2u) * catch_scale(fb);
+	uint32_t chh = (FONT_H + 2u) * fb->scale;
 	uint32_t cx = WEL2_FB_MARGIN + WEL2_FB_CORES_COL * (FONT_W + 1u) * fb->scale;
 	unsigned n = 0;
 
@@ -606,15 +655,18 @@ unsigned wel2_fb_layout(const struct wel2_fb *fb, struct wel2_fb_region *r, unsi
 	REG("band checkpoint", 0, fb->width, fb->band_y + chh, fb->band_y + 2u * chh);
 	REG("band guest", 0, fb->width, fb->band_y + 2u * chh, fb->err_y);
 	REG("error", 0, fb->width, fb->err_y, fb->err_y + 2u * chh);
-	if (fb->catch_on)
+	if (fb->catch_on) {
+		/* the same helpers the draw code uses (catch_row / diag_row), so the table cannot drift from the drawing */
 		for (uint32_t i = 0; i < WEL2_FB_CATCH_ROWS; i++)
-			REG("catch row", 0, fb->width, fb->catch_y + i * cch, fb->catch_y + (i + 1u) * cch);
+			REG("catch row", 0, fb->width, catch_row_top(fb, i), catch_row_top(fb, i + 1u));
+		for (uint32_t i = 0; i < WEL2_FB_DIAG_ROWS; i++)
+			REG("diag row", 0, fb->width, diag_row_top(fb, i), diag_row_top(fb, i + 1u));
+	}
 	REG("rule", 0, fb->width, fb->text_y - RULE_H, fb->text_y);
 	REG("ticker", 0, fb->width, fb->text_y, fb->text_y + chh);
 #undef REG
 	return n > max ? max : n;
 }
-
 /* ---- checkpoints ------------------------------------------------------------------------------------------------- */
 static uint32_t state_of(uint32_t rgb)
 {
