@@ -21,10 +21,11 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 
 if [ -z "${WM1_CLEAN:-}" ]; then
-    exec env -i WM1_CLEAN=1 PATH="/opt/homebrew/bin:/opt/homebrew/opt/llvm/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
-        QEMU="${QEMU:-/private/tmp/watari-qemu/build/qemu-system-aarch64}" \
-        WATARI_DATA="${WATARI_DATA:-/Volumes/Arthur Fonzarelli/WatariBoot-data}" \
-        ${WEL2_ARGS:+WEL2_ARGS="$WEL2_ARGS"} bash "$0" "$@"
+    PASS=(WM1_CLEAN=1 PATH="/opt/homebrew/bin:/opt/homebrew/opt/llvm/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+          QEMU="${QEMU:-/private/tmp/watari-qemu/build/qemu-system-aarch64}"
+          WATARI_DATA="${WATARI_DATA:-/Volumes/Arthur Fonzarelli/WatariBoot-data}")
+    [ -n "${WEL2_ARGS:-}" ] && PASS+=(WEL2_ARGS="$WEL2_ARGS")
+    exec env -i "${PASS[@]}" bash "$0" "$@"
 fi
 
 SCEN="${1:-}"; [ -n "$SCEN" ] || { echo "usage: run-m1like.sh <scenario-id> [options]" >&2; exit 2; }
