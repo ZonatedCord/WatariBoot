@@ -45,7 +45,7 @@ if [ ! -d "$SRC" ]; then
     for p in "$HERE"/patches/*.patch; do
         [ -f "$p" ] || continue
         echo "applying $(basename "$p")" >&2
-        patch -d "$SRC" -p1 --no-backup-if-mismatch < "$p" >&2
+        patch -d "$SRC" -p1 -F0 --no-backup-if-mismatch < "$p" >&2
     done
 fi
 
