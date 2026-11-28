@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # DESIGN-STATUS: the M1-like QEMU bench
 
-- Project: Watari Boot, subsystem "m1-like-bench" · Date: 2026-11-28 · Version: 0.1 · Status: draft
+- Project: Watari Boot, subsystem "m1-like-bench" · Date: 2026-11-28 · Version: 0.2 · Status: reviewed (independently reviewed 2026-11-29, two rounds; approved by Marco: option A, GPL island, independence rules, part 3 on night 4, cut order, rebuild windows)
 - Documents: [PRD](PRD.md) · [ARCHITECTURE](ARCHITECTURE.md) · [DESIGN-PATTERNS](DESIGN-PATTERNS.md) · [DESIGN-IN-THE-SMALL](DESIGN-IN-THE-SMALL.md) · [TEST-STRATEGY](TEST-STRATEGY.md) · [RISKS](RISKS.md) (analysis) · [HARDWARE-FACTS](HARDWARE-FACTS.md) (fact ledger) · [TASKS](TASKS.md)
 - ADRs (drafts): `docs/adr/draft-m1-bench-qemu-model.md` (ADR-0001: approach and stack) · `docs/adr/draft-m1-bench-independence.md` · `docs/adr/draft-m1-bench-qemu-patch-licence.md` · `docs/adr/draft-m1-bench-dart-model.md`
 
@@ -28,7 +28,7 @@
 - FR/NFR traceability: ARCHITECTURE 4 table maps every FR-1..FR-14 and NFR-1..NFR-9 to modules.
 - Cross-document consistency: patch numbers 0004-0011, module names `wm1-*`, check ids B1-B12, ledger ids HF-01..HF-39 are the same in all documents; the earlier idea of a guest-visible debug page was removed everywhere (DESIGN-IN-THE-SMALL 2.4, ARCHITECTURE 6).
 - Reservations: (1) QEMU 11.1.2 internals were **not read** in this session (the build tree is not attached, reading it was out of scope for a design-only run); all such points are marked [hypothesis] and are the first task of each part ("source read"). (2) Efforts are hypotheses. (3) The licence reading of "mere aggregation" is not legal advice.
-- Independent verification of this design (CLAUDE.md rule) is **not done**; Opus must have it done before presenting it as reviewed.
+- Independent verification: done 2026-11-29 (two rounds, defects fixed in a30d08f and the following commit); Marco approved the five decisions.
 
 ## Blocking questions
 - (none) Decisions for Marco are listed in PRD 9; none blocks starting part 1 once he approves the approach.

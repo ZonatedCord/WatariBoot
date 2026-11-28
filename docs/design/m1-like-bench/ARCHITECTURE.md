@@ -47,9 +47,9 @@ flowchart TB
             B[build.sh: pristine tarball, apply, ninja]
         end
         subgraph MIT[MIT side: el2/ and tools/m1bench/]
-            RUN[m1bench/run-m1like.sh + variants.conf]
-            REP[m1bench/report.py]
-            CHK[m1bench/check_facts.py, check_licence.py]
+            RUN[tools/m1bench/run-m1like.sh + variants.conf]
+            REP[tools/m1bench/report.py]
+            CHK[tools/m1bench/check_facts.py, check_licence.py]
             CONF[el2/guest/bench: conformance payload, no layer]
             GCHK[el2/guest: bench checks B1-B12]
             LAY[el2/: Watari EL2 layer]

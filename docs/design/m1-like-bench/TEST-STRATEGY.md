@@ -19,7 +19,7 @@ Rule (as in the layer's strategy): a bug found at a high level produces a test a
 | Module | What is tested | Edge cases |
 |---|---|---|
 | `b-facts` (`check_facts.py`) | parses the ledger table; fixtures: cited id missing, row unused, `ASM` row without variant, variant in ledger absent in code, ungraded row, duplicate id | table with a pipe inside a cell (escaped), CRLF, empty "Variants" for `HW` rows, id reused after deletion |
-| `b-facts` (`check_licence.py`) | fails on `#include "qemu/` in `el2/` and `m1bench/`, on a patch-added file without the GPL tag | `#include` in a comment, a path containing `hw/` that is not QEMU's |
+| `b-facts` (`check_licence.py`) | fails on `#include "qemu/` in `el2/` and `tools/m1bench/`, on a patch-added file without the GPL tag | `#include` in a comment, a path containing `hw/` that is not QEMU's |
 | `b-report` | fixture logs -> table; a run with `WM1-HYP` lines; a HANG run; a missing check; sensitivity from a fake mutation directory | truncated log, duplicate check line, unknown variant name in the log |
 | `b-run` (parser of `variants.conf`) | grammar, declared outcomes, rejection of an undeclared outcome | empty line, comment, a scenario without a declared outcome (error) |
 Determinism: no randomness; fixtures in `tools/m1bench/tests/`. Run: `python3 -I -m unittest discover` (stdlib only, no download) [hypothesis: stdlib `unittest` is enough; the project's host tests are C (`make -C el2 test`), the Python tests of `tools/m3a/` already follow this pattern].
