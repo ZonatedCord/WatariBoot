@@ -235,7 +235,8 @@ EOF
 import struct, sys
 dump, stride, band, H, W = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
 d = open(dump, "rb").read()
-bars = {0x3fc00000, 0x003ff000, 0x00000ffc, 0x00ff0000, 0x0000ff00, 0x000000ff}
+bars = {0x3fc00000, 0x003ff000, 0x00000ffc, 0x00ff0000, 0x0000ff00, 0x000000ff,
+        0x3ff00000, 0x000ffc00, 0x000003ff}   # F-44: the exact shadow-converted values (exact white is the layer's own text colour, not listed)
 n = 0
 for y in range(band, H):
     for v in struct.unpack_from("<%dI" % W, d, y * stride):
