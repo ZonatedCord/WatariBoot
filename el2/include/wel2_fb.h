@@ -17,7 +17,8 @@
  * so S = 6 and about 70 columns on the 2560-wide j293; cell = 6S x 9S pixels, the 5 x 7 font drawn at S x S):
  *   1. the checkpoint row, WEL2_FB_CPROW pixels high: squares of WEL2_FB_CP_SIZE pixels every WEL2_FB_CP_PITCH
  *      pixels, square n at x = WEL2_FB_MARGIN + n * pitch (0-15 the layer's steps, 16+ the guest's checks);
- *   2. the status band, 3 text lines on a dark blue background, never scrolled:
+ *   2. the status band, 3 text lines on a dark blue background, never scrolled (line 1 also carries the core count from column
+ *      WEL2_FB_CORES_COL on once a guest CPU_ON happened, "CPU_ON OK <n> REF <m> UP <cores>"; wel2_fb_layout lists all regions):
  *        "WATARI EL2  RUNG L<n> STEP <s>", "CHECKPOINT <n> <STATE>", "GUEST PASS <p> FAIL <f> SKIP <k>";
  *   3. the last-error area, 2 text lines: "LAST ERROR: <text>" in red, or "LAST ERROR: NONE" in grey; never scrolled;
  *   4. a 4 pixel grey rule, then the scrolling text area (white on black; when it fills it is cleared and restarts at
@@ -94,6 +95,10 @@ struct wel2_fb {
 	char catch_last[WEL2_FB_CATCH_LEN];
 	char catch_status[WEL2_FB_CATCH_LEN];  /* the fixed status row (empty until the first wel2_fb_catch_status) */
 	char gexc[WEL2_FB_CATCH_LEN];
+	/* core count (wel2_fb_cpu_on): guest PSCI CPU_ON results, shown on the first band line; all-zero = no call yet (nothing drawn) */
+	uint32_t cpu_calls;                    /* CPU_ON calls seen */
+	uint32_t cpu_ok_m;                     /* bit n: core n accepted */
+	uint32_t cpu_ref;                      /* calls refused (any reason, an unknown core included) */
 };
 
 /* ---- E9: framebuffer hand-over (DESIGN watari-edk2-m1 8.2, 8.3; ADR draft-edk2-m1-platform decision 6) ------------------
@@ -184,6 +189,20 @@ void wel2_fb_catch_note(struct wel2_fb *fb, const char *line);
 void wel2_fb_catch_guest_exc(struct wel2_fb *fb, const char *line);
 /* The fixed status row (third row of the area: MDCR / HACR / catch count): replaces its text and repaints the area. Rate limiting is the caller's job. */
 void wel2_fb_catch_status(struct wel2_fb *fb, const char *line);
+/* Core count: one guest PSCI CPU_ON call finished (`cpu` = the layer's core index, any value when it is not a known core;
+ * `accepted` = it returned success). Shown on the first band line, right of "WATARI EL2  RUNG .. STEP ..", from column
+ * WEL2_FB_CORES_COL on: "CPU_ON OK <distinct cores accepted> REF <refused calls> UP <indexes of the cores up, 0 = boot core>".
+ * It has its own place (not the ticker, which the next console line overwrites, nor the catch rows). Repaints the band. */
+#define WEL2_FB_CORES_COL 32u    /* first text column of the field; the rung / step text must end before it, else the field is not drawn */
+void wel2_fb_cpu_on(struct wel2_fb *fb, unsigned cpu, int accepted);
+/* The screen layout as a table of rectangles [x0, x1) x [y0, y1) (pixels) that must never overlap: checkpoint squares, the three
+ * band lines (the first one split in the rung / step text and the core-count field), the error area, the catch rows when the
+ * area is on, the rule and the ticker / scrolling text start. Returns the number of entries written (at most `max`). */
+struct wel2_fb_region {
+	const char *name;
+	uint32_t x0, x1, y0, y1;
+};
+unsigned wel2_fb_layout(const struct wel2_fb *fb, struct wel2_fb_region *r, unsigned max);
 /* Guest counters shown in the band. */
 unsigned wel2_fb_guest_pass(const struct wel2_fb *fb);
 unsigned wel2_fb_guest_fail(const struct wel2_fb *fb);

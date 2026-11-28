@@ -86,7 +86,9 @@ static unsigned guest_cpu_from_target(uint64_t target)
     return g_vmpidr_m1 ? wel2_vm1_find(target) : cpu_from_mpidr(target);
 }
 
-static int64_t cpu_on(uint64_t target, uint64_t entry, uint64_t ctx, bool is64)
+static unsigned g_cpu_on_idx;   // the core index of the CPU_ON being handled (~0u: not a known core); under the big lock
+
+static int64_t cpu_on_do(uint64_t target, uint64_t entry, uint64_t ctx, bool is64)
 {
     report_bad_core();
     if (!is64) {                                   /* SMC32 convention: 32-bit args */
@@ -99,6 +101,7 @@ static int64_t cpu_on(uint64_t target, uint64_t entry, uint64_t ctx, bool is64)
     if (target & ~PSCI_MPIDR_MASK)
         return PSCI_INVALID_PARAMETERS;
     unsigned idx = guest_cpu_from_target(target);
+    g_cpu_on_idx = idx;
     if (idx == ~0u)
         return PSCI_INVALID_PARAMETERS;
     if (g_vmpidr_m1) {
@@ -153,6 +156,17 @@ static int64_t cpu_on(uint64_t target, uint64_t entry, uint64_t ctx, bool is64)
     }
     put_kn("Watari EL2: PSCI CPU_ON cpu ", idx, " accepted\n");
     return PSCI_SUCCESS;
+}
+
+// The panel's core count (wel2_fb_cpu_on, first band line): every CPU_ON, accepted or not, so a refusal is on the photo too.
+static int64_t cpu_on(uint64_t target, uint64_t entry, uint64_t ctx, bool is64)
+{
+    int64_t r;
+
+    g_cpu_on_idx = ~0u;
+    r = cpu_on_do(target, entry, ctx, is64);
+    wel2_fb_cpu_on(&g_fb, g_cpu_on_idx, r == PSCI_SUCCESS);
+    return r;
 }
 
 /* CPU_OFF: the calling core powers itself down and does not return. DENIED for
