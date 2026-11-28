@@ -3,7 +3,7 @@
 
 - Project: Watari Boot, subsystem "m1-like-bench" · Date: 2026-11-28 · Version: 0.1 · Status: draft
 - Linked documents: [PRD](PRD.md) · [ARCHITECTURE](ARCHITECTURE.md) · [DESIGN-PATTERNS](DESIGN-PATTERNS.md) · [TEST-STRATEGY](TEST-STRATEGY.md) · [HARDWARE-FACTS](HARDWARE-FACTS.md)
-- Signatures are design sketches in C-like form for QEMU 11.1.2 [hypothesis: exact QEMU types and helper names are confirmed in each task's "source read" step]. They are not implementation.
+- Signatures are design sketches in C-like form for QEMU 11.1.2 [verified for part 1: SOURCE-READ.md and the part-1 patches, which pass `clang -fsyntax-only` against the 11.1.2 headers]. They are not implementation.
 
 ## 1. Naming and error conventions
 - QEMU side: type names `watari-*` (devices), `watari-m1-arm-cpu` (CPU), C prefix `wm1_` (functions, statics), `WM1_` (macros, enums), option names `m1-like`, `wm1-var`, `wm1-trace`.
@@ -24,7 +24,7 @@ qemu-system-aarch64 \
   -chardev file,id=u0,path=<log> -serial none -monitor none      # the S5L UART is attached by m1-like to chardev "u0"
 ```
 The bench MIT tooling lives in `tools/m1bench/`, not in `tools/qemu-watari/` (ADR licence). Preconditions: `m1-like=on` requires `-cpu watari-m1`, `virtualization=on`, `gic-version=3`, `secure=off` (no EL3), `-smp` 1..8, and an explicit `-dtb` (the machine
-refuses to guess an FDT). Postcondition: secondaries are **not** powered off by PSCI: they start in the parking stub (2.3). Errors: any violated precondition -> `error_setg`, exit 1.
+refuses to guess an FDT). Postcondition: PSCI is disabled (`psci_conduit = DISABLED`), no core is powered off, all run at reset; `-device loader,cpu-num=N,addr=PARK` puts each secondary in the parking stub (2.3). `-cpu watari-m1` is the registered type name `watari-m1-arm-cpu`; `m1-like` forces `aic=on` and `aic-routes=none`, and defaults `ram-base` to 0x800000000. Errors: any violated precondition -> `error_setg`, exit 1.
 ### 2.2 Address table (t8103), from the ledger
 | Block | Address | Size | Ledger |
 |---|---|---|---|
@@ -43,7 +43,7 @@ Each secondary starts at EL2 with MMU off at a **parking stub** (`tools/m1bench/
 (with `wm1-trace=on` or always for the counters line, cost nil). The harness parses it; bench checks inside the guest judge only what the guest and the layer's own stats lines can see.
 
 ## 3. Variant selection
-`-M ...,wm1-var=HF-17=gate-ignored,wm1-var=HF-20=asahi-docs-fields`. Grammar: `wm1-var` may repeat; value `<HF-id>=<variant>`; unknown id or variant = `error_setg`; ids with
+`-M ...,wm1-var=HF-17=gate-ignored+HF-20=asahi-docs-fields`. Grammar: one `wm1-var` option whose value is a list of `<HF-id>=<variant>` joined with `+` (a `-M` option cannot be given twice [hypothesis: QemuOpts keeps the last one; the join is safe either way]); unknown id or variant = `error_setg`; ids with
 no variants in the ledger are rejected; the default of every id is the **first** name in the ledger "Variants" column.
 ```c
 /* wm1-var (patch 0005). Preconditions: wm1_var_init() ran at machine creation. */
@@ -73,7 +73,7 @@ typedef struct WM1State { uint64_t vm_tmr_fiq_ena, ipi_sr, pmcr0, pmcr1, pmc0, u
 typedef struct WM1RegHooks { void (*on_write)(void *owner, unsigned core, WM1Reg id, uint64_t val); uint64_t (*on_read)(void *owner, unsigned core, WM1Reg id); } WM1RegHooks;
 void wm1_sysregs_init(ARMCPU *cpu, WM1State *st, const WM1RegHooks *hooks, void *owner);
 ```
-- Pre: called once per CPU at realize, before the first instruction. Post: every encoding of HF-16, HF-18, HF-20, HF-21, HF-24..HF-26 is defined with the reset value of its row; all other encodings of the Apple op1/CRn space (`S3_<0..7>_C15_*`) UNDEF at every EL (HF-05 behaviour for unknown IMPLEMENTATION DEFINED registers is **ASM**, variant `HF-05=raz-wi` is listed there).
+- Pre: called once per CPU after realize (the GIC does the same with `define_arm_cp_regs`), before the first instruction; QEMU 11.1.2 has no `_with_opaque` variant, so the callbacks find their state through `env_cpu(env)->cpu_index` [verified]. Part 1 defines HF-16 only (`S3_5_C15_C1_3`, `PL2_RW`, `ARM_CP_IO`); HF-18 is QEMU's own FEAT_VHE. Post: every encoding of HF-16, HF-18, HF-20, HF-21, HF-24..HF-26 is defined with the reset value of its row; all other encodings of the Apple op1/CRn space (`S3_<0..7>_C15_*`) UNDEF at every EL (HF-05 behaviour for unknown IMPLEMENTATION DEFINED registers is **ASM**, variant `HF-05=raz-wi` is listed there).
 - Errors: access from EL0 to an EL1+ register -> UNDEF (architectural); write to a read-only register (IPI_RR_GLOBAL read, UPMSR write) -> UNDEF.
 - Example: layer writes `msr S3_5_C15_C1_3, x0` (gates) -> `on_write(core, WM1_VM_TMR_FIQ_ENA, v)` -> hub `recompute(core)`.
 ### 4.2 `wm1-fiq-hub` (patches 0006, 0009, 0010)

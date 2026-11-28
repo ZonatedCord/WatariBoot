@@ -16,7 +16,7 @@
 | R1 | **Self-confirmation**: model and layer share a wrong idea, the bench says PASS | 4 | 4 | 16 | The seven mechanisms of ADR independence; claim vocabulary; ranked hardware questions; calibration against the L0-L5 hardware verdicts |
 | R2 | **Estimate**: three nights are not enough for all three parts (brief: 3-5 days + 1-2 for the PMU) | 4 | 3 | 12 | Cut lines (TASKS 1); each night ends with a PASS table and the next starts only from PASS; part 3 is the first to be thinned |
 | R7 | The bench finds nothing, because it cannot find what we do not know, and "no finding" is read as "the layer is right" | 3 | 4 | 12 | Report wording; "no finding in the assumptions we modelled"; Marco's decision list |
-| R3 | QEMU 11.1.2 internals differ from the [hypothesis] items (FIQ pin name, `accessfn` syndromes for EC 0x3F, `-dtb` handling in `virt`, sysbus xHCI `dma` link, icount with SMP) | 3 | 3 | 9 | A "source read" task first in every part (read only, no build); every [hypothesis] in the docs is listed there with its alternative |
+| R3 | QEMU 11.1.2 internals differ from the [hypothesis] items (FIQ pin name, `accessfn` syndromes for EC 0x3F, `-dtb` handling in `virt`, sysbus xHCI `dma` link, icount with SMP) | 3 | 3 | 9 | A "source read" task first in every part (read only, no build); every [hypothesis] in the docs is listed there with its alternative. **Part 1: done**, all items settled except the PPI trace event (not found, not needed) [SOURCE-READ.md] |
 | R4 | Heavy rebuilds (touching `target/arm/cpu.h` or `virt.h` recompiles hundreds of files) overflow the night | 3 | 3 | 9 | Model state in own headers/files, at most one-line hooks in shared headers; scheduled build windows; incremental ninja |
 | R5 | 8 GB RAM: a build (`-j3`) and the Windows QEMU queue overlap and thrash | 3 | 3 | 9 | One-QEMU lock also covers the build; build windows between queue items; `-j2` if needed |
 | R10 | The DART part misleads: a model "answer" to Q-U1 is taken as an answer | 2 | 4 | 8 | ADR dart-model: a matrix of behaviours of our software only; HF-32 stays `ASM` on the bench forever |
@@ -60,8 +60,13 @@ Read-only unless stated; re-ranked by sensitivity after parts 1 and 2.
 - Q-B2: Is a per-core MIDR (E vs P) worth it? Proposed "should" (HF-01); default one MIDR (0x611f0221) for all cores, recorded as a deviation.
 - Q-B3: Should the bench host EDK2 later (non-goal N2)? Not now.
 - Q-B4: `variants.conf` lives in `tools/m1bench/` (decided; Marco may veto).
-- Q-B5: Is `-icount` usable with 8 cores here (single-thread TCG, slower)? Measured in P1-2; if not, B3/B4 run with 1 active core and 7 parked.
-- Q-B6: When `-dtb` is given, does QEMU's `virt` still append its own nodes (psci, timer, gic)? If yes, the layer sees a GIC node: post-process the DTB (R11).
+- Q-B5: Is `-icount` usable with 8 cores here (single-thread TCG, slower)? icount disables MTTCG (verified), so it is single-threaded by construction; `run-m1like.sh` turns it on by default only for `-smp 1` layer scenarios. Speed with 8 cores: to be measured at the first run.
+- Q-B6: ANSWERED by the source read: with `-dtb` QEMU always nops `/memory*` and adds `/memory@<loader_start>` sized `-m`, creates `/chosen` (bootargs, initrd), rebuilds `/psci` only when the conduit is not disabled, and never touches `cpu@n` or `cpu-release-addr`. With `psci_conduit = DISABLED` nothing is generated and the DTB's own `/psci` stays. The machine prints `WM1-TRACE dtb file=.. start=0x..`; only a dump of the FDT at that address proves what the layer gets (R11 stays open until the first run).
+
+- Q-B7 (new): HF-37 does not name the watchdog register that triggers the reset. `wm1-wdt` assumes COUNT +0x10, ALARM +0x14, CTL +0x1c with bit 2 = enable [hypothesis from the public Asahi notes]; the layer's rung L1 used some write that worked on the hardware. Question for the next M1 day (read-only): which register write, at which offset, reboots the machine.
+- Q-B8 (new): the model's unlisted ID registers (ISAR, MMFR2-4, PFR1, ...) are `max`'s. Does the layer or Windows read any of them? The M1's real values would settle it (read-only, one `mrs` batch on an M1 day).
+- Q-B9 (new): `ID_AA64MMFR0.PARange = 36` makes QEMU's `virt` drop its high I/O regions (the memory map is below 64 GiB with RAM at 32 GiB); the layer sees no high ECAM or MMIO. Intended; to be confirmed by the first boot.
+- Q-B10 (new): `CNTFRQ` 24 MHz with a 41 ns QEMU tick: the layer's timer maths at 24 MHz are exact in the layer's own arithmetic but real time runs 1.6 % fast in QEMU; matters only to a wall-clock check.
 
 ## 7. Downloads and installations: explicit statement
 - **This design session:** nothing downloaded or installed; only `ls`, `which`, reads of the repo and two web searches (their queries contained no project data).
