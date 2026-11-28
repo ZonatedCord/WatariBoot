@@ -55,7 +55,9 @@ def evaluate(declared, observed, base_observed, text):
     if declared == "SAME":
         if base_observed is None:
             return False, "no base run to compare with"
-        return v == base_observed[0], "base: %s" % base_observed[0]
+        if base_observed[0] != "PASS":
+            return False, "base verdict is %s: SAME needs a PASSing base" % base_observed[0]
+        return v == "PASS", "base: PASS"
     if declared == "DIAG-OR-HANG":
         return v in ("FAIL", "HANG"), "finding: %s" % v
     m = re.fullmatch(r"DIAG-FAIL\((.+)\)", declared)

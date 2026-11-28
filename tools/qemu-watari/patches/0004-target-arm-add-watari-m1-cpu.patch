@@ -51,7 +51,23 @@ diff -urN a/target/arm/cpu.h b/target/arm/cpu.h
 diff -urN a/target/arm/helper.c b/target/arm/helper.c
 --- a/target/arm/helper.c
 +++ b/target/arm/helper.c
-@@ -5218,7 +5218,8 @@
+@@ -3378,8 +3378,14 @@
+      * if we are trying to change any of those then we must
+      * bracket this update with PMU start/finish calls.
+      */
+-    bool pmu_op = (env->cp15.mdcr_el2 ^ value) & MDCR_EL2_PMU_ENABLE_BITS;
++    bool pmu_op;
+ 
++    if (env_archcpu(env)->wm1_ids) {
++        /* Watari HF-06 (HW): MDCR_EL2.TPM (bit 6) and TPMCR (bit 5) are RES0: 0xe60 reads back 0xe00 */
++        value &= ~(uint64_t)(MDCR_TPM | MDCR_TPMCR);
++    }
++    pmu_op = (env->cp15.mdcr_el2 ^ value) & MDCR_EL2_PMU_ENABLE_BITS;
++
+     if (pmu_op) {
+         pmu_op_start(env);
+     }
+@@ -5218,7 +5224,8 @@
      ARMCPU *cpu = env_archcpu(env);
      uint64_t pfr0 = GET_IDREG(&cpu->isar, ID_AA64PFR0);
  
@@ -82,6 +98,8 @@ diff -urN a/target/arm/tcg/cpu64.c b/target/arm/tcg/cpu64.c
 +
 +    aarch64_max_tcg_initfn(obj);
 +    cpu->dtb_compatible = "apple,icestorm";
++    /* "max" turns LPA2 on, and aarch64_cpu_lpa2_finalize() would rewrite the TGRAN fields of HF-03 */
++    cpu->prop_lpa2 = false;
 +
 +    /* HF-11: no EL3 (ID_AA64PFR0.EL3 = 0), PSCI is ours */
 +    unset_feature(&cpu->env, ARM_FEATURE_EL3);
@@ -89,12 +107,10 @@ diff -urN a/target/arm/tcg/cpu64.c b/target/arm/tcg/cpu64.c
 +    unset_feature(&cpu->env, ARM_FEATURE_PMU);
 +    cpu->wm1_ids = true;
 +
-+    /* HF-10: CNTFRQ_EL0 = 24 MHz (QEMU's timer period is the integer 41 ns, so time runs 1.6 % fast) */
-+    cpu->gt_cntfrq_hz = 24000000;
-+
 +    /*
-+     * HF-06: MDCR_EL2.TPM and TPMCR are RES0 [hypothesis: QEMU leaves them RES0 when the PMU feature is
-+     * off; the conformance payload checks it]
++     * HF-10 (CNTFRQ_EL0 = 24 MHz) is set by wm1_cpu_pre_realize(): arm_cpu_post_init() adds the "cntfrq"
++     * property with default 0 after this initfn, so a value stored here would be overwritten.
++     * HF-06 (MDCR_EL2.TPM and TPMCR are RES0) is enforced in mdcr_el2_write() through wm1_ids.
 +     */
 +
 +    /* HF-01: E core MIDR (the machine overrides it for the P cores) */

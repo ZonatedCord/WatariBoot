@@ -69,19 +69,20 @@ def judge_guest(uart):
     return out
 
 
-def judge_bench(uart, qemu_err, cpuif, guest):
+def judge_bench(uart, qemu_err, cpuif, guest, smp=None):
     out = {}
-    # B1
+    # B1 (the "cores (redistributors) = N" line is the layer's count of physical cores = -smp [hypothesis: calibrate on the first run])
     ok_plat = re.search(r"platform m1 \(apple,aic found\)", uart)
     ok_aic = re.search(r"AIC at 0x0*23b100000", uart, flags=re.I)
-    cores = re.search(r"cores[^\n=]*=\s*(0x[0-9a-fA-F]+|\d+)", uart, flags=re.I)
+    cores = re.search(r"cores \(redistributors\)\s*=\s*(0x[0-9a-fA-F]+|\d+)", uart, flags=re.I)
     n_cores = int(cores.group(1), 0) if cores else None
+    want_cores = int(smp) if str(smp).isdigit() else None
     if not (ok_plat or ok_aic):
         out["B1"] = ("FAIL", "the layer did not choose the M1 platform / no AIC at 0x23b100000")
-    elif ok_plat and ok_aic and n_cores in (None, 8):
+    elif ok_plat and ok_aic and n_cores in (None, want_cores):
         out["B1"] = ("PASS", "platform m1, AIC 0x23b100000" + ("" if n_cores else ", core count line not found"))
     else:
-        out["B1"] = ("FAIL", "platform %s, AIC %s, cores %s" % (bool(ok_plat), bool(ok_aic), n_cores))
+        out["B1"] = ("FAIL", "platform %s, AIC %s, cores %s (want %s)" % (bool(ok_plat), bool(ok_aic), n_cores, want_cores))
     # B2
     m = re.search(r"E2H\D{0,16}?(?:0x0*)?([01])(?![0-9a-fA-F])", uart)
     out["B2"] = (("PASS" if m.group(1) == "1" else "FAIL"), "E2H=%s" % m.group(1)) if m else ("SKIP", "no E2H line in the layer log [hypothesis pattern]")
@@ -137,11 +138,11 @@ def judge_run(run_dir, conform_check=None):
         return res, meta, hyp_lines(err)
     guest = judge_guest(uart)
     res.update(guest)
-    res.update(judge_bench(uart, err, meta.get("cpuif", ""), guest))
+    res.update(judge_bench(uart, err, meta.get("cpuif", ""), guest, meta.get("smp")))
     if timed_out and "SUMMARY" not in uart:
+        # the whole run is a HANG: earlier PASS lines of a run that never finished prove nothing
         for k in list(res):
-            if res[k][0] in ("FAIL", "SKIP"):
-                res[k] = ("HANG", "run timed out without the guest's SUMMARY")
+            res[k] = ("HANG", "run timed out without the guest's SUMMARY")
         for g in G_NAMES:
             res.setdefault(g, ("HANG", "run timed out"))
     return res, meta, hyp_lines(err)

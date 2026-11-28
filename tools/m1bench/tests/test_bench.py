@@ -31,7 +31,7 @@ class VariantsGrammar(unittest.TestCase):
         self.assertIn("P1-smoke-trap", sc)
         self.assertEqual(sc["P1-smoke-notc"].cpuif, "trap-notc")
         self.assertEqual(sc["P1-smoke-notc"].declared["G7"], "PASS")          # inherited from the base
-        self.assertEqual(sc["P1-hf17-ignored"].declared["B4"], "DIAG-FAIL(spurious)")
+        self.assertEqual(sc["P1-hf17-ignored"].declared["B4"], "DIAG-FAIL(spurious=[1-9])")
         self.assertEqual(sc["P1-hf17-ignored"].wm1_var(), "HF-17=gate-ignored")
 
     def bad(self, text, frag, led=None):
@@ -82,7 +82,7 @@ class VariantsGrammar(unittest.TestCase):
 GOOD_UART = """\
 Watari EL2: platform m1 (apple,aic found)
 Watari EL2: AIC at 0x000000023b100000
-Watari EL2: cores (redistributors) = 0x0000000000000008
+Watari EL2: cores (redistributors) = 0x0000000000000001
 Watari EL2: HCR_EL2.E2H = 0x1
 Watari EL1: G1 PASS a
 Watari EL1: G2 PASS a
@@ -106,11 +106,11 @@ Watari EL2: stats: STORMS = 0x0000000000000000
 GOOD_ERR = "WM1-HYP HF-17 gate-closed-masks\nWM1-TRACE counters timer_fiq0=5 timer_fiq=5 gic_ppi_timer=0\n"
 
 
-def make_run(root, scenario, uart, err, cpuif="trap", kind="layer", timed_out=0, stamp="20261128T000000Z"):
+def make_run(root, scenario, uart, err, cpuif="trap", kind="layer", timed_out=0, stamp="20261128T000000Z", smp=1):
     d = os.path.join(root, "%s-%s" % (scenario, stamp))
     os.makedirs(d)
     with open(os.path.join(d, "meta.txt"), "w") as f:
-        f.write("scenario=%s\nkind=%s\ncpuif=%s\nsmp=1\ntimed_out=%d\n" % (scenario, kind, cpuif, timed_out))
+        f.write("scenario=%s\nkind=%s\ncpuif=%s\nsmp=%d\ntimed_out=%d\n" % (scenario, kind, cpuif, smp, timed_out))
     with open(os.path.join(d, "uart.txt"), "w") as f:
         f.write(uart)
     with open(os.path.join(d, "qemu.err"), "w") as f:
@@ -206,7 +206,7 @@ class Report(unittest.TestCase):
         make_run(self.tmp, "P1-hf17-ignored", bad, GOOD_ERR.replace("gate-closed-masks", "gate-ignored"))
         rc, out = run_report(self.tmp, "P1-hf17-ignored")
         self.assertEqual(rc, 0, out)
-        self.assertIn("| B4 | DIAG-FAIL(spurious) | FAIL | ok |", out)
+        self.assertIn("| B4 | DIAG-FAIL(spurious=[1-9]) | FAIL | ok |", out)
         self.assertIn("| B3 | SAME | PASS | ok |", out)
 
     def test_same_without_a_base_run_is_a_diff(self):
@@ -243,6 +243,39 @@ class Report(unittest.TestCase):
         rc, out = run_report(self.tmp, "P1-smoke-trap")
         self.assertIn("**DIFFER**", out)
         self.assertEqual(rc, 1)
+
+    def test_same_with_a_skipping_or_failing_base_is_a_diff(self):
+        # item 9: SKIP/SKIP must not read as "same"
+        no_e2h = GOOD_UART.replace("HCR_EL2.E2H = 0x1\n", "")
+        make_run(self.tmp, "P1-smoke-trap", no_e2h, GOOD_ERR)
+        make_run(self.tmp, "P1-hf08-writable", no_e2h, GOOD_ERR)
+        rc, out = run_report(self.tmp, "P1-hf08-writable")
+        self.assertEqual(rc, 1)
+        self.assertIn("SAME needs a PASSing base", out)
+
+    def test_diag_fail_does_not_match_the_zero_statistic(self):
+        # item 10: the always-printed "SPURIOUS = 0" line must not satisfy DIAG-FAIL(spurious=[1-9])
+        make_run(self.tmp, "P1-smoke-trap", GOOD_UART, GOOD_ERR)
+        storm = GOOD_UART.replace("STORMS = 0x0000000000000000", "STORMS = 0x0000000000000004")
+        make_run(self.tmp, "P1-hf17-ignored", storm, GOOD_ERR)
+        rc, out = run_report(self.tmp, "P1-hf17-ignored")
+        self.assertEqual(rc, 1)
+        self.assertIn("| B4 | DIAG-FAIL(spurious=[1-9]) | FAIL | **DIFF** |", out)
+
+    def test_timed_out_run_is_all_hang(self):
+        # item 11: a run that never reached SUMMARY keeps no earlier PASS
+        res, _, _ = checks.judge_run(make_run(self.tmp, "P1-smoke-trap", GOOD_UART.replace("Watari EL1: SUMMARY\n", ""), GOOD_ERR, timed_out=1))
+        self.assertTrue(all(v[0] == "HANG" for v in res.values()), res)
+
+    def test_b1_core_count_follows_smp(self):
+        # item 12: the layer's core count must equal -smp
+        eight = GOOD_UART.replace("0x0000000000000001\nWatari EL2: HCR", "0x0000000000000008\nWatari EL2: HCR")
+        res, _, _ = checks.judge_run(make_run(self.tmp, "P1-smoke-trap", GOOD_UART, GOOD_ERR))
+        self.assertEqual(res["B1"][0], "PASS")
+        res, _, _ = checks.judge_run(make_run(self.tmp, "P1-smoke-notc", eight, GOOD_ERR, smp=1))
+        self.assertEqual(res["B1"][0], "FAIL")
+        res, _, _ = checks.judge_run(make_run(self.tmp, "P1-conf2", eight, GOOD_ERR, smp=8))
+        self.assertEqual(res["B1"][0], "PASS")
 
     def test_empty_logs_dir(self):
         rc, out = run_report(self.tmp)
@@ -357,6 +390,11 @@ class ParkStub(unittest.TestCase):
             elif op == "cbz":
                 if reg[a[0]] == 0:
                     nxt = int(a[1].split()[0], 0)
+            elif op == "cbnz":
+                if reg[a[0]] != 0:
+                    nxt = int(a[1].split()[0], 0)
+            elif op == "b":
+                nxt = int(a[0].split()[0], 0)
             elif op == "add":
                 if len(a) == 4:      # add x3, x3, x1, lsl #3
                     reg[a[0]] = reg[a[1]] + (reg[a[2]] << int(a[3].split("#")[1]))

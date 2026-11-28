@@ -13,6 +13,9 @@
 // constant that dtb-fixup.sh writes into cpu-release-addr (cpu-release-addr(n) = SPIN_BASE + 8 n).
 // A slot is zero until the layer releases the core; then the core jumps to the address in the slot.
 //
+// The slots are zero because RAM is zero-initialised at power-on; the bench runs with -no-reboot, so a guest reset
+// ends the QEMU process and never restarts a core over a stale slot.
+//
 // Entered with the MMU and caches off at EL2, as m1n1 leaves a secondary. Core 0 does not run it.
 
     .text
@@ -27,10 +30,11 @@ _park:
 1:  adr     x3, _park
     sub     x3, x3, #0x1000         // SPIN_BASE
     add     x3, x3, x1, lsl #3      // this core's slot
-2:  wfe                             // woken by the SEV that follows the layer's slot write
-    ldr     x4, [x3]
-    cbz     x4, 2b
-    mov     x0, xzr                 // the released entry gets no argument, like m1n1's spin table
+2:  ldr     x4, [x3]                // load first: a release that happened before this core got here must not be missed
+    cbnz    x4, 3f
+    wfe                             // woken by the SEV that follows the layer's slot write
+    b       2b
+3:  mov     x0, xzr                 // the released entry gets no argument, like m1n1's spin table
     mov     x1, xzr
     mov     x2, xzr
     mov     x3, xzr

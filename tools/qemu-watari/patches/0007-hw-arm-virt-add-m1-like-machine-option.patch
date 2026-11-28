@@ -116,7 +116,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
      if (arm_load_dtb(info->dtb_start, info, info->dtb_limit, as, ms, cpu) < 0) {
          exit(1);
      }
-+    if (vms->m1_like) {
++    if (vms->m1_like && vms->wm1_trace) {
 +        /* R11: where the layer finds the FDT it gets (x0), for a dump compared with the DTS */
 +        fprintf(stderr, "WM1-TRACE dtb file=%s start=0x%" PRIx64 "\n",
 +                info->dtb_filename, (uint64_t)info->dtb_start);
@@ -137,7 +137,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
      /*
       * Adjust MPIDR to make TCG consistent (with 64-bit KVM hosts)
       * and to improve SGI efficiency.
-@@ -2970,6 +3027,55 @@
+@@ -2970,6 +3027,70 @@
      }
  }
  
@@ -166,12 +166,27 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
 +        WM1_FACT("HF-39");
 +        vms->ram_base = WM1_RAM_BASE;
 +    }
++    wm1_trace_set(vms->wm1_trace);
 +    vms->aic = true;                    /* the AIC is part of the M1 */
 +    vms->aic_routes = 0;                /* no QEMU device is routed to it */
 +    if (!wm1_var_init(vms->wm1_var, &err)) {
 +        error_report_err(err);
 +        exit(1);
 +    }
++}
++
++/*
++ * The layer is an arm64 Image given with -kernel, so boot.c treats it as Linux; with PSCI disabled and more than
++ * one CPU it would then write QEMU's smpboot stub at address 0 and point every secondary's reset PC at it
++ * (default_write_secondary, default_reset_secondary). The M1 has no such stub: the secondaries are parked by the
++ * bench (park.S, -device loader,cpu-num=N). Non-NULL no-op hooks keep boot.c from installing its own.
++ */
++static void wm1_no_secondary_boot(ARMCPU *cpu, const struct arm_boot_info *info)
++{
++}
++
++static void wm1_no_secondary_reset(ARMCPU *cpu, const struct arm_boot_info *info)
++{
 +}
 +
 +static void wm1_machine_check(VirtMachineState *vms)
@@ -193,7 +208,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
  static void machvirt_init(MachineState *machine)
  {
      VirtMachineState *vms = VIRT_MACHINE(machine);
-@@ -2986,6 +3092,10 @@
+@@ -2986,6 +3107,10 @@
      unsigned int smp_cpus = machine->smp.cpus;
      unsigned int max_cpus = machine->smp.max_cpus;
  
@@ -204,7 +219,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
      possible_cpus = mc->possible_cpu_arch_ids(machine);
  
      /*
-@@ -3018,6 +3128,9 @@
+@@ -3018,6 +3143,9 @@
       */
      finalize_gic_version(vms);
      finalize_msi_controller(vms);
@@ -214,7 +229,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
  
      if (vms->secure) {
          /*
-@@ -3053,6 +3166,13 @@
+@@ -3053,6 +3181,13 @@
      } else {
          vms->psci_conduit = QEMU_PSCI_CONDUIT_HVC;
      }
@@ -228,7 +243,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
  
      /*
       * The maximum number of CPUs depends on the GIC version, or on how
-@@ -3147,6 +3267,10 @@
+@@ -3147,6 +3282,10 @@
              object_property_set_bool(cpuobj, "has_el3", false, NULL);
          }
  
@@ -239,7 +254,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
          if (!vms->virt && object_property_find(cpuobj, "has_el2")) {
              object_property_set_bool(cpuobj, "has_el2", false, NULL);
          }
-@@ -3283,7 +3407,9 @@
+@@ -3283,7 +3422,9 @@
              create_uart(vms, VIRT_UART1, sysmem, serial1, false);
          }
      }
@@ -250,7 +265,18 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
      if (vms->secure) {
          create_uart(vms, VIRT_UART1, secure_sysmem, serial_hd(1), true);
      }
-@@ -3776,6 +3902,51 @@
+@@ -3351,6 +3492,10 @@
+     vms->bootinfo.skip_dtb_autoload = true;
+     vms->bootinfo.firmware_loaded = firmware_loaded;
+     vms->bootinfo.psci_conduit = vms->psci_conduit;
++    if (vms->m1_like) {
++        vms->bootinfo.write_secondary_boot = wm1_no_secondary_boot;
++        vms->bootinfo.secondary_cpu_reset_hook = wm1_no_secondary_reset;
++    }
+     arm_load_kernel(ARM_CPU(first_cpu), machine, &vms->bootinfo);
+ 
+     vms->machine_done.notify = virt_machine_done;
+@@ -3776,6 +3921,51 @@
      vms->ram_base = (val == GiB) ? 0 : val;
  }
  
@@ -302,7 +328,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
  static bool virt_get_aic(Object *obj, Error **errp)
  {
      VirtMachineState *vms = VIRT_MACHINE(obj);
-@@ -4306,6 +4477,7 @@
+@@ -4306,6 +4496,7 @@
          g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("cortex-a15")));
      }
      if (tcg_enabled() && target_aarch64()) {
@@ -310,7 +336,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
          g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("cortex-a35")));
          g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("cortex-a55")));
          g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("cortex-a72")));
-@@ -4459,6 +4631,19 @@
+@@ -4459,6 +4650,19 @@
      object_class_property_set_description(oc, "ram-base",
                                            "Watari: guest RAM base address "
                                            "(default 1 GiB, multiple of 1 GiB)");

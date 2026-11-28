@@ -27,7 +27,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
  enum {
      AIC_ROUTE_RTC   = 1 << 0,
      AIC_ROUTE_UART0 = 1 << 1,
-@@ -3076,6 +3079,25 @@
+@@ -3091,6 +3094,25 @@
      }
  }
  
@@ -53,7 +53,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
  static void machvirt_init(MachineState *machine)
  {
      VirtMachineState *vms = VIRT_MACHINE(machine);
-@@ -3407,7 +3429,9 @@
+@@ -3422,7 +3444,9 @@
              create_uart(vms, VIRT_UART1, sysmem, serial1, false);
          }
      }
@@ -318,7 +318,7 @@ diff -urN a/hw/arm/watari_m1_uart.c b/hw/arm/watari_m1_uart.c
 diff -urN a/hw/arm/watari_m1_wdt.c b/hw/arm/watari_m1_wdt.c
 --- a/hw/arm/watari_m1_wdt.c
 +++ b/hw/arm/watari_m1_wdt.c
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,185 @@
 +/*
 + * Watari m1-like bench: wm1-wdt, the Apple watchdog (patch 0008).
 + *
@@ -340,6 +340,7 @@ diff -urN a/hw/arm/watari_m1_wdt.c b/hw/arm/watari_m1_wdt.c
 +#include "migration/vmstate.h"
 +#include "qemu/module.h"
 +#include "qemu/timer.h"
++#include "qemu/host-utils.h"
 +#include "system/runstate.h"
 +#include "qom/object.h"
 +
@@ -350,7 +351,7 @@ diff -urN a/hw/arm/watari_m1_wdt.c b/hw/arm/watari_m1_wdt.c
 +#define WDT_ALARM 0x14
 +#define WDT_CTL   0x1c
 +#define WDT_CTL_ENABLE (1u << 2)
-+#define WDT_HZ    24000000ULL
++#define WDT_HZ    24000000U
 +
 +struct WM1WdtState {
 +    SysBusDevice parent_obj;
@@ -366,13 +367,15 @@ diff -urN a/hw/arm/watari_m1_wdt.c b/hw/arm/watari_m1_wdt.c
 +{
 +    int64_t dt = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->base_ns;
 +
-+    return s->count_base + (uint32_t)((uint64_t)dt * WDT_HZ / NANOSECONDS_PER_SECOND);
++    return s->count_base + (uint32_t)muldiv64(dt, WDT_HZ, NANOSECONDS_PER_SECOND);
 +}
 +
 +static void wm1_wdt_fire(WM1WdtState *s)
 +{
 +    WM1_FACT("HF-37");
-+    fprintf(stderr, "WM1-TRACE wdt reset\n");
++    if (wm1_trace_enabled()) {
++        fprintf(stderr, "WM1-TRACE wdt reset\n");
++    }
 +    qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
 +}
 +
@@ -390,7 +393,7 @@ diff -urN a/hw/arm/watari_m1_wdt.c b/hw/arm/watari_m1_wdt.c
 +        return;
 +    }
 +    timer_mod(s->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
-+              (int64_t)((uint64_t)(s->alarm - now) * NANOSECONDS_PER_SECOND / WDT_HZ));
++              (int64_t)muldiv64(s->alarm - now, NANOSECONDS_PER_SECOND, WDT_HZ));
 +}
 +
 +static void wm1_wdt_timer_cb(void *opaque)

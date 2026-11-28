@@ -15,7 +15,7 @@ diff -urN a/hw/arm/meson.build b/hw/arm/meson.build
 diff -urN a/hw/arm/watari_m1_sysregs.c b/hw/arm/watari_m1_sysregs.c
 --- a/hw/arm/watari_m1_sysregs.c
 +++ b/hw/arm/watari_m1_sysregs.c
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,121 @@
 +/*
 + * Watari m1-like bench: the Apple IMPLEMENTATION DEFINED system registers (patch 0005).
 + *
@@ -121,6 +121,10 @@ diff -urN a/hw/arm/watari_m1_sysregs.c b/hw/arm/watari_m1_sysregs.c
 +{
 +    ARMISARegisters *isar = &cpu->isar;
 +
++    WM1_FACT("HF-10");
++    /* HF-10: CNTFRQ_EL0 = 24 MHz (QEMU's timer period is the integer 41 ns, so time runs 1.6 % fast) */
++    cpu->gt_cntfrq_hz = 24000000;
++
 +    WM1_FACT("HF-01");
 +    /* HF-01: cores 0-3 are E cores (initfn default), cores 4-7 are P cores. */
 +    if (core >= 4) {
@@ -136,7 +140,7 @@ diff -urN a/hw/arm/watari_m1_sysregs.c b/hw/arm/watari_m1_sysregs.c
 diff -urN a/hw/arm/watari_m1_var.c b/hw/arm/watari_m1_var.c
 --- a/hw/arm/watari_m1_var.c
 +++ b/hw/arm/watari_m1_var.c
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,118 @@
 +/*
 + * Watari m1-like bench: wm1-var, the variant table (patch 0005).
 + *
@@ -178,6 +182,18 @@ diff -urN a/hw/arm/watari_m1_var.c b/hw/arm/watari_m1_var.c
 +        }
 +    }
 +    return NULL;
++}
++
++static bool wm1_trace_on;
++
++void wm1_trace_set(bool on)
++{
++    wm1_trace_on = on;
++}
++
++bool wm1_trace_enabled(void)
++{
++    return wm1_trace_on;
 +}
 +
 +bool wm1_var_init(const char *spec, Error **errp)
@@ -246,7 +262,7 @@ diff -urN a/hw/arm/watari_m1_var.c b/hw/arm/watari_m1_var.c
 diff -urN a/include/hw/arm/watari_m1.h b/include/hw/arm/watari_m1.h
 --- a/include/hw/arm/watari_m1.h
 +++ b/include/hw/arm/watari_m1.h
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,64 @@
 +/*
 + * Watari m1-like bench: shared declarations of the M1 model (variants, Apple system
 + * registers, FIQ hub). Written for the Watari Boot project from the fact ledger
@@ -278,6 +294,9 @@ diff -urN a/include/hw/arm/watari_m1.h b/include/hw/arm/watari_m1.h
 +int wm1_var(const char *fact_id);
 +/* Prints "WM1-HYP <id> <variant>" once per id and run, for rows graded ASM only. */
 +void wm1_hyp(const char *fact_id);
++/* wm1-trace=on: enables the WM1-TRACE event lines (the exit counters line is always printed). */
++void wm1_trace_set(bool on);
++bool wm1_trace_enabled(void);
 +
 +/* ---- wm1-sysregs: Apple IMPLEMENTATION DEFINED system registers (patch 0005) ---- */
 +

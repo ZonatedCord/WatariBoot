@@ -17,7 +17,7 @@ diff -urN a/hw/arm/meson.build b/hw/arm/meson.build
 diff -urN a/hw/arm/watari_m1_hub.c b/hw/arm/watari_m1_hub.c
 --- a/hw/arm/watari_m1_hub.c
 +++ b/hw/arm/watari_m1_hub.c
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,189 @@
 +/*
 + * Watari m1-like bench: wm1-fiq-hub (patch 0006), timers only.
 + *
@@ -151,8 +151,16 @@ diff -urN a/hw/arm/watari_m1_hub.c b/hw/arm/watari_m1_hub.c
 +    WM1FiqHub *h = opaque;
 +
 +    for (unsigned i = 0; i < h->n_cores; i++) {
-+        h->core[i].st.vm_tmr_fiq_ena = 0;   /* gates closed out of reset [hypothesis, HF-16] */
-+        wm1_recompute(h, i);
++        WM1HubCore *c = &h->core[i];
++
++        /* a source that is still high is re-driven by its device when it changes; start from all low */
++        memset(c->level, 0, sizeof(c->level));
++        memset(c->eff, 0, sizeof(c->eff));
++        c->out = false;
++        if (c->pin) {
++            qemu_set_irq(c->pin, 0);
++        }
++        c->st.vm_tmr_fiq_ena = 0;   /* gates closed out of reset [hypothesis, HF-16] */
 +    }
 +}
 +
@@ -210,7 +218,7 @@ diff -urN a/include/hw/arm/watari_m1.h b/include/hw/arm/watari_m1.h
  
  #define WM1_MAX_CORES 8
  
-@@ -57,5 +58,29 @@
+@@ -60,5 +61,29 @@
  
  /* Applies the variants that act on the CPU object (HF-08 E2H0, MIDR/MPIDR); before realize. */
  void wm1_cpu_pre_realize(ARMCPU *cpu, unsigned core);
