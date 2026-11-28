@@ -219,6 +219,11 @@ Conclusion: the PMUSERENR mirror is the fix; the global counter is kept as the d
 - Status row (4th row of the catch area, `WEL2_FB_CATCH_ROWS` 3 to 4, `wel2_fb_catch_status`): `MDCR STUCK=0x.. HACR=0x.. CATCH N=.. LAST=<name>`; redrawn on every new distinct encoding and otherwise at most twice a second; also logged as `catch status: ...`. `STUCK` = MDCR trap bits of the mask that read back 0 on any core.
 - Host probe: `tools/m3a/hacr_probe.py`, rung `HACR0` (readback + restore; `--el1` opt-in tries an EL1 `mrs PMCCNTR_EL0` through el1_call).
 
+### 7.7 Panel layout and the core count
+The layer's panel rows, top to bottom (`wel2_fb_layout()` returns them as rectangles and `tests/test_fb.c` t_layout_no_overlap checks that no two overlap, with and without the catch area, on 2560x1600, 1920x1200, 1280x800 and 800x600): checkpoint squares (rows 0-31); band line 1 = left `WATARI EL2  RUNG L<n> STEP <s>` (columns 0-31) and right the **core count** (columns 32 on); band line 2 `CHECKPOINT ...`; band line 3 `GUEST PASS ...`; error area (2 lines); catch rows (4, only with the catch area); grey rule; ticker (band hand-over) or scrolling text.
+
+**Core count.** `psci.c cpu_on()` calls `wel2_fb_cpu_on(core, accepted)` after every guest `CPU_ON` (accepted or refused, any reason), and the first band line shows `CPU_ON OK <distinct cores accepted> REF <refused calls> UP <indexes of the cores up, 0 = boot core>`, e.g. `CPU_ON OK 3 REF 0 UP 0123`. Nothing is drawn before the first call; if the rung / step text were ever longer than 31 columns the field is dropped, not drawn over it. The band does not get taller (the field sits on an existing line, so rows 0-359 on the j293 are unchanged). Why: the old place for this information was the ticker, a single line that every new console line overwrites; in catch mode `status_draw()` logs `catch status: ...` up to twice a second, so the `PSCI CPU_ON cpu n accepted` lines were gone within half a second of being printed (W2, 2026-11-24: 37 000 catches/s with 4 cores) **[verified: code reading, `catch.c status_draw`, `fb.c ticker_putc`; the photos of W2 show the catch status text on the ticker, not a CPU_ON line]**.
+
 ## 8. Backend interfaces (C)
 All tables are `const` and are selected in the composition root.
 

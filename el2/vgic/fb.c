@@ -234,8 +234,19 @@ static void draw_band(const struct wel2_fb *fb)
 		lw_n(&w, fb->step1 - 1u);
 	else
 		lw_s(&w, "-");
+	if (fb->cpu_calls && w.col <= WEL2_FB_CORES_COL) {      /* the core-count field: its own columns, never under the ticker */
+		w.col = WEL2_FB_CORES_COL;
+		lw_s(&w, "CPU_ON OK ");
+		lw_n(&w, popcnt(fb->cpu_ok_m));
+		lw_s(&w, " REF ");
+		lw_n(&w, fb->cpu_ref);
+		lw_s(&w, " UP ");
+		for (uint32_t i = 0; i < 32u; i++)
+			if (i == 0u || (fb->cpu_ok_m & (1u << i)))
+				lw_c(&w, i < 10u ? (char)('0' + i) : (char)('A' + i - 10u));
+	}
 
-	fgs = fb->cp_state == WEL2_CPS_OK ? COL_OK : fb->cp_state == WEL2_CPS_FAIL ? COL_FAILT :
+	fgs =fb->cp_state == WEL2_CPS_OK ? COL_OK : fb->cp_state == WEL2_CPS_FAIL ? COL_FAILT :
 	      fb->cp_state == WEL2_CPS_RUNNING ? COL_RUN : WEL2_RGB_WHITE;
 	lw_start(&w, fb, fb->band_y + chh, fgs, COL_BAND);
 	lw_s(&w, "CHECKPOINT ");
@@ -562,6 +573,46 @@ void wel2_fb_catch_status(struct wel2_fb *fb, const char *line)
 		return;
 	ensure_init(fb);
 	refresh(fb);
+}
+
+/* ---- core count on the first band line ---------------------------------------------------------------------------- */
+void wel2_fb_cpu_on(struct wel2_fb *fb, unsigned cpu, int accepted)
+{
+	if (!fb->fmt)
+		return;
+	fb->cpu_calls++;
+	if (!accepted)
+		fb->cpu_ref++;
+	else if (cpu < 32u)
+		fb->cpu_ok_m |= 1u << cpu;
+	if (muted(fb))
+		return;
+	ensure_init(fb);
+	refresh(fb);
+}
+
+unsigned wel2_fb_layout(const struct wel2_fb *fb, struct wel2_fb_region *r, unsigned max)
+{
+	uint32_t chh = (FONT_H + 2u) * fb->scale, cch = (FONT_H + 2u) * catch_scale(fb);
+	uint32_t cx = WEL2_FB_MARGIN + WEL2_FB_CORES_COL * (FONT_W + 1u) * fb->scale;
+	unsigned n = 0;
+
+	if (!fb->fmt)
+		return 0;
+#define REG(nm, X0, X1, Y0, Y1) do { if (n < max) r[n] = (struct wel2_fb_region){ nm, X0, X1, Y0, Y1 }; n++; } while (0)
+	REG("checkpoints", 0, fb->width, 0, fb->band_y);
+	REG("band rung/step", 0, cx, fb->band_y, fb->band_y + chh);
+	REG("band cores", cx, fb->width, fb->band_y, fb->band_y + chh);
+	REG("band checkpoint", 0, fb->width, fb->band_y + chh, fb->band_y + 2u * chh);
+	REG("band guest", 0, fb->width, fb->band_y + 2u * chh, fb->err_y);
+	REG("error", 0, fb->width, fb->err_y, fb->err_y + 2u * chh);
+	if (fb->catch_on)
+		for (uint32_t i = 0; i < WEL2_FB_CATCH_ROWS; i++)
+			REG("catch row", 0, fb->width, fb->catch_y + i * cch, fb->catch_y + (i + 1u) * cch);
+	REG("rule", 0, fb->width, fb->text_y - RULE_H, fb->text_y);
+	REG("ticker", 0, fb->width, fb->text_y, fb->text_y + chh);
+#undef REG
+	return n > max ? max : n;
 }
 
 /* ---- checkpoints ------------------------------------------------------------------------------------------------- */
