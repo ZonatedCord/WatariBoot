@@ -30,7 +30,9 @@ tarball in `$WATARI_DATA/qemu-watari/dl/` (downloaded by hand after the Time Mac
 the script):
 
 ```
-curl -fLO https://download.qemu.org/qemu-11.1.2.tar.xz      # 135 MB, into $WATARI_DATA/qemu-watari/dl/
+# The tarball is already in $WATARI_DATA/qemu-watari/dl/ (with its .sig). Only if it is lost: Time Machine backup first, Marco's go,
+# then: curl -fLO https://download.qemu.org/qemu-11.1.2.tar.xz   (135 MB). build.sh checks the pinned sha256 only; the .sig is
+# stored but NOT verified (that would need the QEMU release signer's public key, a possible download: backup rule).
 tools/qemu-watari/build.sh             # unpack, patch, configure --target-list=aarch64-softmmu, ninja
 tools/qemu-watari/build.sh --clean     # start from the tarball again (after changing a patch)
 ```
@@ -64,3 +66,5 @@ tree: `cd /private/tmp/watari-qemu/src && diff -urN orig/<dir> qemu-11.1.2/<dir>
 - **Built and working:** the series (0001-0003) compiles offline (one fix: `qapi/error.h` in `watari_aic.c`), `run-m1-6.sh` PASSES and
   `el2/boot/run-aic.sh` (test guest G1-G12 on `aic=on`) PASSES. Patch 0003 adds `ram-base=` (RAM above 4 GiB).
 - **Not covered:** plat_m1 itself (Apple FIQ timer, fast IPI, Apple sysregs): no QEMU model, see `re/qemu-aic-bench.md`.
+
+The MIT-licensed bench tooling (run script, report, fact checker, parking stub) is deliberately NOT in this directory: it lives in `tools/m1bench/` (docs/design/m1-like-bench/, ADR draft-m1-bench-qemu-patch-licence).
