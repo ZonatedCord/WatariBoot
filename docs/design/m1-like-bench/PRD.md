@@ -9,7 +9,7 @@
 ## 1. Problem
 The Watari EL2 layer has a platform path for the Apple M1 (`plat_m1`: AIC interrupts, Apple FIQ timers, fast IPI, Apple system
 registers, spin-table PSCI, S5L UART, watchdog). Today that path runs only on the real M1 [verified: `re/qemu-aic-bench.md`:
-"`plat_m1` ... is still NOT exercised by any bench"; the day-2 ladder L0-L5 of 2026-11-13 ran it on hardware,
+"`plat_m1` ... is still NOT exercised by any bench"; the ladder L0-L5 of 2026-11-13 ran it on hardware,
 `re/m3a-day2-results.md`]. An M1 day needs a backup, two people and a USB-C cable, and the hardware gives no debugger. Features not yet run
 on the M1 (PMU through `HACR_EL2[56]`, `PMC0`, the DART question for USB) can only be developed blind. We want to run `plat_m1` on the Mac that is
 the bench (8 GB RAM, one QEMU at a time) with every code change, and to rehearse the next M1 day.
@@ -54,10 +54,10 @@ Non-goals
 | FR-2 | CPU model `watari-m1`: ID registers and MPIDRs of HF-01..HF-06, no EL3, `HCR_EL2.E2H` stuck at 1, `MDCR_EL2` TPM/TPMCR RES0; reads of unlisted Apple registers UNDEF. | 1 | must |
 | FR-3 | Timer FIQ: the guest virtual/physical timers (`CNTV/CNTP_CTL_EL02`) reach the core's **FIQ** pin through `VM_TMR_FIQ_ENA_EL2` gates (HF-16, HF-17); the EL0/EL2 timers reach it ungated (HF-19); no timer line reaches a GIC PPI. | 1 | must |
 | FR-4 | Apple-shaped SoC bits: AIC at 0x23b100000 with the 0xc000 window (HF-12); S5L UART at 0x235200000 as the layer's console (HF-36); watchdog reset (HF-37); RAM base 0x800000000 (HF-39); secondaries start parked and are released through `cpu-release-addr` + SEV (HF-38). | 1 | must |
-| FR-5 | ICH_VTR_EL2 reports SEIS = 1, 8 LRs (HF-07), so the layer's `trap` cpuif path is the default as on the M1. | 1 | should |
+| FR-5 | ICH_VTR_EL2 reports SEIS = 1, 8 LRs (HF-07) through a model override. If this item is cut, QEMU's own GICv3 reports SEIS = 0, the layer's `trap` path is selected explicitly with `wel2.cpuif=trap`, and the bench does **not** claim the M1's SEIS behaviour. | 1 | should |
 | FR-6 | Fast IPI: `IPI_RR_GLOBAL_EL1` write sets `IPI_SR_EL1` of the target and asserts its FIQ; `IPI_SR_EL1` write-1-clears (HF-20, HF-21); both field-width variants (HF-20). | 2 | must |
-| FR-7 | PMU: `HACR_EL2` writable with bit 56; PMUv3 registers UNDEF at EL1 unless bit 56 is set, then trap to EL2 in each variant of HF-27 (EC 0x18; EC 0x3F with the ISS in AFSR1 or in ESR; bit ignored); PMC0/PMCR0/PMCR1 per HF-24, HF-25; PMU overflow FIQ via IMODE/IACT. | 2 | must (counter overflow: could) |
-| FR-8 | Maintenance interrupt delivered as FIQ with `ICH_MISR_EL2` (HF-29). | 2 | should |
+| FR-7 | PMU: `HACR_EL2` writable with bit 56; PMUv3 registers UNDEF at EL1 unless bit 56 is set, then trap to EL2 in the planned variants of HF-27 (EC 0x18; bit ignored; the EC 0x3F variants are not planned, RISKS R6); PMC0/PMCR0/PMCR1 per HF-24, HF-25; PMU overflow FIQ via IMODE/IACT. | 2 | must (counter overflow: could) |
+| FR-8 | Maintenance condition visible in `ICH_MISR_EL2`; variants `polled-only` (assumed) and `fiq-physical` (HF-29, ASM). | 2 | should |
 | FR-9 | `watari-dart` (IOMMUMemoryRegion, 16 streams, TCR, lock bit, bypass variants, translate mode) + `sysbus-xhci` at 0x382280000 behind it, AIC IRQ 777/781 (HF-30..HF-35). | 3 | should |
 | FR-10 | Fact ledger and checkers: `check_facts.py` (ids cited = ids defined, every row has a consumer and a grade), `check_licence.py`; the model prints `WM1-HYP <id> <variant>` once per run per `ASM` row used. | 1 | must |
 | FR-11 | Variant selection `-M ...,wm1-var=<HF-id>=<name>` (repeatable) and a matrix runner that executes a declared list of (check, variant) pairs with their declared expected outcome. | 1 (mechanism), 2-3 (rows) | must |
@@ -73,7 +73,7 @@ Non-goals
 | NFR-3 Modularity | Modules per ARCHITECTURE 4, acyclic; the model never includes layer code; the layer never includes QEMU code; interfaces are QEMU options, registers and log lines | ARCHITECTURE 4, 6 |
 | NFR-4 Extensibility | A new Apple register = one row + one table entry in `wm1-sysregs`; a new FIQ source = one enum value in `wm1-fiq-hub`; a new variant = one row column + one `wm1_var` case; a new SoC (t6000) = a new FDT and an address table, no change to modules | ARCHITECTURE 8 |
 | NFR-5 Resources | One QEMU at a time; default `-m 1G`, `-smp 8` allowed (as the existing benches); a QEMU build only in a scheduled window with no other QEMU running | b-run, TASKS |
-| NFR-6 Licence | GPL-2.0-or-later only inside `tools/qemu-watari/`; MIT elsewhere; no code from KVM, m1n1, NTASP, qemu-t8030, Inferno; no Microsoft binaries | ADR licence |
+| NFR-6 Licence | GPL-2.0-or-later only inside `tools/qemu-watari/` (patches, `build.sh`); all MIT bench tooling in `tools/m1bench/` and `el2/`; no code from KVM, m1n1, NTASP, qemu-t8030, Inferno; no Microsoft binaries | ADR licence |
 | NFR-7 No downloads | The series is built from the tarball already on the data disk; any download needs a confirmed backup first | ADR qemu-model; RISKS 7 |
 | NFR-8 Honesty | Bench PASS is "bench-consistent"; the report prints how many assumptions each PASS used | ADR independence |
 | NFR-9 Observability | Every model decision that depends on a ledger row can be traced with `-d` style logging (`wm1-trace=on`), one line per event with the row id | DESIGN-IN-THE-SMALL 5 |

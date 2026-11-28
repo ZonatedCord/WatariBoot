@@ -25,7 +25,7 @@ nothing may be downloaded without a confirmed backup; QEMU is GPL-2.0, the layer
 **Option A.** Patches 0004 and up in `tools/qemu-watari/patches/` (numbering continues the existing series), applied on the
 pristine 11.1.2 tree by `tools/qemu-watari/build.sh`. Stack of the bench: **C11 inside QEMU 11.1.2** (QEMU's coding style, QOM
 devices, `ARMCPRegInfo`), **AArch64 assembly and C for the guest checks** (extension of `el2/guest`, MIT), **bash + Python 3
-standard library** for the harness (`tools/qemu-watari/m1bench/`: run script, fact checker, report), run with `python3 -I`. No new
+standard library** for the harness (`tools/m1bench/`: run script, fact checker, report), run with `python3 -I`. No new
 language, no new package, no tool beyond what `docs/INSTALLED.md` already lists (QEMU source tarball, ninja, dtc).
 The Apple machine is `-M virt,...,m1-like=on` (a mode of the existing machine), not a new machine type: one patch
 surface, and the working GICv3 `ICH_*` CPU interface and the AIC wiring are reused.
@@ -34,7 +34,7 @@ surface, and the working GICv3 `ICH_*` CPU interface and the AIC wiring are reus
 - The layer is tested **as built for the M1**: the FDT says `apple,aic`, so `plat_select` picks `plat_m1` by itself; no hook is added.
 - Every QEMU rebuild is a scheduled "build window" (RAM: no other QEMU, no Windows VM during it).
 - Maintenance cost: a patch rework per QEMU upgrade; mitigated by one concern per patch and the clean re-apply check (`build.sh --clean`).
-- Steps that would need a **download**: none, as long as the tarball (+ `.sig`) is in `$WATARI_DATA/qemu-watari/dl/` and the signature check passes, and
+- Steps that would need a **download**: none, as long as the tarball is in `$WATARI_DATA/qemu-watari/dl/` and its sha256 matches the value pinned in `tools/qemu-watari/build.sh:25-30` (the script checks only the sha256; the `.sig` file is stored but not verified, and verifying it would need the release signer's key, a possible download under the backup rule), and
   `work.sparseimage` is intact. A download (Time Machine backup first, Marco's explicit go) is needed only if one of them is lost or corrupted, or if a QEMU
   version change is wanted. The Homebrew QEMU stays the regression reference.
 

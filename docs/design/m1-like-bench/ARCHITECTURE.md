@@ -46,7 +46,7 @@ flowchart TB
             P[patches 0001-0011]
             B[build.sh: pristine tarball, apply, ninja]
         end
-        subgraph MIT[MIT side]
+        subgraph MIT[MIT side: el2/ and tools/m1bench/]
             RUN[m1bench/run-m1like.sh + variants.conf]
             REP[m1bench/report.py]
             CHK[m1bench/check_facts.py, check_licence.py]
@@ -110,7 +110,7 @@ Component table (QEMU side, GPL-2.0-or-later). Single responsibility, public int
 | `wm1-dart` | 0011 | A 16-stream DART as an IOMMUMemoryRegion, with TCR, lock bit, bypass variants, translate mode, error status | QOM type `watari-dart`, `iommu` region link for the xHCI | `wm1-var`, QEMU IOMMU API |
 | `wm1-machine` | 0007 (+0011 xHCI glue) | **Composition only**: the option `m1-like`, address table, parked-core start, wiring timer/PMU/maintenance outputs to the hub instead of GIC PPIs, `ram-base`, dtb | machine option `m1-like=on[,m1-soc=t8103]` | all of the above |
 
-Bench side (MIT):
+Bench side (MIT, `tools/m1bench/` and `el2/guest`; deliberately **outside** `tools/qemu-watari/`, which is all GPL):
 
 | Module | Single responsibility | Public interface | Depends on |
 |---|---|---|---|
@@ -167,6 +167,8 @@ sequenceDiagram
     L->>L: mask the source, inject vINTID 27
     L->>V: list register, guest sees IRQ
 ```
+**The GIC's own FIQ output.** In `virt` the GICv3 drives each CPU's IRQ, FIQ, VIRQ and VFIQ pins [hypothesis: read in P1-1]. If left connected, the GIC's FIQ would drive the same pin as the hub (two writers of one input). Decision: the GIC FIQ output goes to a hub input `WM1_SRC_GIC_FIQ` and the pin is the OR of all sources (the same OR pattern that patch 0002 uses for IRQ with `TYPE_OR_IRQ`); VIRQ and VFIQ stay wired to the CPU untouched, being the virtual interrupts the layer injects. The alternative, disconnecting the GIC FIQ, is rejected: it would silently hide a physical group-0 interrupt that a layer bug might enable.
+
 In `m1-like` the timer outputs are **not** connected to the GIC (the GIC device stays only for its `ICC_*`/`ICH_*` CPU interface, as in patch 0002);
 a counter in the hub and a counter on the GIC side (QEMU trace event for PPI 27/30 assertion) prove that only the FIQ path was used [hypothesis: the trace event name is read from the source in task P1-2].
 

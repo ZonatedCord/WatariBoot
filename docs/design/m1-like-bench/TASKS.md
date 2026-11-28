@@ -13,19 +13,19 @@
 5. **Independent verification** of each task (CLAUDE.md rule): not the producing agent. Opus reports only what passed.
 6. **Fix cycles** stop after two rounds without progress.
 7. **Branches/commits**: bench work on its own branch (`marco/m1-like-bench-pN`), commits in English, imperative; nothing pushed by the design session.
-8. **Cut lines** (if the night runs short, drop in this order; each drop is written in the night log): (1) PMC0 overflow FIQ and EC 0x3F variants (part 2), (2) per-core MIDR, `ICH_VTR` SEIS override (part 1 "should"), (3) DART translate mode, (4) the whole DART/xHCI part (moved after the M1 day that reads the DART registers). Never dropped: ledger and checkers, conformance suite, calibration scenarios, the report wording.
-9. **Honest sizing**: the estimate of the sessions was 3-5 days + 1-2 for the PMU. Realistic outcome of three nights [hypothesis]: part 1 complete; part 2 complete without the cut-line-1 items; part 3 a thin model plus the matrix, or deferred. Total effort of tasks below: part 1 about 14-18 h, part 2 about 10-14 h, part 3 about 10-14 h.
+8. **Cut lines** (if the night runs short, drop in this order; each drop is written in the night log): (1) PMC0 overflow FIQ (part 2); the EC 0x3F variants are already outside the plan (RISKS R6), (2) per-core MIDR, `ICH_VTR` SEIS override (part 1 "should"), (3) DART translate mode, (4) the whole DART/xHCI part (moved after the M1 day that reads the DART registers). Never dropped: ledger and checkers, conformance suite, calibration scenarios, the report wording.
+9. **Honest sizing**: the estimate of the sessions was 3-5 days + 1-2 for the PMU. Realistic outcome of three nights [hypothesis]: part 1 complete; part 2 complete without PMC0 overflow and without any EC 0x3F variant; part 3 a thin model plus the matrix, or deferred. Total effort of tasks below: part 1 about 14-18 h, part 2 about 10-14 h, part 3 about 10-14 h.
 
 ## 2. Part 1 (night 2): `is_m1` FDT and the timer as FIQ, so that `plat_m1` runs on a bench for the first time
-Hardware calibration target: rungs L0-L4 of day 2 (G1-G8 and G11 PASS; trap counts 0xE / 0x6) with **one active core**.
+Hardware calibration target: rungs L0-L4 of 2026-11-13 (G1-G8 and G11 PASS; the trap counts 0xE (`trap`) and 0x6 (`trap-notc`) come from rungs L3-trap and L3-trap-notc, `re/m3a-day2-results.md`) with **one active core**.
 
 | Id | Task | Effort | Needs QEMU run? | Output |
 |---|---|---|---|---|
-| P1-0 | Ledger tooling: `tools/qemu-watari/m1bench/check_facts.py`, `check_licence.py`, unit tests with the negative fixtures of TEST-STRATEGY 2. TDD: write the fixtures first | 2 h | no | scripts, tests |
-| P1-1 | **Source read** (read only; attach `work.sparseimage` with `hdiutil attach`, no build): QEMU 11.1.2 files for the CPU FIQ GPIO name, GT timer outputs, `mp-affinity`/`midr` properties, `start-powered-off`, `-dtb` handling in `virt`, ICH_VTR definition, HACR_EL2 definition. Write `docs/design/m1-like-bench/SOURCE-READ.md` with file:line facts and amend every [hypothesis] of ARCHITECTURE/DESIGN-IN-THE-SMALL that it settles | 2 h | no | SOURCE-READ.md, doc amendments |
+| P1-0 | (MIT, `tools/m1bench/`; plus a one-line pointer in `tools/qemu-watari/README.md`) Ledger tooling: `tools/m1bench/check_facts.py`, `check_licence.py`, unit tests with the negative fixtures of TEST-STRATEGY 2. TDD: write the fixtures first | 2 h | no | scripts, tests |
+| P1-1 | **Source read** (read only; attach `work.sparseimage` with `hdiutil attach`, no build): QEMU 11.1.2 files for the CPU FIQ GPIO name and how `virt` wires the GIC outputs (irq, fiq, virq, vfiq) to each CPU; `target/arm/tcg/translate-a64.c` and `op_helper.c` for what TCG does on WFE, WFI and SEV (yield or NOP? [hypothesis]); how a user `-dtb` interacts with `virt` and with `-device loader,cpu-num=`; GT timer outputs, `mp-affinity`/`midr` properties, `start-powered-off`, `-dtb` handling in `virt`, ICH_VTR definition, HACR_EL2 definition. Write `docs/design/m1-like-bench/SOURCE-READ.md` with file:line facts and amend every [hypothesis] of ARCHITECTURE/DESIGN-IN-THE-SMALL that it settles | 2 h | no | SOURCE-READ.md, doc amendments |
 | P1-2 | Patches 0004 (`wm1-cpu`: type, IDs, MPIDR, no EL3, E2H stuck) and 0005 (`wm1-sysregs` bank with UNDEF default, `wm1-var`). TDD first test: conformance payload prints MIDR (red on `-cpu max`) | 4 h | after build window W1 | patches, `conform.S` |
 | P1-3 | Patch 0006 (`wm1-fiq-hub`, timers only: six timer sources, V/P gates, level aggregator; timer outputs of `m1-like` not wired to the GIC) | 3 h | W1 | patch |
-| P1-4 | Patches 0007 (`wm1-machine`: option, address table, AIC at 0x23b100000/0xc000, parked cores + `park.S`, ram-base, dtb checks) and 0008 (`wm1-uart` S5L, `wm1-wdt`). Build the DTB from `tools/m3a/j293-minimal.dts` in `b-run`; dump the FDT the layer receives and compare (R11) | 5 h | W1 | patches, `park.S`, script |
+| P1-4 | Patches 0007 (`wm1-machine`: option, address table, AIC at 0x23b100000/0xc000, parked cores + `park.S`, ram-base, dtb checks) and 0008 (`wm1-uart` S5L, `wm1-wdt`). The `b-run` **dtb-fixup** step (section 2.1) builds the DTB; dump the FDT the layer receives and compare (R11) | 5 h | W1 | patches, `park.S`, script |
 | P1-5 | Harness: `run-m1like.sh`, `variants.conf` grammar, `report.py` (table, claim vocabulary), bench checks B1 (identity), B2 (E2H view), B3 (timer via FIQ), B4 (gate closed: parked/closed core is not woken) in `el2/guest` | 4 h | W1 + runs | scripts, checks |
 | P1-6 | **Build window W1** (`tools/qemu-watari/build.sh`, no other QEMU; about 25 min full, less if incremental) then the PASS run below | 1.5 h | yes | PASS table |
 | P1-7 | Variants and first mutation run for HF-17 (3 variants), HF-19, HF-08, HF-05 (`raz-wi`); outcomes declared in `variants.conf` **before** running | 2 h | yes (about 12 runs) | report, new findings |
@@ -35,13 +35,25 @@ Hardware calibration target: rungs L0-L4 of day 2 (G1-G8 and G11 PASS; trap coun
 2. Regression: with the patched binary, no `m1-like`: `run-aic.sh` and `run-m1-6.sh` PASS as before; `make -C el2 test` unchanged.
 3. `check_facts.py` and `check_licence.py` exit 0 on the tree; their negative fixtures exit 1.
 4. Conformance (L1): every golden vector of HF-01..HF-12 printed by `conform.bin` equals the ledger (report lists each row as `conform ok`).
-5. `P1-smoke` (1 active core, cpuif `trap` then `trap-notc`): the layer log has `platform m1 (apple,aic found)`, `AIC at 0x23b100000`, the S5L console banner, 8 cores seen in the FDT; guest G1-G8, G11 PASS (G9, G10, G12 SKIP with the documented reason); B1, B2, B3, B4 PASS; the trap counts show 0xE (trap) and 0x6 (trap-notc) as on the hardware (L4 calibration); model counters: timer FIQs asserted >= 3, **timer GIC PPI assertions = 0**.
+5. `P1-smoke` (1 active core, cpuif `trap` then `trap-notc`): the layer log has `platform m1 (apple,aic found)`, `AIC at 0x23b100000`, the S5L console banner, 8 cores seen in the FDT; guest G1-G8, G11 PASS (G9, G10, G12 SKIP with the documented reason); B1, B2, B3, B4 PASS; the trap counts show 0xE (trap) and 0x6 (trap-notc) as on the hardware (L3 calibration); model counters: timer FIQs asserted >= 3, **timer GIC PPI assertions = 0**.
 6. Variant runs have their declared outcomes: `HF-17=gate-ignored` -> B3 SAME, B4 DIAG-FAIL (spurious FIQ on a closed gate reported by the layer's `spurious` counter); `HF-17=gate-inverted` -> DIAG-FAIL or HANG recorded as a **finding**; `HF-05=raz-wi` -> declared in `variants.conf`. A result that differs from its declaration is a finding, written in the night log, not silently re-declared.
 7. The report prints "bench-consistent", the `WM1-HYP` count per run and the mutation sensitivity of HF-17, HF-19, HF-08, HF-05.
 8. Every bench scenario was run **twice** with identical verdicts (reproducibility), the second run from a clean `env -i` shell.
 9. Independent verification passed.
 
 Part 1 "should" items (cut line 2): per-core MIDR (HF-01), `ICH_VTR_EL2` SEIS = 1 override (HF-07; with it the layer's default `trap` path is the faithful one).
+
+### 2.1 The dtb-fixup step of `b-run` (part 1) and the parked cores
+`tools/m3a/j293-minimal.dts` is written for m1n1's `kboot_prepare_dt()`: `memory@800000000` is a placeholder of 8 GB (`reg = <0x8 0x0 0x2 0x0>`), `framebuffer@0` is disabled, `reserved-memory` is empty, and `cpu-release-addr` is a placeholder (the file's own comments; m1n1 fills these on the real machine [verified: the DTS header and `docs/design/watari-el2-m1boot/DESIGN.md` section 4.2]). The bench must do the same job, as data, with `dtc` and `fdtput` (both from the Homebrew `dtc`, already installed [verified: `which`, 2026-11-28]):
+1. Compile the DTS to a DTB (sha256 printed).
+2. Set `/memory@800000000` `reg` to `(ram-base, -m size)` so that it equals the QEMU RAM (default 1 GiB, not 8 GB); otherwise the layer maps RAM that does not exist.
+3. Keep `framebuffer@0` `status = "disabled"` (the bench console is the S5L UART; no panel exists). Add `reserved-memory` children for the spin-table area (below) and the layer image region, as m1n1 does for its own carve-outs.
+4. Write `cpu-release-addr = <SPIN_BASE + 8*n>` into `cpu@n` for n = 1..7. This is the m1n1 kboot behaviour, used here **as a fact** (the DTS comment above); no m1n1 code is read or copied.
+5. Dump the resulting FDT and compare with what the layer-side parser (`tools/m3a/fdt_m1_dump`) reads (R11: QEMU may rewrite `/memory` or add nodes).
+
+**Spin-table area.** Fixed per-core 8-byte slots at `SPIN_BASE = ram-base + 0x1000` [hypothesis: free in the bench map, checked in P1-4], slot n = core n, zero-initialised, covered by a reserved-memory child. `park.S` (MIT, `tools/m1bench/park.S`) **does not parse the FDT**: it computes its core index from `MPIDR_EL1` (Aff0 when Aff1 = 0, 4 + Aff0 when Aff1 = 1; HF-02), then loops `wfe; ldr x1,[SPIN_BASE+8*idx]; cbz x1,loop; br x1`. It is loaded at a fixed address and each secondary starts there through `-device loader,cpu-num=N`. The same constant is used by step 4, so both sides agree by construction.
+
+**TCG caveat** [hypothesis, settled by P1-1]: TCG probably treats WFE as a yield and SEV as a no-op. Then (a) the parked cores spin at host speed (up to 7 busy host threads on the 8 GB Mac, slower runs, and instruction budget consumed under `-icount`); mitigation: single-threaded TCG for part-1 scenarios, 8 active threads only where needed; (b) the layer's SEV after writing a slot changes nothing and the release works by polling, so B6 tests the **data path** of the spin table (slot write, entry, register state) but **not** the WFE/SEV wake semantics. Those stay untestable on this bench and are covered only by the hardware (L5). If P1-1 shows that TCG implements event-register wake, this caveat is deleted.
 
 ## 3. Part 2 (night 3): PMU (`HACR_EL2[56]`, PMC0) and fast IPI
 Hardware calibration target: rung L5 (8 cores, G9 and G10 PASS).
@@ -50,17 +62,17 @@ Hardware calibration target: rung L5 (8 cores, G9 and G10 PASS).
 |---|---|---|---|---|
 | P2-0 | **Source read** (no build): how `access_check_cp_reg` builds the syndrome, `CP_ACCESS_*` values, how QEMU defines PMUv3 registers and `HACR_EL2`, how to add `AFSR1_EL2` content on a trap, IPI across CPUs under BQL. Amend the docs | 2 h | no | SOURCE-READ.md part 2 |
 | P2-1 | Patch 0009: fast IPI in `wm1-fiq-hub` + `wm1-sysregs` (`IPI_RR_GLOBAL`, `IPI_SR`, field-width variant HF-20, type variants HF-23, bad target) and the parked-core release path under 8 cores | 3 h | W2 | patch |
-| P2-2 | Patch 0010: `wm1-pmu` (HACR_EL2 state, PMUv3 `accessfn` replacement, variants `trap-ec18`, `ignored`; PMC0/PMCR0/PMCR1 counting with the virtual clock; `trap-ec3f-*` variants = cut line 1; overflow FIQ = cut line 1) | 5 h | W2 | patch |
-| P2-3 | Maintenance FIQ (HF-29): wire the GICv3 maintenance output to the hub; `ICH_MISR` visible | 2 h | W2 | patch part |
+| P2-2 | Patch 0010: `wm1-pmu` (HACR_EL2 state, PMUv3 `accessfn` replacement, variants `trap-ec18`, `ignored`; PMC0/PMCR0/PMCR1 counting with the virtual clock; `trap-ec3f-*` variants NOT planned: QEMU's `accessfn` path yields only standard syndromes, so EC 0x3F needs a custom exception with a hand-built syndrome plus AFSR1_EL2 contents, realistically more than the three nights; they stay NOT-CLAIMED; overflow FIQ = cut line 1) | 5 h | W2 | patch |
+| P2-3 | Maintenance condition (HF-29): `ICH_MISR_EL2` visible from QEMU's GICv3; variant `fiq-physical` wires the GICv3 maintenance output to the hub | 2 h | W2 | patch part |
 | P2-4 | Bench checks B5 (cross-core kick), B6 (CPU_ON of cores 1-7 by spin table), B7 (EL1 PMUv3 read through the layer's vPMU: increasing, never decreasing), B8 (variant outcomes), B9 (maintenance FIQ and backstop); conformance additions for HF-20/21/24..26 | 3 h | yes | checks |
-| P2-5 | **Build window W2** and the PASS run; variants HF-20 (both field widths), HF-23, HF-27, HF-25, HF-29; mutation run; update the ranked hardware questions | 3 h | yes | report |
+| P2-5 | **Build window W2** and the PASS run; variants HF-20 (both field widths), HF-23, HF-27 (`trap-ec18`, `ignored`), HF-25, HF-29 (both); mutation run; update the ranked hardware questions | 3 h | yes | report |
 
 **PASS criteria for part 2**
 1. Part 1 PASS still holds (regression of all part-1 scenarios with the new binary).
 2. `P2-8core` (8 active cores, `trap` and `trap-notc`): G1-G11 PASS including G9, G10 (calibration against L5); B5, B6 PASS; model counter IPIs sent > 0; no `bad-target` trace; no FIQ storm (layer `storms` = 0).
-3. HACR (default `trap-ec18`): B7 PASS (values read through the layer's vPMU increase); the layer's `CATCH` and `hacr:` log lines show the trapped encodings; counter "PMUv3 traps taken" > 0. With `HF-27=ignored`: the declared outcome (layer logs `HACR=0 N=0` or the guest takes UNDEF; **no hang**) holds. If cut line 1 was taken, the EC 0x3F variants are listed as NOT-CLAIMED.
+3. HACR (default `trap-ec18`): B7 PASS (values read through the layer's vPMU increase); the layer's `CATCH` and `hacr:` log lines show the trapped encodings; counter "PMUv3 traps taken" > 0. With `HF-27=ignored`: the declared outcome (layer logs `HACR=0 N=0` or the guest takes UNDEF; **no hang**) holds. The EC 0x3F variants are listed as NOT-CLAIMED (not planned).
 4. `HF-20=asahi-docs-fields`: declared outcome (cross-cluster IPI misdelivered -> B5 DIAG-FAIL, finding "layer follows Linux field widths") holds.
-5. `HF-29`: B9 PASS; `HF-29=none` -> HANG or DIAG-FAIL declared and recorded.
+5. `HF-29` (ASM, `polled-only` assumed): B9 is judged under both variants; under `polled-only` the layer must still notice the maintenance condition by its own polling, declared outcome SAME or DIAG-FAIL; under `fiq-physical` the backstop must quench (no storm). A HANG is recorded as a finding.
 6. Conformance extended and PASS; `build.sh --clean` applies 0001-0010 with no fuzz.
 7. Report regenerated: sensitivities of all part-2 rows, updated ranked questions; wording per the claim vocabulary; independent verification passed.
 

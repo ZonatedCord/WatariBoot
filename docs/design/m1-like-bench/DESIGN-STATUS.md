@@ -6,7 +6,7 @@
 - ADRs (drafts): `docs/adr/draft-m1-bench-qemu-model.md` (ADR-0001: approach and stack) · `docs/adr/draft-m1-bench-independence.md` · `docs/adr/draft-m1-bench-qemu-patch-licence.md` · `docs/adr/draft-m1-bench-dart-model.md`
 
 ## Phases
-- [x] 1. Discovery: done (repo read: `tools/qemu-watari`, `plat_m1`, `re/` notes, day-2 results; `ls`/`which` of the data disk and tools; not greenfield)
+- [x] 1. Discovery: done (repo read: `tools/qemu-watari`, `plat_m1`, `re/` notes, results of 2026-11-13; `ls`/`which` of the data disk and tools; not greenfield)
 - [x] 2. Analysis: done (RISKS.md; ledger HARDWARE-FACTS.md)
 - [x] 3. Stack recommendation: done (ADR `draft-m1-bench-qemu-model`: 4 options, A chosen)
 - [x] 4. Architecture: done (ARCHITECTURE.md, C4 x3, traceability)

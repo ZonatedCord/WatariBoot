@@ -20,7 +20,7 @@
 | R4 | Heavy rebuilds (touching `target/arm/cpu.h` or `virt.h` recompiles hundreds of files) overflow the night | 3 | 3 | 9 | Model state in own headers/files, at most one-line hooks in shared headers; scheduled build windows; incremental ninja |
 | R5 | 8 GB RAM: a build (`-j3`) and the Windows QEMU queue overlap and thrash | 3 | 3 | 9 | One-QEMU lock also covers the build; build windows between queue items; `-j2` if needed |
 | R10 | The DART part misleads: a model "answer" to Q-U1 is taken as an answer | 2 | 4 | 8 | ADR dart-model: a matrix of behaviours of our software only; HF-32 stays `ASM` on the bench forever |
-| R6 | EC 0x3F / IMPLEMENTATION DEFINED exception modelling is awkward in QEMU, the PMU part stalls | 3 | 2 | 6 | Variant `trap-ec18` (standard) first; EC 0x3F variants are "could"; the layer's decoder is host-tested already |
+| R6 | EC 0x3F (IMPLEMENTATION DEFINED exception class) cannot be produced by QEMU's standard `accessfn` path: it needs a custom exception with a hand-built syndrome and AFSR1_EL2 contents. Realistic expectation: **not achievable within nights 2-4** | 4 | 2 | 8 | Only `trap-ec18` and `ignored` are planned; the EC 0x3F variants stay NOT-CLAIMED and the layer's decoder is covered by its host tests only; revisit after the M1 answers HF-27 |
 | R11 | FDT mismatch: QEMU rewrites or duplicates the `/memory` node of the given DTB, the layer reads two | 3 | 2 | 6 | Task P1-4 dumps the FDT the layer receives (as `fdt_m1_dump` does) and compares; DTS node named as QEMU expects, or a post-processing step in `b-run` |
 | R13 | The parked-core start in QEMU does not match m1n1's (WFE/SEV, caches off) and hides or invents a bug in the spin-table path | 2 | 3 | 6 | HF-38; the L5 hardware verdict is the calibration |
 | R8 | Patch rot on a QEMU upgrade | 2 | 2 | 4 | Version pinned; one concern per patch; `build.sh --clean` check |
@@ -59,14 +59,14 @@ Read-only unless stated; re-ranked by sensitivity after parts 1 and 2.
 - Q-B1: With `m1-like`, is the layer's PL011 path still wanted? Proposed: S5L only on `m1-like`.
 - Q-B2: Is a per-core MIDR (E vs P) worth it? Proposed "should" (HF-01); default one MIDR (0x611f0221) for all cores, recorded as a deviation.
 - Q-B3: Should the bench host EDK2 later (non-goal N2)? Not now.
-- Q-B4: `variants.conf` lives in `tools/qemu-watari/m1bench/` (decided; Marco may veto).
+- Q-B4: `variants.conf` lives in `tools/m1bench/` (decided; Marco may veto).
 - Q-B5: Is `-icount` usable with 8 cores here (single-thread TCG, slower)? Measured in P1-2; if not, B3/B4 run with 1 active core and 7 parked.
 - Q-B6: When `-dtb` is given, does QEMU's `virt` still append its own nodes (psci, timer, gic)? If yes, the layer sees a GIC node: post-process the DTB (R11).
 
 ## 7. Downloads and installations: explicit statement
 - **This design session:** nothing downloaded or installed; only `ls`, `which`, reads of the repo and two web searches (their queries contained no project data).
-- **Implementation nights:** none required. Inputs already present: QEMU tarball + signature, `work.sparseimage`, Homebrew `dtc` and `ninja`.
-- **Would need a download** (then: stop, remind Marco to run the Time Machine backup, wait for his explicit go, record it in `docs/INSTALLED.md`): a new QEMU tarball (only if the present one fails the signature check or a QEMU upgrade is wanted); any Python package (none planned: stdlib only); any reference tarball for xHCI/DART (none: public documents are read on the web, not installed).
+- **Implementation nights:** none required. Inputs already present: QEMU tarball (and an unverified signature file), `work.sparseimage`, Homebrew `dtc` and `ninja`.
+- **Would need a download** (then: stop, remind Marco to run the Time Machine backup, wait for his explicit go, record it in `docs/INSTALLED.md`): a new QEMU tarball (only if the present one fails the sha256 check of `build.sh` (pinned there) or a QEMU upgrade is wanted. The `.sig` file is stored but `build.sh` does not verify it; verifying it would need the QEMU release signer's public key, which could be a download and so falls under the backup rule); any Python package (none planned: stdlib only); any reference tarball for xHCI/DART (none: public documents are read on the web, not installed).
 - A QEMU **build** writes several GB inside the existing 12 GB sparse image and installs nothing into the system (`make install` is never run). Whether Marco wants a fresh Time Machine snapshot before the first build of the series is asked in the report, not assumed.
 
 ## 8. Decisions taken during the review (this session's assumptions, for Marco to confirm or correct)
@@ -79,7 +79,7 @@ Read-only unless stated; re-ranked by sensitivity after parts 1 and 2.
 | D5 | S5L UART and watchdog are modelled (small) | `plat_m1` has no PL011 path; a null console would hide all output | never |
 | D6 | Part 1 runs with 1 active core (equivalent of rungs L0-L4); 8-core behaviour is part 2 (L5) | fast IPI is part 2 and the layer's `kick` needs it | when part 2 lands |
 | D7 | Bench PASS wording is "bench-consistent" | ADR independence | never |
-| D8 | PMC0 overflow and the EC 0x3F variants are "could" | cost vs value; the layer's decoders are host-tested | after the M1 answers HF-27 |
+| D8 | PMC0 overflow is "could"; the EC 0x3F variants are not planned (R6) | cost vs value; the layer's decoders are host-tested | after the M1 answers HF-27 |
 | D9 | The DART part is the first to be cut and approves nothing about USB | Marco's 2026-11-24 decision | Marco's answer to PRD 9.3 |
 | D10 | The ranked question list (5.1) feeds the next M1 day's read-only list | closes the loop with the hardware | after each mutation run |
 | D11 | Part 1 PASS includes reproducing the hardware verdicts of L0-L4, part 2 those of L5 | the only independent oracle already available | after each M1 day |

@@ -7,7 +7,7 @@
 
 ## 1. Pyramid
 ```
-        /\       L4  Hardware calibration: the bench must reproduce the verdicts the M1 already gave (L0-L5, day 2); every future M1 day re-grades the ledger
+        /\       L4  Hardware calibration: the bench must reproduce the verdicts the M1 already gave (rungs L0-L5 of 2026-11-13); every future M1 day re-grades the ledger
        /  \      L3  Variant and mutation runs: the layer under each alternative behaviour, expected outcome declared first
       /----\     L2  Layer on the bench: plat_m1 + EL1 test guest, G1-G12 and B1-B12, one QEMU, 1 to 8 cores
      /      \    L1  Model conformance: a bare EL2 payload, no layer; golden vectors from HW rows (the model alone)
@@ -22,7 +22,7 @@ Rule (as in the layer's strategy): a bug found at a high level produces a test a
 | `b-facts` (`check_licence.py`) | fails on `#include "qemu/` in `el2/` and `m1bench/`, on a patch-added file without the GPL tag | `#include` in a comment, a path containing `hw/` that is not QEMU's |
 | `b-report` | fixture logs -> table; a run with `WM1-HYP` lines; a HANG run; a missing check; sensitivity from a fake mutation directory | truncated log, duplicate check line, unknown variant name in the log |
 | `b-run` (parser of `variants.conf`) | grammar, declared outcomes, rejection of an undeclared outcome | empty line, comment, a scenario without a declared outcome (error) |
-Determinism: no randomness; fixtures in `tools/qemu-watari/m1bench/tests/`. Run: `python3 -I -m unittest discover` (stdlib only, no download) [hypothesis: stdlib `unittest` is enough; the project's host tests are C (`make -C el2 test`), the Python tests of `tools/m3a/` already follow this pattern].
+Determinism: no randomness; fixtures in `tools/m1bench/tests/`. Run: `python3 -I -m unittest discover` (stdlib only, no download) [hypothesis: stdlib `unittest` is enough; the project's host tests are C (`make -C el2 test`), the Python tests of `tools/m3a/` already follow this pattern].
 
 ## 3. L1, model conformance (QEMU, no layer, seconds)
 A bare EL2 payload (`el2/guest/bench/conform.S`, MIT) started with `-kernel` on `-M virt,m1-like=on -cpu watari-m1 -smp 8`, printing `WM1-CONF <id> name=hex`. The report compares each line with its `HW` ledger row.
@@ -43,9 +43,9 @@ Reuses the existing test guest and the log-reading style of `run-m1guest.sh`. On
 | Apple FIQ (timers) | B3: guest virtual and physical timers deliver INTID 27/30 **through FIQ** (the layer's `M1 FIQs` stat > 0; model counter: timer GIC PPI assertions = 0) | gate closed while a timer fires; timer re-armed in the handler; both timers at once; CPU_OFF closes gates |
 | Fast IPI (part 2) | B5: cross-core `kick` reaches the other core; B6: CPU_ON of cores 1-7 by spin table | self-IPI; IPI to a parked core; IPI while the target masks FIQ |
 | PMU (part 2) | B7: EL1 `mrs PMCCNTR_EL0` returns increasing values through the layer's vPMU (trap + emulate); B8: variants | access from EL0; `PMCR0` IMODE FIQ with IACT; bit 56 cleared by the guest |
-| Maintenance (part 2) | B9: LR overflow gives a maintenance FIQ and the layer's backstop reacts | storm: model keeps asserting; backstop must quench, fatal otherwise (HF-29) |
+| Maintenance (part 2) | B9: LR overflow gives a maintenance condition and the layer reacts, under both HF-29 variants | variant `fiq-physical`: the model keeps asserting, the backstop must quench, fatal otherwise; variant `polled-only` (HF-29) |
 | DART/xHCI (part 3) | B10-B12 matrix | buffer straddling 4 GiB; DART lock set; translate with a missing page (error IRQ 781, `guard` counts) |
-Verdict rules: a check passes only if the observed outcome equals the **declared** outcome of its scenario. Calibration scenarios (L4 below) declare PASS.
+Verdict rules: a check passes only if the observed outcome equals the **declared** outcome of its scenario. Calibration scenarios (section 7 below) declare PASS.
 
 ## 5. L3, variants and mutation
 - `variants.conf` lists, per ledger row with variants: the scenarios to run and the declared outcome per variant: `SAME` (identical to the assumed run), `DIAG-FAIL(<log pattern>)` (the layer notices and says so), `HANG` (no diagnostic: recorded as a finding, not as a failure of the bench), `NOT-CLAIMED`.
@@ -62,7 +62,7 @@ Verdict rules: a check passes only if the observed outcome equals the **declared
 | licence | `check_licence.py` exit 0 |
 
 ## 7. L4, calibration against the hardware (the independent oracle)
-Hardware verdicts that already exist and must be reproduced by the bench: day 2 rungs L0-L4 all PASS with 12 guest checks; trap counts `0xE` (trap) vs `0x6` (trap-notc) on G5; G7 and G8 pass; L5 with 8 cores G9, G10 pass [verified: `re/m3a-day2-results.md`]. Part 1 must match L0-L4; part 2 must match L5. A disagreement is a **model** bug until proven otherwise (the hardware is the oracle), recorded in RISKS section 8.
+Hardware verdicts that already exist and must be reproduced by the bench: rungs L0-L4 of 2026-11-13 all PASS with 12 guest checks; trap counts `0xE` (trap) vs `0x6` (trap-notc) from rungs L3-trap and L3-trap-notc; G7 and G8 pass; L5 with 8 cores G9, G10 pass [verified: `re/m3a-day2-results.md`]. Part 1 must match L0-L4; part 2 must match L5. A disagreement is a **model** bug until proven otherwise (the hardware is the oracle), recorded in RISKS section 8.
 After every real M1 day: update the affected `HW`/`PUB` rows and add the new golden vectors in the same commit as the session diary.
 
 ## 8. Reproducibility rules

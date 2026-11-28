@@ -23,7 +23,7 @@ qemu-system-aarch64 \
   -device loader,file=el2/guest/build/m1guest.bin,addr=<ram-base + guest offset>,force-raw=on \
   -chardev file,id=u0,path=<log> -serial none -monitor none      # the S5L UART is attached by m1-like to chardev "u0"
 ```
-Preconditions: `m1-like=on` requires `-cpu watari-m1`, `virtualization=on`, `gic-version=3`, `secure=off` (no EL3), `-smp` 1..8, and an explicit `-dtb` (the machine
+The bench MIT tooling lives in `tools/m1bench/`, not in `tools/qemu-watari/` (ADR licence). Preconditions: `m1-like=on` requires `-cpu watari-m1`, `virtualization=on`, `gic-version=3`, `secure=off` (no EL3), `-smp` 1..8, and an explicit `-dtb` (the machine
 refuses to guess an FDT). Postcondition: secondaries are **not** powered off by PSCI: they start in the parking stub (2.3). Errors: any violated precondition -> `error_setg`, exit 1.
 ### 2.2 Address table (t8103), from the ledger
 | Block | Address | Size | Ledger |
@@ -36,7 +36,7 @@ refuses to guess an FDT). Postcondition: secondaries are **not** powered off by 
 | DART usb0 stream 0 / 1 (part 3) | 0x382f00000 / 0x382f80000 | 0x4000 each [hypothesis: size] | HF-35 |
 The GICv3 distributor and redistributors stay at the `virt` default addresses (below 4 GiB) and are not in the FDT.
 ### 2.3 Parked secondaries
-Each secondary starts at EL2 with MMU off at a **parking stub** (`m1bench/park.S`, MIT, about 20 instructions, loaded by `-device loader,cpu-num=N`): it loops `wfe; ldr x1,[release_addr]; cbz x1,loop; br x1` where `release_addr` is read from the FDT `cpu-release-addr`. [verified: HF-38 behaviour from `docs/design/watari-el2-m1boot/DESIGN.md` section 2]. The model start state (`start-powered-off=false`, reset PC) is set by `wm1-machine`.
+Each secondary starts at EL2 with MMU off at a **parking stub** (`tools/m1bench/park.S`, MIT, about 20 instructions, loaded by `-device loader,cpu-num=N`): it does not parse the FDT; it derives its core index from MPIDR and loops `wfe; ldr x1,[SPIN_BASE+8*idx]; cbz x1,loop; br x1` on a fixed per-core slot area, and `b-run` writes the matching `cpu-release-addr` into the DTB (TASKS 2.1). [verified: HF-38 behaviour from `docs/design/watari-el2-m1boot/DESIGN.md` section 2]. The model start state (`start-powered-off=false`, reset PC) is set by `wm1-machine`.
 ### 2.4 Model counters (no guest-visible debug device)
 **Decision: no debug MMIO page.** A device that does not exist on the M1 would be a fidelity hole and a stage-2 map entry to explain. The model keeps counters inside QEMU
 (timer FIQs asserted per core, timer GIC PPI assertions (must stay 0), IPIs sent, PMUv3 traps taken, `WM1-HYP` lines) and prints one line `WM1-TRACE counters k=v ...` at QEMU exit
@@ -79,12 +79,12 @@ void wm1_sysregs_init(ARMCPU *cpu, WM1State *st, const WM1RegHooks *hooks, void 
 ### 4.2 `wm1-fiq-hub` (patches 0006, 0009, 0010)
 ```c
 typedef enum { WM1_SRC_CNTV_EL02, WM1_SRC_CNTP_EL02, WM1_SRC_CNTHV, WM1_SRC_CNTHP, WM1_SRC_CNTV_EL0, WM1_SRC_CNTP_EL0,
-               WM1_SRC_IPI, WM1_SRC_PMU, WM1_SRC_UPMU, WM1_SRC_MAINT, WM1_SRC_COUNT } WM1FiqSrc;
+               WM1_SRC_IPI, WM1_SRC_PMU, WM1_SRC_UPMU, WM1_SRC_MAINT, WM1_SRC_GIC_FIQ, WM1_SRC_COUNT } WM1FiqSrc;
 void wm1_fiq_attach_cpu(WM1FiqHub *h, unsigned core, ARMCPU *cpu);      /* connects ARM_CPU_FIQ [hypothesis: name checked in P1-2] */
 void wm1_fiq_input(WM1FiqHub *h, unsigned core, WM1FiqSrc src, bool level);   /* level change from a device or timer output */
 void wm1_ipi_send(WM1FiqHub *h, unsigned from, uint64_t rr_global_value);     /* decodes core/cluster/type per HF-20 variant */
 ```
-- Pre: all CPUs attached before reset. Post: the CPU FIQ pin = OR over sources of (level AND gate); `recompute(core)` runs after every `wm1_fiq_input`, gate write, `IPI_SR` write, `PMCR0` write, `ICH_HCR` write.
+- Pre: all CPUs attached before reset. Post: the CPU FIQ pin = OR over sources of (level AND gate), **including `WM1_SRC_GIC_FIQ`**, the FIQ output of the GICv3 that `virt` would otherwise wire straight to the same pin (ARCHITECTURE 5.1); `recompute(core)` runs after every `wm1_fiq_input`, gate write, `IPI_SR` write, `PMCR0` write, `ICH_HCR` write.
 - Errors: `rr_global` naming a core >= `-smp` is ignored and traced (`WM1-TRACE ipi bad-target`), as an unwired IPI would be [hypothesis: HF-20 does not say]; type 1..3 per HF-23 variant.
 - Example: core 2 writes `IPI_RR_GLOBAL = (cluster 1 << 16) | core 0 << 0` -> target index 4 gets `ipi_sr |= 1` -> its FIQ rises -> the layer polls `IPI_SR`, writes 1, the hub lowers the line.
 ### 4.3 `wm1-pmu` (patch 0010)
@@ -92,7 +92,7 @@ void wm1_ipi_send(WM1FiqHub *h, unsigned from, uint64_t rr_global_value);     /*
 void wm1_pmu_install(ARMCPU *cpu, WM1State *st, WM1FiqHub *hub);
 static CPAccessResult wm1_pmuv3_access(CPUARMState *env, const ARMCPRegInfo *ri, bool isread);   /* the accessfn of every PMUv3 register */
 ```
-- Post: with HACR[56] clear, returns `CP_ACCESS_UNDEFINED` (HF-05); with it set: variant 0 `trap-ec18` returns `CP_ACCESS_TRAP_EL2`; `trap-ec3f-*` raises EC 0x3F with the ISS in AFSR1_EL2 or in ESR (the exact QEMU call is chosen in P2-1 after reading how `access_check_cp_reg` builds syndromes [hypothesis]); `ignored` always UNDEFs.
+- Post: with HACR[56] clear, returns `CP_ACCESS_UNDEFINED` (HF-05); with it set: variant 0 `trap-ec18` returns `CP_ACCESS_TRAP_EL2`; `ignored` always UNDEFs. The `trap-ec3f-*` variants would need a custom exception with a hand-built syndrome and AFSR1_EL2 contents, which QEMU's `accessfn` path does not give: **not planned** (RISKS R6).
 - PMC0 counts virtual-clock ticks while `PMCR0` bit 0 and the `PMCR1` level bit are set (HF-25 assumed), 64-bit, never decreasing; under `-icount` it is deterministic.
 ### 4.4 `watari-dart` (patch 0011)
 ```c
@@ -125,7 +125,7 @@ Parses the ledger table; scans `tools/qemu-watari/patches/*.patch` for `WM1_FACT
 ```
 tools/qemu-watari/build.sh                         # only in a build window, no other QEMU
 el2/boot/run-all.sh                                # regression with the Homebrew QEMU: unchanged
-tools/qemu-watari/m1bench/run-m1like.sh P1-smoke   # layer on plat_m1, B1-B3, G1-G12
-tools/qemu-watari/m1bench/run-m1like.sh P1-smoke --var HF-17=gate-ignored
-python3 -I tools/qemu-watari/m1bench/report.py --logs $WATARI_DATA/run/m1like --facts docs/design/m1-like-bench/HARDWARE-FACTS.md
+tools/m1bench/run-m1like.sh P1-smoke   # layer on plat_m1, B1-B3, G1-G12
+tools/m1bench/run-m1like.sh P1-smoke --var HF-17=gate-ignored
+python3 -I tools/m1bench/report.py --logs $WATARI_DATA/run/m1like --facts docs/design/m1-like-bench/HARDWARE-FACTS.md
 ```

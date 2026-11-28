@@ -11,7 +11,7 @@ GPL code (KVM, m1n1) into the layer. The bench must not open a path for GPL code
 ## Decision (proposed)
 1. **One GPL island**: everything that contains or modifies QEMU source lives under `tools/qemu-watari/patches/` and `tools/qemu-watari/build.sh`;
    every file carries `SPDX-License-Identifier: GPL-2.0-or-later`. New QEMU source files added by a patch carry the same tag and QEMU's usual header.
-2. **MIT side**: `el2/` (layer, test guest, B-checks), `tools/qemu-watari/m1bench/` (run script, report, fact checker), `docs/`. These
+2. **MIT side**: `el2/` (layer, test guest, B-checks), **`tools/m1bench/`** (run script, report, fact checker, `park.S`, `variants.conf`), `docs/`. The MIT tooling lives **outside** `tools/qemu-watari/`, because that README declares every file of its directory GPL-2.0-or-later and mixing licences inside it would contradict it. `tools/qemu-watari/README.md` gets a one-line pointer to `tools/m1bench/` in task P1-0. These
    never include a QEMU header and never contain a line copied from QEMU or from any other emulator. They talk to QEMU only through its
    public interface: command-line options, guest-visible registers and MMIO, log lines. That is aggregation, not derivation.
    [hypothesis: the usual reading of the GPL FAQ on "mere aggregation"; not legal advice, Marco decides whether he wants a second opinion.]
@@ -22,7 +22,7 @@ GPL code (KVM, m1n1) into the layer. The bench must not open a path for GPL code
 5. **Distribution**: the repo distributes patches and the build script, not a QEMU binary. If a binary is ever shared it ships with the
    source offer: tarball version plus the patch series (the "corresponding source").
 6. **Upstreaming**: not planned. If wanted, the patches would be re-based on QEMU master and sent under QEMU's rules; nothing here prevents it.
-7. **Mechanical check**: `tools/qemu-watari/m1bench/check_licence.py` (task P1-0) fails when a file under `el2/` or `m1bench/` contains `#include "qemu/` or
+7. **Mechanical check**: `tools/m1bench/check_licence.py` (task P1-0) fails when a file under `el2/` or `tools/m1bench/` contains `#include "qemu/` or
    `#include "hw/`, or when a file added by a patch lacks the GPL tag.
 
 ## Consequences
