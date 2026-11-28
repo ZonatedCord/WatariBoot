@@ -79,6 +79,7 @@ void fbshadow_poll(void)
 {
 	uint64_t now, t0, t1;
 	uint32_t row0, n;
+	bool do_report = false;
 
 	if (__builtin_expect(!g_fbs.on, 1))
 		return;
@@ -93,8 +94,11 @@ void fbshadow_poll(void)
 		convert_rows(row0, n);
 		t1 = cnt();
 		wel2_fbs_sched_done(&g_fbs.sched, t0, t1);
+		do_report = wel2_fbs_report_due(&g_fbs.sched, t1);
 	}
 	__atomic_store_n(&g_fbs_lock, 0, __ATOMIC_RELEASE);
+	if (do_report)
+		fbshadow_stat();                                  // about every 10 s, after the lock is dropped: UART only
 }
 
 void fbshadow_final(void)
@@ -130,4 +134,15 @@ void fbshadow_report(void)
 	put_kv("Watari EL2:   shadow elapsed ticks = ", el);
 	put_kv("Watari EL2:   shadow longest slice ticks = ", g_fbs.sched.max_slice);
 	put_kn("Watari EL2:   shadow duty per mille = ", el ? (unsigned)(g_fbs.sched.busy * 1000 / el) : 0, "\n");
+}
+
+// The same statistics as fbshadow_report, to the UART only (the panel text is not scrolled): called about every WEL2_FBS_REPORT_S seconds from
+// fbshadow_poll and at every non-hold reset / power off, so that a run without wel2.hold (the M1 day, Windows) still measures slice time and duty.
+void fbshadow_stat(void)
+{
+	bool m = g_fb_mute;
+
+	g_fb_mute = true;
+	fbshadow_report();
+	g_fb_mute = m;
 }

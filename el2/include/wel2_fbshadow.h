@@ -39,6 +39,7 @@ void wel2_fbs_rows(uint8_t *dst, uint32_t dst_stride, const uint8_t *src, uint32
 /* ---- slice scheduler (no timer: the caller asks `due` at every EL2 exit) ---------------------------------------------- */
 #define WEL2_FBS_HZ            30u     /* target: every row refreshed about 30 times a second */
 #define WEL2_FBS_SLICES        16u     /* slices per frame (each is 1/16 of the rows: far below the 1/4 frame ceiling) */
+#define WEL2_FBS_REPORT_S      10u     /* a statistics line on the UART about every 10 s of running time */
 #define WEL2_FBS_DUTY_MULT     9u      /* after a slice that took T the next one starts no earlier than 9 T later: duty <= 10% */
 
 struct wel2_fbs_sched {
@@ -52,6 +53,8 @@ struct wel2_fbs_sched {
 	uint64_t slices;       /* slices done */
 	uint64_t busy;         /* ticks spent in slices, for the statistics */
 	uint64_t max_slice;    /* longest slice, ticks */
+	uint64_t report_gap;   /* ticks between two statistics lines (WEL2_FBS_REPORT_S seconds) */
+	uint64_t next_report;  /* counter value of the next statistics line */
 };
 
 /* rows 0 or freq 0: the scheduler is never due. The first slice is due at `now`. */
@@ -60,6 +63,8 @@ void wel2_fbs_sched_init(struct wel2_fbs_sched *s, uint64_t freq, uint32_t rows,
 bool wel2_fbs_sched_due(const struct wel2_fbs_sched *s, uint64_t now);
 /* The next slice: rows [*row0, *row0 + *n), never crossing the end of the buffer; the cursor then advances (wraps to 0). */
 void wel2_fbs_sched_take(struct wel2_fbs_sched *s, uint32_t *row0, uint32_t *n);
+/* True when now >= next_report (wrap-safe); then next_report = now + report_gap. Cheap: one compare. rows 0 / freq 0: never. */
+bool wel2_fbs_report_due(struct wel2_fbs_sched *s, uint64_t now);
 /* The slice that began at t0 ended at t1: next_due = max(t1 + 9 (t1 - t0), t0 + min_gap). */
 void wel2_fbs_sched_done(struct wel2_fbs_sched *s, uint64_t t0, uint64_t t1);
 

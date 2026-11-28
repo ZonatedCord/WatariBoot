@@ -89,6 +89,8 @@ void wel2_fbs_sched_init(struct wel2_fbs_sched *s, uint64_t freq, uint32_t rows,
 	if (!s->min_gap)
 		s->min_gap = 1;
 	s->next_due = now;
+	s->report_gap = freq * WEL2_FBS_REPORT_S;
+	s->next_report = now + s->report_gap;
 }
 
 bool wel2_fbs_sched_due(const struct wel2_fbs_sched *s, uint64_t now)
@@ -107,6 +109,14 @@ void wel2_fbs_sched_take(struct wel2_fbs_sched *s, uint32_t *row0, uint32_t *n)
 		s->next_row = 0;
 		s->frames++;
 	}
+}
+
+bool wel2_fbs_report_due(struct wel2_fbs_sched *s, uint64_t now)
+{
+	if (!s->report_gap || (int64_t)(now - s->next_report) < 0)
+		return false;
+	s->next_report = now + s->report_gap;
+	return true;
 }
 
 void wel2_fbs_sched_done(struct wel2_fbs_sched *s, uint64_t t0, uint64_t t1)

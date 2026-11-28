@@ -367,6 +367,27 @@ static void t_place_entry_guard_and_fallback(void)
 	CHECK(b >= 0x9a0000000ull);
 }
 
+/* The statistics line is due about every WEL2_FBS_REPORT_S seconds, wrap-safe, never on an idle scheduler. */
+static void t_report_rate(void)
+{
+	struct wel2_fbs_sched s;
+	unsigned lines = 0;
+
+	wel2_fbs_sched_init(&s, FREQ, 1240, 5000);
+	CHECK(!wel2_fbs_report_due(&s, 5000));
+	CHECK(!wel2_fbs_report_due(&s, 5000 + 9 * FREQ));
+	CHECK(wel2_fbs_report_due(&s, 5000 + 10 * FREQ));
+	CHECK(!wel2_fbs_report_due(&s, 5000 + 10 * FREQ + 1));
+	for (uint64_t now = 5000 + 10 * FREQ; now < 5000 + 65 * FREQ; now += FREQ / 10)
+		lines += wel2_fbs_report_due(&s, now);
+	CHECK_EQ(lines, 5);                                          /* 20, 30, 40, 50, 60 s */
+	wel2_fbs_sched_init(&s, FREQ, 0, 0);
+	CHECK(!wel2_fbs_report_due(&s, 1ull << 40));
+	wel2_fbs_sched_init(&s, FREQ, 1240, ~0ull - 5 * FREQ);        /* the counter wraps in between */
+	CHECK(!wel2_fbs_report_due(&s, ~0ull - 4 * FREQ));
+	CHECK(wel2_fbs_report_due(&s, 6 * FREQ));
+}
+
 int main(void)
 {
 	RUN(t_px_all_channel_values);
@@ -377,6 +398,7 @@ int main(void)
 	RUN(t_sched_covers_all_rows_and_wraps);
 	RUN(t_sched_duty_and_adaptation);
 	RUN(t_sched_counter_wrap);
+	RUN(t_report_rate);
 	RUN(t_place_top_of_highest);
 	RUN(t_place_avoids_every_excluded_region);
 	RUN(t_place_entry_guard_and_fallback);

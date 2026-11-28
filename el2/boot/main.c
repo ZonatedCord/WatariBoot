@@ -100,6 +100,7 @@ void __attribute__((noreturn)) layer_reset(bool locked)
         for (;;)
             __asm__ volatile("wfe");
     }
+    fbshadow_stat();                    /* the slice statistics also for a run that is not held (UART) */
     g_plat->system_reset();
     fatal_msg("system reset returned");
 }

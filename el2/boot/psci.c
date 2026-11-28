@@ -66,6 +66,7 @@ static void final_stats(void)
 
 static void __attribute__((noreturn)) psci_system_off(void)
 {
+    fbshadow_stat();
     g_plat->system_off();
     fatal_msg("SYSTEM_OFF returned");
 }
