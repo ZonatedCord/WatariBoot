@@ -14,6 +14,7 @@ None of them imports `m1n1.setup` (it writes the PMU). Results: `re/m3a-ehw0-mea
 | `aic_qd5.py` | AIC SW_SET / mask / EVENT behaviour on unused IRQ 891 routed to core 7, restores | AIC registers (volatile) |
 | `vgic_test.py`, `vgic_test0.py`, `vgic_masked.py` | vGIC list-register delivery to EL1 (hangs m1n1 afterwards: power cycle) | ICH_* (volatile) |
 | `build-m1-payload.sh`, `watari-load.py`, `test_watari_load.py`, `j293-minimal.dts` | day-2 bundle (layer, guest, minimal DTB, loader, `fdt_m1_dump` source, SHA256SUMS), the host loader (rungs L0-L5, `--dry-run`), its fake-proxy test (`python3 -I tools/m3a/test_watari_load.py`); see `README-m1-payload.md` | RAM only: DTB, images, m1n1's FDT copy; the jump rungs leave m1n1 |
+| `colour_gate.py`, `test_colour_gate.py` | automatic colour gate (F-44): `shot-NNNN.png` against an 8-bit reference, PASS/FAIL + JSON, exit 1 on FAIL; see the section below | none (reads two PNG files) |
 | `demo/scimmietta.py` | screen demo of 2026-11-10: dancing monkey in a nappy eating bananas | framebuffer RAM |
 
 ## `build-winram-image.sh`: WinPE/Setup disk image for the RAM-disk boot (T22/T23)
@@ -31,3 +32,19 @@ Builds a raw disk image from the Windows 11 ARM64 ISO for the "Windows from RAM"
 tools/m3a/build-winram-image.sh                                   # winram.img (GPT)
 tools/m3a/build-winram-image.sh --superfloppy --out "$WATARI_DATA/winram/winram-sf.img"
 ```
+
+## `colour_gate.py`: objective PASS/FAIL for the panel colours (F-44)
+
+A bench run gets a verdict instead of a person looking at pictures. Host only, reads two PNGs, runs no QEMU.
+
+```
+python3 -I tools/m3a/colour_gate.py "$WATARI_DATA/logs/winram/<TAG>/shot-0007.png" <reference.png> --serial-log "$WATARI_DATA/logs/winram/<TAG>/serial.log"
+python3 -I tools/m3a/test_colour_gate.py        # host tests, synthetic images
+```
+
+- **Candidate:** only `shot-NNNN.png` (the 10-bit decode). A file named `*-as8.png` is refused with exit 2: it is the same memory read as 8-bit pixels, the image that made the colours look right on the bench and wrong on the panel.
+- **Reference:** an 8-bit PNG of the same width, either the whole panel or only the guest part (height minus the band), for example a shot of `el2/boot/run-winram-ref.sh` at the same resolution.
+- **Band height:** `--serial-log` (the layer's `band rows = N` line), `--band-rows N` (0 for `wel2.fb=guest`), or 360 for a 2560x1600 panel.
+- **Checks:** Windows area pixel-equal to the reference (`--tol`, `--max-bad-pixels`, default 0); band pixels all in the layer's palette (the colours of `el2/vgic/fb.c`, tested against the sources), status background present; the F-44 signature (orange desktop (252,128,20), cyan dialog (3,255,255)) is named when 90% of the mismatches are 8-bit pixels read as x2r10g10b10.
+- **Output:** one `PASS|FAIL colour-gate: ...` line, then one JSON line (`--json-out FILE` also writes it). Exit 0 PASS, 1 FAIL, 2 refused input or usage error.
+- **Limits:** it does not know what Windows should draw (a reference that shares the error passes); it cannot read the band's text; palette colours in the wrong place pass; it says nothing about timing, cache coherence on the real M1, or the real panel (it sees the QEMU dump only). Never run against hardware photos.
