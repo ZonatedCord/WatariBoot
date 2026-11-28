@@ -1,0 +1,126 @@
+Subject: [PATCH 4/8] target/arm: add the watari-m1 CPU type (m1-like bench, HF-01..HF-11)
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+diff -urN a/hw/intc/arm_gicv3_cpuif.c b/hw/intc/arm_gicv3_cpuif.c
+--- a/hw/intc/arm_gicv3_cpuif.c
++++ b/hw/intc/arm_gicv3_cpuif.c
+@@ -2881,6 +2881,15 @@
+         value |= ICH_VTR_EL2_NV4;
+     }
+ 
++    if (env_archcpu(env)->wm1_ids) {
++        /*
++         * Watari HF-07 (HW, ICH_VTR_EL2 = 0x90580007): SEIS = 1, A3V = 0,
++         * IDbits = 0 (16 bit), which QEMU's GICv3 never reports.
++         */
++        value &= ~(ICH_VTR_EL2_A3V | (7ull << ICH_VTR_EL2_IDBITS_SHIFT));
++        value |= 1ull << 22;
++    }
++
+     trace_gicv3_ich_vtr_read(gicv3_redist_affid(cs), value);
+     return value;
+ }
+diff -urN a/target/arm/cpu.c b/target/arm/cpu.c
+--- a/target/arm/cpu.c
++++ b/target/arm/cpu.c
+@@ -2210,7 +2210,10 @@
+                 cpu);
+ #endif
+     } else {
+-        FIELD_DP64_IDREG(isar, ID_AA64DFR0, PMUVER, 0);
++        if (!cpu->wm1_ids) {
++            /* Watari HF-04: the M1 reports PMUVer = 0xF (IMPLEMENTATION DEFINED), keep it */
++            FIELD_DP64_IDREG(isar, ID_AA64DFR0, PMUVER, 0);
++        }
+         FIELD_DP32_IDREG(isar, ID_DFR0, PERFMON, 0);
+         cpu->pmceid0 = 0;
+         cpu->pmceid1 = 0;
+diff -urN a/target/arm/cpu.h b/target/arm/cpu.h
+--- a/target/arm/cpu.h
++++ b/target/arm/cpu.h
+@@ -1004,6 +1004,8 @@
+     bool has_el3;
+     /* CPU has PMU (Performance Monitor Unit) */
+     bool has_pmu;
++    /* Watari m1-like bench (HF-03, HF-04): keep the ID_AA64DFR0.PMUVer = 0xF and ID_AA64PFR0.GIC = 0 of the M1 */
++    bool wm1_ids;
+     /* CPU has VFP */
+     bool has_vfp;
+     /* CPU has 32 VFP registers */
+diff -urN a/target/arm/helper.c b/target/arm/helper.c
+--- a/target/arm/helper.c
++++ b/target/arm/helper.c
+@@ -5218,7 +5218,8 @@
+     ARMCPU *cpu = env_archcpu(env);
+     uint64_t pfr0 = GET_IDREG(&cpu->isar, ID_AA64PFR0);
+ 
+-    if (env->gicv3state) {
++    /* Watari HF-03: the M1 reads ID_AA64PFR0.GIC = 0 although ICC_* exist */
++    if (env->gicv3state && !cpu->wm1_ids) {
+         pfr0 = FIELD_DP64(pfr0, ID_AA64PFR0, GIC, 1);
+     }
+     return pfr0;
+diff -urN a/target/arm/tcg/cpu64.c b/target/arm/tcg/cpu64.c
+--- a/target/arm/tcg/cpu64.c
++++ b/target/arm/tcg/cpu64.c
+@@ -1445,6 +1445,51 @@
+     qdev_property_add_static(DEVICE(obj), &arm_cpu_lpa2_property);
+ }
+ 
++/*
++ * Watari m1-like bench (patch 0004, ledger rows HF-01..HF-04, HF-08, HF-11): the identity
++ * of an Apple M1 (t8103) core as the ledger states it. Everything the ledger does not list
++ * comes from "max" [hypothesis: unlisted ID registers do not matter to the layer; flagged
++ * in the conformance report]. Per-core MIDR (E/P) and MPIDR are set by the machine.
++ */
++static void aarch64_watari_m1_initfn(Object *obj)
++{
++    ARMCPU *cpu = ARM_CPU(obj);
++    ARMISARegisters *isar = &cpu->isar;
++    uint64_t t;
++
++    aarch64_max_tcg_initfn(obj);
++    cpu->dtb_compatible = "apple,icestorm";
++
++    /* HF-11: no EL3 (ID_AA64PFR0.EL3 = 0), PSCI is ours */
++    unset_feature(&cpu->env, ARM_FEATURE_EL3);
++    /* HF-04: PMUVer = 0xF, no architectural PMUv3: PMCR_EL0 and friends do not exist */
++    unset_feature(&cpu->env, ARM_FEATURE_PMU);
++    cpu->wm1_ids = true;
++
++    /* HF-01: E core MIDR (the machine overrides it for the P cores) */
++    cpu->midr = 0x611f0221;
++
++    /* HF-03, HF-04: values as handed over by m1n1 on the boot core */
++    SET_IDREG(isar, ID_AA64MMFR0, 0x000012120f100001ull);
++    SET_IDREG(isar, ID_AA64MMFR1, 0x0000000011212100ull);
++    SET_IDREG(isar, ID_AA64PFR0, 0x1101000010110111ull);
++    SET_IDREG(isar, ID_AA64DFR0, 0x0000000010305f09ull);
++
++    /* HF-08: HCR_EL2.E2H is RES1 (stuck at 1): ID_AA64MMFR4.E2H0 is negative (not implemented) */
++    FIELD_DP64_IDREG(isar, ID_AA64MMFR4, E2H0, 0xf);
++
++    /* The M1 has neither SME nor SVE [hypothesis for SME: not in the ledger] */
++    t = GET_IDREG(isar, ID_AA64PFR1);
++    t = FIELD_DP64(t, ID_AA64PFR1, SME, 0);
++    SET_IDREG(isar, ID_AA64PFR1, t);
++
++    /* HF-07 (ICH_VTR_EL2 = 0x90580007): 8 list registers, 5 priority bits; SEIS and TDS come with patch 0007 */
++    cpu->gic_num_lrs = 8;
++    cpu->gic_vpribits = 5;
++    cpu->gic_vprebits = 5;
++    cpu->gic_pribits = 5;
++}
++
+ static const ARMCPUInfo aarch64_cpus[] = {
+     { .name = "cortex-a35",         .initfn = aarch64_a35_initfn },
+     { .name = "cortex-a55",         .initfn = aarch64_a55_initfn },
+@@ -1460,6 +1505,7 @@
+     { .name = "neoverse-n1",        .initfn = aarch64_neoverse_n1_initfn },
+     { .name = "neoverse-v1",        .initfn = aarch64_neoverse_v1_initfn },
+     { .name = "neoverse-n2",        .initfn = aarch64_neoverse_n2_initfn },
++    { .name = "watari-m1",          .initfn = aarch64_watari_m1_initfn },
+ };
+ 
+ static void aarch64_cpu_register_types(void)

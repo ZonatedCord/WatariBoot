@@ -1,0 +1,392 @@
+Subject: [PATCH 7/8] hw/arm/virt: add the m1-like machine option (m1-like bench, HF-02 HF-11 HF-12 HF-39)
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
+--- a/hw/arm/virt.c
++++ b/hw/arm/virt.c
+@@ -70,6 +70,7 @@
+ #include "hw/intc/arm_gicv3_its_common.h"
+ #include "hw/intc/arm_gicv5_common.h"
+ #include "hw/intc/watari_aic.h"
++#include "hw/arm/watari_m1.h"
+ #include "hw/core/or-irq.h"
+ #include "hw/core/irq.h"
+ #include "kvm_arm.h"
+@@ -1290,6 +1291,12 @@
+  * OR gate per CPU.
+  */
+ #define NUM_AIC_IRQS 128
++/* Watari m1-like (t8103) address table: ledger rows HF-12 (AIC), HF-36 (UART), HF-37 (WDT), HF-39 (RAM) */
++#define WM1_RAM_BASE   0x800000000ULL
++#define WM1_AIC_BASE   0x23b100000ULL
++#define WM1_AIC_SIZE   0xc000
++#define WM1_AIC_NR_IRQ 896
++#define WM1_AIC_INFO_HI 0xa
+ enum {
+     AIC_ROUTE_RTC   = 1 << 0,
+     AIC_ROUTE_UART0 = 1 << 1,
+@@ -1315,12 +1322,25 @@
+     SysBusDevice *s;
+ 
+     vms->aic_dev = qdev_new(TYPE_WATARI_AIC);
+-    qdev_prop_set_uint32(vms->aic_dev, "num-irq", NUM_AIC_IRQS);
++    qdev_prop_set_uint32(vms->aic_dev, "num-irq",
++                         vms->m1_like ? WM1_AIC_NR_IRQ : NUM_AIC_IRQS);
+     qdev_prop_set_uint32(vms->aic_dev, "num-cpu", ms->smp.cpus);
++    if (vms->m1_like) {
++        WM1_FACT("HF-12");
++        base = WM1_AIC_BASE;
++        size = WM1_AIC_SIZE;
++        qdev_prop_set_uint32(vms->aic_dev, "window", WM1_AIC_SIZE);
++        qdev_prop_set_uint32(vms->aic_dev, "info-hi", WM1_AIC_INFO_HI);
++    }
+     s = SYS_BUS_DEVICE(vms->aic_dev);
+     sysbus_realize_and_unref(s, &error_fatal);
+     sysbus_mmio_map(s, 0, base);
+ 
++    if (vms->m1_like) {
++        /* the FDT is the project's own (-dtb): no watari-aic node, no routed devices */
++        return;
++    }
++
+     if (vms->aic_routes & AIC_ROUTE_UART0) {
+         irqs[n++] = cpu_to_be32(vms->irqmap[VIRT_UART0]);
+     }
+@@ -1360,6 +1380,9 @@
+         }
+         create_watari_aic(vms);
+     }
++    if (vms->m1_like) {
++        vms->wm1_hub = wm1_fiq_hub_new(smp_cpus);
++    }
+ 
+     for (int i = 0; i < smp_cpus; i++) {
+         DeviceState *cpudev = DEVICE(qemu_get_cpu(i));
+@@ -1378,10 +1401,26 @@
+             [GTIMER_S_EL2_VIRT] = ARCH_TIMER_S_EL2_VIRT_IRQ,
+         };
+ 
+-        for (unsigned irq = 0; irq < ARRAY_SIZE(timer_irq); irq++) {
+-            qdev_connect_gpio_out(cpudev, irq,
+-                                  qdev_get_gpio_in(vms->gic,
+-                                                   intidbase + timer_irq[irq]));
++        if (vms->m1_like) {
++            /*
++             * HF-15: on the M1 the timers are FIQ sources behind gates, not GIC PPIs. The
++             * secure and S-EL2 timers do not exist (no EL3) and stay unconnected.
++             */
++            wm1_fiq_attach_cpu(vms->wm1_hub, i, ARM_CPU(qemu_get_cpu(i)));
++            qdev_connect_gpio_out(cpudev, GTIMER_VIRT,
++                                  wm1_fiq_in(vms->wm1_hub, i, WM1_SRC_CNTV_EL02));
++            qdev_connect_gpio_out(cpudev, GTIMER_PHYS,
++                                  wm1_fiq_in(vms->wm1_hub, i, WM1_SRC_CNTP_EL02));
++            qdev_connect_gpio_out(cpudev, GTIMER_HYPVIRT,
++                                  wm1_fiq_in(vms->wm1_hub, i, WM1_SRC_CNTHV));
++            qdev_connect_gpio_out(cpudev, GTIMER_HYP,
++                                  wm1_fiq_in(vms->wm1_hub, i, WM1_SRC_CNTHP));
++        } else {
++            for (unsigned irq = 0; irq < ARRAY_SIZE(timer_irq); irq++) {
++                qdev_connect_gpio_out(cpudev, irq,
++                                      qdev_get_gpio_in(vms->gic,
++                                                       intidbase + timer_irq[irq]));
++            }
+         }
+ 
+         if (vms->gic_version != VIRT_GIC_VERSION_2) {
+@@ -1414,8 +1453,14 @@
+             sysbus_connect_irq(gicbusdev, i,
+                                qdev_get_gpio_in(cpudev, ARM_CPU_IRQ));
+         }
+-        sysbus_connect_irq(gicbusdev, i + smp_cpus,
+-                           qdev_get_gpio_in(cpudev, ARM_CPU_FIQ));
++        if (vms->m1_like) {
++            /* the GIC FIQ output is one more source of the hub: nobody else drives the pin */
++            sysbus_connect_irq(gicbusdev, i + smp_cpus,
++                               wm1_fiq_in(vms->wm1_hub, i, WM1_SRC_GIC_FIQ));
++        } else {
++            sysbus_connect_irq(gicbusdev, i + smp_cpus,
++                               qdev_get_gpio_in(cpudev, ARM_CPU_FIQ));
++        }
+         sysbus_connect_irq(gicbusdev, i + 2 * smp_cpus,
+                            qdev_get_gpio_in(cpudev, ARM_CPU_VIRQ));
+         sysbus_connect_irq(gicbusdev, i + 3 * smp_cpus,
+@@ -2531,6 +2576,11 @@
+     if (arm_load_dtb(info->dtb_start, info, info->dtb_limit, as, ms, cpu) < 0) {
+         exit(1);
+     }
++    if (vms->m1_like) {
++        /* R11: where the layer finds the FDT it gets (x0), for a dump compared with the DTS */
++        fprintf(stderr, "WM1-TRACE dtb file=%s start=0x%" PRIx64 "\n",
++                info->dtb_filename, (uint64_t)info->dtb_start);
++    }
+ 
+     pci_bus_add_fw_cfg_extra_pci_roots(vms->fw_cfg, vms->bus,
+                                        &error_abort);
+@@ -2543,6 +2593,12 @@
+ {
+     uint8_t clustersz;
+ 
++    if (vms->m1_like) {
++        WM1_FACT("HF-02");
++        /* cores 0-3: Aff0 = idx; cores 4-7: Aff2 = 1, Aff1 = 1, Aff0 = idx - 4 (QEMU adds bit 31) */
++        return idx < 4 ? idx : (1ULL << 16) | (1ULL << 8) | (idx - 4);
++    }
++
+     /*
+      * Adjust MPIDR to make TCG consistent (with 64-bit KVM hosts)
+      * and to improve SGI efficiency.
+@@ -2970,6 +3026,55 @@
+     }
+ }
+ 
++/*
++ * Watari m1-like (patch 0007): the machine composes the M1 model out of the ledger: the CPU
++ * type watari-m1, the FIQ hub, the AIC at its real address and the project's own FDT (-dtb).
++ * Configuration errors exit before the guest starts (DESIGN-IN-THE-SMALL 1).
++ */
++static void wm1_machine_prepare(VirtMachineState *vms, MachineState *ms)
++{
++    Error *err = NULL;
++
++    if (!ms->dtb) {
++        error_report("m1-like=on needs an explicit -dtb (the machine refuses to guess an FDT)");
++        exit(1);
++    }
++    if (ms->smp.cpus > WM1_MAX_CORES) {
++        error_report("m1-like=on supports at most %d cores", WM1_MAX_CORES);
++        exit(1);
++    }
++    if (strcmp(ms->cpu_type, ARM_CPU_TYPE_NAME("watari-m1"))) {
++        error_report("m1-like=on needs -cpu watari-m1");
++        exit(1);
++    }
++    if (!vms->ram_base) {
++        WM1_FACT("HF-39");
++        vms->ram_base = WM1_RAM_BASE;
++    }
++    vms->aic = true;                    /* the AIC is part of the M1 */
++    vms->aic_routes = 0;                /* no QEMU device is routed to it */
++    if (!wm1_var_init(vms->wm1_var, &err)) {
++        error_report_err(err);
++        exit(1);
++    }
++}
++
++static void wm1_machine_check(VirtMachineState *vms)
++{
++    if (vms->gic_version != VIRT_GIC_VERSION_3) {
++        error_report("m1-like=on needs gic-version=3");
++        exit(1);
++    }
++    if (!vms->virt) {
++        error_report("m1-like=on needs virtualization=on (the layer runs at EL2)");
++        exit(1);
++    }
++    if (vms->secure) {
++        error_report("m1-like=on has no EL3: secure=on is not allowed");
++        exit(1);
++    }
++}
++
+ static void machvirt_init(MachineState *machine)
+ {
+     VirtMachineState *vms = VIRT_MACHINE(machine);
+@@ -2986,6 +3091,10 @@
+     unsigned int smp_cpus = machine->smp.cpus;
+     unsigned int max_cpus = machine->smp.max_cpus;
+ 
++    if (vms->m1_like) {
++        wm1_machine_prepare(vms, machine);
++    }
++
+     possible_cpus = mc->possible_cpu_arch_ids(machine);
+ 
+     /*
+@@ -3018,6 +3127,9 @@
+      */
+     finalize_gic_version(vms);
+     finalize_msi_controller(vms);
++    if (vms->m1_like) {
++        wm1_machine_check(vms);
++    }
+ 
+     if (vms->secure) {
+         /*
+@@ -3053,6 +3165,13 @@
+     } else {
+         vms->psci_conduit = QEMU_PSCI_CONDUIT_HVC;
+     }
++    if (vms->m1_like) {
++        /*
++         * HF-11: no EL3, no PSCI firmware; the layer provides PSCI to its guest. All cores start
++         * running at reset (none powered off); the bench parks the secondaries (HF-38).
++         */
++        vms->psci_conduit = QEMU_PSCI_CONDUIT_DISABLED;
++    }
+ 
+     /*
+      * The maximum number of CPUs depends on the GIC version, or on how
+@@ -3147,6 +3266,10 @@
+             object_property_set_bool(cpuobj, "has_el3", false, NULL);
+         }
+ 
++        if (vms->m1_like) {
++            wm1_cpu_pre_realize(ARM_CPU(cpuobj), n);
++        }
++
+         if (!vms->virt && object_property_find(cpuobj, "has_el2")) {
+             object_property_set_bool(cpuobj, "has_el2", false, NULL);
+         }
+@@ -3283,7 +3406,9 @@
+             create_uart(vms, VIRT_UART1, sysmem, serial1, false);
+         }
+     }
+-    create_uart(vms, VIRT_UART0, sysmem, serial_hd(0), false);
++    if (!vms->m1_like) {
++        create_uart(vms, VIRT_UART0, sysmem, serial_hd(0), false);
++    }
+     if (vms->secure) {
+         create_uart(vms, VIRT_UART1, secure_sysmem, serial_hd(1), true);
+     }
+@@ -3776,6 +3901,51 @@
+     vms->ram_base = (val == GiB) ? 0 : val;
+ }
+ 
++static bool virt_get_m1_like(Object *obj, Error **errp)
++{
++    return VIRT_MACHINE(obj)->m1_like;
++}
++
++static void virt_set_m1_like(Object *obj, bool value, Error **errp)
++{
++    VIRT_MACHINE(obj)->m1_like = value;
++}
++
++static char *virt_get_m1_soc(Object *obj, Error **errp)
++{
++    return g_strdup("t8103");
++}
++
++static void virt_set_m1_soc(Object *obj, const char *value, Error **errp)
++{
++    if (strcmp(value, "t8103")) {
++        error_setg(errp, "m1-soc: only t8103 is modelled");
++    }
++}
++
++static char *virt_get_wm1_var(Object *obj, Error **errp)
++{
++    return g_strdup(VIRT_MACHINE(obj)->wm1_var ?: "");
++}
++
++static void virt_set_wm1_var(Object *obj, const char *value, Error **errp)
++{
++    VirtMachineState *vms = VIRT_MACHINE(obj);
++
++    g_free(vms->wm1_var);
++    vms->wm1_var = g_strdup(value);
++}
++
++static bool virt_get_wm1_trace(Object *obj, Error **errp)
++{
++    return VIRT_MACHINE(obj)->wm1_trace;
++}
++
++static void virt_set_wm1_trace(Object *obj, bool value, Error **errp)
++{
++    VIRT_MACHINE(obj)->wm1_trace = value;
++}
++
+ static bool virt_get_aic(Object *obj, Error **errp)
+ {
+     VirtMachineState *vms = VIRT_MACHINE(obj);
+@@ -4306,6 +4476,7 @@
+         g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("cortex-a15")));
+     }
+     if (tcg_enabled() && target_aarch64()) {
++        g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("watari-m1")));
+         g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("cortex-a35")));
+         g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("cortex-a55")));
+         g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("cortex-a72")));
+@@ -4459,6 +4630,19 @@
+     object_class_property_set_description(oc, "ram-base",
+                                           "Watari: guest RAM base address "
+                                           "(default 1 GiB, multiple of 1 GiB)");
++
++    object_class_property_add_bool(oc, "m1-like", virt_get_m1_like, virt_set_m1_like);
++    object_class_property_set_description(oc, "m1-like",
++                                          "Watari: model an Apple M1 (t8103): cpu watari-m1, "
++                                          "FIQ hub, AIC and UART at their real addresses, "
++                                          "no PSCI; needs -dtb and -cpu watari-m1");
++    object_class_property_add_str(oc, "m1-soc", virt_get_m1_soc, virt_set_m1_soc);
++    object_class_property_set_description(oc, "m1-soc", "Watari: SoC of m1-like (t8103)");
++    object_class_property_add_str(oc, "wm1-var", virt_get_wm1_var, virt_set_wm1_var);
++    object_class_property_set_description(oc, "wm1-var",
++                                          "Watari: ledger variants, HF-nn=name joined with '+'");
++    object_class_property_add_bool(oc, "wm1-trace", virt_get_wm1_trace, virt_set_wm1_trace);
++    object_class_property_set_description(oc, "wm1-trace", "Watari: print WM1-TRACE lines");
+ 
+     object_class_property_add_bool(oc, "aic", virt_get_aic, virt_set_aic);
+     object_class_property_set_description(oc, "aic",
+diff -urN a/hw/intc/watari_aic.c b/hw/intc/watari_aic.c
+--- a/hw/intc/watari_aic.c
++++ b/hw/intc/watari_aic.c
+@@ -126,7 +126,7 @@
+     case WATARI_AIC_REV:
+         return 1;
+     case WATARI_AIC_INFO:
+-        return s->num_irq;                         /* NR_IRQ in [15:0] */
++        return s->num_irq | (s->info_hi << 16);    /* NR_IRQ in [15:0] */
+     case WATARI_AIC_WHOAMI:
+         return c;
+     case WATARI_AIC_EVENT:
+@@ -260,8 +260,12 @@
+         return;
+     }
+ 
++    if (s->window < 0x5000) {
++        error_setg(errp, "watari-aic: window must be at least 0x5000");
++        return;
++    }
+     memory_region_init_io(&s->iomem, OBJECT(dev), &aic_ops, s, "watari-aic",
+-                          WATARI_AIC_MMIO_SIZE);
++                          s->window);
+     sysbus_init_mmio(sbd, &s->iomem);
+     qdev_init_gpio_in(dev, aic_set_irq, s->num_irq);
+     for (unsigned c = 0; c < s->num_cpu; c++) {
+@@ -272,6 +276,8 @@
+ static const Property aic_properties[] = {
+     DEFINE_PROP_UINT32("num-irq", WatariAICState, num_irq, 128),
+     DEFINE_PROP_UINT32("num-cpu", WatariAICState, num_cpu, 1),
++    DEFINE_PROP_UINT32("window", WatariAICState, window, WATARI_AIC_MMIO_SIZE),
++    DEFINE_PROP_UINT32("info-hi", WatariAICState, info_hi, 0),
+ };
+ 
+ static const VMStateDescription vmstate_aic = {
+diff -urN a/include/hw/arm/virt.h b/include/hw/arm/virt.h
+--- a/include/hw/arm/virt.h
++++ b/include/hw/arm/virt.h
+@@ -179,6 +179,10 @@
+     bool aic;               /* Watari: an Apple-style AIC next to the GIC (aic=on) */
+     uint32_t aic_routes;    /* Watari: devices wired to the AIC instead of the GIC */
+     DeviceState *aic_dev;
++    bool m1_like;           /* Watari: M1-like machine (m1-like=on) */
++    char *wm1_var;          /* Watari: variant assignments "HF-17=gate-ignored+..." */
++    bool wm1_trace;         /* Watari: wm1-trace=on */
++    struct WM1FiqHub *wm1_hub;
+     bool ras;
+     bool mte;
+     bool dtb_randomness;
+diff -urN a/include/hw/intc/watari_aic.h b/include/hw/intc/watari_aic.h
+--- a/include/hw/intc/watari_aic.h
++++ b/include/hw/intc/watari_aic.h
+@@ -50,6 +50,8 @@
+ 
+     uint32_t num_irq;                           /* property, multiple of 32 */
+     uint32_t num_cpu;                           /* property */
++    uint32_t window;                            /* property: MMIO window size (HF-12: 0xc000) */
++    uint32_t info_hi;                           /* property: INFO[31:16] (HF-12: 0xa) */
+ 
+     uint32_t hw[WATARI_AIC_MAX_IRQ / 32];       /* level of the input lines */
+     uint32_t sw[WATARI_AIC_MAX_IRQ / 32];       /* SW_SET / SW_CLR bits */
