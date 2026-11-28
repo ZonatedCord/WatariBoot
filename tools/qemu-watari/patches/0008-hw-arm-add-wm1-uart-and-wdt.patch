@@ -27,7 +27,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
  enum {
      AIC_ROUTE_RTC   = 1 << 0,
      AIC_ROUTE_UART0 = 1 << 1,
-@@ -3075,6 +3078,25 @@
+@@ -3076,6 +3079,25 @@
      }
  }
  
@@ -53,7 +53,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
  static void machvirt_init(MachineState *machine)
  {
      VirtMachineState *vms = VIRT_MACHINE(machine);
-@@ -3406,7 +3428,9 @@
+@@ -3407,7 +3429,9 @@
              create_uart(vms, VIRT_UART1, sysmem, serial1, false);
          }
      }

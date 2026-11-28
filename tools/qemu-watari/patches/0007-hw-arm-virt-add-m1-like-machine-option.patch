@@ -26,7 +26,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
  enum {
      AIC_ROUTE_RTC   = 1 << 0,
      AIC_ROUTE_UART0 = 1 << 1,
-@@ -1315,12 +1322,25 @@
+@@ -1315,12 +1322,26 @@
      SysBusDevice *s;
  
      vms->aic_dev = qdev_new(TYPE_WATARI_AIC);
@@ -35,6 +35,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
 +                         vms->m1_like ? WM1_AIC_NR_IRQ : NUM_AIC_IRQS);
      qdev_prop_set_uint32(vms->aic_dev, "num-cpu", ms->smp.cpus);
 +    if (vms->m1_like) {
++        /* HF-13 and HF-14 (EVENT auto-mask, SW_SET level, edge latching) are behaviours of watari-aic, patch 0001 */
 +        WM1_FACT("HF-12");
 +        base = WM1_AIC_BASE;
 +        size = WM1_AIC_SIZE;
@@ -53,7 +54,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
      if (vms->aic_routes & AIC_ROUTE_UART0) {
          irqs[n++] = cpu_to_be32(vms->irqmap[VIRT_UART0]);
      }
-@@ -1360,6 +1380,9 @@
+@@ -1360,6 +1381,9 @@
          }
          create_watari_aic(vms);
      }
@@ -63,7 +64,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
  
      for (int i = 0; i < smp_cpus; i++) {
          DeviceState *cpudev = DEVICE(qemu_get_cpu(i));
-@@ -1378,10 +1401,26 @@
+@@ -1378,10 +1402,26 @@
              [GTIMER_S_EL2_VIRT] = ARCH_TIMER_S_EL2_VIRT_IRQ,
          };
  
@@ -94,7 +95,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
          }
  
          if (vms->gic_version != VIRT_GIC_VERSION_2) {
-@@ -1414,8 +1453,14 @@
+@@ -1414,8 +1454,14 @@
              sysbus_connect_irq(gicbusdev, i,
                                 qdev_get_gpio_in(cpudev, ARM_CPU_IRQ));
          }
@@ -111,7 +112,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
          sysbus_connect_irq(gicbusdev, i + 2 * smp_cpus,
                             qdev_get_gpio_in(cpudev, ARM_CPU_VIRQ));
          sysbus_connect_irq(gicbusdev, i + 3 * smp_cpus,
-@@ -2531,6 +2576,11 @@
+@@ -2531,6 +2577,11 @@
      if (arm_load_dtb(info->dtb_start, info, info->dtb_limit, as, ms, cpu) < 0) {
          exit(1);
      }
@@ -123,7 +124,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
  
      pci_bus_add_fw_cfg_extra_pci_roots(vms->fw_cfg, vms->bus,
                                         &error_abort);
-@@ -2543,6 +2593,12 @@
+@@ -2543,6 +2594,12 @@
  {
      uint8_t clustersz;
  
@@ -136,7 +137,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
      /*
       * Adjust MPIDR to make TCG consistent (with 64-bit KVM hosts)
       * and to improve SGI efficiency.
-@@ -2970,6 +3026,55 @@
+@@ -2970,6 +3027,55 @@
      }
  }
  
@@ -192,7 +193,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
  static void machvirt_init(MachineState *machine)
  {
      VirtMachineState *vms = VIRT_MACHINE(machine);
-@@ -2986,6 +3091,10 @@
+@@ -2986,6 +3092,10 @@
      unsigned int smp_cpus = machine->smp.cpus;
      unsigned int max_cpus = machine->smp.max_cpus;
  
@@ -203,7 +204,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
      possible_cpus = mc->possible_cpu_arch_ids(machine);
  
      /*
-@@ -3018,6 +3127,9 @@
+@@ -3018,6 +3128,9 @@
       */
      finalize_gic_version(vms);
      finalize_msi_controller(vms);
@@ -213,7 +214,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
  
      if (vms->secure) {
          /*
-@@ -3053,6 +3165,13 @@
+@@ -3053,6 +3166,13 @@
      } else {
          vms->psci_conduit = QEMU_PSCI_CONDUIT_HVC;
      }
@@ -227,7 +228,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
  
      /*
       * The maximum number of CPUs depends on the GIC version, or on how
-@@ -3147,6 +3266,10 @@
+@@ -3147,6 +3267,10 @@
              object_property_set_bool(cpuobj, "has_el3", false, NULL);
          }
  
@@ -238,7 +239,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
          if (!vms->virt && object_property_find(cpuobj, "has_el2")) {
              object_property_set_bool(cpuobj, "has_el2", false, NULL);
          }
-@@ -3283,7 +3406,9 @@
+@@ -3283,7 +3407,9 @@
              create_uart(vms, VIRT_UART1, sysmem, serial1, false);
          }
      }
@@ -249,7 +250,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
      if (vms->secure) {
          create_uart(vms, VIRT_UART1, secure_sysmem, serial_hd(1), true);
      }
-@@ -3776,6 +3901,51 @@
+@@ -3776,6 +3902,51 @@
      vms->ram_base = (val == GiB) ? 0 : val;
  }
  
@@ -301,7 +302,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
  static bool virt_get_aic(Object *obj, Error **errp)
  {
      VirtMachineState *vms = VIRT_MACHINE(obj);
-@@ -4306,6 +4476,7 @@
+@@ -4306,6 +4477,7 @@
          g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("cortex-a15")));
      }
      if (tcg_enabled() && target_aarch64()) {
@@ -309,7 +310,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
          g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("cortex-a35")));
          g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("cortex-a55")));
          g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("cortex-a72")));
-@@ -4459,6 +4630,19 @@
+@@ -4459,6 +4631,19 @@
      object_class_property_set_description(oc, "ram-base",
                                            "Watari: guest RAM base address "
                                            "(default 1 GiB, multiple of 1 GiB)");

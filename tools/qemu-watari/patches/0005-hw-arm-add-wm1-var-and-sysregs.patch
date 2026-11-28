@@ -15,11 +15,12 @@ diff -urN a/hw/arm/meson.build b/hw/arm/meson.build
 diff -urN a/hw/arm/watari_m1_sysregs.c b/hw/arm/watari_m1_sysregs.c
 --- a/hw/arm/watari_m1_sysregs.c
 +++ b/hw/arm/watari_m1_sysregs.c
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,117 @@
 +/*
 + * Watari m1-like bench: the Apple IMPLEMENTATION DEFINED system registers (patch 0005).
 + *
-+ * Part 1 defines one register, VM_TMR_FIQ_ENA_EL2 (HF-16). Every encoding that is not defined
++ * Part 1 defines one register, VM_TMR_FIQ_ENA_EL2 (HF-16); the guest-timer views CNTV_CTL_EL02 and
++ * CNTP_CTL_EL02 are the architectural FEAT_VHE encodings that QEMU already has (HF-18). Every encoding that is not defined
 + * here UNDEFs at every EL, which is QEMU's default for an unallocated system register
 + * (EC 0x00 at the trapping EL): HF-05 assumed variant. The variant "raz-wi" defines the
 + * PMUv3 registers as read-as-zero, write-ignored instead.

@@ -64,7 +64,7 @@ diff -urN a/target/arm/helper.c b/target/arm/helper.c
 diff -urN a/target/arm/tcg/cpu64.c b/target/arm/tcg/cpu64.c
 --- a/target/arm/tcg/cpu64.c
 +++ b/target/arm/tcg/cpu64.c
-@@ -1445,6 +1445,51 @@
+@@ -1445,6 +1445,59 @@
      qdev_property_add_static(DEVICE(obj), &arm_cpu_lpa2_property);
  }
  
@@ -88,6 +88,14 @@ diff -urN a/target/arm/tcg/cpu64.c b/target/arm/tcg/cpu64.c
 +    /* HF-04: PMUVer = 0xF, no architectural PMUv3: PMCR_EL0 and friends do not exist */
 +    unset_feature(&cpu->env, ARM_FEATURE_PMU);
 +    cpu->wm1_ids = true;
++
++    /* HF-10: CNTFRQ_EL0 = 24 MHz (QEMU's timer period is the integer 41 ns, so time runs 1.6 % fast) */
++    cpu->gt_cntfrq_hz = 24000000;
++
++    /*
++     * HF-06: MDCR_EL2.TPM and TPMCR are RES0 [hypothesis: QEMU leaves them RES0 when the PMU feature is
++     * off; the conformance payload checks it]
++     */
 +
 +    /* HF-01: E core MIDR (the machine overrides it for the P cores) */
 +    cpu->midr = 0x611f0221;
@@ -116,7 +124,7 @@ diff -urN a/target/arm/tcg/cpu64.c b/target/arm/tcg/cpu64.c
  static const ARMCPUInfo aarch64_cpus[] = {
      { .name = "cortex-a35",         .initfn = aarch64_a35_initfn },
      { .name = "cortex-a55",         .initfn = aarch64_a55_initfn },
-@@ -1460,6 +1505,7 @@
+@@ -1460,6 +1513,7 @@
      { .name = "neoverse-n1",        .initfn = aarch64_neoverse_n1_initfn },
      { .name = "neoverse-v1",        .initfn = aarch64_neoverse_v1_initfn },
      { .name = "neoverse-n2",        .initfn = aarch64_neoverse_n2_initfn },
