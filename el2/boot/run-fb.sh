@@ -222,9 +222,9 @@ if rbase != gbase or rsize != grows * stride:
 w = [v for kk, v in nodes.items() if kk.endswith("watari,el2")][0]
 if w.get("fb-mode") != (mode + "\0").encode():
     print("FAIL: fb-mode = %r" % w.get("fb-mode")); bad = 1
-for kk, v in nodes.items():
-    if v.get("device_type") == b"memory\0":
-        r = v["reg"]; n = len(r) // 16
+for kk, nv in nodes.items():
+    if nv.get("device_type") == b"memory\0":
+        r = nv["reg"]; n = len(r) // 16
         for i in range(n):
             a, s = struct.unpack_from(">QQ", r, 16 * i)
             if a < base + (grows * stride) and a + s > base:
