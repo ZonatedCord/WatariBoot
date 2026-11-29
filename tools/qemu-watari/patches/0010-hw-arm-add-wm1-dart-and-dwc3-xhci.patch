@@ -1,0 +1,1044 @@
+Subject: [PATCH 10/10] hw/arm: add wm1-dart (two DARTs) and wm1-dwc3 (DWC3 + QEMU xHCI behind them), wm1-usb=on (m1-like bench, HF-30 to HF-35, HF-42 to HF-56)
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+diff -urN a/hw/arm/Kconfig b/hw/arm/Kconfig
+--- a/hw/arm/Kconfig
++++ b/hw/arm/Kconfig
+@@ -15,6 +15,7 @@
+     select ARM_SMMUV3
+     select GPIO_KEY
+     select DEVICE_TREE
++    select USB_XHCI_SYSBUS
+     select FW_CFG_DMA
+     select PCI_EXPRESS_GENERIC_BRIDGE
+     select PFLASH_CFI01
+diff -urN a/hw/arm/meson.build b/hw/arm/meson.build
+--- a/hw/arm/meson.build
++++ b/hw/arm/meson.build
+@@ -1,7 +1,8 @@
+ arm_common_ss = ss.source_set()
+ arm_common_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('virt.c'))
+ arm_common_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('watari_m1_var.c', 'watari_m1_sysregs.c',
+-                                                                 'watari_m1_hub.c', 'watari_m1_uart.c', 'watari_m1_wdt.c'))
++                                                                 'watari_m1_hub.c', 'watari_m1_uart.c', 'watari_m1_wdt.c',
++                                                                 'watari_m1_dart.c', 'watari_m1_dwc3.c'))
+ arm_common_ss.add(when: 'CONFIG_ACPI', if_true: files('virt-acpi-build.c'))
+ arm_common_ss.add(when: 'CONFIG_DIGIC', if_true: files('digic_boards.c'))
+ arm_common_ss.add(when: 'CONFIG_EMCRAFT_SF2', if_true: files('msf2-som.c'))
+diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
+--- a/hw/arm/virt.c
++++ b/hw/arm/virt.c
+@@ -71,6 +71,7 @@
+ #include "hw/intc/arm_gicv5_common.h"
+ #include "hw/intc/watari_aic.h"
+ #include "hw/arm/watari_m1.h"
++#include "hw/arm/watari_m1_usb.h"
+ #include "hw/core/or-irq.h"
+ #include "hw/core/irq.h"
+ #include "kvm_arm.h"
+@@ -1300,6 +1301,12 @@
+ #define WM1_UART0_BASE 0x235200000ULL
+ #define WM1_UART0_IRQ  605
+ #define WM1_WDT_BASE   0x23d2b0000ULL
++/* HF-42, HF-48: USB controller 0 (dwc3_0) and its two DARTs; AIC 777 = xHCI, AIC 781 = both DARTs */
++#define WM1_DWC3_BASE  0x382280000ULL
++#define WM1_DWC3_IRQ   777
++#define WM1_DART0_BASE 0x382f00000ULL
++#define WM1_DART1_BASE 0x382f80000ULL
++#define WM1_DART_IRQ   781
+ enum {
+     AIC_ROUTE_RTC   = 1 << 0,
+     AIC_ROUTE_UART0 = 1 << 1,
+@@ -3094,6 +3101,14 @@
+     }
+ }
+ 
++static void wm1_usb_check(VirtMachineState *vms)
++{
++    if (vms->wm1_usb && !vms->m1_like) {
++        error_report("wm1-usb=on needs m1-like=on");
++        exit(1);
++    }
++}
++
+ /* The S5L UART takes the first -serial; the watchdog maps "reboot" to a guest reset (HF-36, HF-37). */
+ static void wm1_create_soc(VirtMachineState *vms)
+ {
+@@ -3111,6 +3126,33 @@
+ 
+     sysbus_realize_and_unref(SYS_BUS_DEVICE(wdt), &error_fatal);
+     sysbus_mmio_map(SYS_BUS_DEVICE(wdt), 0, WM1_WDT_BASE);
++}
++
++/* The DARTs and the DWC3 of controller 0 (HF-35, HF-42, HF-48); the two DART lines are ORed onto AIC 781. */
++static void wm1_create_usb(VirtMachineState *vms)
++{
++    static const hwaddr dart_base[2] = { WM1_DART0_BASE, WM1_DART1_BASE };
++    DeviceState *or_gate = qdev_new(TYPE_OR_IRQ);
++    DeviceState *dart[2];
++    DeviceState *dwc3;
++
++    WM1_FACT("HF-35");
++    qdev_prop_set_uint16(or_gate, "num-lines", 2);
++    qdev_realize_and_unref(or_gate, NULL, &error_fatal);
++    qdev_connect_gpio_out(or_gate, 0, qdev_get_gpio_in(vms->aic_dev, WM1_DART_IRQ));
++    for (int i = 0; i < 2; i++) {
++        dart[i] = qdev_new(TYPE_WM1_DART);
++        qdev_prop_set_uint32(dart[i], "instance", i);
++        sysbus_realize_and_unref(SYS_BUS_DEVICE(dart[i]), &error_fatal);
++        sysbus_mmio_map(SYS_BUS_DEVICE(dart[i]), 0, dart_base[i]);
++        sysbus_connect_irq(SYS_BUS_DEVICE(dart[i]), 0, qdev_get_gpio_in(or_gate, i));
++    }
++    dwc3 = qdev_new(TYPE_WM1_DWC3);
++    object_property_set_link(OBJECT(dwc3), "dart0", OBJECT(dart[0]), &error_fatal);
++    object_property_set_link(OBJECT(dwc3), "dart1", OBJECT(dart[1]), &error_fatal);
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(dwc3), &error_fatal);
++    sysbus_mmio_map(SYS_BUS_DEVICE(dwc3), 0, WM1_DWC3_BASE);
++    sysbus_connect_irq(SYS_BUS_DEVICE(dwc3), 0, qdev_get_gpio_in(vms->aic_dev, WM1_DWC3_IRQ));
+ }
+ 
+ static void machvirt_init(MachineState *machine)
+@@ -3168,6 +3210,7 @@
+     if (vms->m1_like) {
+         wm1_machine_check(vms);
+     }
++    wm1_usb_check(vms);
+ 
+     if (vms->secure) {
+         /*
+@@ -3446,6 +3489,9 @@
+     }
+     if (vms->m1_like) {
+         wm1_create_soc(vms);
++        if (vms->wm1_usb) {
++            wm1_create_usb(vms);
++        }
+     } else {
+         create_uart(vms, VIRT_UART0, sysmem, serial_hd(0), false);
+     }
+@@ -3988,8 +4034,18 @@
+ static void virt_set_wm1_trace(Object *obj, bool value, Error **errp)
+ {
+     VIRT_MACHINE(obj)->wm1_trace = value;
++}
++
++static bool virt_get_wm1_usb(Object *obj, Error **errp)
++{
++    return VIRT_MACHINE(obj)->wm1_usb;
+ }
+ 
++static void virt_set_wm1_usb(Object *obj, bool value, Error **errp)
++{
++    VIRT_MACHINE(obj)->wm1_usb = value;
++}
++
+ static bool virt_get_aic(Object *obj, Error **errp)
+ {
+     VirtMachineState *vms = VIRT_MACHINE(obj);
+@@ -4687,6 +4743,8 @@
+                                           "Watari: ledger variants, HF-nn=name joined with '+'");
+     object_class_property_add_bool(oc, "wm1-trace", virt_get_wm1_trace, virt_set_wm1_trace);
+     object_class_property_set_description(oc, "wm1-trace", "Watari: print WM1-TRACE lines");
++    object_class_property_add_bool(oc, "wm1-usb", virt_get_wm1_usb, virt_set_wm1_usb);
++    object_class_property_set_description(oc, "wm1-usb", "Watari: the DARTs and the DWC3/xHCI of USB controller 0 (m1-like only)");
+ 
+     object_class_property_add_bool(oc, "aic", virt_get_aic, virt_set_aic);
+     object_class_property_set_description(oc, "aic",
+diff -urN a/hw/arm/watari_m1_var.c b/hw/arm/watari_m1_var.c
+--- a/hw/arm/watari_m1_var.c
++++ b/hw/arm/watari_m1_var.c
+@@ -13,7 +13,7 @@
+ #include "qemu/cutils.h"
+ #include "hw/arm/watari_m1.h"
+ 
+-#define WM1_VAR_MAX 4
++#define WM1_VAR_MAX 6
+ 
+ typedef struct WM1VarRow {
+     const char *id;
+@@ -31,6 +31,25 @@
+     { "HF-25", true,  { "assumed", "always-counts", "frozen", "wrap48", NULL } },
+     { "HF-41", true,  { "assumed", "el2-only", NULL } },
+     { "HF-19", false, { "ungated", "gated", NULL } },
++    { "HF-32", true,  { "full36", "trunc32", "fault", NULL } },
++    { "HF-33", true,  { "unlocked-bypass", "unlocked-translate-empty", "locked-translate-empty", "locked-bypass", "error-pending", "no-bypass-support", NULL } },
++    { "HF-34", true,  { "simple-v1", "no-translate", NULL } },
++    { "HF-44", true,  { "shift14", "shift12", NULL } },
++    { "HF-45", true,  { "latch-first", "latch-last", NULL } },
++    { "HF-46", true,  { "instant", "stuck-busy", NULL } },
++    { "HF-47", true,  { "write-ignored", "write-raises-error", NULL } },
++    { "HF-50", true,  { "device-at-handover", "host-at-handover", NULL } },
++    { "HF-51", true,  { "dwc3-330a", "dwc31-190a", "unsupported-id", NULL } },
++    { "HF-52", true,  { "aw36", "aw32", NULL } },
++    { "HF-53", true,  { "ac64-on", "ac64-off", NULL } },
++    { "HF-54", true,  { "both-must-pass", "dart0-only", NULL } },
++    { "HF-55", true,  { "none", "core-reset-stuck", "hch-never-set", "cnr-stuck", NULL } },
++    { "HF-56", true,  { "host-gates-xhci", "xhci-always-visible", NULL } },
++    { "HF-57", true,  { "stream-disabled-faults", "stream-disabled-passes", NULL } },
++    { "HF-58", true,  { "bypass-wins", "translate-wins", NULL } },
++    { "HF-59", true,  { "bit8-raz-wi", "bit8-stores", NULL } },
++    { "HF-60", true,  { "drd", "gadget-only", NULL } },
++    { "HF-61", true,  { "as-first", "stream-disabled", NULL } },
+ };
+ 
+ static WM1VarRow *wm1_find_row(const char *id)
+diff -urN a/hw/arm/watari_m1_dart.c b/hw/arm/watari_m1_dart.c
+--- a/hw/arm/watari_m1_dart.c
++++ b/hw/arm/watari_m1_dart.c
+@@ -0,0 +1,439 @@
++/*
++ * Watari m1-like bench: wm1-dart, one DART window of the t8103 USB controller 0 (patch 0010).
++ *
++ * HF-42: two instances per controller (0x3_82f0_0000 and 0x3_82f8_0000, 0x4000 bytes each, 16 streams, AIC 781
++ * shared). HF-43: the register map (PARAMS1/2, STREAM_COMMAND, STREAM_SELECT, ERROR, ERROR_ADDR, CONFIG with
++ * the lock bit, STREAMS_ENABLE, TCR, TTBR; a public map, Linux apple-dart.c as a fact source only, nothing
++ * copied). The device decides, for one access of one stream, between bypass (HF-31, HF-32), translation
++ * (HF-34, simplified format) and a fault (HF-45); the DWC3 model (watari_m1_dwc3.c) asks it for every DMA access.
++ *
++ * What is cut (HARDWARE-FACTS section 5): DAPF, remap, sub-page protection, a TLB, the interrupt enable
++ * registers, a second set of TTBRs, the other 14 streams' behaviour beyond their registers, the real PTE format
++ * (HF-34: the table walk uses the simplified format documented in the ledger row).
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "hw/arm/watari_m1.h"
++#include "hw/arm/watari_m1_usb.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "qemu/bswap.h"
++#include "qemu/module.h"
++#include "system/address-spaces.h"
++
++#define DART_PARAMS1        0x00
++#define DART_PARAMS2        0x04
++#define DART_STREAM_COMMAND 0x20
++#define DART_STREAM_SELECT  0x34
++#define DART_ERROR          0x40
++#define DART_ERROR_ADDR_LO  0x50
++#define DART_ERROR_ADDR_HI  0x54
++#define DART_CONFIG         0x60
++#define DART_STREAMS_ENABLE 0xfc
++#define DART_TCR            0x100       /* + 4 * sid */
++#define DART_TTBR           0x200       /* + 16 * sid + 4 * i */
++
++#define CMD_BUSY            (1u << 2)
++#define CMD_INVALIDATE      (1u << 20)
++#define CONFIG_LOCK         (1u << 15)
++#define TCR_TRANSLATE       (1u << 7)
++#define TCR_BYPASS_DART     (1u << 8)
++#define TCR_BYPASS_DAPF     (1u << 12)
++#define TTBR_VALID          (1u << 31)
++#define ERR_FLAG            (1u << 31)
++#define ERR_NO_TTBR         (1u << 0)
++#define ERR_NO_PMD          (1u << 1)
++#define ERR_NO_PTE          (1u << 2)
++#define ERR_WRITE_FAULT     (1u << 3)
++#define ERR_READ_FAULT      (1u << 4)
++
++/* indices of the variants of HF-33 (ledger order) */
++enum {
++    ST_UNLOCKED_BYPASS, ST_UNLOCKED_TRANSLATE_EMPTY, ST_LOCKED_TRANSLATE_EMPTY,
++    ST_LOCKED_BYPASS, ST_ERROR_PENDING, ST_NO_BYPASS_SUPPORT,
++};
++
++static WM1DartState *wm1_dart_all[2];
++static bool wm1_dart_exit_registered;
++
++static void wm1_dart_update_irq(WM1DartState *d)
++{
++    bool level = (d->error & ERR_FLAG) != 0;
++
++    WM1_FACT("HF-45");
++    if (level && !d->irq_level) {
++        d->n_irq_rise++;
++    }
++    d->irq_level = level;
++    qemu_set_irq(d->irq, level);
++}
++
++/* HF-45: the first fault latches ERROR and ERROR_ADDR; latch-last overwrites them. */
++static void wm1_dart_fault(WM1DartState *d, unsigned sid, uint64_t iova, uint32_t code, bool is_write)
++{
++    code |= is_write ? ERR_WRITE_FAULT : ERR_READ_FAULT;
++    d->n_fault++;
++    if (d->n_fault <= 8 && wm1_trace_enabled()) {
++        fprintf(stderr, "WM1-DART fault inst=%u sid=%u code=0x%x iova=0x%" PRIx64 "\n",
++                d->instance, sid, code, iova);
++    }
++    wm1_hyp("HF-45");
++    if (!(d->error & ERR_FLAG) || wm1_var("HF-45") == 1) {
++        d->error = ERR_FLAG | ((sid & 0xf) << 24) | (code & 0xfff);
++        d->error_addr_lo = (uint32_t)iova;
++        d->error_addr_hi = (uint32_t)(iova >> 32) & 0xf;
++    }
++    wm1_dart_update_irq(d);
++}
++
++static bool wm1_dart_read_u64(hwaddr pa, uint64_t *v)
++{
++    uint8_t b[8];
++
++    if (address_space_read(&address_space_memory, pa, MEMTXATTRS_UNSPECIFIED, b, 8) != MEMTX_OK) {
++        return false;
++    }
++    *v = ldq_le_p(b);
++    return true;
++}
++
++/*
++ * HF-34 simple-v1: IOVA [31:30] picks the TTBR; level 2 (16 KB table, index IOVA [29:25]) then level 3
++ * (16 KB table, index IOVA [24:14]); PTE bit 0 valid, bit 1 read-only, output page address in [35:14].
++ */
++static bool wm1_dart_walk(WM1DartState *d, unsigned sid, uint64_t iova, bool is_write, uint64_t *out)
++{
++    uint32_t ttbr;
++    uint64_t e2, e3;
++    hwaddr l2, l3;
++
++    WM1_FACT("HF-34");
++    wm1_hyp("HF-34");
++    if (wm1_var("HF-34") == 1 || iova >= (1ULL << 32)) {
++        wm1_dart_fault(d, sid, iova, ERR_NO_TTBR, is_write);          /* no-translate variant, or beyond the 32-bit input */
++        return false;
++    }
++    ttbr = d->ttbr[sid][iova >> 30];
++    if (!(ttbr & TTBR_VALID)) {
++        wm1_dart_fault(d, sid, iova, ERR_NO_TTBR, is_write);
++        return false;
++    }
++    l2 = (hwaddr)(ttbr & ~TTBR_VALID) << 12;
++    if (!wm1_dart_read_u64(l2 + 8 * ((iova >> 25) & 0x1f), &e2) || !(e2 & 1)) {
++        wm1_dart_fault(d, sid, iova, ERR_NO_PMD, is_write);
++        return false;
++    }
++    l3 = e2 & 0xfffffc000ULL;                       /* bits [35:14] */
++    if (!wm1_dart_read_u64(l3 + 8 * ((iova >> 14) & 0x7ff), &e3) || !(e3 & 1)) {
++        wm1_dart_fault(d, sid, iova, ERR_NO_PTE, is_write);
++        return false;
++    }
++    if (is_write && (e3 & 2)) {
++        wm1_dart_fault(d, sid, iova, 0, is_write);
++        return false;
++    }
++    *out = (e3 & 0xfffffc000ULL) | (iova & 0x3fff);
++    return true;
++}
++
++bool wm1_dart_access(WM1DartState *d, unsigned sid, uint64_t iova, bool is_write, uint64_t *out)
++{
++    uint32_t tcr;
++
++    WM1_FACT("HF-30");                  /* 16 streams, 32-bit input, 36-bit output */
++    WM1_FACT("HF-31");
++    WM1_FACT("HF-57");
++    if (sid >= WM1_DART_STREAMS) {
++        wm1_dart_fault(d, sid, iova, ERR_NO_TTBR, is_write);
++        return false;
++    }
++    if (!(d->streams_enable & (1u << sid))) {
++        wm1_hyp("HF-57");
++        if (wm1_var("HF-57") == 0) {               /* stream-disabled-faults: a stream that is not enabled passes nothing */
++            wm1_dart_fault(d, sid, iova, ERR_NO_TTBR, is_write);
++            return false;
++        }
++    }
++    tcr = d->tcr[sid];
++    WM1_FACT("HF-58");
++    if ((tcr & TCR_BYPASS_DART) && (tcr & TCR_TRANSLATE)) {
++        wm1_hyp("HF-58");                          /* both bits set: which one wins is not public */
++    }
++    if ((tcr & TCR_BYPASS_DART) && (d->params2 & 1) && !((tcr & TCR_TRANSLATE) && wm1_var("HF-58") == 1)) {
++        WM1_FACT("HF-32");
++        wm1_hyp("HF-32");
++        switch (wm1_var("HF-32")) {
++        case 0:                                    /* full36 */
++            *out = iova & ((1ULL << 36) - 1);
++            break;
++        case 1:                                    /* trunc32: the upper address bits are dropped */
++            *out = iova & 0xffffffffULL;
++            break;
++        default:                                   /* fault */
++            wm1_dart_fault(d, sid, iova, ERR_NO_TTBR, is_write);
++            return false;
++        }
++        d->n_ok++;
++        return true;
++    }
++    if (tcr & TCR_TRANSLATE) {
++        if (!wm1_dart_walk(d, sid, iova, is_write, out)) {
++            return false;
++        }
++        d->n_ok++;
++        return true;
++    }
++    wm1_dart_fault(d, sid, iova, ERR_NO_TTBR, is_write);   /* neither bypass nor translation: blocked */
++    return false;
++}
++
++static bool wm1_dart_locked(const WM1DartState *d)
++{
++    return (d->config & CONFIG_LOCK) != 0;
++}
++
++static uint64_t wm1_dart_read(void *opaque, hwaddr off, unsigned size)
++{
++    WM1DartState *d = opaque;
++
++    WM1_FACT("HF-43");
++    switch (off) {
++    case DART_PARAMS1:
++        return d->params1;
++    case DART_PARAMS2:
++        return d->params2;
++    case DART_STREAM_COMMAND:
++        wm1_hyp("HF-46");
++        if (d->invalidated && wm1_var("HF-46") == 1) {
++            return d->stream_command | CMD_BUSY;       /* stuck-busy */
++        }
++        return d->stream_command & ~CMD_BUSY;
++    case DART_STREAM_SELECT:
++        return d->stream_select;
++    case DART_ERROR:
++        return d->error;
++    case DART_ERROR_ADDR_LO:
++        return d->error_addr_lo;
++    case DART_ERROR_ADDR_HI:
++        return d->error_addr_hi;
++    case DART_CONFIG:
++        return d->config;
++    case DART_STREAMS_ENABLE:
++        return d->streams_enable;
++    default:
++        break;
++    }
++    if (off >= DART_TCR && off < DART_TCR + 4 * WM1_DART_STREAMS) {
++        return d->tcr[(off - DART_TCR) / 4];
++    }
++    if (off >= DART_TTBR && off < DART_TTBR + 16 * WM1_DART_STREAMS) {
++        return d->ttbr[(off - DART_TTBR) / 16][((off - DART_TTBR) % 16) / 4];
++    }
++    return 0;
++}
++
++/* HF-47: a write to a register that the lock covers. Returns true when the write may proceed. */
++static bool wm1_dart_write_allowed(WM1DartState *d, unsigned sid, hwaddr off)
++{
++    WM1_FACT("HF-47");
++    if (!wm1_dart_locked(d)) {
++        d->n_write++;
++        return true;
++    }
++    wm1_hyp("HF-47");
++    d->n_blocked++;
++    if (wm1_var("HF-47") == 1) {
++        wm1_dart_fault(d, sid, off, ERR_NO_TTBR, true);   /* the 'address' is the register offset */
++    }
++    return false;
++}
++
++static void wm1_dart_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
++{
++    WM1DartState *d = opaque;
++    uint32_t v = val;
++
++    WM1_FACT("HF-43");
++    switch (off) {
++    case DART_STREAM_COMMAND:
++        d->stream_command = v & ~CMD_INVALIDATE;       /* the invalidate bit is an action: it does not read back */
++        if (v & CMD_INVALIDATE) {
++            d->invalidated = true;                     /* nothing to invalidate: QEMU translates on every access */
++        }
++        return;
++    case DART_STREAM_SELECT:
++        d->stream_select = v;
++        return;
++    case DART_ERROR:
++        if (v & ERR_FLAG) {                            /* HF-45: write-back clears */
++            d->error = 0;
++            wm1_dart_update_irq(d);
++        }
++        return;
++    case DART_CONFIG:
++        if (!wm1_dart_locked(d)) {                     /* HF-47: the lock bit sticks until reset */
++            d->config = v;
++        }
++        return;
++    case DART_STREAMS_ENABLE:
++        if (wm1_dart_write_allowed(d, 0, off)) {
++            d->streams_enable = v;
++        }
++        return;
++    default:
++        break;
++    }
++    if (off >= DART_TCR && off < DART_TCR + 4 * WM1_DART_STREAMS) {
++        if (wm1_dart_write_allowed(d, (off - DART_TCR) / 4, off)) {
++            uint32_t mask = TCR_TRANSLATE | TCR_BYPASS_DAPF;
++
++            WM1_FACT("HF-59");
++            if (d->params2 & 1) {
++                mask |= TCR_BYPASS_DART;
++            } else {
++                wm1_hyp("HF-59");
++                if (wm1_var("HF-59") == 1) {
++                    mask |= TCR_BYPASS_DART;       /* bit8-stores */
++                }
++            }
++
++            d->tcr[(off - DART_TCR) / 4] = v & mask;   /* bypass bit 8 is RAZ/WI when PARAMS2 bit 0 is clear (HF-59) */
++        }
++        return;
++    }
++    if (off >= DART_TTBR && off < DART_TTBR + 16 * WM1_DART_STREAMS) {
++        if (wm1_dart_write_allowed(d, (off - DART_TTBR) / 16, off)) {
++            d->ttbr[(off - DART_TTBR) / 16][((off - DART_TTBR) % 16) / 4] = v;
++        }
++        return;
++    }
++    /* PARAMS1, PARAMS2, ERROR_ADDR: read only; everything else is ignored */
++}
++
++static const MemoryRegionOps wm1_dart_ops = {
++    .read = wm1_dart_read,
++    .write = wm1_dart_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = { .min_access_size = 4, .max_access_size = 8 },
++};
++
++static void wm1_dart_print_counters(void)
++{
++    if (!wm1_trace_enabled()) {
++        return;
++    }
++    for (int i = 0; i < 2; i++) {
++        WM1DartState *d = wm1_dart_all[i];
++
++        if (d) {
++            fprintf(stderr, "WM1-DART inst=%d writes=%" PRIu64 " blocked=%" PRIu64 " faults=%" PRIu64
++                    " irq_rises=%" PRIu64 " ok=%" PRIu64 " error=0x%x\n",
++                    i, d->n_write, d->n_blocked, d->n_fault, d->n_irq_rise, d->n_ok, d->error);
++        }
++    }
++}
++
++static void wm1_dart_reset(DeviceState *dev)
++{
++    WM1DartState *d = WM1_DART(dev);
++    unsigned used = d->instance;                       /* HF-42: stream 0 on the first DART, stream 1 on the second */
++    int st = wm1_var("HF-33");
++    uint32_t bypass_tcr = TCR_BYPASS_DART | TCR_BYPASS_DAPF;
++
++    WM1_FACT("HF-33");
++    WM1_FACT("HF-44");
++    wm1_hyp("HF-33");
++    wm1_hyp("HF-44");
++    memset(d->tcr, 0, sizeof(d->tcr));
++    memset(d->ttbr, 0, sizeof(d->ttbr));
++    d->params1 = (uint32_t)(wm1_var("HF-44") == 0 ? 14 : 12) << 24;
++    d->params2 = st == ST_NO_BYPASS_SUPPORT ? 0 : 1;
++    d->config = 0;
++    d->streams_enable = 1u << used;
++    WM1_FACT("HF-61");
++    if (d->instance == 1 && wm1_var("HF-61") == 1) {
++        wm1_hyp("HF-61");
++        d->streams_enable = 0;                         /* stream-disabled: the second DART has no enabled stream */
++    }
++    d->stream_select = d->stream_command = 0;
++    d->invalidated = false;
++    d->error = d->error_addr_lo = d->error_addr_hi = 0;
++    switch (st) {
++    case ST_UNLOCKED_BYPASS:
++        d->tcr[used] = bypass_tcr;
++        break;
++    case ST_UNLOCKED_TRANSLATE_EMPTY:
++    case ST_NO_BYPASS_SUPPORT:
++        d->tcr[used] = TCR_TRANSLATE;                  /* the TTBRs stay invalid: nothing is mapped */
++        break;
++    case ST_LOCKED_TRANSLATE_EMPTY:
++        d->tcr[used] = TCR_TRANSLATE;
++        d->config = CONFIG_LOCK;
++        break;
++    case ST_LOCKED_BYPASS:
++        d->tcr[used] = bypass_tcr;
++        d->config = CONFIG_LOCK;
++        break;
++    case ST_ERROR_PENDING:
++        d->tcr[used] = bypass_tcr;                     /* a leftover error of the boot loader's run */
++        d->error = ERR_FLAG | ((used & 0xf) << 24) | ERR_READ_FAULT | ERR_NO_PTE;
++        d->error_addr_lo = 0x1000;
++        break;
++    }
++    d->irq_level = false;
++    wm1_dart_update_irq(d);
++    d->n_write = d->n_blocked = d->n_fault = d->n_irq_rise = d->n_ok = 0;
++    if (d->irq_level) {
++        d->n_irq_rise = 1;
++    }
++}
++
++static void wm1_dart_realize(DeviceState *dev, Error **errp)
++{
++    WM1DartState *d = WM1_DART(dev);
++    SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
++
++    if (d->instance > 1) {
++        error_setg(errp, "watari-dart: instance must be 0 or 1");
++        return;
++    }
++    memory_region_init_io(&d->iomem, OBJECT(dev), &wm1_dart_ops, d, "watari-dart", 0x4000);
++    sysbus_init_mmio(sbd, &d->iomem);
++    sysbus_init_irq(sbd, &d->irq);
++    wm1_dart_all[d->instance] = d;
++    if (!wm1_dart_exit_registered) {
++        wm1_dart_exit_registered = true;
++        atexit(wm1_dart_print_counters);
++    }
++}
++
++static const Property wm1_dart_properties[] = {
++    DEFINE_PROP_UINT32("instance", WM1DartState, instance, 0),
++};
++
++static void wm1_dart_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = wm1_dart_realize;
++    device_class_set_legacy_reset(dc, wm1_dart_reset);
++    device_class_set_props(dc, wm1_dart_properties);
++    dc->desc = "Watari DART of the t8103 USB controller (m1-like bench)";
++    dc->user_creatable = false;
++}
++
++static const TypeInfo wm1_dart_info = {
++    .name = TYPE_WM1_DART,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(WM1DartState),
++    .class_init = wm1_dart_class_init,
++};
++
++static void wm1_dart_register_types(void)
++{
++    type_register_static(&wm1_dart_info);
++}
++
++type_init(wm1_dart_register_types)
+diff -urN a/hw/arm/watari_m1_dwc3.c b/hw/arm/watari_m1_dwc3.c
+--- a/hw/arm/watari_m1_dwc3.c
++++ b/hw/arm/watari_m1_dwc3.c
+@@ -0,0 +1,310 @@
++/*
++ * Watari m1-like bench: wm1-dwc3, the DWC3 of the t8103 USB controller 0 (patch 0010).
++ *
++ * HF-48: one MMIO window of 0xcd00 bytes at 0x3_8228_0000. The xHCI registers sit at the bottom: they are QEMU's own
++ * xHCI model (the sysbus device "sysbus-xhci", reused as it is; this file forwards the accesses to it). From +0xc100
++ * the DWC3 global block: GCTL at +0xc110, GSNPSID at +0xc120 (HF-49), GHWPARAMS0 at +0xc140 (HF-52). AIC IRQ 777
++ * carries the xHCI interrupter 0 (HF-48).
++ *
++ * The DMA of the xHCI goes through an IOMMU region (QEMU's IOMMU API) that asks the two DART instances for every
++ * access (HF-54): this is where bypass (HF-32), translation (HF-34) and DART faults (HF-45) reach the controller.
++ * The model keeps no cache and no PHY, knows nothing of tipd or VBUS, and does not model the Apple vendor block
++ * (0x3_8228_cd00) nor the interrupts 778-780 and 736 (HARDWARE-FACTS section 5). The xHCI block is QEMU's layout (0x4000 bytes,
++ * CAPLENGTH 0x40, DBOFF 0x2000, RTSOFF 0x1000), not the real 0x8000 one: a consumer must read CAPLENGTH, DBOFF and RTSOFF.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "hw/arm/watari_m1.h"
++#include "hw/arm/watari_m1_usb.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "qemu/bswap.h"
++#include "qemu/module.h"
++#include "system/address-spaces.h"
++
++#define DWC3_SIZE        0xcd00
++#define XHCI_LEN         0x4000        /* QEMU's xHCI register block */
++#define XHCI_USBSTS      0x44          /* operational base 0x40 + 4: QEMU's xHCI layout */
++#define USBSTS_HCH       (1u << 0)
++#define USBSTS_CNR       (1u << 11)
++#define DWC3_GCTL        0xc110
++#define DWC3_GSNPSID     0xc120
++#define DWC3_GHWPARAMS0  0xc140
++#define GCTL_CORESOFTRESET (1u << 11)
++#define GCTL_PRTCAPDIR_SHIFT 12
++#define GCTL_PRTCAPDIR_MASK  (3u << GCTL_PRTCAPDIR_SHIFT)
++#define PRTCAP_HOST      1u
++#define PRTCAP_DEVICE    2u
++
++struct WM1Dwc3State {
++    SysBusDevice parent_obj;
++
++    MemoryRegion mem;
++    IOMMUMemoryRegion dma;
++    DeviceState *xhci;
++    AddressSpace xhci_as;
++    qemu_irq irq;
++    WM1DartState *dart[2];
++
++    uint32_t gctl;
++    uint64_t n_xhci_read, n_xhci_write, n_dma_ok, n_dma_fault, n_mismatch;
++};
++
++static WM1Dwc3State *wm1_dwc3_exit_dev;
++
++static uint32_t wm1_dwc3_prtcapdir(const WM1Dwc3State *s)
++{
++    return (s->gctl & GCTL_PRTCAPDIR_MASK) >> GCTL_PRTCAPDIR_SHIFT;
++}
++
++/* HF-56: with the core in device mode the xHCI registers are not valid. */
++static bool wm1_dwc3_xhci_visible(const WM1Dwc3State *s)
++{
++    WM1_FACT("HF-56");
++    if (wm1_var("HF-56") == 1) {
++        return true;                               /* xhci-always-visible */
++    }
++    wm1_hyp("HF-56");
++    return wm1_dwc3_prtcapdir(s) == PRTCAP_HOST;
++}
++
++static uint64_t wm1_dwc3_read(void *opaque, hwaddr off, unsigned size)
++{
++    WM1Dwc3State *s = opaque;
++    uint8_t b[8] = { 0 };
++    uint64_t v;
++
++    WM1_FACT("HF-48");
++    if (off < XHCI_LEN) {
++        if (!wm1_dwc3_xhci_visible(s)) {
++            return 0;
++        }
++        s->n_xhci_read++;
++        address_space_read(&s->xhci_as, off, MEMTXATTRS_UNSPECIFIED, b, size);
++        v = ldn_le_p(b, size);
++        if (off <= XHCI_USBSTS && off + size > XHCI_USBSTS) {
++            unsigned sh = (XHCI_USBSTS - off) * 8;
++
++            WM1_FACT("HF-55");
++            wm1_hyp("HF-55");
++            switch (wm1_var("HF-55")) {
++            case 2:                                /* hch-never-set */
++                v &= ~((uint64_t)USBSTS_HCH << sh);
++                break;
++            case 3:                                /* cnr-stuck */
++                v |= (uint64_t)USBSTS_CNR << sh;
++                break;
++            default:
++                break;
++            }
++        }
++        return v;
++    }
++    switch (off) {
++    case DWC3_GCTL:
++        return s->gctl;
++    case DWC3_GSNPSID:
++        WM1_FACT("HF-51");
++        wm1_hyp("HF-51");
++        switch (wm1_var("HF-51")) {
++        case 0:
++            return 0x5533330a;                     /* dwc3-330a */
++        case 1:
++            return 0x3331190a;                     /* dwc31-190a */
++        default:
++            return 0x12345678;                     /* unsupported-id */
++        }
++    case DWC3_GHWPARAMS0:
++        WM1_FACT("HF-52");
++        wm1_hyp("HF-52");
++        WM1_FACT("HF-60");
++        wm1_hyp("HF-60");
++        return ((wm1_var("HF-52") == 0 ? 36u : 32u) << 24) | (64u << 8) | (wm1_var("HF-60") == 0 ? 2u : 0u);   /* mode [2:0]: 2 = DRD */
++    default:
++        return 0;
++    }
++}
++
++static void wm1_dwc3_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
++{
++    WM1Dwc3State *s = opaque;
++    uint8_t b[8];
++
++    WM1_FACT("HF-48");
++    if (off < XHCI_LEN) {
++        if (!wm1_dwc3_xhci_visible(s)) {
++            return;
++        }
++        s->n_xhci_write++;
++        stn_le_p(b, size, val);
++        address_space_write(&s->xhci_as, off, MEMTXATTRS_UNSPECIFIED, b, size);
++        return;
++    }
++    if (off == DWC3_GCTL) {
++        uint32_t v = val;
++
++        WM1_FACT("HF-50");
++        wm1_hyp("HF-50");
++        if ((v & GCTL_CORESOFTRESET) && wm1_var("HF-55") != 1) {
++            v &= ~GCTL_CORESOFTRESET;              /* the soft reset completes at once and clears itself */
++        } else if (v & GCTL_CORESOFTRESET) {
++            wm1_hyp("HF-55");                      /* core-reset-stuck: the bit never clears */
++        }
++        s->gctl = v;
++    }
++    /* GSNPSID, GHWPARAMS0 and the rest of the window: read only or not modelled */
++}
++
++static const MemoryRegionOps wm1_dwc3_ops = {
++    .read = wm1_dwc3_read,
++    .write = wm1_dwc3_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = { .min_access_size = 1, .max_access_size = 8 },
++};
++
++/* HF-54: both DARTs must pass the access (a fault in either aborts it); the output address is the first one's. */
++static IOMMUTLBEntry wm1_dwc3_translate(IOMMUMemoryRegion *iommu, hwaddr addr,
++                                        IOMMUAccessFlags flag, int iommu_idx)
++{
++    WM1Dwc3State *s = container_of(iommu, WM1Dwc3State, dma);
++    bool is_write = (flag & IOMMU_WO) != 0;
++    uint64_t out0 = 0, out1 = 0;
++    bool ok;
++
++    WM1_FACT("HF-54");
++    wm1_hyp("HF-54");
++    ok = wm1_dart_access(s->dart[0], 0, addr, is_write, &out0);
++    if (ok && wm1_var("HF-54") == 0) {
++        ok = wm1_dart_access(s->dart[1], 1, addr, is_write, &out1);
++    }
++    if (ok && wm1_var("HF-54") == 0 && out0 != out1) {
++        wm1_hyp("HF-54");                           /* the two DARTs disagree: the first one's address is used */
++        if (++s->n_mismatch <= 4 && wm1_trace_enabled()) {
++            fprintf(stderr, "WM1-TRACE dart-output-mismatch iova=0x%" PRIx64 " dart0=0x%" PRIx64 " dart1=0x%" PRIx64 "\n",
++                    (uint64_t)addr, out0, out1);
++        }
++    }
++    if (ok) {
++        s->n_dma_ok++;
++    } else {
++        s->n_dma_fault++;
++    }
++    return (IOMMUTLBEntry) {
++        .target_as = &address_space_memory,
++        .iova = addr & ~(hwaddr)0x3fff,
++        .translated_addr = out0 & ~(hwaddr)0x3fff,
++        .addr_mask = 0x3fff,
++        .perm = ok ? IOMMU_RW : IOMMU_NONE,
++    };
++}
++
++static void wm1_dwc3_irq_in(void *opaque, int n, int level)
++{
++    WM1Dwc3State *s = opaque;
++
++    qemu_set_irq(s->irq, level);
++}
++
++static void wm1_dwc3_print_counters(void)
++{
++    WM1Dwc3State *s = wm1_dwc3_exit_dev;
++
++    if (s && wm1_trace_enabled()) {
++        fprintf(stderr, "WM1-DWC3 xhci_reads=%" PRIu64 " xhci_writes=%" PRIu64 " dma_ok=%" PRIu64
++                " dma_fault=%" PRIu64 " dart_mismatch=%" PRIu64 " gctl=0x%x\n",
++                s->n_xhci_read, s->n_xhci_write, s->n_dma_ok, s->n_dma_fault, s->n_mismatch, s->gctl);
++    }
++}
++
++static void wm1_dwc3_reset(DeviceState *dev)
++{
++    WM1Dwc3State *s = WM1_DWC3(dev);
++
++    WM1_FACT("HF-50");
++    wm1_hyp("HF-50");
++    /* after m1n1 the core is halted in device mode (HF-50) */
++    s->gctl = (wm1_var("HF-50") == 0 ? PRTCAP_DEVICE : PRTCAP_HOST) << GCTL_PRTCAPDIR_SHIFT;
++    s->n_xhci_read = s->n_xhci_write = s->n_dma_ok = s->n_dma_fault = s->n_mismatch = 0;
++}
++
++static void wm1_dwc3_realize(DeviceState *dev, Error **errp)
++{
++    WM1Dwc3State *s = WM1_DWC3(dev);
++    SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
++
++    if (!s->dart[0] || !s->dart[1]) {
++        error_setg(errp, "watari-dwc3: the links dart0 and dart1 are required");
++        return;
++    }
++    memory_region_init_iommu(&s->dma, sizeof(s->dma), TYPE_WM1_DWC3_IOMMU, OBJECT(dev),
++                             "watari-dwc3-dma", 1ULL << 36);
++
++    s->xhci = qdev_new("sysbus-xhci");
++    object_property_add_child(OBJECT(dev), "xhci", OBJECT(s->xhci));
++    object_unref(OBJECT(s->xhci));
++    qdev_prop_set_uint32(s->xhci, "intrs", 1);
++    WM1_FACT("HF-53");
++    wm1_hyp("HF-53");
++    if (wm1_var("HF-53") == 1) {                   /* ac64-off: HCCPARAMS1.AC64 reads 0 (QEMU option added by this patch) */
++        object_property_set_bool(OBJECT(s->xhci), "wm1-ac64", false, &error_abort);
++    }
++    object_property_set_link(OBJECT(s->xhci), "dma", OBJECT(&s->dma), &error_abort);
++    if (!sysbus_realize(SYS_BUS_DEVICE(s->xhci), errp)) {
++        return;
++    }
++    address_space_init(&s->xhci_as, sysbus_mmio_get_region(SYS_BUS_DEVICE(s->xhci), 0), "watari-xhci-regs");
++    qdev_init_gpio_in(dev, wm1_dwc3_irq_in, 1);
++    sysbus_connect_irq(SYS_BUS_DEVICE(s->xhci), 0, qdev_get_gpio_in(dev, 0));
++
++    memory_region_init_io(&s->mem, OBJECT(dev), &wm1_dwc3_ops, s, "watari-dwc3", DWC3_SIZE);
++    sysbus_init_mmio(sbd, &s->mem);
++    sysbus_init_irq(sbd, &s->irq);
++    wm1_dwc3_exit_dev = s;
++    atexit(wm1_dwc3_print_counters);
++}
++
++static const Property wm1_dwc3_properties[] = {
++    DEFINE_PROP_LINK("dart0", WM1Dwc3State, dart[0], TYPE_WM1_DART, WM1DartState *),
++    DEFINE_PROP_LINK("dart1", WM1Dwc3State, dart[1], TYPE_WM1_DART, WM1DartState *),
++};
++
++static void wm1_dwc3_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = wm1_dwc3_realize;
++    device_class_set_legacy_reset(dc, wm1_dwc3_reset);
++    device_class_set_props(dc, wm1_dwc3_properties);
++    dc->desc = "Watari DWC3 with QEMU's xHCI behind two DARTs (m1-like bench)";
++    dc->user_creatable = false;
++}
++
++static void wm1_dwc3_iommu_class_init(ObjectClass *klass, const void *data)
++{
++    IOMMUMemoryRegionClass *imrc = IOMMU_MEMORY_REGION_CLASS(klass);
++
++    imrc->translate = wm1_dwc3_translate;
++}
++
++static const TypeInfo wm1_dwc3_info = {
++    .name = TYPE_WM1_DWC3,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(WM1Dwc3State),
++    .class_init = wm1_dwc3_class_init,
++};
++
++static const TypeInfo wm1_dwc3_iommu_info = {
++    .name = TYPE_WM1_DWC3_IOMMU,
++    .parent = TYPE_IOMMU_MEMORY_REGION,
++    .class_init = wm1_dwc3_iommu_class_init,
++};
++
++static void wm1_dwc3_register_types(void)
++{
++    type_register_static(&wm1_dwc3_info);
++    type_register_static(&wm1_dwc3_iommu_info);
++}
++
++type_init(wm1_dwc3_register_types)
+diff -urN a/hw/usb/hcd-xhci.c b/hw/usb/hcd-xhci.c
+--- a/hw/usb/hcd-xhci.c
++++ b/hw/usb/hcd-xhci.c
+@@ -2764,7 +2764,7 @@
+         ret = 0x00000000;
+         break;
+     case 0x10: /* HCCPARAMS */
+-        if (sizeof(dma_addr_t) == 4) {
++        if (sizeof(dma_addr_t) == 4 || !xhci->wm1_ac64) {
+             ret = 0x00080000 | (xhci->max_pstreams_mask << 12);
+         } else {
+             ret = 0x00080001 | (xhci->max_pstreams_mask << 12);
+@@ -3654,6 +3654,7 @@
+ static const Property xhci_properties[] = {
+     DEFINE_PROP_BIT("streams", XHCIState, flags,
+                     XHCI_FLAG_ENABLE_STREAMS, true),
++    DEFINE_PROP_BOOL("wm1-ac64", XHCIState, wm1_ac64, true),
+     DEFINE_PROP_UINT32("p2",    XHCIState, numports_2, 4),
+     DEFINE_PROP_UINT32("p3",    XHCIState, numports_3, 4),
+     DEFINE_PROP_LINK("host",    XHCIState, hostOpaque, TYPE_DEVICE,
+diff -urN a/hw/usb/hcd-xhci.h b/hw/usb/hcd-xhci.h
+--- a/hw/usb/hcd-xhci.h
++++ b/hw/usb/hcd-xhci.h
+@@ -189,6 +189,7 @@
+     uint32_t numports_3;
+     uint32_t numintrs;
+     uint32_t numslots;
++    bool wm1_ac64;          /* Watari bench: HCCPARAMS1.AC64 (HF-53); default true = stock QEMU */
+     uint32_t flags;
+     uint32_t max_pstreams_mask;
+     void (*intr_update)(XHCIState *s, int n, bool enable);
+diff -urN a/include/hw/arm/virt.h b/include/hw/arm/virt.h
+--- a/include/hw/arm/virt.h
++++ b/include/hw/arm/virt.h
+@@ -182,6 +182,7 @@
+     bool m1_like;           /* Watari: M1-like machine (m1-like=on) */
+     char *wm1_var;          /* Watari: variant assignments "HF-17=gate-ignored+..." */
+     bool wm1_trace;         /* Watari: wm1-trace=on */
++    bool wm1_usb;           /* Watari: DARTs and DWC3 of USB controller 0 (wm1-usb=on) */
+     struct WM1FiqHub *wm1_hub;
+     bool ras;
+     bool mte;
+diff -urN a/include/hw/arm/watari_m1_usb.h b/include/hw/arm/watari_m1_usb.h
+--- a/include/hw/arm/watari_m1_usb.h
++++ b/include/hw/arm/watari_m1_usb.h
+@@ -0,0 +1,56 @@
++/*
++ * Watari m1-like bench: the DART and the DWC3/xHCI of the t8103 USB controller 0 (patch 0010).
++ * Written from the fact ledger (docs/design/m1-like-bench/HARDWARE-FACTS.md, rows HF-30 to HF-35 and
++ * HF-42 to HF-56) and public documents only; the model author has not read the layer's Apple code
++ * nor any USB driver of the project (ADR draft-m1-bench-independence).
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#ifndef HW_ARM_WATARI_M1_USB_H
++#define HW_ARM_WATARI_M1_USB_H
++
++#include "hw/core/sysbus.h"
++#include "system/memory.h"
++#include "qom/object.h"
++
++#define WM1_DART_STREAMS 16
++
++#define TYPE_WM1_DART "watari-dart"
++OBJECT_DECLARE_SIMPLE_TYPE(WM1DartState, WM1_DART)
++
++#define TYPE_WM1_DWC3 "watari-dwc3"
++OBJECT_DECLARE_SIMPLE_TYPE(WM1Dwc3State, WM1_DWC3)
++
++#define TYPE_WM1_DWC3_IOMMU "watari-dwc3-iommu"
++
++/* One window of a DART (HF-42, HF-43). */
++struct WM1DartState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq;
++    uint32_t instance;                  /* property: 0 = first DART (stream 0), 1 = second (stream 1) */
++
++    uint32_t params1, params2;          /* HF-43, HF-44 */
++    uint32_t config;                    /* HF-47: bit 15 = lock */
++    uint32_t streams_enable;
++    uint32_t stream_select;
++    uint32_t stream_command;
++    bool invalidated;                   /* an INVALIDATE was written (HF-46 stuck-busy) */
++    uint32_t tcr[WM1_DART_STREAMS];
++    uint32_t ttbr[WM1_DART_STREAMS][4];
++    uint32_t error;                     /* HF-45 */
++    uint32_t error_addr_lo, error_addr_hi;
++    bool irq_level;
++
++    /* counters printed at exit with wm1-trace=on */
++    uint64_t n_write, n_blocked, n_fault, n_irq_rise, n_ok;
++};
++
++/*
++ * One DMA access of stream 'sid' at bus address 'iova' (HF-30 to HF-34, HF-45): true = allowed, *out is the output
++ * address; false = the access is aborted and the fault is latched in the DART (ERROR, ERROR_ADDR, IRQ).
++ */
++bool wm1_dart_access(WM1DartState *d, unsigned sid, uint64_t iova, bool is_write, uint64_t *out);
++
++#endif

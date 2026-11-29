@@ -115,3 +115,19 @@ Branch `marco/m1bench-part1`. Nothing below was run on QEMU (rule of the night: 
 | P1-6 build window and PASS run | **not done** (needs W1) | |
 | P1-7 variants and mutation run | **not done** (declared outcomes are in `variants.conf`) | |
 The PASS criteria 1 (build), 2 (regression), 4 (conformance values), 5 (smoke), 6 (variants), 7 (report with sensitivities), 8 (twice) need QEMU; 3 (`check_*`) holds now; 9 (independent verification) is for Opus.
+
+## 7. Part 3: state after the implementation session (2026-11-29, Phase A: no QEMU built, none run)
+Branch `marco/m1bench-part3` (from `marco/m3a-night1`).
+
+| Task | State | Evidence |
+|---|---|---|
+| P3-0 source read | **done** | SOURCE-READ.md section 7; HF-34 stays ASM (no public PTE text reachable) |
+| ledger | **done**: HF-33/HF-34 rewritten, HF-42..HF-56 added | `check_facts.py` ok (56 rows) |
+| P3-1/P3-2 patch 0010 | **written, applies with no fuzz, the new C files and `virt.c` pass `clang -fsyntax-only` against the 11.1.2 build flags**; not built, not run | `check-patches.sh` ok |
+| P3-3 checks | **done on the host**: U4-U8, B10, B11 as log judges (`checks.py judge_usb`), 26 part-3 scenarios in `variants.conf`, `tests/test_usb_bench.py` (an emulation of probe + model replayed through the judge for every scenario) | unit tests ok |
+| probe | **written, compiles without warnings, never run** | `el2/guest/bench/usbprobe.c`, `build-usbprobe.sh` |
+| P3-4 window W3 (build and run) | **not done** | needs Opus's go |
+Cut: B12 (needs the layer and a driver), the guest side of U8 (vSPI 809), DTS fragment for the xHCI node (the probe does not read the FDT), the part-3 mutation report beyond the scenarios above.
+
+## 8. Part 3: window W3 (2026-11-29, Phase B)
+`tools/qemu-watari/build.sh --clean` from the local tarball (nothing downloaded): 0 compiler warnings (one meson note about a static `iconv`), log `$WATARI_DATA/run/m1bench-part3/build.log`. Regression: `run-aic.sh` PASS, `run-m1-6.sh` PASS, `P1-conform`, `P1-smoke-trap-s3`, `P1-smoke-notc` unchanged (declared outcomes held). Part 3: all 29 `P3-*` scenarios held their declared outcomes on the first run (both bases twice, identical verdicts); no log pattern needed calibration. Sensitivity: HF-50 and HF-56 are dead for this probe (the probe reads the pre-switch window but no verdict depends on it); HF-58, HF-59, HF-60 are not exercised. What the run showed beyond the emulation: the model sees DMA word by word (16 faults for one failed command, one IRQ rise), the last latched fault is `+0xc` of the ring, not its start (the judge accepts the first 0x40 bytes), QEMU's HCCPARAMS1 is 0x87001 (pstreams mask), and the NOOP completion event is posted synchronously on the doorbell write (the probe's polling assumption held). This matrix is bench-consistent only; it does not answer Q-U1.

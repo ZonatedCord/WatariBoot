@@ -28,6 +28,12 @@ import variants  # noqa: E402
 CLAIM = ("Claim vocabulary: every PASS below is **bench-consistent** (our model and our layer agree on assumptions that are "
          "written in the ledger), not **verified** on the Apple M1. Rows graded ASM stay open until an M1 day measures them.")
 
+CLAIM_P3 = ("Part 3 (DART and DWC3/xHCI): this matrix shows how our software reacts to each assumption. It does not answer Q-U1 "
+            "(HF-32, the width of the DART bypass, stays ASM). QEMU has no cache model: coherency (`_CCA`) is not tested. "
+            "The model's xHCI block is QEMU's 0x4000-byte layout (CAPLENGTH 0x40, RTSOFF 0x1000), not the real 0x8000 one. "
+            "The checks U4-U8 and tools/m1bench/tests/test_usb_bench.py prove only self-consistency (the judge, the expectation table "
+            "and our emulation agree); real evidence comes only from a run of the patched QEMU.")
+
 
 def run_dirs(logs):
     out = []
@@ -105,6 +111,8 @@ def main(argv):
         only = {sid}
 
     lines = ["# M1-like bench report", "", CLAIM, ""]
+    if any(s.kind == "probe" and sid in runs for sid, s in scen.items()):
+        lines += [CLAIM_P3, ""]
     all_ok, diffs, observed_by = True, [], {}
     for sid, s in scen.items():
         rl = runs.get(sid)

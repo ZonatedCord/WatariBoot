@@ -31,3 +31,9 @@ The result prepares the M1 day (which DART registers to read, what to log) and s
 ## Alternatives
 - A DMA-proxy device that rewrites addresses without the IOMMU API: simpler, but does not exercise QEMU's translation path and says nothing about fault reporting.
 - Skip the DART until the M1 day has read PARAMS/TCR/lock bit (planned, read-only): possible; part 3 then moves after that day. Marco decides (PRD section 9).
+
+## Amendment 2026-11-29 (part 3 written, patch 0010)
+- The controller has **two** DART instances (stream 0 on the first, stream 1 on the second: `re/usb-route.md` section 2.1), so the IOMMU region does not belong to one DART. It belongs to the DWC3 model (`watari-dwc3-iommu`), which asks both `watari-dart` devices for every access (ledger row HF-54: both must pass, the output address is the first one's; alternative `dart0-only`). A `watari-dart` is a register block plus the function `wm1_dart_access()`.
+- The sysbus xHCI `dma` link exists in 11.1.2 (SOURCE-READ section 7): no fallback needed.
+- Translate mode is kept but **simplified**: the Apple PTE format was not read (HF-34 stays ASM), the model uses a documented three-level 16 KB format; a consumer that builds Apple-format tables would not be understood by it. The cut-line variant `no-translate` makes every walk fault, which is what a part-3 run without translation would look like.
+- Observation without the layer: the matrix is run by a bare EL2 probe (`el2/guest/bench/usbprobe.c`), so B10 and B11 are judged from the probe's lines; B12 and the layer's guard counting IRQ 781 need the layer and a USB driver and remain for the window after the driver exists.
