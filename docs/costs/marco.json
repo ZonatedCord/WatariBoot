@@ -134,6 +134,31 @@
         }
       }
     },
+    "4a431aa57516": {
+      "models": {
+        "claude-haiku-5-5": {
+          "cache_read": 5572652,
+          "cache_write_1h": 0,
+          "cache_write_5m": 541952,
+          "input": 114,
+          "output": 70593
+        },
+        "claude-opus-5-5": {
+          "cache_read": 24642547,
+          "cache_write_1h": 844313,
+          "cache_write_5m": 0,
+          "input": 398,
+          "output": 123987
+        },
+        "claude-sonnet-5-5": {
+          "cache_read": 188289347,
+          "cache_write_1h": 0,
+          "cache_write_5m": 6182393,
+          "input": 2532,
+          "output": 1405567
+        }
+      }
+    },
     "5c750aeeed9f": {
       "models": {
         "claude-fable-5-2": {
@@ -256,11 +281,11 @@
           "output": 50110
         },
         "claude-opus-5-5": {
-          "cache_read": 6809204,
-          "cache_write_1h": 187393,
+          "cache_read": 10045513,
+          "cache_write_1h": 204233,
           "cache_write_5m": 0,
-          "input": 102,
-          "output": 42923
+          "input": 140,
+          "output": 53146
         },
         "claude-sonnet-5-5": {
           "cache_read": 20770462,
