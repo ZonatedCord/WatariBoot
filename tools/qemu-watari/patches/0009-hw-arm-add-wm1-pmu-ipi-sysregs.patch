@@ -1,0 +1,324 @@
+Subject: [PATCH 9/9] hw/arm: add the Apple PMU, uncore PMU and IPI_SR registers (m1-like bench, HF-21 HF-24 HF-25 HF-40 HF-41)
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+diff -urN a/hw/arm/watari_m1_hub.c b/hw/arm/watari_m1_hub.c
+--- a/hw/arm/watari_m1_hub.c
++++ b/hw/arm/watari_m1_hub.c
+@@ -117,8 +117,23 @@
+ {
+     WM1FiqHub *h = owner;
+ 
+-    if (id == WM1_REG_VM_TMR_FIQ_ENA) {
++    WM1HubCore *c = &h->core[core];
++
++    switch (id) {
++    case WM1_REG_VM_TMR_FIQ_ENA:
+         wm1_recompute(h, core);         /* gate change: the line may already be high */
++        break;
++    case WM1_REG_PMCR0:                 /* HF-24 */
++    case WM1_REG_UPMCR0:                /* HF-40 */
++    case WM1_REG_UPMSR:
++    case WM1_REG_IPI_SR:                /* HF-21 */
++        c->level[WM1_SRC_PMU] = wm1_pmu_fiq_level(&c->st);
++        c->level[WM1_SRC_UPMU] = wm1_upmu_fiq_level(&c->st);
++        c->level[WM1_SRC_IPI] = wm1_ipi_fiq_level(&c->st);
++        wm1_recompute(h, core);
++        break;
++    default:
++        break;
+     }
+ }
+ 
+@@ -140,7 +155,7 @@
+         if (c->pin) {
+             qemu_set_irq(c->pin, 0);
+         }
+-        c->st.vm_tmr_fiq_ena = 0;   /* gates closed out of reset [hypothesis, HF-16] */
++        wm1_sysregs_reset(&c->st);  /* gates closed out of reset [hypothesis, HF-16]; PMU/IPI state 0 */
+     }
+ }
+ 
+diff -urN a/hw/arm/watari_m1_sysregs.c b/hw/arm/watari_m1_sysregs.c
+--- a/hw/arm/watari_m1_sysregs.c
++++ b/hw/arm/watari_m1_sysregs.c
+@@ -14,6 +14,7 @@
+ #include "target/arm/cpu.h"
+ #include "target/arm/cpregs.h"
+ #include "target/arm/cpu-features.h"
++#include "qemu/timer.h"
+ 
+ typedef struct WM1Bank {
+     WM1State *st;
+@@ -61,6 +62,195 @@
+ };
+ 
+ /*
++ * Apple core PMU, uncore PMU and fast-IPI status registers (HF-21, HF-24, HF-25, HF-40, HF-41).
++ *
++ * Public sources give the encodings and the interrupt-relevant bits only (Linux
++ * arch/arm64/include/asm/apple_m1_pmu.h and drivers/irqchip/irq-apple-aic.c, as read facts).
++ * Everything else (reset values, which bits are writable, the access level, how PMC0 counts) is
++ * ASM and modelled conservatively: plain read/write storage that resets to 0, except UPMSR
++ * (read-as-zero, write-ignored: no uncore event is modelled, so IACT never rises) and
++ * IPI_SR (write 1 to bit 0 clears it; nothing in this part sets it, because the fast-IPI sender
++ * IPI_RR_* is not modelled yet).
++ * Only PMCR0, UPMCR0 and IPI_SR feed the FIQ hub (see the *_fiq_level functions).
++ */
++#define WM1_PMC0_CYCLES_PER_NS 3   /* HF-25 ASM: a 3 GHz-ish clock on the virtual timeline */
++#define WM1_PMCR0_IMODE_SHIFT 8
++#define WM1_PMCR0_IACT (1ULL << 11)
++#define WM1_PMCR1_COUNT_EL0_CNT0 (1ULL << 8)
++#define WM1_PMCR1_COUNT_EL1_CNT0 (1ULL << 16)
++#define WM1_IMODE_FIQ 4
++#define WM1_UPMCR0_IMODE_SHIFT 16
++
++bool wm1_pmu_fiq_level(const WM1State *st)
++{
++    WM1_FACT("HF-24");
++    /* HF-24: IMODE == FIQ and IACT set asserts the core PMU FIQ. */
++    return ((st->pmcr0 >> WM1_PMCR0_IMODE_SHIFT) & 7) == WM1_IMODE_FIQ &&
++           (st->pmcr0 & WM1_PMCR0_IACT);
++}
++
++bool wm1_upmu_fiq_level(const WM1State *st)
++{
++    WM1_FACT("HF-40");
++    /* HF-40: UPMCR0.IMODE == FIQ and UPMSR.IACT set asserts the uncore PMU FIQ. */
++    return ((st->upmcr0 >> WM1_UPMCR0_IMODE_SHIFT) & 7) == WM1_IMODE_FIQ &&
++           (st->upmsr & 1);
++}
++
++bool wm1_ipi_fiq_level(const WM1State *st)
++{
++    WM1_FACT("HF-21");
++    return st->ipi_sr & 1;     /* HF-21: level until cleared */
++}
++
++static bool wm1_pmc0_counting(const WM1State *st)
++{
++    WM1_FACT("HF-25");
++    switch (wm1_var("HF-25")) {
++    case 1:                    /* always-counts */
++        return true;
++    case 2:                    /* frozen */
++        return false;
++    default:                   /* assumed, wrap48: bit 0 of PMCR0 and an EL0/EL1 filter bit of PMCR1 */
++        return (st->pmcr0 & 1) &&
++               (st->pmcr1 & (WM1_PMCR1_COUNT_EL0_CNT0 | WM1_PMCR1_COUNT_EL1_CNT0));
++    }
++}
++
++static uint64_t wm1_pmc0_value(const WM1State *st)
++{
++    uint64_t v = st->pmc0_base;
++
++    if (st->pmc0_running) {
++        int64_t dt = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - st->pmc0_start_ns;
++
++        v += (uint64_t)dt * WM1_PMC0_CYCLES_PER_NS;
++    }
++    if (wm1_var("HF-25") == 3) {           /* wrap48 */
++        v &= (1ULL << 48) - 1;
++    }
++    return v;
++}
++
++/* Folds the elapsed count into the base and re-evaluates whether PMC0 counts (after any change of its inputs). */
++static void wm1_pmc0_resync(WM1State *st)
++{
++    st->pmc0_base = wm1_pmc0_value(st);
++    st->pmc0_start_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    st->pmc0_running = wm1_pmc0_counting(st);
++}
++
++void wm1_sysregs_reset(WM1State *st)
++{
++    memset(st, 0, sizeof(*st));
++    st->pmc0_start_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    st->pmc0_running = wm1_pmc0_counting(st);
++}
++
++static uint64_t wm1_apple_pmu_read(CPUARMState *env, WM1Reg id)
++{
++    WM1State *st = wm1_bank_of(env)->st;
++
++    wm1_hyp("HF-41");
++    switch (id) {
++    case WM1_REG_PMCR0:
++        wm1_hyp("HF-24");
++        return st->pmcr0;
++    case WM1_REG_PMCR1:
++        return st->pmcr1;
++    case WM1_REG_PMC0:
++        wm1_hyp("HF-25");
++        return wm1_pmc0_value(st);
++    case WM1_REG_UPMCR0:
++        return st->upmcr0;
++    case WM1_REG_UPMSR:
++        return st->upmsr;
++    case WM1_REG_IPI_SR:
++        return st->ipi_sr & 1;
++    default:
++        g_assert_not_reached();
++    }
++}
++
++static void wm1_apple_pmu_write(CPUARMState *env, WM1Reg id, uint64_t value)
++{
++    WM1Bank *b = wm1_bank_of(env);
++    WM1State *st = b->st;
++
++    wm1_hyp("HF-41");
++    switch (id) {
++    case WM1_REG_PMCR0:
++        wm1_hyp("HF-24");
++        wm1_pmc0_resync(st);               /* the old setting counted up to now */
++        st->pmcr0 = value;
++        st->pmc0_running = wm1_pmc0_counting(st);
++        break;
++    case WM1_REG_PMCR1:
++        wm1_pmc0_resync(st);
++        st->pmcr1 = value;
++        st->pmc0_running = wm1_pmc0_counting(st);
++        break;
++    case WM1_REG_PMC0:
++        wm1_hyp("HF-25");
++        st->pmc0_base = value;
++        st->pmc0_start_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++        st->pmc0_running = wm1_pmc0_counting(st);
++        break;
++    case WM1_REG_UPMCR0:
++        st->upmcr0 = value;
++        break;
++    case WM1_REG_UPMSR:
++        break;                             /* WI: no uncore event is modelled (HF-40) */
++    case WM1_REG_IPI_SR:
++        st->ipi_sr &= ~(value & 1);        /* HF-21: write 1 clears the pending bit */
++        break;
++    default:
++        g_assert_not_reached();
++    }
++    if (b->hooks && b->hooks->on_write) {
++        b->hooks->on_write(b->owner, b->core, id, value);
++    }
++}
++
++/* One read and one write function per register (ARMCPRegInfo has no opaque pointer in this QEMU). */
++#define WM1_APPLE_FNS(tag, id)                                              \
++    static uint64_t wm1_rd_##tag(CPUARMState *env, const ARMCPRegInfo *ri)  \
++    { return wm1_apple_pmu_read(env, id); }                                 \
++    static void wm1_wr_##tag(CPUARMState *env, const ARMCPRegInfo *ri,      \
++                             uint64_t value)                                \
++    { wm1_apple_pmu_write(env, id, value); }
++
++WM1_APPLE_FNS(pmcr0, WM1_REG_PMCR0)
++WM1_APPLE_FNS(pmcr1, WM1_REG_PMCR1)
++WM1_APPLE_FNS(pmc0, WM1_REG_PMC0)
++WM1_APPLE_FNS(upmcr0, WM1_REG_UPMCR0)
++WM1_APPLE_FNS(upmsr, WM1_REG_UPMSR)
++WM1_APPLE_FNS(ipi_sr, WM1_REG_IPI_SR)
++
++/* ARM_CP_OVERRIDE: the A57 base CPU defines S3_1_C15_C0_0 (L2ACTLR_EL1), which the M1 does not have (HF-24 owns that encoding).
++ * Register template for the HF-21 HF-24 HF-25 HF-40 registers below (access level: HF-41). */
++#define WM1_APPLE_REG(nm, tag, o1, cn, cm, o2, acc)                         \
++    { .name = "WM1_" nm, .state = ARM_CP_STATE_AA64,                        \
++      .opc0 = 3, .opc1 = o1, .crn = cn, .crm = cm, .opc2 = o2,              \
++      .access = acc, .type = ARM_CP_IO | ARM_CP_NO_RAW | ARM_CP_OVERRIDE,   \
++      .readfn = wm1_rd_##tag, .writefn = wm1_wr_##tag }
++
++/*
++ * HF-24 PMCR0_EL1 S3_1_C15_C0_0, HF-25 PMCR1_EL1 S3_1_C15_C1_0 and PMC0_EL1 S3_2_C15_C0_0,
++ * HF-40 UPMCR0_EL1 S3_7_C15_C0_4 and UPMSR_EL1 S3_7_C15_C6_4, HF-21 IPI_SR_EL1 S3_5_C15_C1_1.
++ * Access levels (HF-41, ASM): op1 = 1, 2 are EL1-accessible like the other EL1 registers,
++ * op1 = 5, 7 are EL2 only; variant el2-only makes all of them EL2 only.
++ */
++static const ARMCPRegInfo wm1_apple_pmu_regs[] = {
++    WM1_APPLE_REG("PMCR0_EL1", pmcr0, 1, 15, 0, 0, PL1_RW),
++    WM1_APPLE_REG("PMCR1_EL1", pmcr1, 1, 15, 1, 0, PL1_RW),
++    WM1_APPLE_REG("PMC0_EL1", pmc0, 2, 15, 0, 0, PL1_RW),
++    WM1_APPLE_REG("UPMCR0_EL1", upmcr0, 7, 15, 0, 4, PL2_RW),
++    WM1_APPLE_REG("UPMSR_EL1", upmsr, 7, 15, 6, 4, PL2_RW),
++    WM1_APPLE_REG("IPI_SR_EL1", ipi_sr, 5, 15, 1, 1, PL2_RW),
++};
++
++/*
+  * HF-05 variant "raz-wi": the PMUv3 registers of EL0/EL1/EL2 exist but read as zero and ignore
+  * writes (the M1 reports PMUVer = 0xF, HF-04, so an unknown IMPLEMENTATION DEFINED register
+  * could behave like this).
+@@ -89,8 +279,18 @@
+ {
+     g_assert(core < WM1_MAX_CORES);
+     wm1_banks[core] = (WM1Bank){ .st = st, .hooks = hooks, .owner = owner, .core = core };
+-    memset(st, 0, sizeof(*st));
++    wm1_sysregs_reset(st);
+     define_arm_cp_regs(cpu, wm1_apple_regs);
++
++    WM1_FACT("HF-41");
++    for (size_t i = 0; i < ARRAY_SIZE(wm1_apple_pmu_regs); i++) {
++        ARMCPRegInfo r = wm1_apple_pmu_regs[i];
++
++        if (wm1_var("HF-41") == 1) {       /* el2-only */
++            r.access = PL2_RW;
++        }
++        define_one_arm_cp_reg(cpu, &r);
++    }
+ 
+     WM1_FACT("HF-05");
+     if (wm1_var("HF-05") == 1) {
+diff -urN a/hw/arm/watari_m1_var.c b/hw/arm/watari_m1_var.c
+--- a/hw/arm/watari_m1_var.c
++++ b/hw/arm/watari_m1_var.c
+@@ -28,6 +28,8 @@
+     { "HF-05", true,  { "undef-at-el1", "raz-wi", NULL } },
+     { "HF-08", false, { "stuck", "writable", NULL } },
+     { "HF-17", true,  { "gate-closed-masks", "gate-ignored", "gate-inverted", NULL } },
++    { "HF-25", true,  { "assumed", "always-counts", "frozen", "wrap48", NULL } },
++    { "HF-41", true,  { "assumed", "el2-only", NULL } },
+     { "HF-19", false, { "ungated", "gated", NULL } },
+ };
+ 
+diff -urN a/include/hw/arm/watari_m1.h b/include/hw/arm/watari_m1.h
+--- a/include/hw/arm/watari_m1.h
++++ b/include/hw/arm/watari_m1.h
+@@ -38,12 +38,26 @@
+ 
+ typedef enum WM1Reg {
+     WM1_REG_VM_TMR_FIQ_ENA,        /* HF-16 */
++    WM1_REG_PMCR0,                 /* HF-24 */
++    WM1_REG_PMCR1,                 /* HF-25 */
++    WM1_REG_PMC0,                  /* HF-25 */
++    WM1_REG_UPMCR0,                /* HF-40 */
++    WM1_REG_UPMSR,                 /* HF-40 */
++    WM1_REG_IPI_SR,                /* HF-21 */
+     WM1_REG_COUNT
+ } WM1Reg;
+ 
+ /* Per-core architectural state of the registers above. */
+ typedef struct WM1State {
+     uint64_t vm_tmr_fiq_ena;       /* bit 0 = V gate, bit 1 = P gate (HF-16) */
++    uint64_t pmcr0;                /* HF-24: IMODE [10:8], IACT 11, bit 0 = counter 0 enable */
++    uint64_t pmcr1;                /* HF-25: bits 8 / 16 = counter 0 counts at EL0 / EL1 */
++    uint64_t pmc0_base;            /* HF-25: value of PMC0 at pmc0_start_ns (or the frozen value) */
++    int64_t pmc0_start_ns;         /* virtual-clock time at which PMC0 last (re)started counting */
++    bool pmc0_running;
++    uint64_t upmcr0;               /* HF-40: IMODE [18:16] */
++    uint64_t upmsr;                /* HF-40: IACT bit 0 */
++    uint64_t ipi_sr;               /* HF-21: bit 0 pending, write 1 clears */
+ } WM1State;
+ 
+ typedef struct WM1RegHooks {
+@@ -58,6 +72,13 @@
+  */
+ void wm1_sysregs_init(ARMCPU *cpu, unsigned core, WM1State *st,
+                       const WM1RegHooks *hooks, void *owner);
++
++/* Level of the FIQ sources that the Apple registers drive (PMU, uncore PMU, fast IPI) from the state; HF-21 HF-24 HF-40. */
++bool wm1_pmu_fiq_level(const WM1State *st);
++bool wm1_upmu_fiq_level(const WM1State *st);
++bool wm1_ipi_fiq_level(const WM1State *st);
++/* Resets the per-core Apple register state (system reset). */
++void wm1_sysregs_reset(WM1State *st);
+ 
+ /* Applies the variants that act on the CPU object (HF-08 E2H0, MIDR/MPIDR); before realize. */
+ void wm1_cpu_pre_realize(ARMCPU *cpu, unsigned core);

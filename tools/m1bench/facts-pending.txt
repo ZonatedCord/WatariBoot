@@ -3,11 +3,8 @@
 # here, and on a listed row that IS cited (stale entry): remove the line when the row's patch lands.
 HF-09   # hand-over values of CPTR_EL2 / CNTHCTL_EL2, not reset values: never modelled, the ledger row stays a note
 HF-20   # part 2: fast IPI (patch 0009)
-HF-21   # part 2
 HF-22   # part 2: verdict of rung L5, calibration only
 HF-23   # part 2
-HF-24   # part 2: PMCR0 (patch 0010)
-HF-25   # part 2
 HF-26   # part 2: HACR_EL2 encoding
 HF-27   # part 2
 HF-28   # part 2
