@@ -10,7 +10,7 @@
 
 | Piece | Lives in | Why there |
 |---|---|---|
-| Measurement of power, DART, DWC3 state (read-only, day G1) | host Mac, `tools/m3a/ehw3.py`, over the m1n1 proxy | Same mechanism as `ehw0`/`ehw2` (reads only); needs no new firmware; the PMGR power state can be read first [verified: usb-route 6.1; R: `re/m3a-ehw0-measurements.md`] |
+| Measurement of power, DART, DWC3 state (read-only, day G1) | host Mac, `tools/m3a/ehw3.py`, over the m1n1 proxy | Same mechanism as `ehw0`/`ehw2` (reads only); needs no new firmware; the per-block power gates from the ADT can be read first [verified: usb-route 6.1; R: `re/m3a-ehw0-measurements.md`] |
 | MMIO windows of DWC3 and the two DARTs | layer stage 2, as **passthrough Device-nGnRnE mappings, not traps**; permissions chosen by mode | Trapping would put an EL2 emulator in the DMA control path and violate the "minimal" rule; stage-2 permissions enforce the gates in hardware (ADR bringup-location) |
 | DART check and bypass write | EDK2 DXE driver `WatariDartDxe` | A handful of register writes (NTASP-style) [verified: usb-route 2.2]; stays out of the layer; the layer keeps the DART interrupt denied |
 | DWC3 host bring-up (USB 2.0) | EDK2 DXE driver `WatariDwc3HostDxe` | About 200 lines in NTASP's precedent [verified: usb-route 1.3]; same code serves the EDK2 test and the Windows hand-over |
@@ -28,7 +28,7 @@
 ### 2.1 Context
 ```mermaid
 flowchart LR
-  marco["Marco / Ciani"] -->|"gates G0-G4, hardware days"| sys
+  marco["Marco / Ciani"] -->|"gates G0-G5 (incl. G1b), hardware days"| sys
   subgraph sys["Watari Boot on the M1 (j293)"]
     usb["watari-usb"]
     layer["Watari EL2 (layer)"]
@@ -96,7 +96,7 @@ No cycles: arrows point to what is depended on; the dotted edges are data contra
 | Module | Single responsibility | Public interface | Depends on |
 |---|---|---|---|
 | `ehw3` (`tools/m3a/ehw3.py`, host) | Read the USB-related state of the M1 over the m1n1 proxy without writing, each block's power gate (from the ADT) first | `ehw3.py --step M0..M8 [--ctl 0\|1]` prints one table; exit code 2 on an unpowered block | m1n1 proxyclient (existing `ehw2` helper module) |
-| `usb-windows` (layer, `el2/boot/usb_windows.c`) | Map the fixed MMIO windows of the chosen mode into guest stage 2 and describe them in the guest FDT | `usb_windows_parse(cmdline) -> mode`, `usb_windows_map(s2, mode)`, `usb_windows_fdt(fdt, mode)` | `wel2-s2`, `wel2-fdt`, `plat_m1` table |
+| `usb-windows` (layer, `el2/boot/usb_windows.c`) | Map the fixed MMIO windows of the chosen mode into guest stage 2 and describe them in the guest FDT | `usb_windows_parse(cmdline) -> mode`, `usb_windows_map(s2, mode)`, `usb_windows_gfdt_fill(out, mode, ctl, powered_mask)` | `wel2-s2`, `wel2-fdt`, `plat_m1` table |
 | `WatariUsbPlatformLib` (EDK2 library) | Read the `/watari-usb` node and give the DXE drivers an MMIO access table | `WatariUsbGetNode()`, `WATARI_MMIO_OPS` (read32/write32/delay), register-offset header, short panel strings | `FdtClientDxe` |
 | `WatariDartDxe` | Decide the DART verdict for one controller and, only in mode `dma`, set bypass on its enabled streams | `WatariDartProbe()`, `WatariDartDecide()` (pure), `WatariDartApplyBypass()`, protocol `gWatariDmaRouteProtocolGuid` | `WatariUsbPlatformLib` |
 | `WatariDwc3HostDxe` | Bring the DWC3 core to xHCI host mode (USB 2.0) and leave the xHCI halted | `WatariDwc3HostInit()`, `WatariDwc3Quiesce()`, protocol `gWatariUsbHostReadyProtocolGuid` | `WatariUsbPlatformLib`, `gWatariDmaRouteProtocolGuid` |
@@ -113,8 +113,9 @@ Not modules (configuration and tooling): the test-build DSC flag `WATARI_M1_USB`
 2. With another mode: map the windows of the table below at 16 KB granule, Device-nGnRnE, with the stage-2 access permission of the mode (S2AP read-only in `probe`, read-write where a gate allows writes). Every base and length is 16 KB aligned; the code asserts it [verified: both DARTs are 0x4000 long and the DWC3 base is 0x4000-aligned, usb-route 1.2].
 3. Describe the same windows, the interrupt (`watari,gsiv` = 809) and the mode in the guest FDT node (a `usb` member of `struct wel2_gfdt_in`), generated from the same table row as the stage-2 mapping (one source of truth, as for the vSPI number, DEVIRQ N3).
 4. Keep AIC 777 allowed (level, vSPI 809, masked from ack to EOI). AIC 778-780 and 736 are in the denied list `t8103_denied[]`; AIC 781 is in no table and is denied by default and masked at the AIC at init [verified: R: `el2/vgic/intr_map.c`, `el2/vgic/pirq_aic.c`, per the review; DEVIRQ 228]. A denied line that fires never reaches the guest.
-5. A guest write that a mode does not allow is a stage-2 permission fault, which is a **halt with a panel dump** in the layer [verified: per the review, R: `el2/boot/main.c:670-690`, fatal at `:134-156`], not a log line.
-6. Log one line per mapped window at boot (`USB win <name> <pa> <len> <perm>`), so the photo of the panel shows what the guest could touch.
+5. The modes are selected by `wel2.usb=` and need the deliberate tokens `wel2.usb.gate=G2|G3` (for `host|dma`) and `wel2.usb.powered=<mask>` (set by the loader after its power check); a missing token is fatal at boot.
+6. A guest write that a mode does not allow is a stage-2 permission fault, which is a **halt with a panel dump** in the layer [verified: per the review, R: `el2/boot/main.c:670-690`, fatal at `:134-156`], not a log line.
+7. Log one line per mapped window at boot (`USB win <name> <pa> <len> <perm>`), so the photo of the panel shows what the guest could touch.
 
 **Must not do**
 1. Not trap or emulate any DWC3, DART, PHY or xHCI register (no EL2 emulator in the DMA control path).
@@ -143,7 +144,7 @@ sequenceDiagram
   participant E as EDK2 DXE (test build)
   participant W as Windows
   Note over H,M: G1 read-only day: nothing but reads
-  H->>M: proxy reads: PMGR 0x98/0x88 first, then DART, DWC3, xHCI, ADT
+  H->>M: proxy reads: the per-block power gates from the ADT first, then DART, DWC3, xHCI, ADT
   M-->>H: values (or abort on unpowered block)
   Note over H,W: G1b mode probe: all windows read-only, verdict after the hand-over
   Note over H,W: G2 mode host: DWC3 writes, Run/Stop stays 0, no xHCI registered
