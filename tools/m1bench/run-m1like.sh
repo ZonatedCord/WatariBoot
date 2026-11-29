@@ -5,6 +5,7 @@
 #   tools/m1bench/run-m1like.sh <scenario-id> [--var HF-nn=name]... [--cpuif hw|trap|trap-notc] [--smp N]
 #                                             [--icount | --no-icount] [--timeout SECONDS]
 #
+# kind=probe scenarios (part 3) run the USB probe against the DART/DWC3 model of patch 0010 (-M ...,wm1-usb=on).
 # Needs the patched QEMU (tools/qemu-watari/build.sh; exit 77 when absent or when `-M virt,help` lacks m1-like), the layer and
 # guest images (built here with the existing Makefiles), dtc/fdtput (dtb-fixup.sh) and the LLVM toolchain (park stub, conformance
 # payload). It downloads and installs nothing. One QEMU at a time: a lock directory, plus a refusal to start when any
@@ -49,7 +50,7 @@ done
 [ -d "$WATARI_DATA" ] || { echo "ERROR: $WATARI_DATA not found (plug the data disk)" >&2; exit 2; }
 
 # scenario parameters from variants.conf (validated against the ledger)
-STEP=""
+STEP=""; PROBE="bypass"
 eval "$(python3 -I "$HERE/variants.py" --shell "$SCEN")" || { echo "ERROR: scenario $SCEN is not in variants.conf" >&2; exit 2; }
 [ -n "$OV_CPUIF" ] && CPUIF="$OV_CPUIF"
 [ -n "$OV_SMP" ] && SMP="$OV_SMP"
@@ -83,6 +84,11 @@ if [ "$KIND" = layer ]; then
     KERNEL="$ROOT/el2/boot/build-chain/wel2.bin"
     GUESTBIN="$ROOT/el2/guest/build/m1guest.bin"
     "$HERE/dtb-fixup.sh" --out "$RUN" --ram-base "$RAM_BASE" --ram-size 0x40000000 --layer "$KERNEL" >"$RUN/dtb.path" 2>"$RUN/dtb.log" || { echo "ERROR: dtb-fixup failed, see $RUN/dtb.log" >&2; exit 2; }
+elif [ "$KIND" = probe ]; then
+    # part 3: the USB probe, a bare EL2 program against the DART/DWC3 model (wm1-usb=on), no layer
+    "$ROOT/el2/guest/bench/build-usbprobe.sh" "$RUN" "$PROBE" >>"$RUN/build.log" 2>&1 || { echo "ERROR: usbprobe build failed, see $RUN/build.log" >&2; exit 2; }
+    KERNEL="$RUN/usbprobe.bin"
+    "$HERE/dtb-fixup.sh" --out "$RUN" --ram-base "$RAM_BASE" --ram-size 0x40000000 >"$RUN/dtb.path" 2>"$RUN/dtb.log" || { echo "ERROR: dtb-fixup failed, see $RUN/dtb.log" >&2; exit 2; }
 else
     "$ROOT/el2/guest/bench/build.sh" "$RUN" >>"$RUN/build.log" 2>&1 || { echo "ERROR: conform build failed, see $RUN/build.log" >&2; exit 2; }
     KERNEL="$RUN/conform.bin"
@@ -91,7 +97,8 @@ fi
 DTB="$(cat "$RUN/dtb.path")"
 "$HERE/build-park.sh" "$RUN" >>"$RUN/build.log" 2>&1 || { echo "ERROR: park stub build failed, see $RUN/build.log" >&2; exit 2; }
 
-CMD=("$QEMU" -M "virt,virtualization=on,gic-version=3,m1-like=on${VAR:+,wm1-var=$VAR},wm1-trace=on" -cpu watari-m1
+USBOPT=""; [ "$KIND" = probe ] && USBOPT=",wm1-usb=on"
+CMD=("$QEMU" -M "virt,virtualization=on,gic-version=3,m1-like=on${USBOPT}${VAR:+,wm1-var=$VAR},wm1-trace=on" -cpu watari-m1
      -accel "tcg$([ "$ICOUNT" = yes ] && echo ',thread=single')" -smp "$SMP" -m 1G -nographic -no-reboot -nic none
      -dtb "$DTB" -kernel "$KERNEL")
 [ "$ICOUNT" = yes ] && CMD+=(-icount shift=0,sleep=off)
@@ -112,7 +119,7 @@ CMD+=(-serial "file:$RUN/uart.txt" -monitor none)
 
 COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 {
-    echo "scenario=$SCEN"; echo "kind=$KIND"; echo "cpuif=$CPUIF"; echo "smp=$SMP"; echo "step=$STEP"; echo "var=$VAR"; echo "icount=$ICOUNT"
+    echo "scenario=$SCEN"; echo "kind=$KIND"; echo "probe=$PROBE"; echo "cpuif=$CPUIF"; echo "smp=$SMP"; echo "step=$STEP"; echo "var=$VAR"; echo "icount=$ICOUNT"
     echo "commit=$COMMIT"; echo "dtb_sha256=$(shasum -a 256 "$DTB" | cut -d' ' -f1)"
     echo "command=${CMD[*]}"
 } >"$RUN/meta.txt"

@@ -131,6 +131,227 @@ def judge_bench(uart, qemu_err, cpuif, guest, smp=None, step=None):
     return out
 
 
+# ---------------------------------------------------------------------------------------------------------------------------
+# Part 3: the USB probe (el2/guest/bench/usbprobe.c) against the DART and DWC3 model of patch 0010. The checks read the lines
+# "WM1-USB ..." of the probe (what a host driver would see) and the model's exit counters "WM1-DART ..." in qemu.err. Each check is
+# judged against the EXPECTATION TABLE of expected_usb(), computed from the ledger variants of the run (meta var=): U4 U5 U6 U7 U8
+# say "the model and the probe agree with the declared table" (a PASS is bench-consistent, nothing more), B10 and B11 report the
+# raw DMA outcome of the two probe builds (the sensitivity of the rows comes from them). Not observable without the layer, so not
+# judged here: B12 (the stage-2 window) and the guest side of U8 (vSPI 809 and its masking).
+USB_VERDICT = {"unlocked-bypass": "AlreadyBypass", "unlocked-translate-empty": "CanSetBypass",
+               "locked-translate-empty": "LockedTranslating", "locked-bypass": "AlreadyBypass",
+               "error-pending": "ErrorPending", "no-bypass-support": "NoBypassSupport"}
+USB_CHECKS = ["U4", "U5", "U6", "U7", "U8", "B10", "B11"]
+ERR_FLAG = 0x80000000
+
+
+def var_of(meta):
+    """{'HF-33': 'locked-bypass', ...} from meta var=HF-33=x+HF-32=y."""
+    out = {}
+    for item in (meta.get("var") or "").split("+"):
+        m = re.fullmatch(r"(HF-\d+)=([a-z0-9-]+)", item.strip())
+        if m:
+            out[m.group(1)] = m.group(2)
+    return out
+
+
+def usb_lines(uart):
+    """The probe's lines: [{'kind': 'dart0'|'dma'|..., 'text': rest, 'kv': {key: int}, 'words': {key: str}}]."""
+    out = []
+    for m in re.finditer(r"^WM1-USB (\S+)(.*)$", uart, flags=re.M):
+        rest = m.group(2)
+        kv = {k: int(v, 16) for k, v in re.findall(r"(\w+)=(0x[0-9a-fA-F]+)", rest)}
+        words = dict(re.findall(r"(\w+)=([A-Za-z][\w-]*)", rest))
+        out.append({"kind": m.group(1), "text": rest.strip(), "kv": kv, "words": words})
+    return out
+
+
+def dart_counters(qemu_err):
+    """{inst: {'writes': n, 'irq_rises': n, ...}} from the 'WM1-DART inst=N ...' lines of qemu.err."""
+    out = {}
+    for m in re.finditer(r"^WM1-DART inst=(\d) (.*)$", qemu_err, flags=re.M):
+        out[int(m.group(1))] = {k: int(v, 0) for k, v in re.findall(r"(\w+)=(0x[0-9a-fA-F]+|\d+)", m.group(2))}
+    return out
+
+
+def expected_usb(var, mode):
+    """The declared behaviour of the probe for the variants in force (docs/design/watari-usb/TEST-STRATEGY.md U4-U8)."""
+    state = var.get("HF-33", "unlocked-bypass")
+    exp = {"verdict": USB_VERDICT[state], "state": state}
+    if var.get("HF-51") == "unsupported-id":
+        exp["init"] = "unsupported"
+    elif var.get("HF-55") == "core-reset-stuck":
+        exp["init"] = "timeout dwc3-reset"
+    elif var.get("HF-55") in ("hch-never-set", "cnr-stuck"):
+        exp["init"] = "timeout xhci-ready"
+    else:
+        exp["init"] = "ok"
+    exp["ac64"] = 0 if var.get("HF-53") == "ac64-off" else 1
+    # before the host mode is selected the xHCI window reads zero (HF-56 assumed) unless the core starts in host mode
+    exp["precaplen"] = 0x40 if (var.get("HF-56") == "xhci-always-visible" or var.get("HF-50") == "host-at-handover") else 0
+    # the DMA lines the probe prints: (mode, result, reason, DART error flag expected at the end)
+    if exp["init"] != "ok":
+        dma = [("bypass", "skipped", "init-failed", False)]
+    elif mode == "bypass":
+        if exp["verdict"] not in ("AlreadyBypass", "CanSetBypass"):
+            dma = [("bypass", "skipped", exp["verdict"], state == "error-pending")]
+        elif exp["verdict"] == "CanSetBypass" and var.get("HF-46") == "stuck-busy":
+            dma = [("bypass", "skipped", "timeout-dart-busy", False)]
+        elif exp["ac64"] == 0:
+            dma = [("bypass", "skipped", "ac64-0-fail-early", False)]
+        elif var.get("HF-52") == "aw32":
+            dma = [("bypass", "skipped", "axi-32-fail-early", False)]
+        else:
+            b = var.get("HF-32", "full36")
+            dma = [("bypass", "arrived", None, False)] if b == "full36" else [("bypass", "lost", None, b == "fault")]
+    elif var.get("HF-44") == "shift12":
+        dma = [("translate", "skipped", "page-shift-mismatch", state == "error-pending")]
+    elif state.startswith("locked"):
+        dma = [("translate", "skipped", "tables-not-programmed", False)]
+    elif var.get("HF-46") == "stuck-busy":
+        dma = [("translate", "skipped", "timeout-dart-busy", False)]
+    elif var.get("HF-34") == "no-translate":
+        dma = [("translate", "lost", None, True), ("unmapped", "lost", None, True)]
+    else:
+        dma = [("translate", "arrived", None, False), ("unmapped", "lost", None, True)]
+    exp["dma"] = dma
+    return exp
+
+
+def judge_usb(uart, qemu_err, meta):
+    """The USB checks of one probe run. Returns {check: (verdict, detail)}."""
+    var = var_of(meta)
+    mode = meta.get("probe", "bypass")
+    lines = usb_lines(uart)
+    kinds = [l["kind"] for l in lines]
+    res = {}
+    if "ABORT" in kinds:
+        ab = next(l for l in lines if l["kind"] == "ABORT")
+        return {c: ("FAIL", "probe aborted (%s): wm1-usb=on missing or a wrong address" % ab["text"]) for c in USB_CHECKS}
+    if "BEGIN" not in kinds:
+        return {c: ("SKIP", "no WM1-USB BEGIN line (the probe did not run)") for c in USB_CHECKS}
+    ended = "END" in kinds
+    try:
+        exp = expected_usb(var, mode)
+    except KeyError as e:
+        return {c: ("SKIP", "unknown initial state %s" % e) for c in USB_CHECKS}
+    verdicts = {}
+    for l in lines:
+        if l["kind"] == "verdict":
+            m = re.match(r"(dart\d) (\w+)", l["text"])
+            if m:
+                verdicts[m.group(1)] = m.group(2)
+    cnt = dart_counters(qemu_err)
+    dmas = [l for l in lines if l["kind"] == "dma"]
+    darts = {}
+    for l in lines:
+        m = re.fullmatch(r"(dart(?:-set|-after)?)([01])", l["kind"])
+        if m:
+            darts.setdefault(m.group(1), {})[int(m.group(2))] = l["kv"]
+
+    def flag(group):
+        return any((darts.get(group, {}).get(i, {}).get("error", 0) & ERR_FLAG) != 0 for i in (0, 1))
+
+    # U4: the verdict equals the table, and no write reached a DART when the verdict is not "can set bypass"
+    if len(verdicts) < 2:
+        res["U4"] = ("SKIP", "no verdict lines")
+    else:
+        got = (verdicts["dart0"], verdicts["dart1"])
+        w = [cnt.get(i, {}).get("writes") for i in (0, 1)]
+        ok = got == (exp["verdict"], exp["verdict"])
+        why = "verdicts %s want %s" % (got, exp["verdict"])
+        if ok and mode == "bypass":
+            if None in w:
+                ok = None
+                res["U4"] = ("SKIP", why + "; no WM1-DART counters line (the write log is unknown)")
+            elif exp["verdict"] == "CanSetBypass":
+                ok = all(x >= 1 for x in w)
+                why += ", writes %s (want >= 1)" % w
+            else:
+                ok = all(x == 0 for x in w)
+                why += ", writes %s (want 0)" % w
+        inv = [l["text"] for l in lines if l["kind"] == "invalidate"]
+        if ok and inv:                                    # HF-46: the probe invalidated after its writes
+            want_inv = "timeout" if var.get("HF-46") == "stuck-busy" else "ok"
+            if any(t.split()[-1] != want_inv for t in inv):
+                ok = False
+            why += "; invalidate %s want %s" % (inv, want_inv)
+        if ok is not None:
+            res["U4"] = ("PASS" if ok else "FAIL", why)
+    # U5: the init outcome, the pre-switch window, and the run ended (no hang)
+    initl = [l for l in lines if l["kind"] == "init"]
+    dw = next((l for l in lines if l["kind"] == "dwc3"), None)
+    if not initl:
+        res["U5"] = ("SKIP", "no init line")
+    else:
+        got = "ok" if initl[0]["text"] == "ok" else initl[0]["text"].replace("FAIL", "", 1).strip()
+        pre = dw["kv"].get("xhci_pre_caplen") if dw else None
+        ok = got == exp["init"] and ended and pre == exp["precaplen"]
+        res["U5"] = ("PASS" if ok else "FAIL", "init %r want %r; pre-switch caplength %s want %s; ended=%s" % (got, exp["init"], pre, hex(exp["precaplen"]), ended))
+    # U7: AC64, and the early "fail" line when it is 0 and the DMA would use RAM above 4 GiB
+    xl = next((l for l in lines if l["kind"] == "xhci"), None)
+    if xl is None:
+        res["U7"] = ("SKIP", "no xhci line (the init failed before the capability read)")
+    else:
+        ok = xl["kv"].get("ac64") == exp["ac64"]
+        if mode == "bypass" and exp["dma"][0][2] != "init-failed" and exp["verdict"] in ("AlreadyBypass", "CanSetBypass"):
+            early = "reason=ac64-0-fail-early" in uart
+            ok = ok and early == (exp["ac64"] == 0)
+        res["U7"] = ("PASS" if ok else "FAIL", "ac64=%s want %s" % (xl["kv"].get("ac64"), exp["ac64"]))
+    # U6: the DMA matrix against the table
+    if not dmas:
+        res["U6"] = ("SKIP", "no dma line")
+    else:
+        got = [(d["words"].get("mode"), d["words"].get("result"), d["words"].get("reason")) for d in dmas]
+        want = [(m, r, why) for (m, r, why, _) in exp["dma"]]
+        ok = got == want
+        why = "dma %s want %s" % (got, want)
+        if ok and want[-1][1] != "skipped":
+            ok = flag("dart-after") == exp["dma"][-1][3]
+            why += "; error flag at the end %s want %s" % (flag("dart-after"), exp["dma"][-1][3])
+        res["U6"] = ("PASS" if ok else "FAIL", why)
+    # B10 and B11: the raw outcome of the translate and the bypass build; the sensitivity of the rows comes from them
+    for name, md in (("B10", "translate"), ("B11", "bypass")):
+        if mode != md:
+            res[name] = ("SKIP", "this run is the %s build of the probe" % mode)
+            continue
+        d = next((x for x in dmas if x["words"].get("mode") == md), None)
+        if d is None:
+            res[name] = ("SKIP", "no %s dma line" % md)
+        elif d["words"].get("result") == "arrived":
+            res[name] = ("PASS", "the buffer arrived (cc=%d)" % d["kv"].get("cc", -1))
+        elif d["words"].get("result") == "skipped":
+            res[name] = ("SKIP", "skipped: %s" % d["words"].get("reason"))
+        else:
+            res[name] = ("FAIL", "lost: no completion event (%s)" % ", ".join(
+                "dart%d error=0x%x" % (i, x.get("error", 0)) for i, x in sorted(darts.get("dart-after", {}).items())))
+    # U8: the interrupt levels seen at the AIC inputs 777 and 781 (the layer's side, the vSPI, is not observable here)
+    seen = [d for d in dmas if "irq777" in d["kv"]]
+    if not seen:
+        res["U8"] = ("SKIP", "no dma line with interrupt levels (the DMA was skipped)")
+    else:
+        bad = []
+        pre = flag("dart-set") or flag("dart")                    # an error that was there before the DMA (error-pending)
+        exp_flags = [f for (_, _, _, f) in exp["dma"]]
+        for n, d in enumerate(seen):
+            want777 = 1 if d["words"].get("result") == "arrived" else 0
+            if len(exp_flags) == len(seen):
+                want781 = int(pre or exp_flags[n])               # the line is high from the first fault on (latched, level)
+            else:
+                want781 = int(flag("dart-after") if n == len(seen) - 1 else pre)
+            if d["kv"].get("irq777") != want777:
+                bad.append("irq777=%s want %s (%s)" % (d["kv"].get("irq777"), want777, d["words"].get("mode")))
+            if d["kv"].get("irq777_ack") != 0:
+                bad.append("irq777 still high after the acknowledge (%s)" % d["words"].get("mode"))
+            if d["kv"].get("irq781") != want781:
+                bad.append("irq781=%s want %s (%s)" % (d["kv"].get("irq781"), want781, d["words"].get("mode")))
+        storms = [i for i in (0, 1) if cnt.get(i, {}).get("irq_rises", 0) > 3]
+        if storms:
+            bad.append("the DART line rose more than 3 times on instance(s) %s (a storm)" % storms)
+        res["U8"] = ("PASS" if not bad else "FAIL", "; ".join(bad) or "AIC levels 777 and 781 as expected, no storm")
+    return res
+
+
 def judge_run(run_dir, conform_check=None):
     """Return ({check: (verdict, detail)}, meta, hyp list)."""
     meta = read_kv(os.path.join(run_dir, "meta.txt"))
@@ -148,6 +369,11 @@ def judge_run(run_dir, conform_check=None):
             res["CONFORM"] = ("SKIP", "no conform checker")
         else:
             res["CONFORM"] = ("PASS" if ok else ("HANG" if timed_out and "WM1-CONF END" not in uart else "FAIL"), "")
+        return res, meta, hyp_lines(err)
+    if meta.get("kind") == "probe":
+        res = judge_usb(uart, err, meta)
+        if timed_out and "WM1-USB END" not in uart:
+            res = {k: ("HANG", "run timed out without WM1-USB END") for k in USB_CHECKS}
         return res, meta, hyp_lines(err)
     guest = judge_guest(uart)
     res.update(guest)

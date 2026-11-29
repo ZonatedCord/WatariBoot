@@ -4,11 +4,12 @@
 
 One scenario per line, whitespace separated tokens, '#' starts a comment:
 
-    <scenario-id> [kind=layer|conform] [cpuif=hw|trap|trap-notc] [smp=N] [step=N] [base=<scenario-id>] [var=HF-nn=name[,HF-nn=name...]|-]
+    <scenario-id> [kind=layer|conform|probe] [probe=bypass|translate] [cpuif=hw|trap|trap-notc] [smp=N] [step=N] [base=<scenario-id>] [var=HF-nn=name[,HF-nn=name...]|-]
                   <Check>=<outcome> ...
 
 * scenario id: P<part>-<name>, e.g. P1-smoke-trap.
-* a check is a guest check G1..G12, a bench check B1..B12, the trap-count calibration T1 or CONFORM; an outcome is the DECLARED result, written before the
+* kind=probe (part 3) runs the USB probe (el2/guest/bench/usbprobe.c) against the DART/DWC3 model, bare EL2 with wm1-usb=on; probe=bypass|translate picks its build (default bypass);
+* a check is a guest check G1..G12, a bench check B1..B12, the trap-count calibration T1, a USB check U4..U8 (part 3) or CONFORM; an outcome is the DECLARED result, written before the
   run (TEST-STRATEGY 5): PASS, FAIL, SKIP, SAME (as the base scenario), NO-BASELINE (the check observes a value but no hardware baseline exists for this scenario: neither PASS nor FAIL), DIAG-FAIL(<regex>) (the layer notices and says so),
   DIAG-OR-HANG (either of the two, recorded as a finding), HANG (no diagnostic, recorded as a finding), NOT-CLAIMED.
 * step=N (1..5): the boot-ladder step passed to the layer as the single wel2.step= argument. Absent = the harness default
@@ -29,9 +30,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_facts  # noqa: E402
 
 ID_RE = re.compile(r"P\d-[a-z0-9][a-z0-9-]*")
-CHECK_RE = re.compile(r"(?:G(?:[1-9]|1[0-2])|G5[ab]|B(?:[1-9]|1[0-2])|T1|CONFORM)")
+CHECK_RE = re.compile(r"(?:G(?:[1-9]|1[0-2])|G5[ab]|B(?:[1-9]|1[0-2])|T1|U[4-8]|CONFORM)")
 OUTCOME_RE = re.compile(r"(?:PASS|FAIL|SKIP|SAME|HANG|NO-BASELINE|NOT-CLAIMED|DIAG-OR-HANG|DIAG-FAIL\(.+\))")
-KEYS = ("kind", "cpuif", "smp", "step", "var", "base")
+KEYS = ("kind", "cpuif", "smp", "step", "var", "base", "probe")
 
 
 class ConfError(Exception):
@@ -46,6 +47,7 @@ class Scenario:
         self.cpuif = "trap"
         self.smp = 1
         self.step = None         # boot-ladder step, None = harness default
+        self.probe = "bypass"    # kind=probe: which build of the USB probe
         self.var = []            # [(HF-id, name)]
         self.base = None
         self.declared = {}       # check -> outcome
@@ -92,15 +94,19 @@ def parse(text, ledger_variants=None):
             if b is None:
                 raise ConfError("variants.conf:%d: base %s is not defined above" % (no, own["base"]))
             s.base = b.id
-            s.kind, s.cpuif, s.smp, s.step = b.kind, b.cpuif, b.smp, b.step
+            s.kind, s.cpuif, s.smp, s.step, s.probe = b.kind, b.cpuif, b.smp, b.step, b.probe
             s.var = list(b.var)
             inherited = dict(b.declared)
             inherited.update(s.declared)
             s.declared = inherited
         if "kind" in own:
-            if own["kind"] not in ("layer", "conform"):
-                raise ConfError("variants.conf:%d: kind must be layer or conform" % no)
+            if own["kind"] not in ("layer", "conform", "probe"):
+                raise ConfError("variants.conf:%d: kind must be layer, conform or probe" % no)
             s.kind = own["kind"]
+        if "probe" in own:
+            if own["probe"] not in ("bypass", "translate"):
+                raise ConfError("variants.conf:%d: probe must be bypass or translate" % no)
+            s.probe = own["probe"]
         if "cpuif" in own:
             if own["cpuif"] not in ("hw", "trap", "trap-notc"):
                 raise ConfError("variants.conf:%d: cpuif must be hw, trap or trap-notc" % no)
@@ -130,6 +136,8 @@ def parse(text, ledger_variants=None):
                     raise ConfError("variants.conf:%d: %s has no variant %r (ledger: %s)" % (no, hid, name, ", ".join(names)))
         if not s.declared:
             raise ConfError("variants.conf:%d: scenario %s declares no outcome" % (no, sid))
+        if s.kind == "probe" and s.smp != 1:
+            raise ConfError("variants.conf:%d: a probe scenario runs on one core (smp=1)" % no)
         for chk, out in s.declared.items():
             if out == "SAME" and not s.base:
                 raise ConfError("variants.conf:%d: %s=SAME needs base=<scenario>" % (no, chk))
@@ -166,7 +174,7 @@ def main(argv):
         if not s:
             print("ERROR: no scenario %s" % a.shell, file=sys.stderr)
             return 2
-        print("KIND=%s\nCPUIF=%s\nSMP=%d\nSTEP=%s\nVAR=%s" % (s.kind, s.cpuif, s.smp, "" if s.step is None else s.step, s.wm1_var()))
+        print("KIND=%s\nCPUIF=%s\nSMP=%d\nSTEP=%s\nVAR=%s\nPROBE=%s" % (s.kind, s.cpuif, s.smp, "" if s.step is None else s.step, s.wm1_var(), s.probe))
         return 0
     if a.list:
         for s in scen.values():
