@@ -92,6 +92,7 @@ typedef enum {
   DartVerdictLockedTranslating,/* CONFIG bit 15 set and not in bypass: no write is allowed */
   DartVerdictNoBypassSupport,  /* PARAMS2 bit 0 = 0 */
   DartVerdictErrorPending,     /* ERROR bit 31 set: report, do not write */
+  DartVerdictNoEnabledStream,  /* unlocked and able, but neither stream 0 nor 1 is set in STREAMS_ENABLE: a write limited to enabled streams changes nothing; list enabled streams above 1 in the detail */
   DartVerdictRouteIsLayer      /* node says route = layer: this driver writes nothing */
 } WATARI_DART_VERDICT;
 
@@ -115,7 +116,8 @@ Rules that the table test of `WatariDartDecide` pins:
 2. `ERROR` flag set -> `ErrorPending` (print `ERROR` and `ERROR_ADDR`, do not write).
 3. `PARAMS2` bit 0 clear -> `NoBypassSupport`.
 4. Only streams whose bit is set in `STREAMS_ENABLE` are written; **a stream not enabled is left alone** [hypothesis: NTASP writes every stream; we write the minimum].
-5. Never write `TTBR`, never write `CONFIG`, never touch `STREAM_SELECT` outside the invalidate.
+5. No stream 0/1 enabled (and rules 1-3 do not apply) -> `NoEnabledStream`, never `CanSetBypass`; `ehw3` reports it and lists enabled streams above 1.
+6. Never write `TTBR`, never write `CONFIG`, never touch `STREAM_SELECT` outside the invalidate.
 
 Example: both instances read `Config = 0x0`, `Params2 = 0x1`, `Tcr = 0x00001100` (bits 8 and 12, hypothetical values) -> `AlreadyBypass`; printed `USB: dart verdict already-bypass tcr=00001100,00001100`.
 
@@ -166,7 +168,7 @@ No public function. At `EndOfDxe`: `LocateProtocol(gWatariUsbHostReadyProtocolGu
 ```
 ehw3.py --step M0|M1|M2|M3|M4|M5|M6|M7|M8 [--ctl 0|1] [--dry-run]
 ```
-Contract: `--dry-run` prints the rows it would read and reads nothing (used in host tests against a fake proxy). Step `M0` derives **one power gate per block** from the ADT clock-gate/power-domain properties of `usb-drd<N>`, `dart-usb<N>` and `atc-phy<N>` (the `ps_atc<N>_usb`, `_usb_aon` and `ps_atc<N>_common` domains; the PMGR offsets 0x98/0x88/0xa0 are only a cross-check [verified: usb-route 1.1, from the Linux PMGR dtsi]), with the same method as `tools/m3a/ehw2.py` (`gate_from_adt`, and `gate_ok` requiring ACTIVE [verified: per the review, ehw2.py lines ~190 and ~256-264]). Every later read is guarded by **its own block's** gate (DART reads by the dart-usb gate, DWC3/xHCI by usb-drd, the pipehandler M6 by atc-phy/common); an unpowered block makes that step refuse with exit code 2. The module exposes **no function that writes**; a test asserts the proxy object it uses is wrapped by a class whose write methods raise.
+Contract: `--dry-run` prints the rows it would read and reads nothing (used in host tests against a fake proxy). Step `M0` derives **one power gate per block** from the ADT clock-gate/power-domain properties of `usb-drd<N>`, `dart-usb<N>` and `atc-phy<N>` (the `ps_atc<N>_usb`, `_usb_aon` and `ps_atc<N>_common` domains; the PMGR offsets 0x98/0x88/0xa0 are only a cross-check [verified: usb-route 1.1, from the Linux PMGR dtsi]), with the same method as `tools/m3a/ehw2.py` (`gate_from_adt`, and `gate_ok` requiring ACTIVE [verified: per the review, ehw2.py lines ~190 and ~256-264]). Every later read is guarded by **its own block's** gate (DART reads by the dart-usb gate, DWC3/xHCI by usb-drd, the pipehandler M6 by atc-phy/common); refusal policy (hybrid): a block that is merely not ACTIVE (or whose gate word has PARENT_OFF/DEV_DISABLE set) is skipped and the other powered blocks are still read, exit 2 at the end; a gate that cannot be derived, an untrusted PMGR table or an ADT address mismatch (DART addresses must be among the `dart-usb<N>` reg entries, the pipehandler must be usb-drd<N> reg[3] with size >= 0x24) is a hard stop: no further hardware read, only M0, M7 and M8 still run, exit 2. The module exposes **no function that writes**; a test asserts the proxy object it uses is wrapped by a class whose write methods raise.
 
 Output row: `M1 DART0 CONFIG @0x3_82f0_0060 = 0x00000000 [HW] lock=0`. The step names M0..M8 are those of usb-route 6.1 plus M0 (the power gates). **Order inside the DWC3 steps:** M5 first (`GCTL`/PRTCAPDIR and `GSNPSID`); the xHCI capability and operational reads of M4 run only if PRTCAPDIR says host, otherwise the tool records `not valid in device mode` for them (the xHCI register file is not meaningful while the core is in device mode [hypothesis]).
 
