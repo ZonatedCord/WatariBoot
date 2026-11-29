@@ -20,6 +20,7 @@
 #define S2_AF        (1ULL << 10)
 #define S2_SH_ISH    (3ULL << 8)
 #define S2_S2AP_RW   (3ULL << 6)
+#define S2_S2AP_RO   (1ULL << 6)      /* S2AP 0b01: read-only (Arm ARM D8.3 stage 2 data access permissions) */
 #define S2_XN        (1ULL << 54)
 #define S2_ATTR_DEV    (0x0ULL << 2)   /* MemAttr 0b0000: Device-nGnRnE */
 #define S2_ATTR_NORMAL (0xfULL << 2)   /* MemAttr 0b1111: Normal, Inner+Outer WB */
@@ -370,4 +371,30 @@ int wel2_s2_map_fb(struct wel2_pt *pt, uint64_t base, uint64_t size)
 	if (wel2_pt_unmap(pt, lo, hi - lo))     /* the bench's fake panel lies inside the RAM map: replace it */
 		return -1;
 	return wel2_pt_map(pt, lo, lo, hi - lo, S2_AF | S2_SH_OSH | S2_S2AP_RW | S2_ATTR_NC | S2_XN);
+}
+
+/* G1b (watari-usb): a read-only Device window. S2AP 0b01 = read-only [verified: Arm ARM D8.3, S2AP[7:6] 0b01], MemAttr 0b0000 =
+ * Device-nGnRnE, never executable. A guest write is a stage-2 permission fault (DFSC 0b0011xx) that handle_dabt() reports as
+ * an unhandled data abort and halts on. The range is rounded outward to the granule; pages already mapped there are REPLACED,
+ * but only when they are not RAM-like: a window that is already mapped Normal (inside the RAM map) is refused (-1), so a
+ * misplaced window can never turn guest RAM read-only. */
+int wel2_s2_map_dev_ro(struct wel2_pt *pt, uint64_t base, uint64_t size)
+{
+	uint64_t g = 1ULL << pt->gshift, lo, hi;
+
+	if (!size || base + size < base || base + size > ~(g - 1))
+		return -1;
+	lo = base & ~(g - 1);
+	hi = (base + size + g - 1) & ~(g - 1);
+	if (hi > (1ULL << pt->va_bits))
+		return -1;
+	for (uint64_t a = lo; a < hi; a += g) {
+		uint64_t at;
+
+		if (wel2_pt_walk(pt, a, 0, &at, 0) && ((at >> 2) & 0xf) != 0)     /* mapped and not Device-nGnRnE: RAM, FB shadow */
+			return -1;
+	}
+	if (wel2_pt_unmap(pt, lo, hi - lo))
+		return -1;
+	return wel2_pt_map(pt, lo, lo, hi - lo, S2_AF | S2_S2AP_RO | S2_ATTR_DEV | S2_XN);
 }

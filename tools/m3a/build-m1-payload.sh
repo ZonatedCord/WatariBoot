@@ -24,6 +24,7 @@
 #   watari-load.py       host loader (needs the m1n1 proxyclient of the host, never m1n1.setup)
 #   ehw2.py              optional read-only inherited-state inventory (docs/procedures/m3a-ehw2-rung.md)
 #   ehw3.py              optional read-only USB/DART measurement for gate G1 (tools/m3a/README.md; imports ehw2.py)
+#   usb_power.py         read-only PMGR power check of the USB blocks, imported by watari-load.py --usb probe (needs ehw2.py)
 #   idregs.py            read-only ID/feature register dump + decode, rung ID0 (docs/procedures/m3a-monday-runbook.md)
 #   hacr_probe.py        HACR_EL2[56] readback probe (writes only HACR_EL2 and restores it), rung HACR0 (docs/procedures/m3a-monday-runbook.md)
 #   monday.py            Monday runner (T16i): rung commands, automatic checks, results, gates (docs/procedures/m3a-monday-runbook.md)
@@ -109,6 +110,11 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
         [ "$(mval model)" = j293 ] || die "firmware model is '$(mval model)', not j293 ($MANIFEST)"
         [ "$(mval bench)" = 0 ] || die "firmware is a --bench build ($MANIFEST)"
         [ "$(mval ramdisk_standin)" = 0 ] || die "firmware is a --ramdisk bench build ($MANIFEST)"
+        # watari-usb G1b: a --usbprobe build (read-only USB reader, WatariUsbProbeDxe) is a TEST firmware: only on the G1b day, only on purpose.
+        if [ "$(mval usbprobe)" = 1 ]; then
+            [ "${WATARI_M1_USBPROBE_OK:-0}" = 1 ] || die "firmware is a --usbprobe TEST build ($MANIFEST): it is for gate G1b only (docs/procedures/m3a-usb-g1b.md); set WATARI_M1_USBPROBE_OK=1 to bundle it on purpose"
+            echo "  NOTE: --usbprobe test firmware (gate G1b: reads the USB windows, never writes)"
+        fi
         [ -z "$(mval build_tag)" ] || die "firmware has a build tag '$(mval build_tag)' ($MANIFEST)"
         [ -z "$(mval build_pcd)" ] || die "firmware was built with WATARI_M1_BUILD_PCD ($MANIFEST)"
         [ "$(mval fd_sha256)" = "$(shasum -a 256 "$EFI_SRC" | cut -d' ' -f1)" ] || die "firmware SHA-256 differs from its manifest: edited, copied from elsewhere or rebuilt since ($MANIFEST)"
@@ -132,6 +138,7 @@ if [ "${#FALLBACKS[@]}" -gt 0 ]; then
         [ "$(fval model)" = "$(fb_model "$fbn")" ] || die "--fallback-efi $fbn: model is '$(fval model)', not $(fb_model "$fbn") ($fbm)"
         [ "$(fval bench)" = 0 ] || die "--fallback-efi $fbn: firmware is a --bench build ($fbm)"
         [ "$(fval ramdisk_standin)" = 0 ] || die "--fallback-efi $fbn: firmware is a --ramdisk bench build ($fbm)"
+        [ "$(fval usbprobe)" != 1 ] || die "--fallback-efi $fbn: a --usbprobe test build cannot be a fallback ($fbm)"
         [ "$(fval build_tag)" = "$fbn" ] || die "--fallback-efi $fbn: build tag is '$(fval build_tag)', expected '$fbn' ($fbm)"
         [ -z "$(fval build_pcd)" ] || die "--fallback-efi $fbn: firmware was built with WATARI_M1_BUILD_PCD ($fbm)"
         [ "$(fval bgr8)" = "$(mval bgr8)" ] || die "--fallback-efi $fbn: bgr8=$(fval bgr8) differs from the main firmware's bgr8=$(mval bgr8)"
@@ -267,6 +274,7 @@ sed -n '1,3p' "$WORK/gfdt-dump.txt" | sed 's/^/  /'
 cp "$HERE/watari-load.py" "$OUT/"
 cp "$HERE/ehw2.py" "$OUT/"
 cp "$HERE/ehw3.py" "$OUT/"
+cp "$HERE/usb_power.py" "$OUT/"
 cp "$HERE/idregs.py" "$OUT/"
 cp "$HERE/hacr_probe.py" "$OUT/"
 cp "$HERE/monday.py" "$OUT/"

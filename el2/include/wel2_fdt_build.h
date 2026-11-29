@@ -17,6 +17,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "wel2_usb.h"
 #include "wel2_maps.h"            /* struct wel2_range */
 
 /* ---- the writer ------------------------------------------------------------------------------------------------ */
@@ -95,6 +96,8 @@ struct wel2_gfdt_in {
 							* already cut the range out of `ranges` (wel2_ranges_carve) */
 	uint64_t pmlog_base, pmlog_size;               /* T16j: size 0 = none (blob byte-identical); else /reserved-memory/pmlog@<base>
 							* (compatible watari,pmlog, no-map); cut out of `ranges` by the caller as well */
+	struct wel2_gfdt_usb usb;                      /* watari-usb G1b: nwin 0 (zeroed) = no /watari-usb node, blob byte-identical; else the node
+							* (compatible watari,usb-host, reg + reg-names per window, watari,mode/ctl/gsiv/powered) */
 };
 
 /* Builds the guest FDT into buf (cap bytes). 0 and *size, or -1: bad input, buffer too small, or the result would

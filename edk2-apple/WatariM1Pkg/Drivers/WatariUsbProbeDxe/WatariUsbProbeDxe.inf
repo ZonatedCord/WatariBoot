@@ -1,0 +1,49 @@
+## @file
+#  Watari Boot, watari-usb gate G1b: READ-ONLY reader of the USB windows that Watari EL2 maps into the guest for
+#  `wel2.usb=probe` (guest FDT node /watari-usb@<base>, compatible "watari,usb-host"). It reads the DART status registers and the
+#  DWC3 identification after the hand-over, decides the DART verdict and prints it (the hypercall console, so the layer's log and
+#  panel ticker, and the screen through ConOut just before the boot manager starts something). It never writes a register.
+#  TEST BUILD ONLY: it is part of the firmware only with `-D WATARI_M1_USBPROBE=TRUE` (tools/build-edk2-m1.sh --usbprobe);
+#  the production build does not contain it and its forbidden-module check still passes.
+#  Design: docs/design/watari-usb/ (ARCHITECTURE 4-6, DESIGN-IN-THE-SMALL 2-3, TEST-STRATEGY 7 row G1b).
+#
+#  Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WatariUsbProbeDxe
+  FILE_GUID                      = e2a6b9c4-5d17-4f83-9a0c-3b7e18d4f652
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = WatariUsbProbeEntry
+
+[Sources]
+  WatariUsbProbeDxe.c
+  WatariUsbProbeCore.c
+  WatariUsbProbeCore.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  WatariM1Pkg/WatariM1Pkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DxeServicesTableLib
+  IoLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Protocols]
+  gFdtClientProtocolGuid                        ## CONSUMES
+
+[Guids]
+  gEfiEventReadyToBootGuid                      ## CONSUMES
+
+[Depex]
+  gFdtClientProtocolGuid
