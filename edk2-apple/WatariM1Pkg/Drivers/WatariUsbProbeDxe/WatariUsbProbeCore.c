@@ -9,26 +9,49 @@
 
 WUP_VERDICT
 WupDecide (
-  WUP_U32  Params2,
-  WUP_U32  Config,
-  WUP_U32  Error,
-  WUP_U32  Tcr
+  const WUP_DART  D[2]
   )
 {
-  if ((Error & WUP_DART_ERROR_FLAG) != 0) {
-    return WupVerdictErrorPending;
+  unsigned  N;
+  unsigned  Sid;
+  unsigned  Relevant = 0;
+  int       AllBypass = 1;
+
+  if (!D[0].Present || !D[1].Present) {
+    return WupVerdictNotRead;
   }
 
-  if ((Tcr & WUP_DART_TCR_BYPASS) == WUP_DART_TCR_BYPASS) {
+  for (N = 0; N < 2; N++) {
+    for (Sid = 0; Sid < 2; Sid++) {
+      if (((D[N].StreamsEnable >> Sid) & 1) != 0) {
+        WUP_U32  T = D[N].Tcr[Sid];
+
+        Relevant++;
+        if (((T & WUP_DART_TCR_BYPASS) != WUP_DART_TCR_BYPASS) || ((T & WUP_DART_TCR_TRANSLATE) != 0)) {
+          AllBypass = 0;
+        }
+      }
+    }
+  }
+
+  if ((Relevant != 0) && AllBypass) {
     return WupVerdictAlreadyBypass;
   }
 
-  if ((Params2 & WUP_DART_PARAMS2_BYPASS) == 0) {
+  if (((D[0].Config | D[1].Config) & WUP_DART_CONFIG_LOCK) != 0) {
+    return WupVerdictLockedTranslating;
+  }
+
+  if (((D[0].Error | D[1].Error) & WUP_DART_ERROR_FLAG) != 0) {
+    return WupVerdictErrorPending;
+  }
+
+  if (((D[0].Params2 & D[1].Params2) & WUP_DART_PARAMS2_BYPASS) == 0) {
     return WupVerdictNoBypassSupport;
   }
 
-  if ((Config & WUP_DART_CONFIG_LOCK) != 0) {
-    return WupVerdictLockedTranslating;
+  if (Relevant == 0) {
+    return WupVerdictNoEnabledStream;
   }
 
   return WupVerdictCanSetBypass;
@@ -58,6 +81,7 @@ WupVerdictName (
     case WupVerdictCanSetBypass:       return "can-set-bypass";
     case WupVerdictLockedTranslating:  return "locked-translating";
     case WupVerdictNoBypassSupport:    return "no-bypass-support";
+    case WupVerdictNoEnabledStream:    return "no-enabled-stream";
     case WupVerdictErrorPending:       return "error-pending";
     default:                           return "not-read";
   }
@@ -73,13 +97,11 @@ WupProbe (
   unsigned  I;
   WUP_U32   Id;
 
-  Result->Combined = WupVerdictNotRead;
   for (I = 0; I < 2; I++) {
     WUP_DART  *D = &Result->Dart[I];
 
-    D->Sid     = I;
-    D->Verdict = WupVerdictNotRead;
-    D->Params1 = D->Params2 = D->Error = D->ErrorAddrLo = D->ErrorAddrHi = D->Config = D->StreamsEnable = D->Tcr = 0;
+    D->Params1 = D->Params2 = D->Error = D->ErrorAddrLo = D->ErrorAddrHi = D->Config = D->StreamsEnable = 0;
+    D->Tcr[0] = D->Tcr[1] = 0;
     if (!D->Present) {
       continue;
     }
@@ -91,12 +113,11 @@ WupProbe (
     D->ErrorAddrHi   = Read32 (Ctx, D->Base + WUP_DART_ERROR_ADDR_HI);
     D->Config        = Read32 (Ctx, D->Base + WUP_DART_CONFIG);
     D->StreamsEnable = Read32 (Ctx, D->Base + WUP_DART_STREAMS_ENABLE);
-    D->Tcr           = Read32 (Ctx, D->Base + WUP_DART_TCR (D->Sid));
-    D->Verdict       = WupDecide (D->Params2, D->Config, D->Error, D->Tcr);
-    if (Result->Combined == WupVerdictNotRead || D->Verdict > Result->Combined) {
-      Result->Combined = D->Verdict;
-    }
+    D->Tcr[0]        = Read32 (Ctx, D->Base + WUP_DART_TCR (0));
+    D->Tcr[1]        = Read32 (Ctx, D->Base + WUP_DART_TCR (1));
   }
+
+  Result->Combined = WupDecide (Result->Dart);
 
   Result->Dwc3.Gctl = Result->Dwc3.Gsnpsid = Result->Dwc3.Ghwparams0 = 0;
   Result->Dwc3.PrtCapDir = 0;
@@ -219,22 +240,20 @@ WupFormat (
       continue;
     }
 
-    LineStr (&L, " verdict ");
-    LineStr (&L, WupVerdictName (D->Verdict));
     LineStr (&L, " cfg=");
     LineHex8 (&L, D->Config);
-    LineStr (&L, " tcr");
-    LineDec (&L, D->Sid);
-    LineStr (&L, "=");
-    LineHex8 (&L, D->Tcr);
-    LineStr (&L, " p2=");
-    LineHex8 (&L, D->Params2);
+    LineStr (&L, " tcr0=");
+    LineHex8 (&L, D->Tcr[0]);
+    LineStr (&L, " tcr1=");
+    LineHex8 (&L, D->Tcr[1]);
 
     NEXT_LINE ();
     LineStr (&L, "USB: dart");
     LineDec (&L, I);
     LineStr (&L, " regs p1=");
     LineHex8 (&L, D->Params1);
+    LineStr (&L, " p2=");
+    LineHex8 (&L, D->Params2);
     LineStr (&L, " se=");
     LineHex8 (&L, D->StreamsEnable);
     LineStr (&L, " err=");
@@ -257,7 +276,7 @@ WupFormat (
   NEXT_LINE ();
   LineStr (&L, "USB: dart verdict ");
   LineStr (&L, WupVerdictName (R->Combined));
-  LineStr (&L, " (worst of the DARTs read)");
+  LineStr (&L, " (both DARTs, enabled streams)");
 
   NEXT_LINE ();
   LineStr (&L, "USB: dwc3");

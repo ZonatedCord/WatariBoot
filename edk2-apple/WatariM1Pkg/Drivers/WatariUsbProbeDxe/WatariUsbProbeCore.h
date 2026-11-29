@@ -55,14 +55,15 @@ typedef UINT64  WUP_U64;
 #define WUP_DWC3_GSNPSID         0xc120
 #define WUP_DWC3_GHWPARAMS0      0xc140
 
-/* The verdicts of TEST-STRATEGY U4. Ordered by how bad they are for DMA (a larger value = further from "DMA works"). */
+/* The verdicts of DESIGN-IN-THE-SMALL 3.2 / tools/m3a/ehw3.py dart_verdict (same names, same precedence). */
 typedef enum {
-  WupVerdictAlreadyBypass   = 0,   /* both bypass bits set on the stream: nothing to write */
-  WupVerdictCanSetBypass    = 1,   /* not locked, bypass supported, stream not in bypass: a later gate could set it */
-  WupVerdictLockedTranslating = 2, /* CONFIG lock set and the stream not in bypass: no change possible */
-  WupVerdictNoBypassSupport = 3,   /* PARAMS2 bit 0 clear (and the stream not in bypass) */
-  WupVerdictErrorPending    = 4,   /* ERROR flag set: m1n1 or an earlier run left a fault */
-  WupVerdictNotRead         = 5    /* the window was not mapped (its block is not powered) */
+  WupVerdictAlreadyBypass   = 0,   /* every enabled stream (0/1 of both instances): both bypass bits set, translate bit 7 clear */
+  WupVerdictLockedTranslating = 1, /* CONFIG bit 15 set on an instance (and not already in bypass) */
+  WupVerdictErrorPending    = 2,   /* ERROR bit 31 set on an instance */
+  WupVerdictNoBypassSupport = 3,   /* PARAMS2 bit 0 clear on an instance */
+  WupVerdictNoEnabledStream = 4,   /* unlocked and able, but neither stream 0 nor 1 is enabled in STREAMS_ENABLE */
+  WupVerdictCanSetBypass    = 5,   /* unlocked, able, an enabled stream not in bypass: a later gate could set it */
+  WupVerdictNotRead         = 6    /* a DART window was not mapped (its block is not powered): no joint verdict */
 } WUP_VERDICT;
 
 typedef WUP_U32 (*WUP_READ32)(void *Ctx, WUP_U64 Address);
@@ -71,8 +72,8 @@ typedef struct {
   WUP_U64      Base;        /* absolute physical address of the DART window */
   unsigned     Sid;         /* the stream read: 0 on the first DART, 1 on the second */
   int          Present;     /* the window is in the node: read it */
-  WUP_U32      Params1, Params2, Error, ErrorAddrLo, ErrorAddrHi, Config, StreamsEnable, Tcr;
-  WUP_VERDICT  Verdict;
+  WUP_U32      Params1, Params2, Error, ErrorAddrLo, ErrorAddrHi, Config, StreamsEnable;
+  WUP_U32      Tcr[2];      /* TCR of streams 0 and 1 of this instance */
 } WUP_DART;
 
 typedef struct {
@@ -88,11 +89,13 @@ typedef struct {
   WUP_U32   Powered;
   WUP_DWC3  Dwc3;
   WUP_DART  Dart[2];
-  WUP_VERDICT Combined;     /* the worst verdict of the DARTs that were read (WupVerdictNotRead if none) */
+  WUP_VERDICT Combined;     /* the joint verdict of both instances (WupVerdictNotRead unless both were read) */
 } WUP_RESULT;
 
-/* Pure: the verdict of one DART instance from its registers (Params2, Config, Error, Tcr of the stream). */
-WUP_VERDICT WupDecide (WUP_U32 Params2, WUP_U32 Config, WUP_U32 Error, WUP_U32 Tcr);
+/* Pure: the joint verdict of the two instances (both Present, registers filled), as ehw3.py dart_verdict: already-bypass first (every enabled
+ * stream 0/1 of both instances has both bypass bits set and translate clear), then locked, error pending, no bypass support, no enabled
+ * stream (neither stream 0 nor 1 enabled in STREAMS_ENABLE), else can-set-bypass. Only streams enabled in STREAMS_ENABLE count. */
+WUP_VERDICT WupDecide (const WUP_DART D[2]);
 
 const char *WupVerdictName (WUP_VERDICT V);
 
