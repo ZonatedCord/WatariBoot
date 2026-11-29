@@ -37,6 +37,19 @@ WFE/SEV are real in TCG system mode: `target/arm/tcg/op_helper.c:475-640`, `targ
 | A system register that no definition covers UNDEFs with EC 0x00 (EC 0x18 for the ID space); EC 0x3F needs a custom raise path, not planned (RISKS R6) | `target/arm/tcg/translate-a64.c` (`handle_sys`) |
 
 ## 6. Other
-- Sysbus xHCI has a `dma` MemoryRegion link (`hw/usb/hcd-xhci-sysbus.c:47-67`): part 3 can put an IOMMU in front. To be confirmed in P3-0.
+- Sysbus xHCI has a `dma` MemoryRegion link (`hw/usb/hcd-xhci-sysbus.c:47-67`): part 3 can put an IOMMU in front. **Confirmed in P3-0 (section 7).**
 - `-icount` disables MTTCG (`accel/tcg/tcg-all.c:127`): icount runs are single-threaded.
 - A QEMU trace event for GIC PPI assertion: **[unverified]**, not needed (the model keeps its own counters).
+
+## 7. Part 3 (P3-0), read 2026-11-29 from the 11.1.2 tarball and the patched tree (read only, nothing built, nothing downloaded)
+| Fact | Where |
+|---|---|
+| The sysbus xHCI (`sysbus-xhci`, `TYPE_XHCI_SYSBUS`) has a link property `dma` to a `MemoryRegion`; at realize, if it is set, the controller's DMA address space is `address_space_init(as, dma_mr)`, otherwise `address_space_memory` | `hw/usb/hcd-xhci-sysbus.c` (`xhci_sysbus_instance_init`, `xhci_sysbus_realize`) |
+| The register block is one `MemoryRegion` `xhci->mem` of `XHCI_LEN_REGS` = 0x4000 bytes, returned by `sysbus_mmio_get_region(dev, 0)`; capabilities at 0, operational at 0x40 (`LEN_CAP`), runtime at 0x1000, doorbells at 0x2000; USBCMD at 0x40, USBSTS at 0x44 | `hw/usb/hcd-xhci.c:47-63`, `3437-3450` |
+| `HCCPARAMS1.AC64` is hard-wired: bit 0 is set unless `sizeof(dma_addr_t) == 4` (no property) -> the patch adds `wm1-ac64`, default true (stock behaviour) | `hw/usb/hcd-xhci.c:2766-2771` |
+| The sysbus device aliases all properties of the inner `xhci-core` (`qdev_alias_all_properties`), so a property added to `xhci_properties` is also on `sysbus-xhci`; `intrs` and `slots` are its own | `hw/usb/hcd-xhci-sysbus.c` |
+| A 64-bit controller register is written as two 32-bit accesses and the model acts on the HIGH word (CRCR, ERSTBA, ERDP): software writes the low word first | `hw/usb/hcd-xhci.c` (`xhci_oper_write`, `xhci_runtime_write`); the probe does so |
+| The IOMMU API: `memory_region_init_iommu(mr, size, TYPE_..., owner, name, region_size)` with a subclass of `TYPE_IOMMU_MEMORY_REGION` whose class has `translate(iommu, addr, flag, iommu_idx)` returning an `IOMMUTLBEntry` (`target_as`, `iova`, `translated_addr`, `addr_mask`, `perm`); `perm = IOMMU_NONE` makes the access fail (the DMA helper returns an error, the controller sees no data). A region with no notifiers is translated on every access: no invalidation is needed | `include/system/memory.h:139-146,428-429,1324-1329`; pattern `hw/misc/tz-mpc.c` |
+| `ARM_VIRT` does not select `USB_XHCI_SYSBUS` (only `sbsa-ref` does): the patch adds the `select` | `hw/arm/Kconfig` |
+
+Public DART documents: the Asahi `hw/soc/dart.md` page is not reachable (`re/usb-route.md` section 9), so **HF-34 stays ASM**: the model's table format is the simplified one documented in the ledger row, not Apple's. What public sources do give (16 streams, 4 TTBRs, bit 31 valid, address >> 12, error codes NO_TTBR/NO_PMD/NO_PTE, three levels) is used and cited in HF-43. No Linux or Asahi source was copied.

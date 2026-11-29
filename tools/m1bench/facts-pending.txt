@@ -9,9 +9,3 @@ HF-26   # part 2: HACR_EL2 encoding
 HF-27   # part 2
 HF-28   # part 2
 HF-29   # part 2: maintenance interrupt as FIQ
-HF-30   # part 3: DART
-HF-31   # part 3
-HF-32   # part 3
-HF-33   # part 3
-HF-34   # part 3
-HF-35   # part 3: xHCI and DART addresses
