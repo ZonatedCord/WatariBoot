@@ -92,7 +92,7 @@ Not a hardware calibration (no DART result exists yet). Does **not** approve USB
 **PASS criteria for part 3**
 1. Parts 1 and 2 PASS still hold with the final binary.
 2. The matrix table is printed and matches the **declared** expectation: `full36`: both buffers arrive; `trunc32`: the below-4-GiB buffer arrives, the above-4-GiB one does not and the layer/guest reports a failure without a hang; `fault`: DART error status set, IRQ 781 asserted, layer's guard counts it, no storm; `translate`: both arrive through guest-built tables (or the thin model's simplified format, stated).
-3. B12 PASS (global registers hidden by the 0x8000-byte window).
+3. B12 PASS (global registers hidden by the 0x8000-byte window). Note from `docs/design/watari-usb/` (2026-11-29): the layer's default USB mapping is four granules (0x1_0000), so B12 passes only in the **release-call configuration** (`WEL2_USB_RELEASE`: narrows the DWC3 window to 0x8000 and unmaps the DART windows at ExitBootServices) or with a 0x8000-byte mapping built for the check; the check states which configuration it ran.
 4. The report states in its first lines: "This matrix shows how our software reacts to each assumption. It does not answer Q-U1." HF-32 remains `ASM`.
 5. Full regression: `run-all.sh` (Homebrew QEMU) unchanged; all bench scenarios of parts 1-3 PASS with declared outcomes; `build.sh --clean` PASS; `check_*` PASS.
 6. Handoff for the M1 day: the ranked question list (RISKS 5.1 updated) and the proposed read-only measurement list are in the night log; the M1-day bundle itself is a separate task (session plan night 4).

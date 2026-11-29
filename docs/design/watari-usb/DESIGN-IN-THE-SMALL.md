@@ -3,7 +3,7 @@
 
 - Project: Watari Boot, subsystem `watari-usb` · Date: 2026-11-29 · Version: 0.1 · Status: draft
 - Linked documents: [PRD](PRD.md) · [ARCHITECTURE](ARCHITECTURE.md) · [DESIGN-PATTERNS](DESIGN-PATTERNS.md) · [TEST-STRATEGY](TEST-STRATEGY.md) · [RISKS](RISKS.md) · [TASKS](TASKS.md) · [DESIGN-STATUS](DESIGN-STATUS.md)
-- Marking: **[verified: source]** / **[hypothesis]**. Register facts come from `re/usb-route.md` (`usb-route`) and `re/m3b-usb-display-windows.md` (`m3b-usb`); xHCI register positions come from the xHCI specification (public, not re-read today: [hypothesis] until the implementer reads the spec section named in the table). **No register sequence is copied from Linux, Asahi, m1n1 >= 2.0, KVM or NTASP**: the implementer writes from the facts below and the public specification, and cites the fact, not the code.
+- Marking: **[verified: source]** / **[hypothesis]**. Register facts come from `re/usb-route.md` (`usb-route`) and `re/m3b-usb-display-windows.md` (`m3b-usb`); xHCI register positions come from the xHCI specification (public, not re-read today: [hypothesis] until the implementer reads the spec section named in the table). **No register sequence is copied from Linux, Asahi, m1n1 >= 2.0, KVM or NTASP**: the implementer writes from the facts below, the public DWC3 documentation and the xHCI specification (only facts and ordering, ADR-0007), and cites the fact, not the code.
 - These are interface sketches for review, not implementation. Types follow EDK2 (`UINT32`, `EFI_STATUS`).
 
 ## 1. Conventions
@@ -40,13 +40,17 @@ enum wel2_usb_mode usb_windows_parse(const char *cmdline, unsigned *ctl_out);
  * Returns 0, or a negative WEL2_E_* (alignment, overlap with guest RAM, table full). */
 int usb_windows_map(struct s2 *s2, enum wel2_usb_mode mode, unsigned ctl);
 
-/* Add /watari-usb@<base> to the guest FDT.  Pre: fdt has room for 512 bytes.  Post: reg list, mode, ctl,
- * interrupts = <GSIV 809>, dma-type, route = "bypass". Returns 0 or WEL2_E_FDT_FULL. */
-int usb_windows_fdt(void *fdt, enum wel2_usb_mode mode, unsigned ctl);
+/* Fill the USB part of the guest-FDT input.  The guest FDT is built whole by guest_fdt_build() from
+ * struct wel2_gfdt_in [verified: per the review, el2/include/wel2_fdt_build.h:100-102 and
+ * el2/vgic/fdt_build.c:359,392]; the USB node is a new member `usb` of that struct, and a member with
+ * size 0 (mode off) yields a byte-identical blob (the precedent of the ramdisk and pmlog members).
+ * Post: reg list (absolute PA + length from the table), watari,mode, watari,ctl, watari,gsiv = <809>,
+ * watari,dma-type, watari,route = "bypass", watari,powered = <mask>.  Returns 0 or a negative WEL2_E_*. */
+int usb_windows_gfdt_fill(struct wel2_gfdt_usb *out, enum wel2_usb_mode mode, unsigned ctl, unsigned powered_mask);
 ```
-Errors: a mapping failure is **fatal at boot** with a named message (`wel2.usb: window dwc3 not 16 KB aligned`); the layer never continues with a half-mapped USB. Mode `off` never calls the other two functions and leaves the stage-2 tables byte-equal.
+Errors: a mapping failure is **fatal at boot** with a named message (`wel2.usb: window dwc3 not 16 KB aligned`); the layer never continues with a half-mapped USB. Mode `off` never calls the other functions and leaves the stage-2 tables byte-equal.
 
-Example (loader command line): `wel2.usb=probe wel2.usb.ctl=0`. The loader adds `--gate G2` for `host` and `--gate G3` for `dma` or it exits before sending anything.
+Example (loader command line): `wel2.usb=probe wel2.usb.ctl=0`. For `host` the command line also carries `wel2.usb.gate=G2` and the loader is called with `--gate G2` (for `dma`: `G3`). The loader scans the whole boot-argument string, raw `--args` included, and exits before sending anything if a write mode lacks its flag; `usb_windows_parse` is fatal if `host|dma` lacks the matching `wel2.usb.gate=` token. Both checks guard against accidents; the mode is the gate.
 
 ## 3. EDK2 interfaces
 
@@ -63,7 +67,8 @@ typedef struct {
   UINT32 Ctl;             /* 0 or 1 */
   UINT64 Dwc3Base;        UINT32 Dwc3Len;
   UINT64 DartBase[2];     /* stream 0 and stream 1 */
-  UINT32 Gsiv;            /* 809 */
+  UINT32 Gsiv;            /* 809, from watari,gsiv */
+  UINT32 PoweredMask;     /* bit per window, from watari,powered; a clear bit = the DXE must not read it */
   BOOLEAN DmaCoherent;
   BOOLEAN RouteIsLayer;
 } WATARI_USB_NODE;
@@ -136,7 +141,7 @@ typedef struct {
   UINT32 PortSc[4];        /* first ports, raw, for the panel line */
 } WATARI_USB_HOST_READY;
 ```
-`WatariDwc3HostInit` pre: mode >= host; in mode `dma` the route protocol must exist and report `BypassActive` or `RouteIsLayer`. Post on success: PRTCAPDIR = host (read back), `USBSTS.HCH = 1`, `CNR = 0`, `USBCMD.INTE = 0`, no ring programmed; the ready protocol is published with the fields above. It never sets `USBCMD.R/S` (the stock `XhciDxe` does in the test build; Windows does in its own stage).
+`WatariDwc3HostInit` pre: mode >= host; in mode `dma` the route protocol must exist and report `BypassActive` or `RouteIsLayer`. Post on success: PRTCAPDIR = host (read back), `USBSTS.HCH = 1`, `CNR = 0`, `USBCMD.INTE = 0`, no ring programmed; the ready protocol is published with the fields above. It **never** sets `USBCMD.R/S` in any mode; in mode `host` nothing else sets it either: the NonDiscoverable xHCI that lets the stock `XhciDxe` bind is registered only in mode `dma` (FR-7), where `XhciDxe` sets Run/Stop; Windows does in its own stage. If the verdict is `AlreadyBypass` the DMA exposure exists from G2 on (ADR bypass-isolation) and the G2 approval must say so.
 
 The step table (names fixed here, register positions read from the public sources at implementation and marked there):
 
@@ -161,9 +166,9 @@ No public function. At `EndOfDxe`: `LocateProtocol(gWatariUsbHostReadyProtocolGu
 ```
 ehw3.py --step M0|M1|M2|M3|M4|M5|M6|M7|M8 [--ctl 0|1] [--dry-run]
 ```
-Contract: `--dry-run` prints the rows it would read and reads nothing (used in host tests against a fake proxy). Step `M0` (PMGR power words for `ps_atc<N>_usb`, `_usb_aon`; offsets 0x98/0x88 and 0xa0 [verified: usb-route 1.1, from the Linux PMGR dtsi; the PMGR base comes from the ADT, which the tool reads first]) must return "powered" or the tool refuses every later step with exit code 2. The module exposes **no function that writes**; a test asserts the proxy object it uses is wrapped by a class whose write methods raise.
+Contract: `--dry-run` prints the rows it would read and reads nothing (used in host tests against a fake proxy). Step `M0` derives **one power gate per block** from the ADT clock-gate/power-domain properties of `usb-drd<N>`, `dart-usb<N>` and `atc-phy<N>` (the `ps_atc<N>_usb`, `_usb_aon` and `ps_atc<N>_common` domains; the PMGR offsets 0x98/0x88/0xa0 are only a cross-check [verified: usb-route 1.1, from the Linux PMGR dtsi]), with the same method as `tools/m3a/ehw2.py` (`gate_from_adt`, and `gate_ok` requiring ACTIVE [verified: per the review, ehw2.py lines ~190 and ~256-264]). Every later read is guarded by **its own block's** gate (DART reads by the dart-usb gate, DWC3/xHCI by usb-drd, the pipehandler M6 by atc-phy/common); an unpowered block makes that step refuse with exit code 2. The module exposes **no function that writes**; a test asserts the proxy object it uses is wrapped by a class whose write methods raise.
 
-Output row: `M1 DART0 CONFIG @0x3_82f0_0060 = 0x00000000 [HW] lock=0`. The step names M0..M8 are those of usb-route 6.1 plus M0 (the power gate).
+Output row: `M1 DART0 CONFIG @0x3_82f0_0060 = 0x00000000 [HW] lock=0`. The step names M0..M8 are those of usb-route 6.1 plus M0 (the power gates). **Order inside the DWC3 steps:** M5 first (`GCTL`/PRTCAPDIR and `GSNPSID`); the xHCI capability and operational reads of M4 run only if PRTCAPDIR says host, otherwise the tool records `not valid in device mode` for them (the xHCI register file is not meaningful while the core is in device mode [hypothesis]).
 
 ## 5. Diagnostics and failure vocabulary (NFR-7)
 - Every module prints through the existing hypercall console; the production console is the panel band ticker, the final screen is held by `wel2.hold=1` for the photo [verified: R: `docs/STATUS.md` M3a night 3].

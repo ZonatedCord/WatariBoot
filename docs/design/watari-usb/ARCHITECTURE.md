@@ -95,7 +95,7 @@ No cycles: arrows point to what is depended on; the dotted edges are data contra
 
 | Module | Single responsibility | Public interface | Depends on |
 |---|---|---|---|
-| `ehw3` (`tools/m3a/ehw3.py`, host) | Read the USB-related state of the M1 over the m1n1 proxy without writing, PMGR power state first | `ehw3.py --step M0..M8 [--ctl 0\|1]` prints one table; exit code 2 on an unpowered block | m1n1 proxyclient (existing `ehw2` helper module) |
+| `ehw3` (`tools/m3a/ehw3.py`, host) | Read the USB-related state of the M1 over the m1n1 proxy without writing, each block's power gate (from the ADT) first | `ehw3.py --step M0..M8 [--ctl 0\|1]` prints one table; exit code 2 on an unpowered block | m1n1 proxyclient (existing `ehw2` helper module) |
 | `usb-windows` (layer, `el2/boot/usb_windows.c`) | Map the fixed MMIO windows of the chosen mode into guest stage 2 and describe them in the guest FDT | `usb_windows_parse(cmdline) -> mode`, `usb_windows_map(s2, mode)`, `usb_windows_fdt(fdt, mode)` | `wel2-s2`, `wel2-fdt`, `plat_m1` table |
 | `WatariUsbPlatformLib` (EDK2 library) | Read the `/watari-usb` node and give the DXE drivers an MMIO access table | `WatariUsbGetNode()`, `WATARI_MMIO_OPS` (read32/write32/delay), register-offset header, short panel strings | `FdtClientDxe` |
 | `WatariDartDxe` | Decide the DART verdict for one controller and, only in mode `dma`, set bypass on its enabled streams | `WatariDartProbe()`, `WatariDartDecide()` (pure), `WatariDartApplyBypass()`, protocol `gWatariDmaRouteProtocolGuid` | `WatariUsbPlatformLib` |
@@ -104,16 +104,17 @@ No cycles: arrows point to what is depended on; the dotted edges are data contra
 
 Single-responsibility check: each description above contains one task (the "and" in `usb-windows` joins two steps of one table, mapping and describing; if review objects, the FDT writer is a second function of the same file, not a second module).
 
-Not modules (configuration and tooling): the test-build DSC flag `WATARI_M1_USB`; the build-check change in `tools/build-edk2-m1.sh` (check 2's forbidden list currently contains `Xhci|Usb` [verified: R: `tools/build-edk2-m1.sh:139`], so the flag must lift it only for the test build); the loader gate flags; the bench part 3 (its own subsystem, `docs/design/m1-like-bench/`).
+Not modules (configuration and tooling): the test-build DSC flag `WATARI_M1_USB`; the build-check change in `tools/build-edk2-m1.sh` (check 2's forbidden list is an unanchored `Xhci|Usb` grep [verified: R: `tools/build-edk2-m1.sh:139-146`]: it must be anchored on the stock module names so that `WatariUsbPlatformLib` and `WatariUsbSsdtDxe` pass in production, and the flag lifts it for the stock stack only in the test build); the loader gate flags; the bench part 3 (its own subsystem, `docs/design/m1-like-bench/`).
 
 ## 4. The layer: what it must do and must not do
 
 **Must do**
 1. With `wel2.usb=off` (default): nothing; the FDT has no `/watari-usb` node; no mapping changes. A bench regression proves byte-equal stage-2 tables against today's.
 2. With another mode: map the windows of the table below at 16 KB granule, Device-nGnRnE, with the stage-2 access permission of the mode (S2AP read-only in `probe`, read-write where a gate allows writes). Every base and length is 16 KB aligned; the code asserts it [verified: both DARTs are 0x4000 long and the DWC3 base is 0x4000-aligned, usb-route 1.2].
-3. Describe the same windows, the interrupt (GSIV 809) and the mode in the guest FDT node, generated from the same table row as the stage-2 mapping (one source of truth, as for the vSPI number, DEVIRQ N3).
-4. Keep AIC 777 allowed (level, vSPI 809, masked from ack to EOI) and AIC 778-780, 736, 781 denied; count (not deliver) a denied line that fires [verified: R: `el2/vgic/intr_map.c`, DEVIRQ 228].
-5. Log one line per mapped window at boot (`USB win <name> <pa> <len> <perm>`), so the photo of the panel shows what the guest could touch.
+3. Describe the same windows, the interrupt (`watari,gsiv` = 809) and the mode in the guest FDT node (a `usb` member of `struct wel2_gfdt_in`), generated from the same table row as the stage-2 mapping (one source of truth, as for the vSPI number, DEVIRQ N3).
+4. Keep AIC 777 allowed (level, vSPI 809, masked from ack to EOI). AIC 778-780 and 736 are in the denied list `t8103_denied[]`; AIC 781 is in no table and is denied by default and masked at the AIC at init [verified: R: `el2/vgic/intr_map.c`, `el2/vgic/pirq_aic.c`, per the review; DEVIRQ 228]. A denied line that fires never reaches the guest.
+5. A guest write that a mode does not allow is a stage-2 permission fault, which is a **halt with a panel dump** in the layer [verified: per the review, R: `el2/boot/main.c:670-690`, fatal at `:134-156`], not a log line.
+6. Log one line per mapped window at boot (`USB win <name> <pa> <len> <perm>`), so the photo of the panel shows what the guest could touch.
 
 **Must not do**
 1. Not trap or emulate any DWC3, DART, PHY or xHCI register (no EL2 emulator in the DMA control path).
@@ -129,7 +130,7 @@ Not modules (configuration and tooling): the test-build DSC flag `WATARI_M1_USB`
 | DART stream 1 | 0x3_82f8_0000 | 0x4000 | RO | RO | RW | the second stream of the same controller |
 | tier 2 (only after a G2 result says it is needed): `usb2phy`, pipehandler | 0x3_82a9_0000 / 0x3_82a8_4000 | one granule each [hypothesis: sizes from the ADT] | not mapped | RW (per-window ADR) | RW | Q-2; neighbouring registers in the same 16 KB granule are exposed [hypothesis, risk R-9] |
 
-ATC1 (the second controller) is the same table with the +0x2_0000_0000 twins (`0x5_0228_0000`, `0x5_02f0_0000`, `0x5_02f8_0000`) [verified: usb-route 1.2]; one row set per controller, selected by `wel2.usb.ctl=0|1`.
+ATC1 (the second controller) is the same table with the +0x1_8000_0000 twins (0x3_8228_0000 -> 0x5_0228_0000; the table keeps absolute addresses as data, no offset arithmetic) (`0x5_0228_0000`, `0x5_02f0_0000`, `0x5_02f8_0000`) [verified: usb-route 1.2]; one row set per controller, selected by `wel2.usb.ctl=0|1`.
 
 ## 5. Data flows
 
@@ -144,13 +145,14 @@ sequenceDiagram
   Note over H,M: G1 read-only day: nothing but reads
   H->>M: proxy reads: PMGR 0x98/0x88 first, then DART, DWC3, xHCI, ADT
   M-->>H: values (or abort on unpowered block)
-  Note over H,W: G2 mode host: DWC3 writes, no DMA
+  Note over H,W: G1b mode probe: all windows read-only, verdict after the hand-over
+  Note over H,W: G2 mode host: DWC3 writes, Run/Stop stays 0, no xHCI registered
   H->>L: wel2.usb=host --gate G2
   L->>E: FDT node, windows mapped (DART RO)
   E->>E: DART verdict (read), DWC3 host init, xHCI halted, print PORTSC
   Note over H,W: G3 mode dma: bypass + running xHCI
   H->>L: wel2.usb=dma --gate G3
-  E->>E: set bypass bits (unlocked only), start xHCI, keyboard, stick
+  E->>E: set bypass bits (unlocked only) or find them set, register xHCI, start it, keyboard, stick
   Note over H,W: G4 Windows
   E->>E: quiesce xHCI at ExitBootServices
   E->>W: SSDT xHCI node (ready protocol OK)
@@ -170,13 +172,13 @@ The CPU's stage 2 does not apply to the DART path [verified: m3b-usb 3 and usb-r
 
 ### 5.3 What Windows sees versus what EDK2 sees
 - **EDK2 stage (test build, mode host or dma):** the four DWC3 granules, the DART granules. EDK2 needs the global registers (GCTL at 0xc110) to switch the core to host mode.
-- **Windows stage:** the xHCI is described by the SSDT with a `_CRS` of 0x8000 bytes only, so Windows never addresses the globals or the Apple vendor block. Stage 2 still maps four granules unless the optional release call (option R of ADR bringup-location) shrinks the window at ExitBootServices. Default: no call, because Windows has no reason to touch those addresses and a stray access would be a Windows bug that the xHCI `_CRS` already excludes [hypothesis]; the call is added only if the G3/G4 runs show a reason.
+- **Windows stage:** the xHCI is described by the SSDT with a `_CRS` of 0x8000 bytes only, so Windows never addresses the globals or the Apple vendor block. In the G4 configuration the DXE calls the release hypercall `WEL2_USB_RELEASE` once at ExitBootServices (the layer only narrows): the DWC3 mapping shrinks to 0x8000 and the two DART windows are unmapped, because Windows never needs the DART or the DWC3 globals. Not needed for G2/G3. If Marco declines the extra layer code, the stage-2 mapping stays at four granules plus the DART windows and only the `_CRS` keeps Windows away [hypothesis].
 
 ## 6. Boundaries and contracts between modules
 
 | Boundary | Contract | Failure mode (and what the consumer does) |
 |---|---|---|
-| layer -> EDK2: `/watari-usb@<base>` | Properties: `compatible = "watari,usb-host"`, `reg` (list of window base+length), `watari,mode` (`probe`/`host`/`dma`), `watari,ctl` (0/1), `interrupts` (GSIV 809), `watari,dma-type` (`coherent`/`noncoherent`), `watari,route` (`bypass`/`layer`). No node means USB off | a missing or malformed node: every DXE driver returns `EFI_NOT_FOUND`, prints `USB: no node`, the boot continues unchanged |
+| layer -> EDK2: `/watari-usb@<base>` (built by `guest_fdt_build` from a `usb` member of `struct wel2_gfdt_in`; size 0 = byte-identical blob) | Properties: `compatible = "watari,usb-host"`, `reg` (list of absolute window base+length), `watari,mode` (`probe`/`host`/`dma`), `watari,ctl` (0/1), `watari,gsiv` = <809> (a private property, not `interrupts`, which would need an interrupt-parent here), `watari,powered` (mask of blocks the loader found powered), `watari,dma-type` (`coherent`/`noncoherent`), `watari,route` (`bypass`/`layer`). No node means USB off | a missing or malformed node: every DXE driver returns `EFI_NOT_FOUND`, prints `USB: no node`, the boot continues unchanged |
 | `WatariDartDxe` -> `WatariDwc3HostDxe`: `gWatariDmaRouteProtocolGuid` | `{ Route, Verdict, StreamMask, Status }` published once, after the DART step; absent in mode `probe`/`host` | no protocol: `WatariDwc3HostInit` in mode `host` still runs (no DMA needed); in mode `dma` it refuses (`EFI_NOT_READY`) |
 | `WatariDwc3HostDxe` -> `WatariUsbSsdtDxe`: `gWatariUsbHostReadyProtocolGuid` | `{ Status, HcivVersion, Ac64, Cca, DebugCap, PortCount }`; published only after the xHCI reads back halted with `CNR = 0` | `Status != EFI_SUCCESS` or no protocol: no SSDT; Windows sees no USB (the situation of today) |
 | ACPI -> Windows | `_HID`, `_CID`, `_UID`, `_CRS`, `_CCA`, root hub child (ADR acpi-xhci-node) | Windows shows the device with a problem code; the bench N2 test expects code 10 on an unbacked address |
