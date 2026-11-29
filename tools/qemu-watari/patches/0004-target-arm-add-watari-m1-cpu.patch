@@ -21,6 +21,21 @@ diff -urN a/hw/intc/arm_gicv3_cpuif.c b/hw/intc/arm_gicv3_cpuif.c
      trace_gicv3_ich_vtr_read(gicv3_redist_affid(cs), value);
      return value;
  }
+diff -urN a/target/arm/cpregs-pmu.c b/target/arm/cpregs-pmu.c
+--- a/target/arm/cpregs-pmu.c
++++ b/target/arm/cpregs-pmu.c
+@@ -1198,6 +1198,11 @@
+ {
+     CPUARMState *env = &cpu->env;
+ 
++    if (cpu->wm1_ids) {
++        /* Watari HF-04/HF-05: the M1 has no architectural PMUv3, PMCR_EL0 and friends are UNDEFINED */
++        return;
++    }
++
+     if (arm_feature(env, ARM_FEATURE_V7)) {
+         /*
+          * v7 performance monitor control register: same implementor
 diff -urN a/target/arm/cpu.c b/target/arm/cpu.c
 --- a/target/arm/cpu.c
 +++ b/target/arm/cpu.c
