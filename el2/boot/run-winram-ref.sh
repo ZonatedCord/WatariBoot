@@ -4,6 +4,8 @@
 # modified) on the regular QEMU-virt path that already boots the installed Windows (EDK2 ArmVirtQemuKernel, QEMU's own ACPI, PCI,
 # no layer), QEMU TCG. If WinPE reaches Setup here, the image is fine and a hang on run-winram.sh is the M1-shaped model's.
 # Env: IMG=<file> (default $WATARI_DATA/winram/winram.img)  SMP=4 MEM=4G  TIMEOUT=3600  SHOT_EVERY=120  TAG=name  FWDIR=<dir>
+# Extra install source (driver-page tests): EXTRA_CD=<iso> adds it as a read-only USB CD (no bootindex); EXTRA_DISK=<file> adds it as a
+#   read-only removable USB mass-storage disk (no bootindex). NVMe keeps bootindex=0 so WinPE comes from the image.
 # Output: $WATARI_DATA/logs/winram/<TAG>/ (serial.log, shot-NNNN.png). The Windows VM disk (vm/win11.qcow2) is NOT used.
 set -u
 cd "$(dirname "$0")"
@@ -15,6 +17,9 @@ IMG="${IMG:-$WATARI_DATA/winram/winram.img}"
 TAG="${TAG:-ref-$(date +%m%d-%H%M)}"
 OUT="$WATARI_DATA/logs/winram/$TAG"; mkdir -p "$OUT"
 TIMEOUT="${TIMEOUT:-3600}"; SHOT_EVERY="${SHOT_EVERY:-120}"
+XARGS=()
+[ -n "${EXTRA_CD:-}" ] && XARGS+=(-drive "if=none,id=cd0,format=raw,media=cdrom,readonly=on,file=$EXTRA_CD" -device usb-storage,bus=xhci.0,drive=cd0)
+[ -n "${EXTRA_DISK:-}" ] && XARGS+=(-drive "if=none,id=st0,format=raw,readonly=on,file=$EXTRA_DISK" -device usb-storage,bus=xhci.0,drive=st0,removable=on)
 SOCKDIR="$(mktemp -d /tmp/wwf.XXXXXX)"
 LOG="$OUT/serial.log"; : > "$LOG"
 "${QEMU:-qemu-system-aarch64}" -M virt,gic-version=3,its=off,msi=gicv2m -cpu max -accel tcg \
@@ -24,6 +29,7 @@ LOG="$OUT/serial.log"; : > "$LOG"
     -device ramfb -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 \
     -drive if=none,id=hd0,format=raw,file="$IMG",snapshot=on \
     -device nvme,drive=hd0,serial=watari0,bootindex=0 \
+    ${XARGS[@]+"${XARGS[@]}"} \
     >"$OUT/qemu.out" 2>&1 < /dev/null &
 QPID=$!
 echo "QEMU pid $QPID, out $OUT"
