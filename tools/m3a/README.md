@@ -14,6 +14,7 @@ None of them imports `m1n1.setup` (it writes the PMU). Results: `re/m3a-ehw0-mea
 | `aic_qd5.py` | AIC SW_SET / mask / EVENT behaviour on unused IRQ 891 routed to core 7, restores | AIC registers (volatile) |
 | `vgic_test.py`, `vgic_test0.py`, `vgic_masked.py` | vGIC list-register delivery to EL1 (hangs m1n1 afterwards: power cycle) | ICH_* (volatile) |
 | `build-m1-payload.sh`, `watari-load.py`, `test_watari_load.py`, `j293-minimal.dts` | day-2 bundle (layer, guest, minimal DTB, loader, `fdt_m1_dump` source, SHA256SUMS), the host loader (rungs L0-L5, `--dry-run`), its fake-proxy test (`python3 -I tools/m3a/test_watari_load.py`); see `README-m1-payload.md` | RAM only: DTB, images, m1n1's FDT copy; the jump rungs leave m1n1 |
+| `ehw3.py`, `test_ehw3.py` | G1 USB/DART read-only measurement of one controller (`--ctl 0` or `1`), per-block ADT power guards, DART verdict, `--dry-run`; see the section below | none (proxy wrapper whose write methods raise) |
 | `colour_gate.py`, `test_colour_gate.py` | automatic colour gate (F-44): `shot-NNNN.png` against an 8-bit reference, PASS/FAIL + JSON, exit 1 on FAIL; see the section below | none (reads two PNG files) |
 | `demo/scimmietta.py` | screen demo of 2026-11-10: dancing monkey in a nappy eating bananas | framebuffer RAM |
 
@@ -48,3 +49,28 @@ python3 -I tools/m3a/test_colour_gate.py        # host tests, synthetic images
 - **Checks:** Windows area pixel-equal to the reference (`--tol`, `--max-bad-pixels`, default 0); band pixels all in the layer's palette (the colours of `el2/vgic/fb.c`, tested against the sources), status background present; the F-44 signature (orange desktop (252,128,20), cyan dialog (3,255,255)) is named when 90% of the mismatches are 8-bit pixels read as x2r10g10b10.
 - **Output:** one `PASS|FAIL colour-gate: ...` line, then one JSON line (`--json-out FILE` also writes it). Exit 0 PASS, 1 FAIL, 2 refused input or usage error.
 - **Limits:** it does not know what Windows should draw (a reference that shares the error passes); it cannot read the band's text; palette colours in the wrong place pass; it says nothing about timing, cache coherence on the real M1, or the real panel (it sees the QEMU dump only). Never run against hardware photos.
+
+## `ehw3.py`: USB / DART read-only measurement (gate G1, task U-13)
+
+Design: `docs/design/watari-usb/` (PRD FR-1, DESIGN-IN-THE-SMALL 4, TEST-STRATEGY 4.4, RISKS R-13). Reads one controller over the m1n1 proxy; **nothing is written**:
+the proxy is wrapped by `ReadOnlyProxy`, whose only methods are `read32`, `set_exc_guard`, `get_exc_count` (any other attribute raises `WriteForbidden`).
+
+```
+ehw3.py --ctl 0|1 [--step M0|M1|M2|M3|M5|M4|M6|M7|M8 ...] [--out report.json] [--dry-run]
+```
+- Steps run in the fixed order M0 M1 M2 M3 M5 M4 M6 M7 M8 (`--step` selects a subset; M0 always runs). M5 (GSNPSID, GCTL/PRTCAPDIR, GHWPARAMS0..8) comes before M4 (xHCI), which is read only if PRTCAPDIR = host, otherwise the report says `not valid in device mode`.
+- **Power (M0):** one gate per block, from the ADT `clock-gates` of `usb-drd<N>`, `dart-usb<N>`, `atc-phy<N>` through the PMGR device table (same method as `ehw2.py`); each must read ACTIVE. DART reads need the dart-usb gate, DWC3/xHCI the usb-drd gate, the pipehandler (M6) the atc-phy gate and `atc<N>_common`. A block that is not ACTIVE (or whose gate cannot be derived, or whose ADT address disagrees with the table) is `REFUSED` and **none of its registers is read**; the other powered blocks are still read; the exit code is then 2.
+- **Report:** text on stdout (stable: no timestamps), JSON with `--out`. Row: `M1 DART0 CONFIG @0x3_82f0_0060 = 0x00000000 [HW|state-independent] lock=0`. Tag `state-independent` = valid whatever m1n1 did (DART CONFIG/lock bit and PARAMS, hardware ID/config words); `pre-shutdown` = valid only before m1n1's USB shutdown at hand-over (TCR, TTBR, STREAMS_ENABLE, ERROR, GCTL, xHCI operational, pipehandler); the post-hand-over values come from G1b. Tags other than the DART ones are **[hypothesis]**.
+- **DART verdict:** `AlreadyBypass` / `CanSetBypass` / `LockedTranslating` / `ErrorPending` / `NoBypassSupport` (`Unmeasured` if a DART was not read), computed from M1+M2 with the precedence of DESIGN-IN-THE-SMALL 3.2; it is the pre-shutdown verdict.
+- **M7** dumps the ADT nodes `dart-usb<N>`, `usb-drd<N>`, `atc-phy<N>` (properties named like serial/mac/uuid/ecid/key are printed by name and length only); **M8** answers whether any RAM lies below 4 GB (ADT `/chosen` `dram-base`, `memory-map`).
+- **Every read is announced on stderr first** (`[read] 0x3_82f0_0060 DART0 CONFIG`): after a hang the last stderr line is the register read last. A faulting read stops the run (exit 3). Exit codes: 0 ok, 1 no proxy, 2 refused or usage, 3 fault.
+- Not read, ever: I2C/tipd, PHY power-up registers, the Apple vendor block, `STREAM_COMMAND`/`STREAM_SELECT`.
+- Host test: `python3 -I tools/m3a/test_ehw3.py` (fake proxy and ADT; golden files `testdata/ehw3-dry-run-ctl{0,1}.txt`, regenerate with `EHW3_UPDATE_GOLDEN=1`).
+
+Day sequence (target in m1n1 proxy mode, `M1N1DEVICE` set, bundle in `$HOSTDIR/work/m3a-payload`; same environment as `ehw2.py`, `docs/procedures/m3a-ehw2-rung.md`):
+```sh
+source ~/WatariBoot-host/env.sh && cd "$HOSTDIR/work/m3a-payload"
+python3 -I ehw3.py --ctl 0 --dry-run
+PATH="$HOSTDIR/venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" PYTHONPATH="$HOSTDIR/work/m1n1-main/proxyclient" python3 ehw3.py --ctl 0 --out "$HOSTDIR/work/photos/ehw3-ctl0.json" 2>&1 | tee "$HOSTDIR/work/photos/ehw3-ctl0.txt"
+```
+then the same with `--ctl 1` (power-cycle into m1n1 first if the run stopped with exit 3). The controller that carries the proxy cable is in use by m1n1 (device mode): the reads are still plain reads, but its values are the live state.
