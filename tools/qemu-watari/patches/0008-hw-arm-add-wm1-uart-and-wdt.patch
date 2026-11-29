@@ -1,0 +1,506 @@
+Subject: [PATCH 8/8] hw/arm: add wm1-uart (S5L) and wm1-wdt, wired by m1-like (HF-36 HF-37)
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+diff -urN a/hw/arm/meson.build b/hw/arm/meson.build
+--- a/hw/arm/meson.build
++++ b/hw/arm/meson.build
+@@ -1,7 +1,7 @@
+ arm_common_ss = ss.source_set()
+ arm_common_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('virt.c'))
+ arm_common_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('watari_m1_var.c', 'watari_m1_sysregs.c',
+-                                                                 'watari_m1_hub.c'))
++                                                                 'watari_m1_hub.c', 'watari_m1_uart.c', 'watari_m1_wdt.c'))
+ arm_common_ss.add(when: 'CONFIG_ACPI', if_true: files('virt-acpi-build.c'))
+ arm_common_ss.add(when: 'CONFIG_DIGIC', if_true: files('digic_boards.c'))
+ arm_common_ss.add(when: 'CONFIG_EMCRAFT_SF2', if_true: files('msf2-som.c'))
+diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
+--- a/hw/arm/virt.c
++++ b/hw/arm/virt.c
+@@ -1297,6 +1297,9 @@
+ #define WM1_AIC_SIZE   0xc000
+ #define WM1_AIC_NR_IRQ 896
+ #define WM1_AIC_INFO_HI 0xa
++#define WM1_UART0_BASE 0x235200000ULL
++#define WM1_UART0_IRQ  605
++#define WM1_WDT_BASE   0x23d2b0000ULL
+ enum {
+     AIC_ROUTE_RTC   = 1 << 0,
+     AIC_ROUTE_UART0 = 1 << 1,
+@@ -3091,6 +3094,25 @@
+     }
+ }
+ 
++/* The S5L UART takes the first -serial; the watchdog maps "reboot" to a guest reset (HF-36, HF-37). */
++static void wm1_create_soc(VirtMachineState *vms)
++{
++    DeviceState *uart = qdev_new("watari-s5l-uart");
++    DeviceState *wdt = qdev_new("watari-wdt");
++    Chardev *chr = serial_hd(0);
++
++    if (chr) {
++        qdev_prop_set_chr(uart, "chardev", chr);
++    }
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(uart), &error_fatal);
++    sysbus_mmio_map(SYS_BUS_DEVICE(uart), 0, WM1_UART0_BASE);
++    sysbus_connect_irq(SYS_BUS_DEVICE(uart), 0,
++                       qdev_get_gpio_in(vms->aic_dev, WM1_UART0_IRQ));
++
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(wdt), &error_fatal);
++    sysbus_mmio_map(SYS_BUS_DEVICE(wdt), 0, WM1_WDT_BASE);
++}
++
+ static void machvirt_init(MachineState *machine)
+ {
+     VirtMachineState *vms = VIRT_MACHINE(machine);
+@@ -3422,7 +3444,9 @@
+             create_uart(vms, VIRT_UART1, sysmem, serial1, false);
+         }
+     }
+-    if (!vms->m1_like) {
++    if (vms->m1_like) {
++        wm1_create_soc(vms);
++    } else {
+         create_uart(vms, VIRT_UART0, sysmem, serial_hd(0), false);
+     }
+     if (vms->secure) {
+diff -urN a/hw/arm/watari_m1_uart.c b/hw/arm/watari_m1_uart.c
+--- a/hw/arm/watari_m1_uart.c
++++ b/hw/arm/watari_m1_uart.c
+@@ -0,0 +1,247 @@
++/*
++ * Watari m1-like bench: wm1-uart, the Apple S5L UART (patch 0008).
++ *
++ * HF-36: the S5L UART of the t8103 at 0x235200000 (window 0x4000), AIC IRQ 605, with the register
++ * map of the Samsung UART: ULCON, UCON, UFCON, UMCON, UTRSTAT, UERSTAT, UFSTAT, UMSTAT, UTXH,
++ * URXH, UBRDIV, UFRACVAL, UINTP, UINTSP, UINTM (a public register map, Linux samsung_tty.c as a
++ * fact source only; nothing copied). Polled output is the case that matters for the bench: the
++ * transmitter is always ready and a byte written to UTXH goes to the chardev. Receive keeps one
++ * byte and raises UINTP bit 0 [hypothesis: FIFO depth, interrupt bit numbers, UFSTAT layout are
++ * not in the ledger; the bench judges only the TX path in part 1].
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "hw/arm/watari_m1.h"
++#include "hw/core/irq.h"
++#include "hw/core/sysbus.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/core/qdev-properties-system.h"
++#include "migration/vmstate.h"
++#include "chardev/char-fe.h"
++#include "qemu/module.h"
++#include "qom/object.h"
++
++#define TYPE_WM1_UART "watari-s5l-uart"
++OBJECT_DECLARE_SIMPLE_TYPE(WM1UartState, WM1_UART)
++
++#define UART_ULCON    0x00
++#define UART_UCON     0x04
++#define UART_UFCON    0x08
++#define UART_UMCON    0x0c
++#define UART_UTRSTAT  0x10
++#define UART_UERSTAT  0x14
++#define UART_UFSTAT   0x18
++#define UART_UMSTAT   0x1c
++#define UART_UTXH     0x20
++#define UART_URXH     0x24
++#define UART_UBRDIV   0x28
++#define UART_UFRACVAL 0x2c
++#define UART_UINTP    0x30
++#define UART_UINTSP   0x34
++#define UART_UINTM    0x38
++
++#define UTRSTAT_RXRDY  (1u << 0)   /* receive buffer holds data */
++#define UTRSTAT_TXBE   (1u << 1)   /* transmit buffer empty */
++#define UTRSTAT_TXEMPTY (1u << 2)  /* transmitter empty */
++
++struct WM1UartState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq;
++    CharFrontend chr;
++
++    uint32_t ulcon, ucon, ufcon, umcon, ubrdiv, ufracval, uintp, uintm;
++    uint8_t rx;
++    bool rx_ready;
++};
++
++static void wm1_uart_update(WM1UartState *s)
++{
++    qemu_set_irq(s->irq, (s->uintp & ~s->uintm & 0xf) != 0);
++}
++
++static uint64_t wm1_uart_read(void *opaque, hwaddr off, unsigned size)
++{
++    WM1UartState *s = opaque;
++    uint32_t v = 0;
++
++    WM1_FACT("HF-36");
++    switch (off) {
++    case UART_ULCON:
++        return s->ulcon;
++    case UART_UCON:
++        return s->ucon;
++    case UART_UFCON:
++        return s->ufcon;
++    case UART_UMCON:
++        return s->umcon;
++    case UART_UTRSTAT:
++        return UTRSTAT_TXBE | UTRSTAT_TXEMPTY | (s->rx_ready ? UTRSTAT_RXRDY : 0);
++    case UART_UFSTAT:
++        return s->rx_ready ? 1 : 0;      /* RX FIFO count in [3:0]; TX FIFO empty and not full */
++    case UART_URXH:
++        v = s->rx;
++        if (s->rx_ready) {
++            s->rx_ready = false;
++            s->uintp &= ~1u;
++            wm1_uart_update(s);
++            qemu_chr_fe_accept_input(&s->chr);
++        }
++        return v;
++    case UART_UBRDIV:
++        return s->ubrdiv;
++    case UART_UFRACVAL:
++        return s->ufracval;
++    case UART_UINTP:
++    case UART_UINTSP:
++        return s->uintp;
++    case UART_UINTM:
++        return s->uintm;
++    default:
++        return 0;                        /* UERSTAT, UMSTAT and the rest read as zero */
++    }
++}
++
++static void wm1_uart_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
++{
++    WM1UartState *s = opaque;
++    uint8_t ch = val;
++
++    WM1_FACT("HF-36");
++    switch (off) {
++    case UART_ULCON:
++        s->ulcon = val;
++        break;
++    case UART_UCON:
++        s->ucon = val;
++        break;
++    case UART_UFCON:
++        s->ufcon = val;
++        break;
++    case UART_UMCON:
++        s->umcon = val;
++        break;
++    case UART_UTXH:
++        qemu_chr_fe_write_all(&s->chr, &ch, 1);
++        break;
++    case UART_UBRDIV:
++        s->ubrdiv = val;
++        break;
++    case UART_UFRACVAL:
++        s->ufracval = val;
++        break;
++    case UART_UINTP:
++    case UART_UINTSP:
++        s->uintp &= ~val;                /* write one to clear */
++        wm1_uart_update(s);
++        break;
++    case UART_UINTM:
++        s->uintm = val;
++        wm1_uart_update(s);
++        break;
++    default:
++        break;
++    }
++}
++
++static const MemoryRegionOps wm1_uart_ops = {
++    .read = wm1_uart_read,
++    .write = wm1_uart_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = { .min_access_size = 1, .max_access_size = 4 },
++};
++
++static int wm1_uart_can_rx(void *opaque)
++{
++    WM1UartState *s = opaque;
++
++    return s->rx_ready ? 0 : 1;
++}
++
++static void wm1_uart_rx(void *opaque, const uint8_t *buf, int size)
++{
++    WM1UartState *s = opaque;
++
++    if (size > 0 && !s->rx_ready) {
++        s->rx = buf[0];
++        s->rx_ready = true;
++        s->uintp |= 1;
++        wm1_uart_update(s);
++    }
++}
++
++static void wm1_uart_realize(DeviceState *dev, Error **errp)
++{
++    WM1UartState *s = WM1_UART(dev);
++    SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
++
++    memory_region_init_io(&s->iomem, OBJECT(dev), &wm1_uart_ops, s,
++                          "watari-s5l-uart", 0x4000);
++    sysbus_init_mmio(sbd, &s->iomem);
++    sysbus_init_irq(sbd, &s->irq);
++    qemu_chr_fe_set_handlers(&s->chr, wm1_uart_can_rx, wm1_uart_rx, NULL, NULL,
++                             s, NULL, true);
++}
++
++static void wm1_uart_reset(DeviceState *dev)
++{
++    WM1UartState *s = WM1_UART(dev);
++
++    s->ulcon = s->ucon = s->ufcon = s->umcon = 0;
++    s->ubrdiv = s->ufracval = s->uintp = 0;
++    s->uintm = 0xf;                      /* all masked out of reset [hypothesis] */
++    s->rx_ready = false;
++    wm1_uart_update(s);
++}
++
++static const Property wm1_uart_properties[] = {
++    DEFINE_PROP_CHR("chardev", WM1UartState, chr),
++};
++
++static const VMStateDescription vmstate_wm1_uart = {
++    .name = "watari-s5l-uart",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(ulcon, WM1UartState),
++        VMSTATE_UINT32(ucon, WM1UartState),
++        VMSTATE_UINT32(ufcon, WM1UartState),
++        VMSTATE_UINT32(umcon, WM1UartState),
++        VMSTATE_UINT32(ubrdiv, WM1UartState),
++        VMSTATE_UINT32(ufracval, WM1UartState),
++        VMSTATE_UINT32(uintp, WM1UartState),
++        VMSTATE_UINT32(uintm, WM1UartState),
++        VMSTATE_UINT8(rx, WM1UartState),
++        VMSTATE_BOOL(rx_ready, WM1UartState),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
++static void wm1_uart_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = wm1_uart_realize;
++    device_class_set_legacy_reset(dc, wm1_uart_reset);
++    device_class_set_props(dc, wm1_uart_properties);
++    dc->vmsd = &vmstate_wm1_uart;
++    dc->desc = "Watari S5L UART (m1-like bench)";
++    set_bit(DEVICE_CATEGORY_INPUT, dc->categories);
++}
++
++static const TypeInfo wm1_uart_info = {
++    .name = TYPE_WM1_UART,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(WM1UartState),
++    .class_init = wm1_uart_class_init,
++};
++
++static void wm1_uart_register_types(void)
++{
++    type_register_static(&wm1_uart_info);
++}
++
++type_init(wm1_uart_register_types)
+diff -urN a/hw/arm/watari_m1_wdt.c b/hw/arm/watari_m1_wdt.c
+--- a/hw/arm/watari_m1_wdt.c
++++ b/hw/arm/watari_m1_wdt.c
+@@ -0,0 +1,185 @@
++/*
++ * Watari m1-like bench: wm1-wdt, the Apple watchdog (patch 0008).
++ *
++ * HF-37: the watchdog of the t8103 at 0x23d2b0000 (window 0x4000). On the hardware a write that
++ * triggers the reset reboots the machine in under 5 s (rung L1 of 2026-11-13); the bench maps
++ * "reboot" to QEMU's guest-reset request (with -no-reboot QEMU exits).
++ *
++ * The ledger does not name the register that triggers the reset. The model assumes the layout of
++ * the public Asahi watchdog notes [hypothesis: COUNT at +0x10 free-running at 24 MHz, ALARM at
++ * +0x14, CTL at +0x1c with bit 2 = enable]: enabling the watchdog while COUNT >= ALARM, or when
++ * COUNT reaches ALARM, requests the reset. A question for the next M1 day is in RISKS 6.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "hw/arm/watari_m1.h"
++#include "hw/core/sysbus.h"
++#include "migration/vmstate.h"
++#include "qemu/module.h"
++#include "qemu/timer.h"
++#include "qemu/host-utils.h"
++#include "system/runstate.h"
++#include "qom/object.h"
++
++#define TYPE_WM1_WDT "watari-wdt"
++OBJECT_DECLARE_SIMPLE_TYPE(WM1WdtState, WM1_WDT)
++
++#define WDT_COUNT 0x10
++#define WDT_ALARM 0x14
++#define WDT_CTL   0x1c
++#define WDT_CTL_ENABLE (1u << 2)
++#define WDT_HZ    24000000U
++
++struct WM1WdtState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    QEMUTimer *timer;
++    uint32_t alarm, ctl;
++    uint32_t count_base;                 /* COUNT at base_ns */
++    int64_t base_ns;
++};
++
++static uint32_t wm1_wdt_count(WM1WdtState *s)
++{
++    int64_t dt = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->base_ns;
++
++    return s->count_base + (uint32_t)muldiv64(dt, WDT_HZ, NANOSECONDS_PER_SECOND);
++}
++
++static void wm1_wdt_fire(WM1WdtState *s)
++{
++    WM1_FACT("HF-37");
++    if (wm1_trace_enabled()) {
++        fprintf(stderr, "WM1-TRACE wdt reset\n");
++    }
++    qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
++}
++
++static void wm1_wdt_rearm(WM1WdtState *s)
++{
++    uint32_t now;
++
++    timer_del(s->timer);
++    if (!(s->ctl & WDT_CTL_ENABLE)) {
++        return;
++    }
++    now = wm1_wdt_count(s);
++    if (s->alarm <= now) {
++        wm1_wdt_fire(s);
++        return;
++    }
++    timer_mod(s->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++              (int64_t)muldiv64(s->alarm - now, NANOSECONDS_PER_SECOND, WDT_HZ));
++}
++
++static void wm1_wdt_timer_cb(void *opaque)
++{
++    wm1_wdt_fire(opaque);
++}
++
++static uint64_t wm1_wdt_read(void *opaque, hwaddr off, unsigned size)
++{
++    WM1WdtState *s = opaque;
++
++    switch (off) {
++    case WDT_COUNT:
++        return wm1_wdt_count(s);
++    case WDT_ALARM:
++        return s->alarm;
++    case WDT_CTL:
++        return s->ctl;
++    default:
++        return 0;
++    }
++}
++
++static void wm1_wdt_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
++{
++    WM1WdtState *s = opaque;
++
++    switch (off) {
++    case WDT_COUNT:
++        s->count_base = val;
++        s->base_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++        wm1_wdt_rearm(s);
++        break;
++    case WDT_ALARM:
++        s->alarm = val;
++        wm1_wdt_rearm(s);
++        break;
++    case WDT_CTL:
++        s->ctl = val;
++        wm1_wdt_rearm(s);
++        break;
++    default:
++        break;
++    }
++}
++
++static const MemoryRegionOps wm1_wdt_ops = {
++    .read = wm1_wdt_read,
++    .write = wm1_wdt_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void wm1_wdt_realize(DeviceState *dev, Error **errp)
++{
++    WM1WdtState *s = WM1_WDT(dev);
++
++    memory_region_init_io(&s->iomem, OBJECT(dev), &wm1_wdt_ops, s, "watari-wdt", 0x4000);
++    sysbus_init_mmio(SYS_BUS_DEVICE(dev), &s->iomem);
++    s->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, wm1_wdt_timer_cb, s);
++}
++
++static void wm1_wdt_reset(DeviceState *dev)
++{
++    WM1WdtState *s = WM1_WDT(dev);
++
++    s->alarm = 0;
++    s->ctl = 0;
++    s->count_base = 0;
++    s->base_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    timer_del(s->timer);
++}
++
++static const VMStateDescription vmstate_wm1_wdt = {
++    .name = "watari-wdt",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT32(alarm, WM1WdtState),
++        VMSTATE_UINT32(ctl, WM1WdtState),
++        VMSTATE_UINT32(count_base, WM1WdtState),
++        VMSTATE_INT64(base_ns, WM1WdtState),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
++static void wm1_wdt_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = wm1_wdt_realize;
++    device_class_set_legacy_reset(dc, wm1_wdt_reset);
++    dc->vmsd = &vmstate_wm1_wdt;
++    dc->desc = "Watari watchdog (m1-like bench)";
++    set_bit(DEVICE_CATEGORY_MISC, dc->categories);
++}
++
++static const TypeInfo wm1_wdt_info = {
++    .name = TYPE_WM1_WDT,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(WM1WdtState),
++    .class_init = wm1_wdt_class_init,
++};
++
++static void wm1_wdt_register_types(void)
++{
++    type_register_static(&wm1_wdt_info);
++}
++
++type_init(wm1_wdt_register_types)

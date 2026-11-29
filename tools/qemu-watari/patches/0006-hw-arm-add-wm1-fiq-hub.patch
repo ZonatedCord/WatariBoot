@@ -1,0 +1,250 @@
+Subject: [PATCH 6/8] hw/arm: add wm1-fiq-hub, timers as FIQ (m1-like bench, HF-15 HF-16 HF-17 HF-19)
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+diff -urN a/hw/arm/meson.build b/hw/arm/meson.build
+--- a/hw/arm/meson.build
++++ b/hw/arm/meson.build
+@@ -1,6 +1,7 @@
+ arm_common_ss = ss.source_set()
+ arm_common_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('virt.c'))
+-arm_common_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('watari_m1_var.c', 'watari_m1_sysregs.c'))
++arm_common_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('watari_m1_var.c', 'watari_m1_sysregs.c',
++                                                                 'watari_m1_hub.c'))
+ arm_common_ss.add(when: 'CONFIG_ACPI', if_true: files('virt-acpi-build.c'))
+ arm_common_ss.add(when: 'CONFIG_DIGIC', if_true: files('digic_boards.c'))
+ arm_common_ss.add(when: 'CONFIG_EMCRAFT_SF2', if_true: files('msf2-som.c'))
+diff -urN a/hw/arm/watari_m1_hub.c b/hw/arm/watari_m1_hub.c
+--- a/hw/arm/watari_m1_hub.c
++++ b/hw/arm/watari_m1_hub.c
+@@ -0,0 +1,189 @@
++/*
++ * Watari m1-like bench: wm1-fiq-hub (patch 0006), timers only.
++ *
++ * On the M1 the generic timers of a core do not reach the interrupt controller as a PPI: they
++ * are wired to the core's FIQ pin, behind per-core gate bits (HF-15, HF-16, HF-17). The hub is
++ * the one writer of the CPU FIQ pin of the m1-like machine: it ORs the effective sources of a
++ * core, where a source is effective when its input line is high AND its gate is open. The FIQ
++ * output of the QEMU GICv3 is one more (ungated) source, so a physical group-0 interrupt that a
++ * layer bug might enable is not hidden (ARCHITECTURE 5.1).
++ *
++ * The timer outputs of an m1-like machine are not connected to the GIC at all, so no PPI 27/30
++ * assertion can happen; the counter "gic_ppi_timer" is zero by construction and the guest
++ * side proof is the layer's own M1-FIQ statistics (B3).
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "hw/arm/watari_m1.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev.h"
++#include "system/reset.h"
++#include "target/arm/cpu.h"
++
++typedef struct WM1HubCore {
++    ARMCPU *cpu;
++    qemu_irq pin;                       /* CPU ARM_CPU_FIQ */
++    WM1State st;                        /* VM_TMR_FIQ_ENA_EL2 ... */
++    bool level[WM1_SRC_COUNT];          /* raw input lines */
++    bool eff[WM1_SRC_COUNT];            /* effective: level AND gate */
++    bool out;                           /* last level driven on the pin */
++    uint64_t timer_fiq;                 /* timer source became effective (counter) */
++} WM1HubCore;
++
++struct WM1FiqHub {
++    unsigned n_cores;
++    qemu_irq *in;                       /* n_cores * WM1_SRC_COUNT inputs */
++    WM1HubCore core[WM1_MAX_CORES];
++};
++
++static WM1FiqHub *wm1_hub_for_exit;
++
++static bool wm1_is_timer(WM1FiqSrc src)
++{
++    return src >= WM1_SRC_CNTV_EL02 && src <= WM1_SRC_CNTHP;
++}
++
++/* Is the gate of 'src' open on this core? */
++static bool wm1_gate_open(WM1FiqHub *h, unsigned core, WM1FiqSrc src)
++{
++    uint64_t ena = h->core[core].st.vm_tmr_fiq_ena;
++
++    switch (src) {
++    case WM1_SRC_CNTV_EL02:
++    case WM1_SRC_CNTP_EL02: {
++        bool bit = ena & (src == WM1_SRC_CNTV_EL02 ? 1 : 2);
++
++        WM1_FACT("HF-17");
++        wm1_hyp("HF-17");
++        switch (wm1_var("HF-17")) {
++        case 0:                         /* gate-closed-masks (assumed) */
++            return bit;
++        case 1:                         /* gate-ignored */
++            return true;
++        case 2:                         /* gate-inverted */
++            return !bit;
++        }
++        g_assert_not_reached();
++    }
++    case WM1_SRC_CNTHV:
++    case WM1_SRC_CNTHP:
++        WM1_FACT("HF-19");
++        if (wm1_var("HF-19") == 0) {    /* ungated (assumed) */
++            return true;
++        }
++        return ena & (src == WM1_SRC_CNTHV ? 1 : 2);   /* gated by the same bits */
++    default:
++        return true;
++    }
++}
++
++/* Recomputes the effective sources and the pin of one core. BQL held. */
++static void wm1_recompute(WM1FiqHub *h, unsigned core)
++{
++    WM1HubCore *c = &h->core[core];
++    bool out = false;
++
++    for (int s = 0; s < WM1_SRC_COUNT; s++) {
++        bool eff = c->level[s] && wm1_gate_open(h, core, s);
++
++        if (eff && !c->eff[s] && wm1_is_timer(s)) {
++            c->timer_fiq++;
++        }
++        c->eff[s] = eff;
++        out |= eff;
++    }
++    if (out != c->out) {
++        c->out = out;
++        if (c->pin) {
++            qemu_set_irq(c->pin, out);
++        }
++    }
++}
++
++/* Input handler: n = core * WM1_SRC_COUNT + source. */
++static void wm1_hub_set_irq(void *opaque, int n, int level)
++{
++    WM1FiqHub *h = opaque;
++    unsigned core = n / WM1_SRC_COUNT;
++    WM1FiqSrc src = n % WM1_SRC_COUNT;
++
++    g_assert(core < h->n_cores);
++    h->core[core].level[src] = level != 0;
++    wm1_recompute(h, core);
++}
++
++static void wm1_hub_reg_write(void *owner, unsigned core, WM1Reg id, uint64_t val)
++{
++    WM1FiqHub *h = owner;
++
++    if (id == WM1_REG_VM_TMR_FIQ_ENA) {
++        wm1_recompute(h, core);         /* gate change: the line may already be high */
++    }
++}
++
++static const WM1RegHooks wm1_hub_hooks = {
++    .on_write = wm1_hub_reg_write,
++};
++
++static void wm1_hub_reset(void *opaque)
++{
++    WM1FiqHub *h = opaque;
++
++    for (unsigned i = 0; i < h->n_cores; i++) {
++        WM1HubCore *c = &h->core[i];
++
++        /* a source that is still high is re-driven by its device when it changes; start from all low */
++        memset(c->level, 0, sizeof(c->level));
++        memset(c->eff, 0, sizeof(c->eff));
++        c->out = false;
++        if (c->pin) {
++            qemu_set_irq(c->pin, 0);
++        }
++        c->st.vm_tmr_fiq_ena = 0;   /* gates closed out of reset [hypothesis, HF-16] */
++    }
++}
++
++/* One line at QEMU exit; judged by the harness (DESIGN-IN-THE-SMALL 2.4). */
++static void wm1_hub_print_counters(void)
++{
++    WM1FiqHub *h = wm1_hub_for_exit;
++    uint64_t total = 0;
++
++    if (!h) {
++        return;
++    }
++    fprintf(stderr, "WM1-TRACE counters");
++    for (unsigned i = 0; i < h->n_cores; i++) {
++        fprintf(stderr, " timer_fiq%u=%" PRIu64, i, h->core[i].timer_fiq);
++        total += h->core[i].timer_fiq;
++    }
++    fprintf(stderr, " timer_fiq=%" PRIu64 " gic_ppi_timer=0\n", total);
++}
++
++WM1FiqHub *wm1_fiq_hub_new(unsigned n_cores)
++{
++    WM1FiqHub *h = g_new0(WM1FiqHub, 1);
++
++    g_assert(n_cores >= 1 && n_cores <= WM1_MAX_CORES);
++    h->n_cores = n_cores;
++    h->in = qemu_allocate_irqs(wm1_hub_set_irq, h, n_cores * WM1_SRC_COUNT);
++    qemu_register_reset(wm1_hub_reset, h);
++    wm1_hub_for_exit = h;
++    atexit(wm1_hub_print_counters);
++    return h;
++}
++
++void wm1_fiq_attach_cpu(WM1FiqHub *h, unsigned core, ARMCPU *cpu)
++{
++    g_assert(core < h->n_cores);
++    h->core[core].cpu = cpu;
++    h->core[core].pin = qdev_get_gpio_in(DEVICE(cpu), ARM_CPU_FIQ);
++    wm1_sysregs_init(cpu, core, &h->core[core].st, &wm1_hub_hooks, h);
++}
++
++qemu_irq wm1_fiq_in(WM1FiqHub *h, unsigned core, WM1FiqSrc src)
++{
++    g_assert(core < h->n_cores && src < WM1_SRC_COUNT);
++    return h->in[core * WM1_SRC_COUNT + src];
++}
+diff -urN a/include/hw/arm/watari_m1.h b/include/hw/arm/watari_m1.h
+--- a/include/hw/arm/watari_m1.h
++++ b/include/hw/arm/watari_m1.h
+@@ -11,6 +11,7 @@
+ 
+ #include "qapi/error.h"
+ #include "target/arm/cpu-qom.h"
++#include "hw/core/irq.h"
+ 
+ #define WM1_MAX_CORES 8
+ 
+@@ -60,5 +61,29 @@
+ 
+ /* Applies the variants that act on the CPU object (HF-08 E2H0, MIDR/MPIDR); before realize. */
+ void wm1_cpu_pre_realize(ARMCPU *cpu, unsigned core);
++
++/* ---- wm1-fiq-hub: aggregates the FIQ sources of each core (patch 0006) ---- */
++
++typedef enum WM1FiqSrc {
++    WM1_SRC_CNTV_EL02,   /* guest virtual timer (QEMU GTIMER_VIRT), V gate (HF-16, HF-17) */
++    WM1_SRC_CNTP_EL02,   /* guest physical timer (GTIMER_PHYS), P gate */
++    WM1_SRC_CNTHV,       /* EL2 virtual timer (GTIMER_HYPVIRT), ungated (HF-19) */
++    WM1_SRC_CNTHP,       /* EL2 physical timer (GTIMER_HYP), ungated */
++    WM1_SRC_GIC_FIQ,     /* the FIQ output of the QEMU GICv3 (group 0): ungated, kept visible */
++    WM1_SRC_IPI,         /* part 2 */
++    WM1_SRC_PMU,         /* part 2 */
++    WM1_SRC_UPMU,        /* part 2 */
++    WM1_SRC_MAINT,       /* part 2 */
++    WM1_SRC_COUNT
++} WM1FiqSrc;
++
++typedef struct WM1FiqHub WM1FiqHub;
++
++/* Pre: n_cores in 1..WM1_MAX_CORES. The hub registers a system reset handler and the exit counters line. */
++WM1FiqHub *wm1_fiq_hub_new(unsigned n_cores);
++/* Connects the hub's output of 'core' to the CPU's FIQ pin and defines the Apple registers on the CPU. */
++void wm1_fiq_attach_cpu(WM1FiqHub *h, unsigned core, ARMCPU *cpu);
++/* Input line of one source of one core: wire a device or timer output to it. */
++qemu_irq wm1_fiq_in(WM1FiqHub *h, unsigned core, WM1FiqSrc src);
+ 
+ #endif

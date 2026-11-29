@@ -22,7 +22,7 @@ Rule (as in the layer's strategy): a bug found at a high level produces a test a
 | `b-facts` (`check_licence.py`) | fails on `#include "qemu/` in `el2/` and `tools/m1bench/`, on a patch-added file without the GPL tag | `#include` in a comment, a path containing `hw/` that is not QEMU's |
 | `b-report` | fixture logs -> table; a run with `WM1-HYP` lines; a HANG run; a missing check; sensitivity from a fake mutation directory | truncated log, duplicate check line, unknown variant name in the log |
 | `b-run` (parser of `variants.conf`) | grammar, declared outcomes, rejection of an undeclared outcome | empty line, comment, a scenario without a declared outcome (error) |
-Determinism: no randomness; fixtures in `tools/m1bench/tests/`. Run: `python3 -I -m unittest discover` (stdlib only, no download) [hypothesis: stdlib `unittest` is enough; the project's host tests are C (`make -C el2 test`), the Python tests of `tools/m3a/` already follow this pattern].
+Determinism: no randomness; fixtures in `tools/m1bench/tests/`. Run: `python3 -I -m unittest discover -s tools/m1bench/tests -p 'test_*.py'` (stdlib only, no download) [verified: 76 tests, part 1]. Besides the modules above, the host tests execute `park.S` (assembled, then its disassembly run by a small interpreter for the eight MPIDRs of HF-02), run `dtb-fixup.sh` against the real DTS (`fdtget` checks), and feed fixture logs to `checks.py`, `report.py` and `conform_check.py`.
 
 ## 3. L1, model conformance (QEMU, no layer, seconds)
 A bare EL2 payload (`el2/guest/bench/conform.S`, MIT) started with `-kernel` on `-M virt,m1-like=on -cpu watari-m1 -smp 8`, printing `WM1-CONF <id> name=hex`. The report compares each line with its `HW` ledger row.
@@ -67,7 +67,7 @@ After every real M1 day: update the affected `HW`/`PUB` rows and add the new gol
 
 ## 8. Reproducibility rules
 - Versions pinned: QEMU 11.1.2 + the tarball sha256 recorded by `build.sh`; Python 3 run with `-I`; the DTB is compiled by `dtc` from `tools/m3a/j293-minimal.dts` at run time and its sha256 printed; the layer and guest images are built by the existing Makefiles from the commit under test (commit id printed).
-- Determinism: timing-sensitive scenarios (B3, B4, B7) use `-icount shift=0,sleep=off` and `-smp 1` or single-threaded TCG [hypothesis: confirmed in P1-2]; multi-core scenarios judge counts and invariants, not times. No wall-clock in a verdict except the timeout. No dependence on `$HOME`; `env -i` plus the explicit variables.
+- Determinism: timing-sensitive scenarios (B3, B4, B7) use `-icount shift=0,sleep=off` and `-smp 1` [verified: icount disables MTTCG, `tcg-all.c:127`]; multi-core scenarios judge counts and invariants, not times. No wall-clock in a verdict except the timeout. No dependence on `$HOME`; `env -i` plus the explicit variables.
 - Fixtures: the DTS, the variant table, the expected outcomes: all in the repo. Seeds: none needed; if a randomised stress is added later, the seed is printed and a fixed one is the default.
 - Isolation: logs in `$WATARI_DATA/run/m1like/<scenario>-<stamp>/`, never in the repo; a lock file enforces one QEMU at a time; the Windows VM and the build window exclude each other by the same lock.
 - The first line of every log is the full QEMU command line plus the commit ids, so a run can be repeated by copy and paste.

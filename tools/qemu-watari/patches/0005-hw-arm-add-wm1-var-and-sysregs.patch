@@ -1,0 +1,329 @@
+Subject: [PATCH 5/8] hw/arm: add wm1-var and wm1-sysregs (m1-like bench, HF-05 HF-08 HF-16)
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+diff -urN a/hw/arm/meson.build b/hw/arm/meson.build
+--- a/hw/arm/meson.build
++++ b/hw/arm/meson.build
+@@ -1,5 +1,6 @@
+ arm_common_ss = ss.source_set()
+ arm_common_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('virt.c'))
++arm_common_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('watari_m1_var.c', 'watari_m1_sysregs.c'))
+ arm_common_ss.add(when: 'CONFIG_ACPI', if_true: files('virt-acpi-build.c'))
+ arm_common_ss.add(when: 'CONFIG_DIGIC', if_true: files('digic_boards.c'))
+ arm_common_ss.add(when: 'CONFIG_EMCRAFT_SF2', if_true: files('msf2-som.c'))
+diff -urN a/hw/arm/watari_m1_sysregs.c b/hw/arm/watari_m1_sysregs.c
+--- a/hw/arm/watari_m1_sysregs.c
++++ b/hw/arm/watari_m1_sysregs.c
+@@ -0,0 +1,121 @@
++/*
++ * Watari m1-like bench: the Apple IMPLEMENTATION DEFINED system registers (patch 0005).
++ *
++ * Part 1 defines one register, VM_TMR_FIQ_ENA_EL2 (HF-16); the guest-timer views CNTV_CTL_EL02 and
++ * CNTP_CTL_EL02 are the architectural FEAT_VHE encodings that QEMU already has (HF-18). Every encoding that is not defined
++ * here UNDEFs at every EL, which is QEMU's default for an unallocated system register
++ * (EC 0x00 at the trapping EL): HF-05 assumed variant. The variant "raz-wi" defines the
++ * PMUv3 registers as read-as-zero, write-ignored instead.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "hw/arm/watari_m1.h"
++#include "target/arm/cpu.h"
++#include "target/arm/cpregs.h"
++#include "target/arm/cpu-features.h"
++
++typedef struct WM1Bank {
++    WM1State *st;
++    const WM1RegHooks *hooks;
++    void *owner;
++    unsigned core;
++} WM1Bank;
++
++static WM1Bank wm1_banks[WM1_MAX_CORES];
++
++static WM1Bank *wm1_bank_of(CPUARMState *env)
++{
++    unsigned idx = env_cpu(env)->cpu_index;
++
++    g_assert(idx < WM1_MAX_CORES && wm1_banks[idx].st);
++    return &wm1_banks[idx];
++}
++
++static uint64_t wm1_vm_tmr_fiq_ena_read(CPUARMState *env, const ARMCPRegInfo *ri)
++{
++    WM1_FACT("HF-16");
++    return wm1_bank_of(env)->st->vm_tmr_fiq_ena;
++}
++
++static void wm1_vm_tmr_fiq_ena_write(CPUARMState *env, const ARMCPRegInfo *ri,
++                                     uint64_t value)
++{
++    WM1Bank *b = wm1_bank_of(env);
++
++    WM1_FACT("HF-16");
++    /* Only bits 0 (V) and 1 (P) are named by the ledger; the rest reads as zero [hypothesis]. */
++    b->st->vm_tmr_fiq_ena = value & 3;
++    if (b->hooks && b->hooks->on_write) {
++        b->hooks->on_write(b->owner, b->core, WM1_REG_VM_TMR_FIQ_ENA,
++                           b->st->vm_tmr_fiq_ena);
++    }
++}
++
++/* HF-16: VM_TMR_FIQ_ENA_EL2 = S3_5_C15_C1_3, accessible from EL2 only. */
++static const ARMCPRegInfo wm1_apple_regs[] = {
++    { .name = "WM1_VM_TMR_FIQ_ENA_EL2", .state = ARM_CP_STATE_AA64,
++      .opc0 = 3, .opc1 = 5, .crn = 15, .crm = 1, .opc2 = 3,
++      .access = PL2_RW, .type = ARM_CP_IO | ARM_CP_NO_RAW,
++      .readfn = wm1_vm_tmr_fiq_ena_read, .writefn = wm1_vm_tmr_fiq_ena_write },
++};
++
++/*
++ * HF-05 variant "raz-wi": the PMUv3 registers of EL0/EL1/EL2 exist but read as zero and ignore
++ * writes (the M1 reports PMUVer = 0xF, HF-04, so an unknown IMPLEMENTATION DEFINED register
++ * could behave like this).
++ */
++#define WM1_RAZWI(nm, o1, cn, cm, o2, acc)                                  \
++    { .name = "WM1_RAZWI_" nm, .state = ARM_CP_STATE_AA64,                  \
++      .opc0 = 3, .opc1 = o1, .crn = cn, .crm = cm, .opc2 = o2,              \
++      .access = acc, .type = ARM_CP_CONST, .resetvalue = 0 }
++
++static const ARMCPRegInfo wm1_raz_wi_pmu_regs[] = {
++    WM1_RAZWI("PMCR_EL0", 3, 9, 12, 0, PL0_RW),
++    WM1_RAZWI("PMCNTENSET_EL0", 3, 9, 12, 1, PL0_RW),
++    WM1_RAZWI("PMCNTENCLR_EL0", 3, 9, 12, 2, PL0_RW),
++    WM1_RAZWI("PMOVSCLR_EL0", 3, 9, 12, 3, PL0_RW),
++    WM1_RAZWI("PMSELR_EL0", 3, 9, 12, 5, PL0_RW),
++    WM1_RAZWI("PMCCNTR_EL0", 3, 9, 13, 0, PL0_RW),
++    WM1_RAZWI("PMXEVTYPER_EL0", 3, 9, 13, 1, PL0_RW),
++    WM1_RAZWI("PMXEVCNTR_EL0", 3, 9, 13, 2, PL0_RW),
++    WM1_RAZWI("PMUSERENR_EL0", 3, 9, 14, 0, PL0_RW),
++    WM1_RAZWI("PMINTENSET_EL1", 0, 9, 14, 1, PL1_RW),
++    WM1_RAZWI("PMINTENCLR_EL1", 0, 9, 14, 2, PL1_RW),
++};
++
++void wm1_sysregs_init(ARMCPU *cpu, unsigned core, WM1State *st,
++                      const WM1RegHooks *hooks, void *owner)
++{
++    g_assert(core < WM1_MAX_CORES);
++    wm1_banks[core] = (WM1Bank){ .st = st, .hooks = hooks, .owner = owner, .core = core };
++    memset(st, 0, sizeof(*st));
++    define_arm_cp_regs(cpu, wm1_apple_regs);
++
++    WM1_FACT("HF-05");
++    if (wm1_var("HF-05") == 1) {
++        wm1_hyp("HF-05");
++        define_arm_cp_regs(cpu, wm1_raz_wi_pmu_regs);
++    }
++}
++
++void wm1_cpu_pre_realize(ARMCPU *cpu, unsigned core)
++{
++    ARMISARegisters *isar = &cpu->isar;
++
++    WM1_FACT("HF-10");
++    /* HF-10: CNTFRQ_EL0 = 24 MHz (QEMU's timer period is the integer 41 ns, so time runs 1.6 % fast) */
++    cpu->gt_cntfrq_hz = 24000000;
++
++    WM1_FACT("HF-01");
++    /* HF-01: cores 0-3 are E cores (initfn default), cores 4-7 are P cores. */
++    if (core >= 4) {
++        cpu->midr = 0x611f0231;
++    }
++
++    WM1_FACT("HF-08");
++    /* HF-08 variant "writable": FEAT_E2H0 present, so HCR_EL2.E2H can be cleared. */
++    if (wm1_var("HF-08") == 1) {
++        FIELD_DP64_IDREG(isar, ID_AA64MMFR4, E2H0, 0);
++    }
++}
+diff -urN a/hw/arm/watari_m1_var.c b/hw/arm/watari_m1_var.c
+--- a/hw/arm/watari_m1_var.c
++++ b/hw/arm/watari_m1_var.c
+@@ -0,0 +1,118 @@
++/*
++ * Watari m1-like bench: wm1-var, the variant table (patch 0005).
++ *
++ * Every ledger row that is assumed (ASM) or disputed carries alternative behaviours; this table
++ * is the single place that knows the names (ledger column "Variants", assumed first). The
++ * consumers ask wm1_var("HF-nn") and branch. check_facts.py compares this table with the ledger.
++ * Rows that the model does not implement yet (parts 2 and 3) are not in the table and are
++ * rejected by wm1_var_init(): no silent acceptance of a variant nobody honours.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "qemu/cutils.h"
++#include "hw/arm/watari_m1.h"
++
++#define WM1_VAR_MAX 4
++
++typedef struct WM1VarRow {
++    const char *id;
++    bool hyp;                          /* ledger grade ASM: print WM1-HYP when used */
++    const char *names[WM1_VAR_MAX + 1];
++    int selected;
++    bool printed;
++} WM1VarRow;
++
++/* One row per line, as check_facts.py parses it. */
++static WM1VarRow wm1_rows[] = {
++    { "HF-05", true,  { "undef-at-el1", "raz-wi", NULL } },
++    { "HF-08", false, { "stuck", "writable", NULL } },
++    { "HF-17", true,  { "gate-closed-masks", "gate-ignored", "gate-inverted", NULL } },
++    { "HF-19", false, { "ungated", "gated", NULL } },
++};
++
++static WM1VarRow *wm1_find_row(const char *id)
++{
++    for (size_t i = 0; i < ARRAY_SIZE(wm1_rows); i++) {
++        if (!strcmp(wm1_rows[i].id, id)) {
++            return &wm1_rows[i];
++        }
++    }
++    return NULL;
++}
++
++static bool wm1_trace_on;
++
++void wm1_trace_set(bool on)
++{
++    wm1_trace_on = on;
++}
++
++bool wm1_trace_enabled(void)
++{
++    return wm1_trace_on;
++}
++
++bool wm1_var_init(const char *spec, Error **errp)
++{
++    char **items;
++
++    for (size_t i = 0; i < ARRAY_SIZE(wm1_rows); i++) {
++        wm1_rows[i].selected = 0;
++        wm1_rows[i].printed = false;
++    }
++    if (!spec || !*spec) {
++        return true;
++    }
++    items = g_strsplit(spec, "+", -1);
++    for (char **it = items; *it; it++) {
++        char *eq = strchr(*it, '=');
++        WM1VarRow *row;
++        int found = -1;
++
++        if (!eq) {
++            error_setg(errp, "wm1-var: '%s' is not <HF-id>=<variant>", *it);
++            g_strfreev(items);
++            return false;
++        }
++        *eq = '\0';
++        row = wm1_find_row(*it);
++        if (!row) {
++            error_setg(errp, "wm1-var: ledger row '%s' has no variants in this build", *it);
++            g_strfreev(items);
++            return false;
++        }
++        for (int v = 0; row->names[v]; v++) {
++            if (!strcmp(row->names[v], eq + 1)) {
++                found = v;
++            }
++        }
++        if (found < 0) {
++            error_setg(errp, "wm1-var: unknown variant '%s' for %s", eq + 1, row->id);
++            g_strfreev(items);
++            return false;
++        }
++        row->selected = found;
++    }
++    g_strfreev(items);
++    return true;
++}
++
++int wm1_var(const char *fact_id)
++{
++    WM1VarRow *row = wm1_find_row(fact_id);
++
++    g_assert(row);                     /* a consumer asked for a row without variants: a model bug */
++    return row->selected;
++}
++
++void wm1_hyp(const char *fact_id)
++{
++    WM1VarRow *row = wm1_find_row(fact_id);
++
++    if (!row || !row->hyp || row->printed) {
++        return;
++    }
++    row->printed = true;
++    fprintf(stderr, "WM1-HYP %s %s\n", row->id, row->names[row->selected]);
++}
+diff -urN a/include/hw/arm/watari_m1.h b/include/hw/arm/watari_m1.h
+--- a/include/hw/arm/watari_m1.h
++++ b/include/hw/arm/watari_m1.h
+@@ -0,0 +1,64 @@
++/*
++ * Watari m1-like bench: shared declarations of the M1 model (variants, Apple system
++ * registers, FIQ hub). Written for the Watari Boot project from the fact ledger
++ * docs/design/m1-like-bench/HARDWARE-FACTS.md and public documents only; the model author
++ * has not read the layer's Apple code (ADR draft-m1-bench-independence).
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#ifndef HW_ARM_WATARI_M1_H
++#define HW_ARM_WATARI_M1_H
++
++#include "qapi/error.h"
++#include "target/arm/cpu-qom.h"
++
++#define WM1_MAX_CORES 8
++
++/* Marker for tools/m1bench/check_facts.py: the id must exist in the ledger. Expands to nothing. */
++#define WM1_FACT(id)
++
++/* ---- wm1-var: variants of ledger rows (patch 0005) ---- */
++
++/*
++ * Parses "HF-17=gate-ignored+HF-19=gated" (QEMU's -M cannot repeat an option, so the
++ * assignments are joined with '+'). NULL or "" selects the assumed variant everywhere.
++ * Unknown id, id without variants, unknown variant name: error_setg and false.
++ */
++bool wm1_var_init(const char *spec, Error **errp);
++/* Index of the selected variant of a ledger row; 0 = the assumed one. Never fails for a known id. */
++int wm1_var(const char *fact_id);
++/* Prints "WM1-HYP <id> <variant>" once per id and run, for rows graded ASM only. */
++void wm1_hyp(const char *fact_id);
++/* wm1-trace=on: enables the WM1-TRACE event lines (the exit counters line is always printed). */
++void wm1_trace_set(bool on);
++bool wm1_trace_enabled(void);
++
++/* ---- wm1-sysregs: Apple IMPLEMENTATION DEFINED system registers (patch 0005) ---- */
++
++typedef enum WM1Reg {
++    WM1_REG_VM_TMR_FIQ_ENA,        /* HF-16 */
++    WM1_REG_COUNT
++} WM1Reg;
++
++/* Per-core architectural state of the registers above. */
++typedef struct WM1State {
++    uint64_t vm_tmr_fiq_ena;       /* bit 0 = V gate, bit 1 = P gate (HF-16) */
++} WM1State;
++
++typedef struct WM1RegHooks {
++    /* Called after the register was written, BQL held. */
++    void (*on_write)(void *owner, unsigned core, WM1Reg id, uint64_t val);
++} WM1RegHooks;
++
++/*
++ * Defines the Apple registers on one CPU. Pre: the CPU is realized, called once per CPU,
++ * 'core' = cpu_index < WM1_MAX_CORES. Every other encoding of the Apple op space stays
++ * undefined, so it UNDEFs at every EL (HF-05 assumed variant).
++ */
++void wm1_sysregs_init(ARMCPU *cpu, unsigned core, WM1State *st,
++                      const WM1RegHooks *hooks, void *owner);
++
++/* Applies the variants that act on the CPU object (HF-08 E2H0, MIDR/MPIDR); before realize. */
++void wm1_cpu_pre_realize(ARMCPU *cpu, unsigned core);
++
++#endif
