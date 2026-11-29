@@ -4,18 +4,20 @@
 
 One scenario per line, whitespace separated tokens, '#' starts a comment:
 
-    <scenario-id> [kind=layer|conform] [cpuif=hw|trap|trap-notc] [smp=N] [base=<scenario-id>] [var=HF-nn=name[,HF-nn=name...]|-]
+    <scenario-id> [kind=layer|conform] [cpuif=hw|trap|trap-notc] [smp=N] [step=N] [base=<scenario-id>] [var=HF-nn=name[,HF-nn=name...]|-]
                   <Check>=<outcome> ...
 
 * scenario id: P<part>-<name>, e.g. P1-smoke-trap.
 * a check is a guest check G1..G12, a bench check B1..B12, the trap-count calibration T1 or CONFORM; an outcome is the DECLARED result, written before the
-  run (TEST-STRATEGY 5): PASS, FAIL, SKIP, SAME (as the base scenario), DIAG-FAIL(<regex>) (the layer notices and says so),
+  run (TEST-STRATEGY 5): PASS, FAIL, SKIP, SAME (as the base scenario), NO-BASELINE (the check observes a value but no hardware baseline exists for this scenario: neither PASS nor FAIL), DIAG-FAIL(<regex>) (the layer notices and says so),
   DIAG-OR-HANG (either of the two, recorded as a finding), HANG (no diagnostic, recorded as a finding), NOT-CLAIMED.
+* step=N (1..5): the boot-ladder step passed to the layer as the single wel2.step= argument. Absent = the harness default
+  (4 when smp=1, none otherwise). The M1 trap-count baseline (T1) exists only for step 3 (rungs L3-trap, L3-trap-notc).
 * base=<id>: inherit kind, cpuif, smp and the declared outcomes of an earlier scenario; own tokens override.
 * a scenario without any declared outcome is an error (an undeclared outcome cannot be judged).
 
 CLI:  variants.py FILE [--ledger HARDWARE-FACTS.md] [--list | --shell <scenario-id>]
-  --shell prints KIND=.. CPUIF=.. SMP=.. VAR=.. (VAR = the +joined -M wm1-var value) for run-m1like.sh.
+  --shell prints KIND=.. CPUIF=.. SMP=.. STEP=.. VAR=.. (STEP empty = harness default) (VAR = the +joined -M wm1-var value) for run-m1like.sh.
 Exit: 0 ok, 1 invalid file ("variants.conf:<line>: <reason>"), 2 usage.
 """
 import argparse
@@ -28,8 +30,8 @@ import check_facts  # noqa: E402
 
 ID_RE = re.compile(r"P\d-[a-z0-9][a-z0-9-]*")
 CHECK_RE = re.compile(r"(?:G(?:[1-9]|1[0-2])|G5[ab]|B(?:[1-9]|1[0-2])|T1|CONFORM)")
-OUTCOME_RE = re.compile(r"(?:PASS|FAIL|SKIP|SAME|HANG|NOT-CLAIMED|DIAG-OR-HANG|DIAG-FAIL\(.+\))")
-KEYS = ("kind", "cpuif", "smp", "var", "base")
+OUTCOME_RE = re.compile(r"(?:PASS|FAIL|SKIP|SAME|HANG|NO-BASELINE|NOT-CLAIMED|DIAG-OR-HANG|DIAG-FAIL\(.+\))")
+KEYS = ("kind", "cpuif", "smp", "step", "var", "base")
 
 
 class ConfError(Exception):
@@ -43,6 +45,7 @@ class Scenario:
         self.kind = "layer"
         self.cpuif = "trap"
         self.smp = 1
+        self.step = None         # boot-ladder step, None = harness default
         self.var = []            # [(HF-id, name)]
         self.base = None
         self.declared = {}       # check -> outcome
@@ -89,7 +92,7 @@ def parse(text, ledger_variants=None):
             if b is None:
                 raise ConfError("variants.conf:%d: base %s is not defined above" % (no, own["base"]))
             s.base = b.id
-            s.kind, s.cpuif, s.smp = b.kind, b.cpuif, b.smp
+            s.kind, s.cpuif, s.smp, s.step = b.kind, b.cpuif, b.smp, b.step
             s.var = list(b.var)
             inherited = dict(b.declared)
             inherited.update(s.declared)
@@ -106,6 +109,10 @@ def parse(text, ledger_variants=None):
             if not own["smp"].isdigit() or not 1 <= int(own["smp"]) <= 8:
                 raise ConfError("variants.conf:%d: smp must be 1..8" % no)
             s.smp = int(own["smp"])
+        if "step" in own:
+            if not own["step"].isdigit() or not 1 <= int(own["step"]) <= 5:
+                raise ConfError("variants.conf:%d: step must be 1..5" % no)
+            s.step = int(own["step"])
         if own_var is not None:
             s.var = []
             if own_var != "-":
@@ -159,11 +166,11 @@ def main(argv):
         if not s:
             print("ERROR: no scenario %s" % a.shell, file=sys.stderr)
             return 2
-        print("KIND=%s\nCPUIF=%s\nSMP=%d\nVAR=%s" % (s.kind, s.cpuif, s.smp, s.wm1_var()))
+        print("KIND=%s\nCPUIF=%s\nSMP=%d\nSTEP=%s\nVAR=%s" % (s.kind, s.cpuif, s.smp, "" if s.step is None else s.step, s.wm1_var()))
         return 0
     if a.list:
         for s in scen.values():
-            print("%s kind=%s cpuif=%s smp=%d var=%s declared=%d" % (s.id, s.kind, s.cpuif, s.smp, s.wm1_var() or "-", len(s.declared)))
+            print("%s kind=%s cpuif=%s smp=%d step=%s var=%s declared=%d" % (s.id, s.kind, s.cpuif, s.smp, s.step or "-", s.wm1_var() or "-", len(s.declared)))
     return 0
 
 

@@ -10,7 +10,7 @@
 # payload). It downloads and installs nothing. One QEMU at a time: a lock directory, plus a refusal to start when any
 # qemu-system process runs (the Windows VM, a build window, another bench run).
 #
-# The run directory $WATARI_DATA/run/m1like/<scenario>-<utc-stamp>/ gets: meta.txt (scenario, parameters, commit, the full
+# The run directory ${WM1_RUNS:-$WATARI_DATA/run/m1like}/<scenario>-<utc-stamp>/ gets: meta.txt (scenario, parameters, commit, the full
 # command line), uart.txt (the S5L UART), qemu.err (WM1-HYP and WM1-TRACE lines), the compiled DTB and its dump.
 # The verdict comes from report.py against the DECLARED outcomes of variants.conf. Exit 0 = every declared outcome held,
 # 1 = a declared outcome did not hold (a finding), 2 = setup failure, 77 = skipped (no patched QEMU).
@@ -24,6 +24,7 @@ if [ -z "${WM1_CLEAN:-}" ]; then
     PASS=(WM1_CLEAN=1 PATH="/opt/homebrew/bin:/opt/homebrew/opt/llvm/bin:/usr/bin:/bin:/usr/sbin:/sbin"
           QEMU="${QEMU:-/private/tmp/watari-qemu/build/qemu-system-aarch64}"
           WATARI_DATA="${WATARI_DATA:-/Volumes/Arthur Fonzarelli/WatariBoot-data}")
+    [ -n "${WM1_RUNS:-}" ] && PASS+=(WM1_RUNS="$WM1_RUNS")
     [ -n "${WEL2_ARGS:-}" ] && PASS+=(WEL2_ARGS="$WEL2_ARGS")
     exec env -i "${PASS[@]}" bash "$0" "$@"
 fi
@@ -48,9 +49,11 @@ done
 [ -d "$WATARI_DATA" ] || { echo "ERROR: $WATARI_DATA not found (plug the data disk)" >&2; exit 2; }
 
 # scenario parameters from variants.conf (validated against the ledger)
+STEP=""
 eval "$(python3 -I "$HERE/variants.py" --shell "$SCEN")" || { echo "ERROR: scenario $SCEN is not in variants.conf" >&2; exit 2; }
 [ -n "$OV_CPUIF" ] && CPUIF="$OV_CPUIF"
 [ -n "$OV_SMP" ] && SMP="$OV_SMP"
+[ "$KIND" = layer ] || STEP=""
 for v in ${EXTRA_VAR[@]+"${EXTRA_VAR[@]}"}; do VAR="${VAR:+$VAR+}$v"; done
 if [ "$ICOUNT" = auto ]; then
     if [ "$SMP" = 1 ] && [ "$KIND" = layer ]; then ICOUNT=yes; else ICOUNT=no; fi
@@ -58,13 +61,14 @@ fi
 
 # one QEMU at a time (NFR-5)
 pgrep -f qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time: Windows VM, build window, another bench run)" >&2; exit 2; }
+RUNS="${WM1_RUNS:-$WATARI_DATA/run/m1like}"      # WM1_RUNS: another run root (e.g. $WATARI_DATA/run/m1bench-step3)
 LOCK="$WATARI_DATA/run/m1like.lock"
-mkdir -p "$WATARI_DATA/run/m1like"
+mkdir -p "$RUNS"
 mkdir "$LOCK" 2>/dev/null || { echo "ERROR: lock $LOCK exists (another bench run, or a stale lock: remove it by hand)" >&2; exit 2; }
 trap 'rmdir "$LOCK" 2>/dev/null' EXIT
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-RUN="$WATARI_DATA/run/m1like/$SCEN-$STAMP"
+RUN="$RUNS/$SCEN-$STAMP"
 mkdir -p "$RUN"
 RAM_BASE=0x800000000
 PARK=$(( RAM_BASE + 0x2000 ))
@@ -94,8 +98,10 @@ CMD=("$QEMU" -M "virt,virtualization=on,gic-version=3,m1-like=on${VAR:+,wm1-var=
 if [ "$KIND" = layer ]; then
     # One active core = rung L4 of the boot ladder (docs/sessions: step 4 runs G1-G8, step 5 adds G9/G10 which need the other cores:
     # without the step argument the guest starts the secondaries with PSCI CPU_ON and waits for cores that -smp 1 does not have).
-    STEP=""; [ "$SMP" = 1 ] && STEP=" wel2.step=4"
-    CMD+=(-append "wel2.guest=$(printf '0x%x' "$GUEST") wel2.cpuif=$CPUIF$STEP${WEL2_ARGS:+ $WEL2_ARGS}"
+    # The boot step is a scenario property (step= in variants.conf); unset = 4 with one core. It is passed as the ONLY wel2.step= argument.
+    [ -z "$STEP" ] && [ "$SMP" = 1 ] && STEP=4
+    STEP_ARG=""; [ -n "$STEP" ] && STEP_ARG=" wel2.step=$STEP"
+    CMD+=(-append "wel2.guest=$(printf '0x%x' "$GUEST") wel2.cpuif=$CPUIF$STEP_ARG${WEL2_ARGS:+ $WEL2_ARGS}"
           -device "loader,file=$GUESTBIN,addr=$(printf '0x%x' "$GUEST"),force-raw=on")
 fi
 if [ "$SMP" -gt 1 ]; then
@@ -106,7 +112,7 @@ CMD+=(-serial "file:$RUN/uart.txt" -monitor none)
 
 COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 {
-    echo "scenario=$SCEN"; echo "kind=$KIND"; echo "cpuif=$CPUIF"; echo "smp=$SMP"; echo "var=$VAR"; echo "icount=$ICOUNT"
+    echo "scenario=$SCEN"; echo "kind=$KIND"; echo "cpuif=$CPUIF"; echo "smp=$SMP"; echo "step=$STEP"; echo "var=$VAR"; echo "icount=$ICOUNT"
     echo "commit=$COMMIT"; echo "dtb_sha256=$(shasum -a 256 "$DTB" | cut -d' ' -f1)"
     echo "command=${CMD[*]}"
 } >"$RUN/meta.txt"
@@ -126,4 +132,5 @@ echo "timed_out=$TIMED_OUT" >>"$RUN/meta.txt"
 tr -d '\r' <"$RUN/uart.txt" >"$RUN/uart.tmp" && mv "$RUN/uart.tmp" "$RUN/uart.txt"
 
 echo "run: $RUN"
-python3 -I "$HERE/report.py" --logs "$WATARI_DATA/run/m1like" --only "$SCEN"
+# judge THIS run directory only (older runs of the scenario are not pooled)
+python3 -I "$HERE/report.py" --logs "$RUNS" --run "$RUN"

@@ -18,14 +18,24 @@ detail, never PASS.
     B3 timer FIQ    the guest timer reached the guest (G7 PASS), the layer counts M1 FIQs >= 3 and the model counted timer
                     FIQs >= 3 with 0 timer assertions on the GIC
     B4 gate closed  no spurious FIQ and no storm in the layer's statistics (a closed gate must keep a firing timer silent)
-    T1 trap count   "OTHER TRAPPED ICC ACCESSES" = 0xE with cpuif trap, 0x6 with trap-notc (hardware, rungs L3-trap, L3-trap-notc)
+    T1 trap count   "OTHER TRAPPED ICC ACCESSES" = 0xE with cpuif trap, 0x6 with trap-notc, measured on the M1 at boot step 3
+                    (rungs L3-trap, L3-trap-notc). The baseline is keyed by (cpuif, step): at any other step (step 4 counts more
+                    accesses) no hardware value exists, T1 reports NO-BASELINE (neither PASS nor FAIL) and prints the observed value.
 Standard library only.
 """
 import os
 import re
 
 G_NAMES = ["G1", "G2", "G3", "G4", "G5a", "G5b", "G6", "G7", "G8", "G9", "G10", "G11", "G12"]
-TRAPS_EXPECTED = {"trap": 0xE, "trap-notc": 0x6}
+TRAPS_EXPECTED = {("trap", 3): 0xE, ("trap-notc", 3): 0x6}   # (cpuif, boot step) -> M1 value, re/m3a-day2-results.md L3 rows
+
+
+def effective_step(meta):
+    """Boot step of a run: meta step=, else the harness default of older runs (4 with one core, none otherwise)."""
+    st = meta.get("step", "")
+    if st.isdigit():
+        return int(st)
+    return 4 if meta.get("smp") == "1" and meta.get("kind", "layer") == "layer" else None
 
 
 def read_kv(path):
@@ -70,7 +80,7 @@ def judge_guest(uart):
     return out
 
 
-def judge_bench(uart, qemu_err, cpuif, guest, smp=None):
+def judge_bench(uart, qemu_err, cpuif, guest, smp=None, step=None):
     out = {}
     # B1 (the "cores (redistributors) = N" line is the layer's count of physical cores = -smp [hypothesis: calibrate on the first run])
     # calibrated on the run of 2026-11-29: the layer prints "platform = M1" (the older pattern stays accepted)
@@ -109,15 +119,15 @@ def judge_bench(uart, qemu_err, cpuif, guest, smp=None):
         out["B4"] = ("FAIL", "spurious=%s storms=%s" % (sp, st))
     # T1
     tr = stat(uart, "OTHER TRAPPED ICC ACCESSES")
-    want = TRAPS_EXPECTED.get(cpuif)
-    if want is None:
-        out["T1"] = ("SKIP", "cpuif %s has no hardware calibration" % cpuif)
-    elif tr is None:
+    want = TRAPS_EXPECTED.get((cpuif, step))
+    if tr is None:
         out["T1"] = ("SKIP", "no 'OTHER TRAPPED ICC ACCESSES' statistic")
+    elif want is None:
+        out["T1"] = ("NO-BASELINE", "observed 0x%X; no M1 value for cpuif %s at step %s" % (tr, cpuif, step if step is not None else "?"))
     elif tr == want:
-        out["T1"] = ("PASS", "0x%X as on the M1" % tr)
+        out["T1"] = ("PASS", "0x%X as on the M1 (step %s)" % (tr, step))
     else:
-        out["T1"] = ("FAIL", "got 0x%X, the M1 gave 0x%X" % (tr, want))
+        out["T1"] = ("FAIL", "got 0x%X, the M1 gave 0x%X at step %s" % (tr, want, step))
     return out
 
 
@@ -141,7 +151,7 @@ def judge_run(run_dir, conform_check=None):
         return res, meta, hyp_lines(err)
     guest = judge_guest(uart)
     res.update(guest)
-    res.update(judge_bench(uart, err, meta.get("cpuif", ""), guest, meta.get("smp")))
+    res.update(judge_bench(uart, err, meta.get("cpuif", ""), guest, meta.get("smp"), effective_step(meta)))
     if timed_out and "SUMMARY" not in uart:
         # the whole run is a HANG: earlier PASS lines of a run that never finished prove nothing
         for k in list(res):

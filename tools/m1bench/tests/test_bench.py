@@ -69,6 +69,40 @@ class VariantsGrammar(unittest.TestCase):
         sc = variants.parse("\n# nothing\nP1-a G1=PASS   # trailing\n\n")
         self.assertEqual(list(sc), ["P1-a"])
 
+    def test_step_key(self):
+        scen = variants.parse("P1-a smp=1 step=3 G1=PASS\nP1-b base=P1-a G1=PASS\nP1-c smp=1 G1=PASS\n")
+        self.assertEqual(scen["P1-a"].step, 3)
+        self.assertEqual(scen["P1-b"].step, 3)      # inherited from the base
+        self.assertIsNone(scen["P1-c"].step)        # absent = the harness default
+        for bad in ("step=0", "step=6", "step=x"):
+            with self.assertRaises(variants.ConfError):
+                variants.parse("P1-a %s G1=PASS\n" % bad)
+
+    def test_no_baseline_outcome_parses(self):
+        self.assertEqual(variants.parse("P1-a T1=NO-BASELINE\n")["P1-a"].declared["T1"], "NO-BASELINE")
+
+    def test_real_file_step_plumbing(self):
+        text = open(os.path.join(M1B, "variants.conf")).read()
+        scen = variants.parse(text)
+        self.assertEqual((scen["P1-smoke-trap-s3"].step, scen["P1-smoke-notc-s3"].step, scen["P1-smoke-trap"].step), (3, 3, None))
+        self.assertEqual(scen["P1-smoke-trap-s3"].declared["T1"], "PASS")
+        self.assertEqual(scen["P1-smoke-trap"].declared["T1"], "NO-BASELINE")
+        self.assertEqual(scen["P1-smoke-notc"].declared["T1"], "NO-BASELINE")
+
+    def test_cli_shell_prints_the_step(self):
+        for sid, want in (("P1-smoke-trap-s3", "STEP=3\n"), ("P1-smoke-trap", "STEP=\n")):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(variants.main([os.path.join(M1B, "variants.conf"), "--shell", sid]), 0)
+            self.assertIn(want, out.getvalue())
+
+    def test_run_script_passes_one_step_argument(self):
+        sh = open(os.path.join(M1B, "run-m1like.sh")).read()
+        self.assertEqual(sh.count("wel2.step="), 2)   # one comment and the one argument built from $STEP
+        self.assertIn('wel2.step=$STEP', sh)
+        self.assertNotIn('wel2.step=4"', sh)
+        self.assertIn('echo "step=$STEP"', sh)
+
     def test_cli_shell_output(self):
         out = io.StringIO()
         with redirect_stdout(out):
@@ -106,11 +140,13 @@ Watari EL2: stats: STORMS = 0x0000000000000000
 GOOD_ERR = "WM1-HYP HF-17 gate-closed-masks\nWM1-TRACE counters timer_fiq0=5 timer_fiq=5 gic_ppi_timer=0\n"
 
 
-def make_run(root, scenario, uart, err, cpuif="trap", kind="layer", timed_out=0, stamp="20261128T000000Z", smp=1):
+def make_run(root, scenario, uart, err, cpuif="trap", kind="layer", timed_out=0, stamp="20261128T000000Z", smp=1, step=4):
     d = os.path.join(root, "%s-%s" % (scenario, stamp))
     os.makedirs(d)
     with open(os.path.join(d, "meta.txt"), "w") as f:
         f.write("scenario=%s\nkind=%s\ncpuif=%s\nsmp=%d\ntimed_out=%d\n" % (scenario, kind, cpuif, smp, timed_out))
+        if step is not None:
+            f.write("step=%s\n" % step)
     with open(os.path.join(d, "uart.txt"), "w") as f:
         f.write(uart)
     with open(os.path.join(d, "qemu.err"), "w") as f:
@@ -141,16 +177,41 @@ class Judges(unittest.TestCase):
 
     def test_good_run(self):
         res, meta, hyp = self.judge(GOOD_UART, GOOD_ERR)
-        for k in ("G1", "G7", "G11", "B1", "B2", "B3", "B4", "T1"):
+        for k in ("G1", "G7", "G11", "B1", "B2", "B3", "B4"):
             self.assertEqual(res[k][0], "PASS", (k, res[k]))
+        self.assertEqual(res["T1"][0], "NO-BASELINE")   # default make_run step is 4: no hardware value
         self.assertEqual(res["G9"][0], "SKIP")
         self.assertEqual(hyp, [("HF-17", "gate-closed-masks")])
 
     def test_trap_count_calibration(self):
-        res, _, _ = self.judge(GOOD_UART.replace("0x000000000000000e", "0x0000000000000006"), GOOD_ERR)
+        res, _, _ = self.judge(GOOD_UART.replace("0x000000000000000e", "0x0000000000000006"), GOOD_ERR, step=3)
         self.assertEqual(res["T1"][0], "FAIL")
-        res, _, _ = checks.judge_run(make_run(self.tmp, "P1-smoke-notc", GOOD_UART.replace("0x000000000000000e", "0x0000000000000006"), GOOD_ERR, cpuif="trap-notc"))
+        res, _, _ = self.judge(GOOD_UART, GOOD_ERR, step=3, stamp="20261128T000001Z")
         self.assertEqual(res["T1"][0], "PASS")
+        res, _, _ = checks.judge_run(make_run(self.tmp, "P1-smoke-notc", GOOD_UART.replace("0x000000000000000e", "0x0000000000000006"), GOOD_ERR, cpuif="trap-notc", step=3))
+        self.assertEqual(res["T1"][0], "PASS")
+
+    def test_step3_trap_with_the_step4_count_fails(self):
+        res, _, _ = self.judge(GOOD_UART.replace("0x000000000000000e", "0x0000000000000018"), GOOD_ERR, step=3)
+        self.assertEqual(res["T1"][0], "FAIL")
+        self.assertIn("0x18", res["T1"][1])
+
+    def test_step4_has_no_baseline(self):
+        res, _, _ = self.judge(GOOD_UART.replace("0x000000000000000e", "0x0000000000000018"), GOOD_ERR, step=4)
+        self.assertEqual(res["T1"][0], "NO-BASELINE")
+        self.assertIn("0x18", res["T1"][1])
+        res, _, _ = checks.judge_run(make_run(self.tmp, "P1-smoke-notc", GOOD_UART.replace("0x000000000000000e", "0x0000000000000006"), GOOD_ERR, cpuif="trap-notc", step=4))
+        self.assertEqual(res["T1"][0], "NO-BASELINE")
+
+    def test_step4_value_0xe_is_still_no_baseline(self):
+        res, _, _ = self.judge(GOOD_UART, GOOD_ERR, step=4)
+        self.assertEqual(res["T1"][0], "NO-BASELINE")
+
+    def test_old_meta_without_step_defaults_to_4_with_one_core(self):
+        res, _, _ = self.judge(GOOD_UART, GOOD_ERR, step=None)
+        self.assertEqual(res["T1"][0], "NO-BASELINE")
+        self.assertEqual(checks.effective_step({"smp": "8", "kind": "layer"}), None)
+        self.assertEqual(checks.effective_step({"smp": "8", "step": "5"}), 5)
 
     def test_timer_reached_the_gic_fails_b3(self):
         res, _, _ = self.judge(GOOD_UART, GOOD_ERR.replace("gic_ppi_timer=0", "gic_ppi_timer=2"))
@@ -192,6 +253,41 @@ class Report(unittest.TestCase):
         self.assertIn("bench-consistent: every declared outcome", out)
         self.assertIn("WM1-HYP lines of the run: 1", out)
         self.assertIn("not **verified**", out)
+
+    def test_run_option_judges_only_that_run_directory(self):
+        make_run(self.tmp, "P1-smoke-trap", GOOD_UART.replace("G7 PASS", "G7 FAIL"), GOOD_ERR, stamp="20261128T000000Z")
+        make_run(self.tmp, "P1-smoke-trap", GOOD_UART, GOOD_ERR, stamp="20261129T000000Z")
+        # the pooled report judges the latest run and flags the disagreement between the two
+        rc, out = run_report(self.tmp, "P1-smoke-trap")
+        self.assertEqual(rc, 1)
+        self.assertIn("**DIFFER**", out)
+        for sel in ("20261129T000000Z", "P1-smoke-trap-20261129T000000Z", os.path.join(self.tmp, "P1-smoke-trap-20261129T000000Z")):
+            o = io.StringIO()
+            with redirect_stdout(o):
+                rc = report.main(["--logs", self.tmp, "--run", sel])
+            self.assertEqual(rc, 0, o.getvalue())
+            self.assertIn("1 run only", o.getvalue())
+            self.assertNotIn("DIFFER", o.getvalue())
+        o = io.StringIO()
+        with redirect_stdout(o):
+            rc = report.main(["--logs", self.tmp, "--run", "20261128T000000Z"])
+        self.assertEqual(rc, 1)
+        o = io.StringIO()
+        with redirect_stdout(o):
+            rc = report.main(["--logs", self.tmp, "--run", "nope"])
+        self.assertEqual(rc, 2)
+
+    def test_step3_scenario_is_judged_against_the_m1_value(self):
+        s3 = GOOD_UART.replace("G7 PASS TICKS 5", "G7 NOT RUN").replace("G8 PASS a", "G8 NOT RUN").replace("G9 SKIP one core", "G9 NOT RUN") \
+                      .replace("G10 SKIP one core", "G10 NOT RUN").replace("G12 SKIP no framebuffer", "G12 NOT RUN")
+        make_run(self.tmp, "P1-smoke-trap-s3", s3, GOOD_ERR, step=3)
+        rc, out = run_report(self.tmp, "P1-smoke-trap-s3")
+        self.assertEqual(rc, 0, out)
+        shutil.rmtree(self.tmp); os.makedirs(self.tmp)
+        make_run(self.tmp, "P1-smoke-trap-s3", s3.replace("0x000000000000000e", "0x0000000000000018"), GOOD_ERR, step=3)
+        rc, out = run_report(self.tmp, "P1-smoke-trap-s3")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("T1: declared PASS, observed FAIL", out)
 
     def test_declared_outcome_not_met_is_a_finding(self):
         make_run(self.tmp, "P1-smoke-trap", GOOD_UART.replace("G7 PASS", "G7 FAIL"), GOOD_ERR)

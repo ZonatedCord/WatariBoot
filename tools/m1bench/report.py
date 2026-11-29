@@ -48,7 +48,7 @@ def conform_adapter(golden):
 def evaluate(declared, observed, base_observed, text):
     """Compare one declared outcome with one observed verdict. Returns (ok, note)."""
     v = observed[0]
-    if declared in ("PASS", "FAIL", "SKIP", "HANG"):
+    if declared in ("PASS", "FAIL", "SKIP", "HANG", "NO-BASELINE"):
         return v == declared, ""
     if declared == "NOT-CLAIMED":
         return True, "not claimed"
@@ -73,6 +73,8 @@ def main(argv):
     ap.add_argument("--facts", default=os.path.normpath(os.path.join(HERE, "..", "..", "docs/design/m1-like-bench/HARDWARE-FACTS.md")))
     ap.add_argument("--golden", default=os.path.join(HERE, "conform-golden.txt"))
     ap.add_argument("--only", help="comma list of scenario ids to print and judge (their base runs are still read)")
+    ap.add_argument("--run", help="judge ONLY this run directory (path, or its name inside --logs) or run stamp (e.g. 20261129T101500Z): "
+                                  "older runs of the same scenario are not pooled; base scenarios are still read from the latest run")
     a = ap.parse_args(argv)
     only = set(a.only.split(",")) if a.only else None
     try:
@@ -91,6 +93,16 @@ def main(argv):
     for d in dirs:
         res, meta, hyp = checks.judge_run(d, conform_adapter(golden))
         runs.setdefault(meta.get("scenario", "?"), []).append((d, res, meta, hyp))
+
+    if a.run:
+        want = os.path.normpath(a.run if os.path.isabs(a.run) else os.path.join(a.logs, a.run))
+        sel = [d for d in dirs if os.path.normpath(d) == want or os.path.basename(d).endswith("-" + a.run)]
+        if len(sel) != 1:
+            print("ERROR: --run %s matches %d run directories in %s" % (a.run, len(sel), a.logs), file=sys.stderr)
+            return 2
+        sid = next(m for (m, rl) in runs.items() if any(r[0] == sel[0] for r in rl))
+        runs[sid] = [r for r in runs[sid] if r[0] == sel[0]]
+        only = {sid}
 
     lines = ["# M1-like bench report", "", CLAIM, ""]
     all_ok, diffs, observed_by = True, [], {}
