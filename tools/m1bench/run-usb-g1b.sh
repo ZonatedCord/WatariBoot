@@ -5,8 +5,9 @@
 # only), U9 (four-granule configuration), and the boot-time refusals.
 #
 #   tools/m1bench/run-usb-g1b.sh <case> [--layer wel2.bin] [--timeout S] [--var HF-nn=name]
-#   cases: read off write-dart0 write-dwc3 u9-gctl beyond neighbour ctl1 mask3 refuse-host refuse-dma refuse-nopowered refuse-bad refuse-gate
-#          refuse-ctl refuse-qemu-virt
+#   cases: read off write-dart0 write-dwc3 u9-gctl beyond neighbour ctl1 mask3 refuse-host refuse-dma refuse-nopowered refuse-bad refuse-gate refuse-ctl
+#          edk2 edk2-off   (the real EDK2 driver WatariUsbProbeDxe: the --usbprobe firmware FD=<file> (default $WATARI_DATA/build-m1/WATARI_M1_EFI-usbprobe.fd),
+#                           with and without wel2.usb=probe; slow under TCG: the timeout of these cases is 900 s)
 # Each case prints "CASE <name> PASS|FAIL <why>" and the run directory (meta.txt, uart.txt, qemu.err). Exit 0 = PASS, 1 = FAIL, 2 = setup, 77 = no patched QEMU.
 # Nothing is downloaded or installed; one QEMU at a time (a lock directory and a refusal while any qemu-system runs).
 # --layer: use a prebuilt layer (e.g. the build of the commit BEFORE the usb change) for the "unset is byte-identical" comparison.
@@ -27,7 +28,7 @@ fi
 
 CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,14p "$0"; exit 2; }
 shift
-LAYER_BIN=""; TMO=120; VAR=""
+LAYER_BIN=""; TMO=""; VAR=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --layer) LAYER_BIN="$2"; shift 2 ;;
@@ -42,7 +43,7 @@ done
 [ -d "$WATARI_DATA" ] || { echo "ERROR: $WATARI_DATA not found" >&2; exit 2; }
 
 # case -> guest test number, present mask, layer arguments, judge
-TEST=0; MASK=7; ARGS="wel2.usb=probe wel2.usb.powered=0x7"; JUDGE=read
+TEST=0; MASK=7; ARGS="wel2.usb=probe wel2.usb.powered=0x7"; JUDGE=read; EDK=0
 case "$CASE" in
     read)             TEST=0; JUDGE=read ;;
     off)              TEST=7; ARGS=""; JUDGE=halt:0x382280000 ;;
@@ -59,9 +60,12 @@ case "$CASE" in
     refuse-bad)       ARGS="wel2.usb=bogus"; JUDGE=fatal:bad.value ;;
     refuse-gate)      ARGS="wel2.usb=probe wel2.usb.powered=0x7 wel2.usb.gate=G2"; JUDGE=fatal:gate ;;
     refuse-ctl)       ARGS="wel2.usb=probe wel2.usb.ctl=2 wel2.usb.powered=0x7"; JUDGE=fatal:ctl ;;
+    edk2)             EDK=1; ARGS="wel2.usb=probe wel2.usb.powered=0x7 wel2.abi=fdt wel2.gfdt=build wel2.fb=layer"; JUDGE=edk2; TMO=${TMO:-900} ;;
+    edk2-off)         EDK=1; ARGS="wel2.abi=fdt wel2.gfdt=build wel2.fb=layer"; JUDGE=edk2off; TMO=${TMO:-900} ;;
     *) echo "unknown case $CASE" >&2; exit 2 ;;
 esac
 
+TMO=${TMO:-120}
 pgrep -f qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time)" >&2; exit 2; }
 RUNS="${WM1_RUNS:-$WATARI_DATA/run/usb-g1b}"
 LOCK="$WATARI_DATA/run/m1like.lock"
@@ -79,17 +83,22 @@ else
     make -s -C "$ROOT/el2/boot" chain >"$RUN/build.log" 2>&1 || { echo "ERROR: layer build failed, see $RUN/build.log" >&2; exit 2; }
     KERNEL="$ROOT/el2/boot/build-chain/wel2.bin"
 fi
-"$ROOT/el2/guest/bench/build-usbreader.sh" "$RUN" "$TEST" "$MASK" >>"$RUN/build.log" 2>&1 || { echo "ERROR: usbreader build failed, see $RUN/build.log" >&2; exit 2; }
-GUESTBIN="$RUN/usbreader-$TEST.bin"
+if [ "$EDK" = 1 ]; then
+    GUESTBIN="${FD:-$WATARI_DATA/build-m1/WATARI_M1_EFI-usbprobe.fd}"
+    [ -f "$GUESTBIN" ] || { echo "ERROR: $GUESTBIN missing: tools/build-edk2-m1.sh --usbprobe" >&2; exit 2; }
+else
+    "$ROOT/el2/guest/bench/build-usbreader.sh" "$RUN" "$TEST" "$MASK" >>"$RUN/build.log" 2>&1 || { echo "ERROR: usbreader build failed, see $RUN/build.log" >&2; exit 2; }
+    GUESTBIN="$RUN/usbreader-$TEST.bin"
+fi
 "$HERE/dtb-fixup.sh" --out "$RUN" --ram-base "$RAM_BASE" --ram-size 0x40000000 --layer "$KERNEL" >"$RUN/dtb.path" 2>"$RUN/dtb.log" || { echo "ERROR: dtb-fixup failed, see $RUN/dtb.log" >&2; exit 2; }
 DTB="$(cat "$RUN/dtb.path")"
 
 CMD=("$QEMU" -M "virt,virtualization=on,gic-version=3,m1-like=on,wm1-usb=on${VAR:+,wm1-var=$VAR},wm1-trace=on" -cpu watari-m1
      -accel "tcg,thread=single" -smp 1 -m 1G -nographic -no-reboot -nic none -dtb "$DTB" -kernel "$KERNEL"
-     -icount shift=0,sleep=off
-     -append "wel2.guest=$(printf '0x%x' "$GUEST") wel2.cpuif=trap wel2.step=4${ARGS:+ $ARGS}"
+     -append "wel2.guest=$(printf '0x%x' "$GUEST") wel2.cpuif=trap$([ "$EDK" = 1 ] || echo ' wel2.step=4')${ARGS:+ $ARGS}"
      -device "loader,file=$GUESTBIN,addr=$(printf '0x%x' "$GUEST"),force-raw=on"
      -serial "file:$RUN/uart.txt" -monitor none)
+[ "$EDK" = 1 ] || CMD+=(-icount shift=0,sleep=off)
 {
     echo "case=$CASE"; echo "usb_test=$TEST"; echo "present_mask=$MASK"; echo "layer_args=$ARGS"; echo "layer=$KERNEL"
     echo "layer_sha256=$(shasum -a 256 "$KERNEL" | cut -d' ' -f1)"
@@ -139,6 +148,18 @@ case "$JUDGE" in
         has "USB-READER DONE window-only" || verdict FAIL "the reader did not finish"
         has "$NOFAULT_TEXT" && verdict FAIL "the reader touched the unmapped window"
         verdict PASS "dart1 not mapped, not read" ;;
+    edk2)
+        has "Watari EL2: FATAL" && verdict FAIL "a FATAL line in the layer log"
+        has "unhandled guest data abort" && verdict FAIL "a guest abort (a window access the layer refused)"
+        has "USB: dart verdict " || verdict FAIL "the EDK2 reader printed no DART verdict (see $LOG)"
+        has "USB: dwc3 id=" || verdict FAIL "the EDK2 reader printed no DWC3 id line"
+        has "USB: probe ctl=0 powered=7 read-only" || verdict FAIL "no probe header line"
+        verdict PASS "EDK2 driver: $(grep -aF 'USB: dart verdict' "$LOG" | head -1 | sed 's/^.*USB: //'); $(grep -aF 'USB: dwc3' "$LOG" | head -1 | sed 's/^.*USB: //')" ;;
+    edk2off)
+        has "unhandled guest data abort" && verdict FAIL "a guest abort"
+        has "USB: no-node" || verdict FAIL "the driver did not report the missing node (is this the --usbprobe firmware?)"
+        has "USB: dart" && verdict FAIL "the driver read USB although wel2.usb is off"
+        verdict PASS "wel2.usb off: the driver found no node and read nothing" ;;
     halt:*)
         IPA="${JUDGE#halt:}"
         ESR="$(grep -E 'ESR_EL2 +=' "$LOG" | head -1 | sed 's/.*= //')"

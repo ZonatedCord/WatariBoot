@@ -34,6 +34,20 @@ WupDecide (
   return WupVerdictCanSetBypass;
 }
 
+/* A switch, not a pointer table: the bench's EL1 reader is a flat position-independent image with no relocations. */
+static const char *
+WupModeName (
+  unsigned  PrtCapDir
+  )
+{
+  switch (PrtCapDir & 3) {
+    case 1:  return "host";
+    case 2:  return "device";
+    case 3:  return "otg";
+    default: return "none";
+  }
+}
+
 const char *
 WupVerdictName (
   WUP_VERDICT  V
@@ -255,8 +269,6 @@ WupFormat (
     LineStr (&L, " gctl=");
     LineHex8 (&L, R->Dwc3.Gctl);
   } else {
-    static const char *const  Mode[4] = { "none", "host", "device", "otg" };
-
     LineStr (&L, " id=");
     LineHex8 (&L, R->Dwc3.Gsnpsid);
     LineStr (&L, " core=");
@@ -264,7 +276,7 @@ WupFormat (
     LineStr (&L, " gctl=");
     LineHex8 (&L, R->Dwc3.Gctl);
     LineStr (&L, " mode=");
-    LineStr (&L, Mode[R->Dwc3.PrtCapDir & 3]);
+    LineStr (&L, WupModeName (R->Dwc3.PrtCapDir));
     LineStr (&L, " hwp0=");
     LineHex8 (&L, R->Dwc3.Ghwparams0);
   }

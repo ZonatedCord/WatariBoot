@@ -93,7 +93,11 @@ MapWindow (
     return EFI_ACCESS_DENIED;                 /* RAM or reserved memory: never touch it */
   }
 
-  return gDS->SetMemorySpaceAttributes (Base, Length, EFI_MEMORY_UC | EFI_MEMORY_XP);
+  //
+  // UC only: the GCD refuses attributes that are not in the capabilities given to AddMemorySpace (EFI_UNSUPPORTED), and the
+  // ARM MMU library maps device memory never-executable anyway.
+  //
+  return gDS->SetMemorySpaceAttributes (Base, Length, EFI_MEMORY_UC);
 }
 
 STATIC
