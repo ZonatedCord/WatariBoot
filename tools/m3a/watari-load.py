@@ -55,6 +55,14 @@ import subprocess
 import sys
 import time
 import zlib
+import importlib.util
+
+try:                      # watari-usb G1b: the read-only power check lives next to this script (tools/m3a/usb_power.py)
+    _spec = importlib.util.spec_from_file_location("usb_power", os.path.join(os.path.dirname(os.path.abspath(__file__)), "usb_power.py"))
+    usb_power = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(usb_power)
+except (OSError, ImportError, AttributeError):
+    usb_power = None
 
 BLOCK = 32 * 1024 * 1024          # DESIGN D-2: one stage-2 block of the 16 KB granule
 MIB = 1024 * 1024
@@ -161,7 +169,7 @@ def check_dtb(data):
 # Boot arguments
 # ----------------------------------------------------------------------------------------------------------------------
 
-def build_bootargs(step, cpuif, guest_addr, extra, edk2=False, fb="layer", ramdisk=None, pmlog=None):
+def build_bootargs(step, cpuif, guest_addr, extra, edk2=False, fb="layer", ramdisk=None, pmlog=None, usb=None):
     """wel2.* arguments (el2/boot/README.md). Built only after the guest block exists (its address is in them).
     edk2: the guest is EDK2: wel2.abi=fdt wel2.gfdt=build (the layer builds the guest FDT) and always wel2.fb=<mode>.
     The mode is passed through as given; nothing here depends on which modes the layer knows. Without edk2, wel2.fb is
@@ -182,9 +190,44 @@ def build_bootargs(step, cpuif, guest_addr, extra, edk2=False, fb="layer", ramdi
         parts.append("wel2.gfdt=build")
     if edk2 or (fb and fb != "layer"):
         parts.append("wel2.fb=%s" % fb)
+    if usb is not None:
+        parts.append("wel2.usb=probe")                           # watari-usb G1b: usb = (ctl, powered mask from the ADT power check)
+        parts.append("wel2.usb.ctl=%d" % usb[0])
+        parts.append("wel2.usb.powered=0x%x" % usb[1])
     if extra:
         parts.extend(extra.split())
     return " ".join(parts)
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# watari-usb G1b: the guards on the `wel2.usb` boot arguments
+# ----------------------------------------------------------------------------------------------------------------------
+
+BOOTARGS_MAX = 250        # the layer reads /chosen/bootargs into a 256-byte buffer (el2/boot/main.c parse_bootargs) and silently cuts the rest
+
+
+def usb_arg_tokens(bootargs):
+    """Every token of the boot-argument string that begins with wel2.usb (the key `wel2.usb`, `wel2.usb.ctl`, ... or a typo of them)."""
+    return [t for t in bootargs.split() if t.startswith("wel2.usb")]
+
+
+def check_usb_args(args, bootargs, expect):
+    """Scan the WHOLE boot-argument string (the generated part and the raw --args) before anything is sent. `expect` is the list of
+    tokens this loader itself generated (empty without --usb probe). Refuses: wel2.usb=host|dma and wel2.usb.gate= wherever they
+    come from (gates G2/G3 are not implemented); any other wel2.usb* token that did not come from --usb (a hand-written
+    wel2.usb=probe would skip the power check); a string the layer's buffer would cut."""
+    toks = usb_arg_tokens(bootargs)
+    for t in toks:
+        if t in ("wel2.usb=host", "wel2.usb=dma") or t.startswith("wel2.usb.gate"):
+            raise LoadError("%s: write modes need their gate (G2 host, G3 dma) and are not implemented: the loader will not send them "
+                            "(wel2.usb=probe is the only mode of gate G1b)" % t, 2)
+    if sorted(toks) != sorted(expect):
+        extra = [t for t in toks if t not in expect]
+        raise LoadError("boot argument(s) %s: wel2.usb* is set only by --usb probe (it runs the ADT power check first); remove them "
+                        "from --args" % " ".join(extra or toks), 2)
+    if expect and len(bootargs) > BOOTARGS_MAX:
+        raise LoadError("the boot arguments are %d characters: the layer reads at most 255 and would cut a wel2.usb token; shorten --args "
+                        "(limit %d)" % (len(bootargs), BOOTARGS_MAX), 2)
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -209,6 +252,12 @@ class DryTarget:
         self.boot_error_before_send = False
         self.fdt_addr = None
         self._console = ""
+        self.adt = None                     # a dry run has no ADT: the power check uses the static PMGR table only
+        self.ps_values = {}                 # addr -> value for ps_read; anything else reads as ACTIVE (0xff)
+
+    def ps_read(self, addr):
+        self._log("ps_read", addr)
+        return self.ps_values.get(addr, 0xff)
 
     def _log(self, name, *args):
         self.calls.append((name,) + args)
@@ -343,6 +392,24 @@ class M1n1Target:
             return self.iface.readmem(addr, n)
         except self._csum_src as e:
             raise LoadError("read-back of %d bytes at 0x%x: %s: %s" % (n, addr, type(e).__name__, e))
+
+    @property
+    def adt(self):
+        return getattr(self.u, "adt", None)
+
+    def ps_read(self, addr):
+        """One 32-bit READ of a PMGR power-state register (watari-usb power check), under m1n1's exception guard as ehw2.py does it;
+        None if it faulted. No write of any kind."""
+        from m1n1.proxy import GUARD
+        p = self.p
+        p.set_exc_guard(GUARD.SKIP | GUARD.SILENT)
+        try:
+            p.get_exc_count()                            # drains the count
+            v = p.read32(addr)
+            faulted = p.get_exc_count() > 0
+        finally:
+            p.set_exc_guard(GUARD.OFF)
+        return None if faulted or v == 0xabad1dea else v
 
     def disable_data_csums(self):
         """m1n1 v1.6.1 proxy.py has no API to switch this on: Feature.DISABLE_DATA_CSUMS is offered to the target by every
@@ -948,6 +1015,28 @@ def run(args, target):
     if not preview:
         say("rung %s ends with a JUMP to the layer; the target leaves m1n1 (recovery: power button ~10 s)." % args.rung)
 
+    # --- 1b. watari-usb G1b: wel2.usb=probe. The argument guards run before any proxy call; the power check is a READ of the PMGR
+    # power-state registers (nothing is written) and also precedes the first write of the run.
+    usb = None
+    if args.usb in ("host", "dma"):
+        raise LoadError("--usb %s: gate %s is not implemented, the loader sends only --usb probe" %
+                        (args.usb, "G2" if args.usb == "host" else "G3"), 2)
+    if args.usb == "probe":
+        if usb_power is None:
+            raise LoadError("--usb probe needs tools/m3a/usb_power.py next to this script (and ehw2.py)", 2)
+        if not edk2_name:
+            raise LoadError("--usb probe needs --edk2 (rung D0 preview or D2): its reader is an EDK2 driver and /watari-usb is in the layer-built guest FDT", 2)
+    check_usb_args(args, args.args, [])                  # the raw --args alone: no wel2.usb* in it, whatever --usb says
+    if args.usb == "probe":
+        say("== USB power check (read-only): controller %d, the blocks the layer would map ==" % args.usb_ctl)
+        if target.dry_run:
+            say("(dry run: no PMGR is read; every gate is reported ACTIVE, the mask is only an example)")
+        try:
+            usb = (args.usb_ctl, usb_power.require_all(target, args.usb_ctl, say))
+        except usb_power.PowerError as e:
+            raise LoadError(str(e), 2)
+        say("USB power check: PASS, wel2.usb.powered=0x%x" % usb[1])
+
     # --- 2. allocate and write ---------------------------------------------------------------------------------------
     dtb_addr = target.malloc(len(dtb))
     target.write(dtb_addr, dtb)
@@ -1028,7 +1117,10 @@ def run(args, target):
     bootargs = build_bootargs(step, args.cpuif, edk2_addr if edk2_addr is not None else guest_addr, args.args,
                               edk2=edk2_addr is not None, fb="layer" if preview else args.fb,
                               ramdisk=(rd_addr, rd.range_size) if rd is not None and not preview else None,
-                              pmlog=(pm_addr, pm_size) if pm_size and not preview else None)
+                              pmlog=(pm_addr, pm_size) if pm_size and not preview else None,
+                              usb=usb if not preview else None)           # D0/L0 preview: the check ran, no wel2 argument is sent
+    check_usb_args(args, bootargs, ["wel2.usb=probe", "wel2.usb.ctl=%d" % usb[0], "wel2.usb.powered=0x%x" % usb[1]]
+                   if usb and not preview else [])
     if bootargs:
         say('boot arguments: "%s"' % bootargs)
         target.set_chosen("bootargs", bootargs)
@@ -1222,6 +1314,12 @@ def parse_args(argv):
     ap.add_argument("--pmlog-size", type=int, default=None, metavar="KIB", help="ring size in KiB (default 2048: EDK2's range stays 2 MB aligned; a multiple of 16)")
     ap.add_argument("--pmlog-base", type=lambda s: int(s, 0), default=None, metavar="ADDR",
                     help="fixed 16 KB aligned base instead of an allocated block (with --pmlog)")
+    ap.add_argument("--usb", choices=("off", "probe", "host", "dma"), default="off",
+                    help="watari-usb gate G1b: probe = pass wel2.usb=probe wel2.usb.ctl=<--usb-ctl> wel2.usb.powered=<mask> after a read-only ADT/PMGR "
+                    "power check of the blocks (every one must be ACTIVE, else exit 2 before anything is sent); the layer then maps the "
+                    "DWC3 and DART windows READ-ONLY and describes them in the guest FDT. Needs --edk2. host and dma are refused (gates G2/G3 "
+                    "are not implemented). wel2.usb* in --args is refused: use this flag")
+    ap.add_argument("--usb-ctl", type=int, choices=(0, 1), default=0, help="USB controller for --usb probe (default 0)")
     ap.add_argument("--boot-timeout", type=float, default=40.0, help="seconds to wait for kboot_boot's reply (default 40, as linux.py)")
     ap.add_argument("--dry-run", action="store_true", help="no device: print every proxy call (the 'prepared' FDT is the DTB itself)")
     ap.add_argument("--go", action="store_true", help="required for rungs L1-L5 on a real device (they jump)")
