@@ -3,7 +3,7 @@
 
 Status: **prepared 2026-11-29, never run on hardware.** Marco's M1 (13", j293) is the target, **Ciani's Mac drives m1n1 over USB** and is only the host. Repository text is English; **talk to Marco and Ciani in Italian.** Claims are tagged **[verified: source]**, **[hypothesis]** or **[check]** (a command or name taken from a document that was not run, to confirm on the day). Where this text disagrees with `docs/procedures/m3a-monday-runbook.md` or `m3a-day4-windows-ramdisk.md`, those win for the rungs they describe.
 
-Sources: `docs/procedures/m3a-monday-runbook.md`, `m3a-day4-windows-ramdisk.md`, `m3a-2026-11-24-handoff.md`, `docs/sessions/2026-11-24-ciani-01.md` and `-marco-02.md`, `docs/design/watari-el2/fb-shadow.md`, `tools/m3a/README.md` (ehw3), `tools/m3a/README-m1-payload.md`, and `docs/procedures/m3a-usb-g1b.md` of branch `marco/usb-g1b` (under review; it will be merged and then wins for step 3).
+Sources: `docs/procedures/m3a-monday-runbook.md`, `m3a-day4-windows-ramdisk.md`, `m3a-2026-11-24-handoff.md`, `docs/sessions/2026-11-24-ciani-01.md` and `-marco-02.md`, `docs/design/watari-el2/fb-shadow.md`, `tools/m3a/README.md` (ehw3), `tools/m3a/README-m1-payload.md`, and `docs/procedures/m3a-usb-g1b.md` (merged; it wins for step 3).
 
 ## One-page checklist (tick in order; stop at the first failed item)
 
@@ -58,7 +58,7 @@ Total about 4 h 30 plus every m1n1 boot (about 5 min each, [hypothesis from day 
      tools/m3a/build-m1-payload.sh "$WATARI_DATA/m3a-payload-g1b"
    ( cd "$WATARI_DATA/m3a-payload-g1b/bundle" && shasum -a 256 -c SHA256SUMS )
    ```
-   [verified: `docs/procedures/m3a-usb-g1b.md` on `marco/usb-g1b`.] A `WATARI_M1_EFI-usbprobe.fd` is on disk (2026-11-29 16:08) but its manifest says `dirty=1`, commit 0be2af4, bgr8=0 [verified: manifest]: **rebuild it from a clean tree on the day** (the bundler's guards want `dirty=0`; bgr8=0 is fine for G1b, which only runs the self-test). The bundler refuses a `usbprobe=1` firmware unless `WATARI_M1_USBPROBE_OK=1` is set, and the production firmware does not contain the probe driver. **Do not mix the two firmwares:** the usbprobe firmware is never in bundle 1.
+   [verified: `docs/procedures/m3a-usb-g1b.md`.] The `WATARI_M1_EFI-usbprobe.fd` on disk is clean: manifest `usbprobe=1`, bgr8=0, `dirty=0`, commit 308c6f0, sha256 `91b43c25...` [verified: g1b procedure, manifest]: bundle it as is; rebuild only if the tree changes, then check `dirty=0` in the manifest (bgr8=0 is fine for G1b, which only runs the self-test). The bundler refuses a `usbprobe=1` firmware unless `WATARI_M1_USBPROBE_OK=1` is set, and the production firmware does not contain the probe driver. **Do not mix the two firmwares:** the usbprobe firmware is never in bundle 1.
 5. **Transfer** both bundles to Ciani's Mac (AirDrop or stick, as on 2026-11-24): `mkdir -p ~/WatariBoot-host/work && mv ~/Downloads/bundle ~/WatariBoot-host/work/m3a-payload-d5` (move the first folder before receiving the second), same for `m3a-payload-g1b`. Bundle 1 holds a Microsoft-derived image in `winram/`: it is deleted at the end of the day (the 2026-11-15 pre-approval, `docs/decisions/2026-11-15-marco-monday.md`, covers a day-4 style copy with deletion and verification at the end; **[check]** that Marco repeats it today).
 6. **On Ciani's Mac, per bundle:** `cd` into the bundle, `( shasum -a 256 -c SHA256SUMS )` all OK, then
    ```sh
@@ -151,7 +151,7 @@ Then the same for the other controller (**`--ctl 1` first, then `--ctl 0`**): re
 - Every read is announced on stderr first (`[read] 0x3_82f0_0060 DART0 CONFIG`) and stderr is inside the `.txt` (`2>&1`): after a hang the last `[read]` line is the register read last. **The `.txt` is the primary record**; the JSON is written only after exit 0 or 2. Show Marco the `.txt`, never the device name or serial numbers (the report prints properties named like serial/mac/uuid/ecid/key by name and length only).
 - **M0 power table:** each block must read ACTIVE (`usb-drd<N>`, `dart-usb<N>`, `atc-phy<N>`).
 - **Rows:** `M1`/`M2` DART (CONFIG with `lock=`, PARAMS, ERROR, STREAMS_ENABLE, TCR), `M5` DWC3 (GSNPSID, GCTL/PRTCAPDIR, GHWPARAMS0..8), `M4` xHCI (only if PRTCAPDIR = host, otherwise `not valid in device mode`), `M6` pipehandler, `M7` ADT dump, `M8` any RAM below 4 GB. Tag `state-independent` = valid whatever m1n1 did; `pre-shutdown` = valid only before m1n1's USB shutdown. Rows with `[offset: hypothesis]` are guesses of the offset itself.
-- **DART verdict (pre-shutdown, computed from M1 + M2) [verified: README ehw3]:**
+- **DART verdict (pre-shutdown, computed from M1 + M2) [verified: README ehw3].** The in-guest reader of step 3 prints `not-read` where ehw3 says `Unmeasured`:
 
 | Verdict | Meaning | What it feeds |
 |---|---|---|
@@ -173,10 +173,10 @@ Then the same for the other controller (**`--ctl 1` first, then `--ctl 0`**): re
 
 ## 3. G1b: in-guest read-only probe (`wel2.usb=probe`) (about 50 min)
 
-**Source: `docs/procedures/m3a-usb-g1b.md` of branch `marco/usb-g1b` (under review; re-read the merged version and let it win).** Needs G1 (step 2) done first and **Marco's go for this jump**. Bundle 2 (usbprobe firmware). The layer maps the DWC3 window (0x1_0000 bytes) and the two DART windows (0x4000 each) of **one** controller read-only into stage 2 and describes them to the guest; the test driver `WatariUsbProbeDxe` only reads. A guest write into a window is a stage-2 permission fault that halts the layer with its dump [verified: g1b procedure]. Windows is not started (the self-test runs, then reset).
+**Source: `docs/procedures/m3a-usb-g1b.md` (merged; where this text differs, that file wins).** Needs G1 (step 2) done first and **Marco's go for this jump**. Bundle 2 (usbprobe firmware). The layer maps the DWC3 window (0x1_0000 bytes) and the two DART windows (0x4000 each) of **one** controller read-only into stage 2 and describes them to the guest; the test driver `WatariUsbProbeDxe` only reads. A guest write into a window is a stage-2 permission fault that halts the layer with its dump [verified: g1b procedure]. Windows is not started (the self-test runs, then reset).
 
 ### 3.1 Controller choice
-**One controller per run, the one that is NOT the proxy port** (the port the host cable uses) [verified: g1b procedure; which one it is on the day is **[hypothesis]**: read it from the G1 table of step 2; if ctl0 holds m1n1's live device-mode state it is the proxy port, so `--usb-ctl 1`]. Decide with Marco and write the choice in the notes before building the command.
+**One controller per run, the one that is NOT the proxy port** (the port the host cable uses) [verified: g1b procedure; which one it is on the day is **[hypothesis]**: read it from the G1 table of step 2; if ctl0 holds m1n1's live device-mode state it is the proxy port, so `--usb-ctl 1`]. Choose `--usb-ctl` from the G1 table and the physical cable, **never from the loader's PASS** (both controllers read ACTIVE, so the power check does not tell which one carries the proxy). Decide with Marco and write the choice in the notes before building the command.
 
 ### 3.2 Dry run (no device) and boot-argument check
 ```sh
@@ -198,13 +198,13 @@ Marco's "go", video with stopwatch before the jump, then run the jump command.
 - Layer ticker / UART, in this order: `wel2.usb = probe, controller N`, `powered mask = 0x7`, three `USB win ... RO` lines (`dwc3 ... 0x10000 RO`, `dart0 ... 0x4000 RO`, `dart1 ... 0x4000 RO`), `stage-2 tables used before/after`.
 - EDK2 console (screen), about **20 s hold before the self-test**: photograph it at once, sharp, readable:
   - `USB: probe ctl=N powered=7 read-only`
-  - `USB: dartK verdict <v> cfg=<hex> tcrK=<hex> p2=<hex>` and `USB: dartK regs p1=.. se=.. err=..` for K = 0, 1
-  - `USB: dart verdict <v> (worst of the DARTs read)` **the line Marco looks at**: `locked-translating`, `no-bypass-support` or `error-pending` = bypass route (a) closed or needs a look; `already-bypass` / `can-set-bypass` = the open cases
+  - `USB: dartK cfg=<hex> tcr0=<hex> tcr1=<hex>` and `USB: dartK regs p1=.. p2=.. se=.. err=..` for K = 0, 1 (TCR of streams 0 and 1)
+  - `USB: dart verdict <v> (both DARTs, enabled streams)` **the line Marco looks at**. Names and precedence as `ehw3.py`: `already-bypass`, `locked-translating`, `error-pending`, `no-bypass-support`, `no-enabled-stream`, `can-set-bypass`; only streams 0 and 1 enabled in STREAMS_ENABLE count. `locked-translating`, `no-bypass-support` or `error-pending` = bypass route (a) closed or needs a look; `already-bypass` / `can-set-bypass` = the open cases; `no-enabled-stream` needs a look. **`not-read`** = a DART was not read (the same as ehw3's `Unmeasured`): a power or mapping problem, **not a pass**; record it and stop [verified: g1b procedure].
   - `USB: dwc3 id=<GSNPSID> core=dwc3 gctl=<hex> mode=<none/host/device/otg> hwp0=<hex>`; `FAIL unsupported id=...` if GSNPSID is not 0x5533xxxx / 0x3331xxxx
-- **PASS:** the layer lines are present, the EDK2 `USB:` lines are present and readable, the verdict is one of the five, no `FATAL`. (A "bad" verdict is a measurement, not a failure.)
+- **PASS:** the layer lines are present, the EDK2 `USB:` lines are present and readable, the verdict line is one of the six verdicts above (`not-read` is not a verdict, see above), no `FATAL`. (A "bad" verdict is a measurement, not a failure.)
 - **Abort and next action:**
   - a hang or a reset with no `USB:` line: stop the day's USB work; power-cycle; record the last ticker line. Likely cause [hypothesis] a block lost power between the loader's check and the read (m1n1's shutdown): the read path then needs an ADT-gated step; **not a retry**.
-  - a layer halt with `unhandled guest data abort` and an IPA inside a window: a permission/translation fault the reader caused; record the IPA; do not repeat.
+  - a layer halt with `unhandled guest data abort` and an IPA inside a window: a permission/translation fault the reader caused; record the IPA; do not repeat. If it happens during EDK2, before the reader prints, it may be a cache-maintenance fault on the read-only window [hypothesis]: record ESR and ELR too, do not repeat.
   - any unexpected `FATAL` line: photo, stop.
   - **No retry the same day.** Marco sees the verdict before G2 is considered. After any reset not explained by the protocol, repeat the G1 reads of that controller before the next step.
 - **Photograph/save:** the pre-jump video, the layer ticker lines (a photo every few seconds during the boot), the EDK2 `USB:` screen (several photos during the 20 s hold), the final screen, the console log of the loader and the UART log if connected.

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # DESIGN-STATUS: USB for Windows on the M1 (watari-usb)
 
-- Project: Watari Boot, subsystem `watari-usb` · Date: 2026-11-29 · Version: 0.1 · Status: draft (awaiting Marco's gate G0)
+- Project: Watari Boot, subsystem `watari-usb` · Date: 2026-11-29 · Version: 0.1 · Status: G0 approved 2026-11-29; G1 and G1b prepared
 - Gate G0: **approved by Marco on 2026-11-29** (approval given in chat; this line records it).
 - Linked documents: [PRD](PRD.md) · [ARCHITECTURE](ARCHITECTURE.md) · [DESIGN-PATTERNS](DESIGN-PATTERNS.md) · [DESIGN-IN-THE-SMALL](DESIGN-IN-THE-SMALL.md) · [TEST-STRATEGY](TEST-STRATEGY.md) · [RISKS](RISKS.md) · [TASKS](TASKS.md)
 - ADR drafts: `docs/adr/draft-usb-dma-route.md`, `draft-usb-bringup-location.md`, `draft-usb-acpi-xhci-node.md`, `draft-usb-bypass-isolation.md`. The stack is imposed by the project (C11 freestanding, EDK2 `edk2-stable202608`, Python 3); `draft-usb-bringup-location.md` documents it for this subsystem and plays the role of ADR-0001.
