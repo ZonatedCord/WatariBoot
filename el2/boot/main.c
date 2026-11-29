@@ -18,6 +18,7 @@
 #include "wel2_guest_info.h"
 #include "wel2_guest_place.h"
 #include "wel2_fdt_build.h"
+#include "wel2_usb.h"
 #include "wel2_vmpidr.h"
 
 #define HCR_VM   (1ULL << 0)
@@ -436,6 +437,8 @@ static void handle_smc(struct frame *f)
  */
 struct fdt_aic_info g_aic_info;         /* the Watari AIC node (#42), found when g_aic_on */
 static uint8_t s2_pool[WEL2_S2_POOL_BYTES] __attribute__((aligned(16384)));
+/* watari-usb G1b: wel2.usb=probe (el2/include/wel2_usb.h). Parsed in parse_bootargs(); off (the zeroed default) changes nothing. */
+static struct wel2_usb_cfg g_usb;
 static struct wel2_pt s2_pt;
 /* wel2.vgicipa=m1 (T16b, QEMU bench only): the guest-visible vGIC windows. Default: the platform's own (g_plat->vgic_*);
  * with the option the guest sees the distributor and redistributors at the M1 addresses (the j293 ACPI tables and the
@@ -553,6 +556,48 @@ static void stage2_init(void)
      * (Normal non-cacheable, read/write, never executable). */
     if (g_fbs.on && wel2_s2_map_fb(&s2_pt, g_fbs.base, g_fbs.size))
         fatal_msg("stage-2 tables: the framebuffer shadow does not fit the table pool");
+    /* watari-usb G1b: wel2.usb=probe maps the USB windows of one controller READ-ONLY (Device-nGnRnE, never executable); a guest
+     * write is a permission fault and halts in handle_dabt(). Off (default): this block does nothing and the tables are as before. */
+    if (g_usb.mode != WEL2_USB_OFF) {
+        unsigned ub = 0, ua = 0;
+        const struct wel2_usb_win *sel[WEL2_USB_NWIN];
+        unsigned nsel = usb_windows_select(&g_usb, sel);
+        int urc;
+
+        if (!g_plat->m1_memory)
+            fatal_msg("wel2.usb: only the M1 platform has the USB windows (QEMU virt and the m1-like bench are the M1 platform: -M virt,m1-like=on)");
+        urc = usb_windows_map(&s2_pt, &g_usb, &ub, &ua);
+        if (urc == WEL2_USB_E_POOL) {
+            put_kv("Watari EL2: wel2.usb: stage-2 table pool exhausted, tables used = ", s2_pt.used);
+            fatal_msg("wel2.usb: the stage-2 table pool is exhausted (grow WEL2_S2_POOL_BYTES in the same change)");
+        } else if (urc == WEL2_USB_E_NONE) {
+            fatal_msg("wel2.usb=probe: wel2.usb.powered clears every block: nothing to map");
+        } else if (urc) {
+            fatal_msg("wel2.usb: a window could not be mapped (alignment, inside guest RAM or beyond the IPA range)");
+        }
+        put_kv("Watari EL2: wel2.usb = probe, controller ", g_usb.ctl);
+        put_kv("Watari EL2:   powered mask = ", g_usb.powered);
+        for (unsigned i = 0; i < nsel; i++) {
+            puts_("Watari EL2: USB win ");
+            puts_(sel[i]->name);
+            puts_(" ");
+            puthex(sel[i]->base);
+            puts_(" ");
+            puthex(sel[i]->size);
+            puts_(" RO\n");
+        }
+        for (unsigned i = 0; i < WEL2_USB_NWIN; i++) {
+            const struct wel2_usb_win *w = usb_windows_table(g_usb.ctl, i);
+
+            if (w && !(g_usb.powered & (1u << w->block))) {
+                puts_("Watari EL2: USB win ");
+                puts_(w->name);
+                puts_(" NOT MAPPED (its block is not in wel2.usb.powered)\n");
+            }
+        }
+        put_kv("Watari EL2:   stage-2 tables used before = ", ub);
+        put_kv("Watari EL2:   stage-2 tables used after  = ", ua);
+    }
     /* VTCR_EL2.PS = min(ID_AA64MMFR0_EL1.PARange, 0b010 = 40 bit): the M1 may implement fewer physical address
      * bits than the 40-bit IPA space the QEMU guest is given (an output address above PARange is an address size fault);
      * on the M1 the IPA space is 36 bits itself (g_plat->s2_ipa_bits), the PARange measured on the j293. */
@@ -1051,6 +1096,8 @@ static void __attribute__((noreturn)) chain_fdt(void)
         gi.pmlog_base = g_pmlog_base;
         gi.pmlog_size = g_pmlog_size;
     }
+    if (usb_windows_gfdt_fill(&gi.usb, &g_usb))              /* watari-usb G1b: /watari-usb (zero when wel2.usb is off: blob unchanged) */
+        fatal_msg("guest FDT: bad wel2.usb state");
     gi.fb_mode = "none";                                     /* wel2.fb=layer: the framebuffer stays the layer's */
     if (g_fb.fmt && g_fb_plan.mode != WEL2_FBM_LAYER) {      /* E9: a simple-framebuffer node for the guest's part */
         gfb.base = g_fbs.on ? g_fbs.base : g_fb_plan.guest_base;           /* F-44: the shadow, format x8r8g8b8, the layer converts it */
@@ -1223,9 +1270,14 @@ static bool arg_is(const char *p, const char *key)
 static void parse_bootargs(uint64_t fdt)
 {
     char args[256];
+    const char *usb_err;
 
     if (!fdt || (fdt & 7) || fdt_check((void *)fdt) || fdt_get_bootargs((void *)fdt, args, sizeof(args)) < 0)
         return;
+    /* watari-usb G1b: the whole string, whatever the position. wel2.usb=host|dma and every malformed value stop the boot here. */
+    usb_err = usb_windows_parse(args, &g_usb);
+    if (usb_err)
+        fatal_msg(usb_err);
     for (const char *p = args; *p; p++) {
         if (p != args && p[-1] != ' ')
             continue;

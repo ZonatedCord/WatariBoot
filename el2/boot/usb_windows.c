@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: MIT
+/* Watari EL2 - USB windows, gate G1b (see include/wel2_usb.h). Plain C, no libc: runs in the layer and builds for the host. */
+#include "wel2_usb.h"
+#include "wel2_maps.h"
+#include "wel2_pt.h"
+
+#define GRANULE 0x4000ULL
+
+/* The window table (absolute addresses as data, no offset arithmetic). Sizes: DWC3 0x1_0000 = four 16 KB granules, DART 0x4000.
+ * [verified: re/usb-route.md 1.2; the same addresses are in tools/m3a/ehw2.py DWC3 / DARTS and in the bench model, patch 0010] */
+static const struct wel2_usb_win g_win[2][WEL2_USB_NWIN] = {
+	{
+		{ "dwc3", 0x382280000ULL, 0x10000, 0 },
+		{ "dart0", 0x382f00000ULL, 0x4000, 1 },
+		{ "dart1", 0x382f80000ULL, 0x4000, 2 },
+	},
+	{
+		{ "dwc3", 0x502280000ULL, 0x10000, 0 },
+		{ "dart0", 0x502f00000ULL, 0x4000, 1 },
+		{ "dart1", 0x502f80000ULL, 0x4000, 2 },
+	},
+};
+
+const struct wel2_usb_win *usb_windows_table(unsigned ctl, unsigned i)
+{
+	return ctl > 1 || i >= WEL2_USB_NWIN ? 0 : &g_win[ctl][i];
+}
+
+const char *usb_windows_mode_name(enum wel2_usb_mode m)
+{
+	switch (m) {
+	case WEL2_USB_PROBE: return "probe";
+	case WEL2_USB_HOST:  return "host";
+	case WEL2_USB_DMA:   return "dma";
+	default:             return "off";
+	}
+}
+
+/* ---- parser ------------------------------------------------------------------------------------------------------- */
+
+/* Token [t, t+n) equals the string s. */
+static bool tok_eq(const char *t, unsigned n, const char *s)
+{
+	unsigned i = 0;
+
+	while (i < n && s[i] && t[i] == s[i])
+		i++;
+	return i == n && !s[i];
+}
+
+/* Token starts with the string s (a key such as "wel2.usb.ctl="); returns the length of s or 0. */
+static unsigned tok_key(const char *t, unsigned n, const char *s)
+{
+	unsigned i = 0;
+
+	while (s[i] && i < n && t[i] == s[i])
+		i++;
+	return s[i] ? 0 : i;
+}
+
+/* Hex value of [v, v+n), with or without a 0x prefix; at least one digit, at most 8. false on anything else. */
+static bool hex_val(const char *v, unsigned n, uint32_t *out)
+{
+	uint32_t r = 0;
+	unsigned digits = 0;
+
+	if (n >= 2 && v[0] == '0' && (v[1] == 'x' || v[1] == 'X')) {
+		v += 2;
+		n -= 2;
+	}
+	if (!n || n > 8)
+		return false;
+	for (unsigned i = 0; i < n; i++, digits++) {
+		char c = v[i];
+		unsigned d;
+
+		if (c >= '0' && c <= '9')
+			d = (unsigned)(c - '0');
+		else if (c >= 'a' && c <= 'f')
+			d = (unsigned)(c - 'a') + 10;
+		else if (c >= 'A' && c <= 'F')
+			d = (unsigned)(c - 'A') + 10;
+		else
+			return false;
+		r = (r << 4) | d;
+	}
+	*out = r;
+	return digits > 0;
+}
+
+const char *usb_windows_parse(const char *cmdline, struct wel2_usb_cfg *cfg)
+{
+	bool seen_mode = false, seen_ctl = false, seen_powered = false;
+	bool have_mode_val = false;
+
+	cfg->mode = WEL2_USB_OFF;
+	cfg->ctl = 0;
+	cfg->powered = 0;
+	cfg->have_powered = false;
+	if (!cmdline)
+		return 0;
+	for (const char *p = cmdline; *p;) {
+		const char *t;
+		unsigned n = 0, k;
+
+		while (*p == ' ')
+			p++;
+		t = p;
+		while (p[n] && p[n] != ' ')
+			n++;
+		p += n;
+		if (!n)
+			continue;
+		if (!tok_key(t, n, "wel2.usb"))
+			continue;
+		if ((k = tok_key(t, n, "wel2.usb="))) {
+			const char *v = t + k;
+			unsigned vn = n - k;
+
+			if (seen_mode)
+				return "wel2.usb given twice";
+			seen_mode = true;
+			if (tok_eq(v, vn, "off")) {
+				cfg->mode = WEL2_USB_OFF;
+			} else if (tok_eq(v, vn, "probe")) {
+				cfg->mode = WEL2_USB_PROBE;
+				have_mode_val = true;
+			} else if (tok_eq(v, vn, "host")) {
+				return "wel2.usb=host refused: gate G2 (DWC3 register writes) is not implemented in this build, only wel2.usb=probe exists";
+			} else if (tok_eq(v, vn, "dma")) {
+				return "wel2.usb=dma refused: gate G3 (DART bypass and DMA) is not implemented in this build, only wel2.usb=probe exists";
+			} else {
+				return "wel2.usb: bad value (off|probe)";
+			}
+		} else if ((k = tok_key(t, n, "wel2.usb.ctl="))) {
+			if (seen_ctl)
+				return "wel2.usb.ctl given twice";
+			seen_ctl = true;
+			if (n - k != 1 || (t[k] != '0' && t[k] != '1'))
+				return "wel2.usb.ctl: bad value (0|1)";
+			cfg->ctl = (unsigned)(t[k] - '0');
+		} else if ((k = tok_key(t, n, "wel2.usb.powered="))) {
+			uint32_t m;
+
+			if (seen_powered)
+				return "wel2.usb.powered given twice";
+			seen_powered = true;
+			if (!hex_val(t + k, n - k, &m))
+				return "wel2.usb.powered: bad value (hex mask)";
+			if (m & ~WEL2_USB_POWERED_ALL)
+				return "wel2.usb.powered: bits outside the three blocks (0x7)";
+			cfg->powered = m;
+			cfg->have_powered = true;
+		} else if (tok_key(t, n, "wel2.usb.gate=")) {
+			return "wel2.usb.gate refused: gates G2 and G3 are not implemented in this build";
+		} else {
+			return "wel2.usb: unknown option";
+		}
+	}
+	if (!have_mode_val) {
+		if (seen_ctl || seen_powered)
+			return "wel2.usb.ctl / wel2.usb.powered without wel2.usb=probe";
+		return 0;                                      /* off: nothing else is looked at */
+	}
+	if (!cfg->have_powered)
+		return "wel2.usb=probe needs wel2.usb.powered=<mask> (the loader's ADT power check): refusing to guess";
+	return 0;
+}
+
+/* ---- windows ------------------------------------------------------------------------------------------------------ */
+
+unsigned usb_windows_select(const struct wel2_usb_cfg *cfg, const struct wel2_usb_win *out[WEL2_USB_NWIN])
+{
+	unsigned n = 0;
+
+	if (cfg->mode == WEL2_USB_OFF || cfg->ctl > 1)
+		return 0;
+	for (unsigned i = 0; i < WEL2_USB_NWIN; i++) {
+		const struct wel2_usb_win *w = &g_win[cfg->ctl][i];
+
+		if (cfg->powered & (1u << w->block))
+			out[n++] = w;
+	}
+	return n;
+}
+
+int usb_windows_map(struct wel2_pt *pt, const struct wel2_usb_cfg *cfg, unsigned *used_before, unsigned *used_after)
+{
+	const struct wel2_usb_win *sel[WEL2_USB_NWIN];
+	unsigned n;
+	int rc = 0;
+
+	if (used_before)
+		*used_before = pt->used;
+	if (cfg->mode == WEL2_USB_OFF) {
+		if (used_after)
+			*used_after = pt->used;
+		return 0;
+	}
+	if (cfg->mode != WEL2_USB_PROBE)
+		return WEL2_USB_E_MODE;
+	n = usb_windows_select(cfg, sel);
+	if (!n)
+		return WEL2_USB_E_NONE;
+	for (unsigned i = 0; i < n; i++)
+		if ((sel[i]->base & (GRANULE - 1)) || (sel[i]->size & (GRANULE - 1)) || !sel[i]->size)
+			return WEL2_USB_E_ALIGN;
+	for (unsigned i = 0; i < n && !rc; i++) {
+		if (wel2_s2_map_dev_ro(pt, sel[i]->base, sel[i]->size))
+			/* a refusal with the pool at its limit is exhaustion; anything else is a bad placement */
+			rc = pt->used >= pt->ntables ? WEL2_USB_E_POOL : WEL2_USB_E_MAP;
+	}
+	if (used_after)
+		*used_after = pt->used;
+	return rc;
+}
+
+int usb_windows_gfdt_fill(struct wel2_gfdt_usb *out, const struct wel2_usb_cfg *cfg)
+{
+	const struct wel2_usb_win *sel[WEL2_USB_NWIN];
+	unsigned n;
+
+	if (!out || !cfg)
+		return -1;
+	*out = (struct wel2_gfdt_usb){ 0 };
+	n = usb_windows_select(cfg, sel);
+	if (!n)
+		return 0;
+	for (unsigned i = 0; i < n; i++) {
+		out->win[i].name = sel[i]->name;
+		out->win[i].base = sel[i]->base;
+		out->win[i].size = sel[i]->size;
+	}
+	out->nwin = n;
+	out->mode = usb_windows_mode_name(cfg->mode);
+	out->ctl = cfg->ctl;
+	out->gsiv = WEL2_USB_GSIV;
+	out->powered = cfg->powered;
+	return 0;
+}
