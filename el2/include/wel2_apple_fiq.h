@@ -35,7 +35,9 @@
 #define APPLE_FIQ_UPMU     (1u << 5)
 #define APPLE_FIQ_HVTIMER  (1u << 6)
 #define APPLE_FIQ_HPTIMER  (1u << 7)
-#define APPLE_FIQ_STORM    (1u << 31)   /* spurious budget exhausted: everything is masked, caller must report */
+#define APPLE_FIQ_STORM    (1u << 31)   /* budget exhausted: the layer's own sources and the gates are masked (guest timer
+                                         * controls are never touched, so a guest timer behind a closed gate may stay
+                                         * asserted); caller must report */
 
 #define APPLE_FIQ_SPURIOUS_BUDGET 16u
 #define APPLE_FIQ_SAME_BUDGET     64u   /* consecutive FIQs with the same non-timer, non-IPI cause set */
@@ -44,6 +46,10 @@ struct apple_fiq_stats {
 	unsigned fiq, vtimer, ptimer, ipi, maint, maint_quenched, maint_fatal, pmu, upmu, hvtimer, hptimer;
 	unsigned ipi_stuck, pmu_stuck;
 	unsigned spurious, spurious_max_run, storms;
+	/* FIQs taken while a guest timer was firing (ENABLE & ISTATUS & !IMASK) behind a CLOSED gate: the hardware
+	 * delivered a guest-timer FIQ although VM_TMR_FIQ_ENA_EL2 says it must not (HF-17 ignored). Also counted as
+	 * spurious (the gate is not opened and the guest's control is not touched), so the storm guard is unchanged. */
+	unsigned gate_closed_timer;
 };
 
 struct apple_fiq_cpu {
@@ -70,6 +76,8 @@ void apple_ipi_send(struct apple_fiq_cpu *c, uint64_t target_mpidr);
 /* Per-core init, before the eret (boot core, every secondary, every re-entry from the park loop): quiesce all
  * sources, write 0 to CNTV_CTL_EL02 and CNTP_CTL_EL02, and only then open the V|P gates (review M-3). */
 void apple_fiq_init_cpu(struct apple_fiq_cpu *c);
+/* Add one core's counters to a system-wide total (the fields printed in the statistics; spurious_max_run takes the max). */
+void apple_fiq_stats_add(struct apple_fiq_stats *total, const struct apple_fiq_stats *s);
 /* Close both gates (CPU_OFF park, fatal path). */
 void apple_fiq_close_gates(struct apple_fiq_cpu *c);
 

@@ -104,6 +104,9 @@ void apple_fiq_init_cpu(struct apple_fiq_cpu *c)
 	c->last_nontimer = 0;
 }
 
+/* Masks what the layer owns: the gates, the PMU and IPI sources, EL2's own timers, the virtual interface. The guest's
+ * CNTV/CNTP controls are deliberately not touched (wel2_apple_fiq.h), so a guest timer that fires behind a closed gate
+ * can stay asserted; the caller halts, it does not return to the guest. */
 static void storm_mask_everything(struct apple_fiq_cpu *c)
 {
 	apple_fiq_close_gates(c);
@@ -111,6 +114,16 @@ static void storm_mask_everything(struct apple_fiq_cpu *c)
 	wr(c, APPLE_SR_IPI_SR, IPI_SR_PENDING);
 	mask_own_timers(c);
 	wr(c, APPLE_SR_ICH_HCR, rd(c, APPLE_SR_ICH_HCR) & ~(ICH_HCR_EN | ICH_HCR_MAINT_EN));
+}
+
+void apple_fiq_stats_add(struct apple_fiq_stats *t, const struct apple_fiq_stats *s)
+{
+	t->fiq += s->fiq; t->vtimer += s->vtimer; t->ptimer += s->ptimer; t->ipi += s->ipi; t->maint += s->maint;
+	t->maint_quenched += s->maint_quenched; t->maint_fatal += s->maint_fatal; t->pmu += s->pmu; t->upmu += s->upmu;
+	t->hvtimer += s->hvtimer; t->hptimer += s->hptimer; t->ipi_stuck += s->ipi_stuck; t->pmu_stuck += s->pmu_stuck;
+	t->spurious += s->spurious; t->storms += s->storms; t->gate_closed_timer += s->gate_closed_timer;
+	if (s->spurious_max_run > t->spurious_max_run)
+		t->spurious_max_run = s->spurious_max_run;
 }
 
 static unsigned storm(struct apple_fiq_cpu *c)
@@ -123,8 +136,14 @@ static unsigned storm(struct apple_fiq_cpu *c)
 static unsigned guest_timer(struct apple_fiq_cpu *c, uint64_t gate, uint64_t gate_bit, enum apple_sr ctl_id,
 			    unsigned ppi, unsigned cause)
 {
-	if (!(gate & gate_bit) || !CNT_CTL_FIRING(rd(c, ctl_id)))
+	if (!CNT_CTL_FIRING(rd(c, ctl_id)))
 		return 0;
+	if (!(gate & gate_bit)) {
+		/* Firing behind a closed gate: not a cause we may act on (the gate stays closed, the guest's control is
+		 * untouched), but worth its own counter: it says the gate does not hold the FIQ back. */
+		c->st.gate_closed_timer++;
+		return 0;
+	}
 	apple_timer_mask(c, ppi);                        /* the guest's control register stays untouched */
 	vgic_set_irq_level(c->vgic, c->vcpu, ppi, true);
 	return cause;

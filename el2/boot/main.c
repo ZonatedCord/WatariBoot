@@ -129,6 +129,8 @@ void __attribute__((noreturn)) fatal_msg(const char *why)
 }
 
 /* Never hang silently (lesson F-14): dump state, then halt. */
+static const char *s_fatal_why;          /* set by fatal_dump(): the halt has a named reason, not an unexpected exception */
+
 static void __attribute__((noreturn)) fatal(struct frame *f, unsigned idx)
 {
     fbshadow_stop();
@@ -136,10 +138,22 @@ static void __attribute__((noreturn)) fatal(struct frame *f, unsigned idx)
     checkpoint_fail();
     if (g_fb.err_kind != 2)             /* fatal_dump() has set its reason already */
         wel2_fb_set_error(&g_fb, vec_names[idx & 15]);
-    put_kn("Watari EL2: cpu ", this_cpu(), " UNEXPECTED EXCEPTION: \n");
+    if (s_fatal_why)
+        put_kn("Watari EL2: cpu ", this_cpu(), " HALT: \n");
+    else
+        put_kn("Watari EL2: cpu ", this_cpu(), " UNEXPECTED EXCEPTION: \n");
     puts_(vec_names[idx & 15]);
     puts_("\n");
-    put_kv("  ESR_EL2  = ", f->esr);
+    /* Vector index bits [1:0]: 0 = synchronous (ESR/FAR describe it), 1 = irq, 2 = fiq, 3 = serror. An IRQ or FIQ writes
+     * neither ESR_EL2 nor FAR_EL2, so the frame holds what the last synchronous trap left there; an SError does write
+     * ESR_EL2 (its own syndrome) but not FAR_EL2. [verified: Arm ARM D1 exception entry, ESR_EL2 / FAR_EL2 descriptions] */
+    const bool stale_esr = (idx & 3) == 1 || (idx & 3) == 2;
+    const bool stale_far = (idx & 3) != 0;
+
+    if (stale_far)
+        puts_(stale_esr ? "  (irq/fiq vector: ESR_EL2 and FAR_EL2 below are stale, left by the last synchronous trap)\n"
+                        : "  (serror vector: FAR_EL2 below is stale)\n");
+    put_kv(stale_esr ? "  ESR_EL2 (stale) = " : "  ESR_EL2  = ", f->esr);
     put_kv("  ELR_EL2  = ", f->elr);
     {
         uint64_t afsr1;
@@ -147,7 +161,7 @@ static void __attribute__((noreturn)) fatal(struct frame *f, unsigned idx)
         __asm__ volatile("mrs %0, afsr1_el2" : "=r"(afsr1));      /* architectural; an EC 0x3F carries its ISS here [hypothesis] */
         put_kv("  AFSR1_EL2 = ", afsr1);
     }
-    put_kv("  FAR_EL2  = ", f->far);
+    put_kv(stale_far ? "  FAR_EL2 (stale) = " : "  FAR_EL2  = ", f->far);
     put_kv("  SPSR_EL2 = ", f->spsr);
     for (unsigned i = 0; i < 31; i++) {            /* guest registers at the fault */
         char nm[12] = "  x";
@@ -174,9 +188,12 @@ void __attribute__((noreturn)) fatal_dump(struct frame *f, unsigned idx, const c
 {
     g_fb_mute = false;
     wel2_fb_set_error(&g_fb, why);
+    s_fatal_why = why;
     puts_("Watari EL2: FATAL: ");
     puts_(why);
-    puts_("\n");
+    puts_(" (");
+    puts_(vec_names[idx & 15]);
+    puts_(")\n");
     fatal(f, idx);
 }
 

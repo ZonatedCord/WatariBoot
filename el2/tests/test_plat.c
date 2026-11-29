@@ -50,6 +50,7 @@ struct m1_platform g_m1;
 struct pirq g_pirq;
 struct pirq_aic g_aic;
 bool g_aic_on;
+bool g_fb_mute;
 static struct fake_sysreg FS;
 const struct apple_sysreg_io apple_sysreg_real = { fs_rd, fs_wr, &FS };
 
