@@ -226,7 +226,7 @@ static const char *host_init(void)
     usbcmd = rd(op);
     wr(op, usbcmd & ~1u);                                       // stop: R/S = 0
     if (!wait_bit(op + 4, 1u, 1u)) {                            // HCH
-        return "timeout xhci-ready";
+        return "timeout xhci-halt";
     }
     wr(op, 2u);                                                 // HCRST
     if (!wait_bit(op, 2u, 0) || !wait_bit(op + 4, 1u << 11, 0)) {  // HCRST clear and CNR clear
@@ -382,6 +382,7 @@ void probe_main(void)
 #else
     {
         int ok = 1;
+        u32 err_before = (rd(DART0 + 0x40) | rd(DART1 + 0x40)) & 0x80000000u;
 
         // the tables below are written for 16 KB pages: a driver adapts to PARAMS1[27:24] (HF-44) or gives up
         if (((rd(DART0) >> 24) & 0xf) != 14 || ((rd(DART1) >> 24) & 0xf) != 14) {
@@ -402,7 +403,10 @@ void probe_main(void)
         dart_dump("dart-set", 0);
         dart_dump("dart-set", 1);
         if (!ok) {
-            skipped("translate", "tables-not-programmed");
+            // a blocked write that raised the ERROR flag (HF-47) is reported apart from a silent one
+            u32 err_now = (rd(DART0 + 0x40) | rd(DART1 + 0x40)) & 0x80000000u;
+
+            skipped("translate", (err_now && !err_before) ? "dart-error-after-write" : "tables-not-programmed");
         } else if (!(dart_invalidate(0) & dart_invalidate(1))) {
             skipped("translate", "timeout-dart-busy");
         } else {
@@ -418,9 +422,12 @@ void probe_main(void)
             {
                 int cc;
 
-                host_init();                                    // halt and reset the controller before the next command ring
-                cc = noop(BUF_PA, BUF_IOVA, UNMAPPED);
-                dma_line("unmapped", UNMAPPED, 0, 0, cc, aic_level(777));
+                if (host_init()) {                              // halt and reset the controller before the next command ring
+                    skipped("unmapped", "init-failed");
+                } else {
+                    cc = noop(BUF_PA, BUF_IOVA, UNMAPPED);
+                    dma_line("unmapped", UNMAPPED, 0, 0, cc, aic_level(777));
+                }
             }
         }
     }

@@ -37,38 +37,44 @@ class Emu:
         self.state = st
         self.locked = st.startswith("locked")
         self.bypass_ok = st != "no-bypass-support"
-        self.tcr_bypass = st in ("unlocked-bypass", "locked-bypass", "error-pending")
+        self.tcr_bypass = [st in ("unlocked-bypass", "locked-bypass", "error-pending")] * 2
+        self.stream_on = [True, var.get("HF-61") != "stream-disabled"]
+        if not self.stream_on[1] and st not in ("error-pending", "no-bypass-support"):
+            self.tcr_bypass[1] = st in ("unlocked-bypass", "locked-bypass")
         self.err = [0, 0]
+        self.erradr = [0, 0]
         self.writes = [0, 0]
         self.rises = [0, 0]
         if st == "error-pending":
             for i in (0, 1):
                 self.err[i] = FLAG | (i << 24) | 0x14
+                self.erradr[i] = 0x1000
                 self.rises[i] = 1
         self.irq781 = lambda: int(any(e & FLAG for e in self.err))
 
     def p(self, s):
         self.lines.append("WM1-USB " + s)
 
-    def fault(self, inst, code=0x11):
+    def fault(self, inst, addr, code=0x11):
+        if not self.err[inst] & FLAG:
+            self.rises[inst] += 1
         if not self.err[inst] & FLAG or self.var.get("HF-45") == "latch-last":
-            if not self.err[inst] & FLAG:
-                self.rises[inst] += 1
             self.err[inst] = FLAG | (inst << 24) | code
+            self.erradr[inst] = addr
 
     def dump(self, tag):
         shift = 12 if self.var.get("HF-44") == "shift12" else 14
         for i in (0, 1):
             self.p("%s%d params1=%s params2=%s config=%s streams=%s tcr0=%s tcr1=%s ttbr0=%s error=%s erroraddr=%s" % (
-                tag, i, h(shift << 24), h(1 if self.bypass_ok else 0), h(0x8000 if self.locked else 0), h(1 << i),
-                h(0), h(0), h(0), h(self.err[i]), h(0)))
+                tag, i, h(shift << 24), h(1 if self.bypass_ok else 0), h(0x8000 if self.locked else 0),
+                h((1 << i) if self.stream_on[i] else 0), h(0), h(0), h(0), h(self.err[i]), h(self.erradr[i])))
 
     def verdict(self, i):
         if self.err[i] & FLAG:
             return "ErrorPending"
         if not self.bypass_ok:
             return "NoBypassSupport"
-        if self.tcr_bypass:
+        if self.tcr_bypass[i] and self.stream_on[i]:
             return "AlreadyBypass"
         return "LockedTranslating" if self.locked else "CanSetBypass"
 
@@ -78,9 +84,11 @@ class Emu:
             return "unsupported"
         if v.get("HF-55") == "core-reset-stuck":
             return "timeout dwc3-reset"
-        self.p("xhci caplength=0x40 hciversion=0x100 hccparams1=%s ac64=%s" % (h(0x80000 | (0 if v.get("HF-53") == "ac64-off" else 1)),
-                                                                              h(0 if v.get("HF-53") == "ac64-off" else 1)))
-        if v.get("HF-55") in ("hch-never-set", "cnr-stuck"):
+        ac = 0 if v.get("HF-53") == "ac64-off" else 1
+        self.p("xhci caplength=0x40 hciversion=0x100 hccparams1=%s ac64=%s" % (h(0x80000 | ac), h(ac)))
+        if v.get("HF-55") == "hch-never-set":
+            return "timeout xhci-halt"
+        if v.get("HF-55") == "cnr-stuck":
             return "timeout xhci-ready"
         return None
 
@@ -91,6 +99,14 @@ class Emu:
         self.p("dma mode=%s bus=%s above4g=%d result=%s cc=%s irq777=%s irq777_ack=0x0 irq781=%s" % (
             mode, h(bus), 1 if bus >= 1 << 32 else 0, "arrived" if arrived else "lost", h(1 if arrived else (1 << 64) - 1),
             h(1 if arrived else 0), h(self.irq781())))
+
+    def dart1_blocks(self, addr):
+        """The second DART blocks an access when its stream is not enabled (HF-57), if both DARTs are consulted (HF-54)."""
+        v = self.var
+        if self.stream_on[1] or v.get("HF-57") == "stream-disabled-passes" or v.get("HF-54") == "dart0-only":
+            return False
+        self.fault(1, addr)
+        return True
 
     def run(self):
         v, mode = self.var, self.mode
@@ -119,13 +135,14 @@ class Emu:
         v = self.var
         okv = [x in ("AlreadyBypass", "CanSetBypass") for x in verd]
         if not all(okv):
-            self.dma("bypass", 0, False, verd[0] if okv[0] else verd[1])
+            self.dma("bypass", 0, False, verd[0] if not okv[0] else verd[1])
             return
         busy_ok = True
         for i in (0, 1):
             if verd[i] == "CanSetBypass":
-                self.writes[i] += 1
-                self.tcr_bypass = True
+                if self.stream_on[i]:
+                    self.writes[i] += 1
+                    self.tcr_bypass[i] = True
                 ok = v.get("HF-46") != "stuck-busy"
                 self.p("invalidate dart%d %s" % (i, "ok" if ok else "timeout"))
                 busy_ok = busy_ok and ok
@@ -138,9 +155,13 @@ class Emu:
             self.dma("bypass", 0, False, "axi-32-fail-early")
         else:
             w = v.get("HF-32", "full36")
+            addr = 0x801000000
+            ok = w != "fault"
             if w == "fault":
-                self.fault(0)
-            self.dma("bypass", 0x801000000, w == "full36")
+                self.fault(0, addr)
+            elif self.dart1_blocks(addr):
+                ok = False
+            self.dma("bypass", addr, ok and w == "full36")
 
     def run_translate(self):
         v = self.var
@@ -148,16 +169,18 @@ class Emu:
             self.dma("translate", 0, False, "page-shift-mismatch")
             return
         ok = True
+        before = any(e & FLAG for e in self.err)
         for i in (0, 1):
             if self.locked:
                 if v.get("HF-47") == "write-raises-error":
-                    self.fault(i, 0x19)
+                    self.fault(i, 0x100 + 4 * i, 0x19)
                 ok = False
             else:
                 self.writes[i] += 2
         self.dump("dart-set")
         if not ok:
-            self.dma("translate", 0, False, "tables-not-programmed")
+            raised = any(e & FLAG for e in self.err) and not before
+            self.dma("translate", 0, False, "dart-error-after-write" if raised else "tables-not-programmed")
             return
         busy = v.get("HF-46") != "stuck-busy"
         for i in (0, 1):
@@ -166,11 +189,17 @@ class Emu:
             self.dma("translate", 0, False, "timeout-dart-busy")
             return
         none = v.get("HF-34") == "no-translate"
+        arrived = True
         if none:
-            self.fault(0)
-        self.dma("translate", 0x10000000, not none)
+            self.fault(0, 0x10002000)                  # the first DMA of the command: the ERST read
+            arrived = False
+        elif self.dart1_blocks(0x10002000):
+            arrived = False
+        self.dma("translate", 0x10000000, arrived)
         self.p("xhci caplength=0x40 hciversion=0x100 hccparams1=%s ac64=%s" % (h(0x80001), h(1)))
-        self.fault(0, 0x12)
+        if none:
+            self.fault(0, 0x10002000, 0x11)            # second ERST read, same address
+        self.fault(0, 0x18000000, 0x12)                # the command ring fetch at the unmapped IOVA
         self.dma("unmapped", 0x18000000, False)
 
     def logs(self):
@@ -206,7 +235,7 @@ class DeclaredOutcomes(unittest.TestCase):
     def test_every_part3_scenario_matches_its_declaration(self):
         scen = load_conf()
         p3 = [s for s in scen.values() if s.kind == "probe"]
-        self.assertGreaterEqual(len(p3), 25)
+        self.assertGreaterEqual(len(p3), 28)
         observed = {}
         for s in p3:
             uart, err = Emu(dict(s.var), s.probe).logs()
@@ -222,7 +251,7 @@ class DeclaredOutcomes(unittest.TestCase):
                          {"U4": "PASS", "U5": "PASS", "U6": "PASS", "U7": "PASS", "U8": "PASS", "B10": "SKIP", "B11": "PASS"})
 
     def test_dead_and_live_rows(self):
-        """Switching HF-32, HF-33, HF-34, HF-44, HF-46, HF-51, HF-52, HF-53, HF-55 changes a verdict; HF-45, HF-47 and HF-54 do not (declared in variants.conf)."""
+        """Switching each of these rows changes a verdict in some scenario (a row nobody can see is a dead fact). HF-58, HF-59 and HF-60 are not exercised by the probe: listed in variants.conf."""
         scen = load_conf()
         live = {}
         for s in scen.values():
@@ -234,10 +263,8 @@ class DeclaredOutcomes(unittest.TestCase):
             n = sum(1 for k in res if res[k][0] != bres[k][0])
             for hid, _ in s.var:
                 live[hid] = live.get(hid, 0) + n
-        for hid in ("HF-32", "HF-33", "HF-34", "HF-44", "HF-46", "HF-51", "HF-52", "HF-53", "HF-55"):
+        for hid in ("HF-32", "HF-33", "HF-34", "HF-44", "HF-45", "HF-46", "HF-47", "HF-51", "HF-52", "HF-53", "HF-54", "HF-55", "HF-57", "HF-61"):
             self.assertGreater(live[hid], 0, hid)
-        for hid in ("HF-45", "HF-47", "HF-54"):          # dead for this probe, declared so in variants.conf
-            self.assertEqual(live[hid], 0, hid)
 
 
 class JudgeRules(unittest.TestCase):
@@ -262,7 +289,7 @@ class JudgeRules(unittest.TestCase):
     def test_u4_a_write_when_nothing_was_to_be_written_fails(self):
         res = self.run_one({}, err_edit=lambda e: e.replace("inst=0 writes=0", "inst=0 writes=1"))
         self.assertEqual(res["U4"][0], "FAIL")
-        self.assertIn("want 0", res["U4"][1])
+        self.assertIn("else 0", res["U4"][1])
 
     def test_u4_can_set_bypass_needs_writes(self):
         res = self.run_one({"HF-33": "unlocked-translate-empty"}, err_edit=lambda e: e.replace("writes=1", "writes=0"))
@@ -278,11 +305,11 @@ class JudgeRules(unittest.TestCase):
 
     def test_u5_strings(self):
         for var, want in (({"HF-51": "unsupported-id"}, "unsupported"), ({"HF-55": "core-reset-stuck"}, "timeout dwc3-reset"),
-                          ({"HF-55": "hch-never-set"}, "timeout xhci-ready"), ({"HF-55": "cnr-stuck"}, "timeout xhci-ready")):
+                          ({"HF-55": "hch-never-set"}, "timeout xhci-halt"), ({"HF-55": "cnr-stuck"}, "timeout xhci-ready")):
             res = self.run_one(var)
             self.assertEqual(res["U5"][0], "PASS", (var, res["U5"]))
             self.assertIn(want, res["U5"][1])
-        res = self.run_one({"HF-55": "hch-never-set"}, edit=lambda u: u.replace("timeout xhci-ready", "timeout dwc3-reset"))
+        res = self.run_one({"HF-55": "hch-never-set"}, edit=lambda u: u.replace("timeout xhci-halt", "timeout dwc3-reset"))
         self.assertEqual(res["U5"][0], "FAIL")
 
     def test_u5_a_run_that_never_ends_fails(self):

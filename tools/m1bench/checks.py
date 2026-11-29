@@ -174,28 +174,43 @@ def dart_counters(qemu_err):
     return out
 
 
+def second_verdict(var, state):
+    """Verdict of the second DART: HF-61 stream-disabled leaves it with no enabled stream, so nothing is in bypass."""
+    if var.get("HF-61") != "stream-disabled" or state in ("error-pending", "no-bypass-support"):
+        return USB_VERDICT[state]
+    return "LockedTranslating" if state.startswith("locked") else "CanSetBypass"
+
+
 def expected_usb(var, mode):
     """The declared behaviour of the probe for the variants in force (docs/design/watari-usb/TEST-STRATEGY.md U4-U8)."""
     state = var.get("HF-33", "unlocked-bypass")
-    exp = {"verdict": USB_VERDICT[state], "state": state}
+    v0, v1 = USB_VERDICT[state], second_verdict(var, state)
+    exp = {"verdict": v0, "verdicts": (v0, v1), "state": state}
     if var.get("HF-51") == "unsupported-id":
         exp["init"] = "unsupported"
     elif var.get("HF-55") == "core-reset-stuck":
         exp["init"] = "timeout dwc3-reset"
-    elif var.get("HF-55") in ("hch-never-set", "cnr-stuck"):
+    elif var.get("HF-55") == "hch-never-set":
+        exp["init"] = "timeout xhci-halt"
+    elif var.get("HF-55") == "cnr-stuck":
         exp["init"] = "timeout xhci-ready"
     else:
         exp["init"] = "ok"
     exp["ac64"] = 0 if var.get("HF-53") == "ac64-off" else 1
     # before the host mode is selected the xHCI window reads zero (HF-56 assumed) unless the core starts in host mode
     exp["precaplen"] = 0x40 if (var.get("HF-56") == "xhci-always-visible" or var.get("HF-50") == "host-at-handover") else 0
+    pre_err = state == "error-pending"
+    # the second DART has no enabled stream (HF-61): its accesses fault (HF-57) unless only the first DART is consulted (HF-54)
+    sd = (var.get("HF-61") == "stream-disabled" and var.get("HF-57", "stream-disabled-faults") == "stream-disabled-faults"
+          and var.get("HF-54", "both-must-pass") == "both-must-pass")
+    ok_set = ("AlreadyBypass", "CanSetBypass")
     # the DMA lines the probe prints: (mode, result, reason, DART error flag expected at the end)
     if exp["init"] != "ok":
         dma = [("bypass", "skipped", "init-failed", False)]
     elif mode == "bypass":
-        if exp["verdict"] not in ("AlreadyBypass", "CanSetBypass"):
-            dma = [("bypass", "skipped", exp["verdict"], state == "error-pending")]
-        elif exp["verdict"] == "CanSetBypass" and var.get("HF-46") == "stuck-busy":
+        if v0 not in ok_set or v1 not in ok_set:
+            dma = [("bypass", "skipped", v0 if v0 not in ok_set else v1, False)]
+        elif "CanSetBypass" in (v0, v1) and var.get("HF-46") == "stuck-busy":
             dma = [("bypass", "skipped", "timeout-dart-busy", False)]
         elif exp["ac64"] == 0:
             dma = [("bypass", "skipped", "ac64-0-fail-early", False)]
@@ -203,18 +218,31 @@ def expected_usb(var, mode):
             dma = [("bypass", "skipped", "axi-32-fail-early", False)]
         else:
             b = var.get("HF-32", "full36")
-            dma = [("bypass", "arrived", None, False)] if b == "full36" else [("bypass", "lost", None, b == "fault")]
+            if b == "full36":
+                dma = [("bypass", "lost", None, True)] if sd else [("bypass", "arrived", None, False)]
+            else:
+                dma = [("bypass", "lost", None, b == "fault" or sd)]
     elif var.get("HF-44") == "shift12":
-        dma = [("translate", "skipped", "page-shift-mismatch", state == "error-pending")]
+        dma = [("translate", "skipped", "page-shift-mismatch", False)]
     elif state.startswith("locked"):
-        dma = [("translate", "skipped", "tables-not-programmed", False)]
+        why = "dart-error-after-write" if var.get("HF-47") == "write-raises-error" else "tables-not-programmed"
+        dma = [("translate", "skipped", why, False)]
     elif var.get("HF-46") == "stuck-busy":
         dma = [("translate", "skipped", "timeout-dart-busy", False)]
-    elif var.get("HF-34") == "no-translate":
+    elif var.get("HF-34") == "no-translate" or sd:
         dma = [("translate", "lost", None, True), ("unmapped", "lost", None, True)]
     else:
         dma = [("translate", "arrived", None, False), ("unmapped", "lost", None, True)]
-    exp["dma"] = dma
+    exp["dma"] = [(m, r, why, f or pre_err) for (m, r, why, f) in dma]
+    # translate build: the address the first DART latched for the first fault (assumed HF-45 latch-first). The first fault is the
+    # first DMA of the translate command when the tables do not work, else the fetch of the command ring at the unmapped IOVA.
+    exp["erroraddr"] = None
+    if mode == "bypass" or pre_err or exp["init"] != "ok" or dma[0][1] == "skipped":
+        pass
+    elif var.get("HF-34") == "no-translate":
+        exp["erroraddr"] = (0x10000000, 0x10004000)
+    else:
+        exp["erroraddr"] = (0x18000000, 0x18000040)
     return exp
 
 
@@ -258,18 +286,17 @@ def judge_usb(uart, qemu_err, meta):
     else:
         got = (verdicts["dart0"], verdicts["dart1"])
         w = [cnt.get(i, {}).get("writes") for i in (0, 1)]
-        ok = got == (exp["verdict"], exp["verdict"])
-        why = "verdicts %s want %s" % (got, exp["verdict"])
+        ok = got == exp["verdicts"]
+        why = "verdicts %s want %s" % (got, exp["verdicts"])
         if ok and mode == "bypass":
             if None in w:
                 ok = None
                 res["U4"] = ("SKIP", why + "; no WM1-DART counters line (the write log is unknown)")
-            elif exp["verdict"] == "CanSetBypass":
-                ok = all(x >= 1 for x in w)
-                why += ", writes %s (want >= 1)" % w
             else:
-                ok = all(x == 0 for x in w)
-                why += ", writes %s (want 0)" % w
+                # a write is expected only where the verdict is "can set bypass" and a stream is enabled (HF-61 leaves none on the second DART)
+                need = [exp["verdicts"][i] == "CanSetBypass" and not (i == 1 and var.get("HF-61") == "stream-disabled") for i in (0, 1)]
+                ok = all((x >= 1) if n else (x == 0) for x, n in zip(w, need))
+                why += ", writes %s (want >= 1 where %s, else 0)" % (w, need)
         inv = [l["text"] for l in lines if l["kind"] == "invalidate"]
         if ok and inv:                                    # HF-46: the probe invalidated after its writes
             want_inv = "timeout" if var.get("HF-46") == "stuck-busy" else "ok"
@@ -309,6 +336,11 @@ def judge_usb(uart, qemu_err, meta):
         if ok and want[-1][1] != "skipped":
             ok = flag("dart-after") == exp["dma"][-1][3]
             why += "; error flag at the end %s want %s" % (flag("dart-after"), exp["dma"][-1][3])
+            if ok and exp["erroraddr"]:                      # HF-45: the DART reports the FIRST fault (latch-first assumed)
+                lo, hi = exp["erroraddr"]
+                a0 = darts.get("dart-after", {}).get(0, {}).get("erroraddr")
+                ok = a0 is not None and lo <= a0 < hi
+                why += "; first DART error address %s want in [0x%x, 0x%x)" % (hex(a0) if a0 is not None else None, lo, hi)
         res["U6"] = ("PASS" if ok else "FAIL", why)
     # B10 and B11: the raw outcome of the translate and the bypass build; the sensitivity of the rows comes from them
     for name, md in (("B10", "translate"), ("B11", "bypass")):
@@ -320,6 +352,8 @@ def judge_usb(uart, qemu_err, meta):
             res[name] = ("SKIP", "no %s dma line" % md)
         elif d["words"].get("result") == "arrived":
             res[name] = ("PASS", "the buffer arrived (cc=%d)" % d["kv"].get("cc", -1))
+        elif d["words"].get("reason") == "dart-error-after-write":
+            res[name] = ("FAIL", "the DART raised ERROR on a blocked write (dart-error-after-write)")
         elif d["words"].get("result") == "skipped":
             res[name] = ("SKIP", "skipped: %s" % d["words"].get("reason"))
         else:

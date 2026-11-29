@@ -157,7 +157,7 @@ diff -urN a/hw/arm/watari_m1_var.c b/hw/arm/watari_m1_var.c
  
  typedef struct WM1VarRow {
      const char *id;
-@@ -31,6 +31,20 @@
+@@ -31,6 +31,25 @@
      { "HF-25", true,  { "assumed", "always-counts", "frozen", "wrap48", NULL } },
      { "HF-41", true,  { "assumed", "el2-only", NULL } },
      { "HF-19", false, { "ungated", "gated", NULL } },
@@ -175,13 +175,18 @@ diff -urN a/hw/arm/watari_m1_var.c b/hw/arm/watari_m1_var.c
 +    { "HF-54", true,  { "both-must-pass", "dart0-only", NULL } },
 +    { "HF-55", true,  { "none", "core-reset-stuck", "hch-never-set", "cnr-stuck", NULL } },
 +    { "HF-56", true,  { "host-gates-xhci", "xhci-always-visible", NULL } },
++    { "HF-57", true,  { "stream-disabled-faults", "stream-disabled-passes", NULL } },
++    { "HF-58", true,  { "bypass-wins", "translate-wins", NULL } },
++    { "HF-59", true,  { "bit8-raz-wi", "bit8-stores", NULL } },
++    { "HF-60", true,  { "drd", "gadget-only", NULL } },
++    { "HF-61", true,  { "as-first", "stream-disabled", NULL } },
  };
  
  static WM1VarRow *wm1_find_row(const char *id)
 diff -urN a/hw/arm/watari_m1_dart.c b/hw/arm/watari_m1_dart.c
 --- a/hw/arm/watari_m1_dart.c
 +++ b/hw/arm/watari_m1_dart.c
-@@ -0,0 +1,413 @@
+@@ -0,0 +1,439 @@
 +/*
 + * Watari m1-like bench: wm1-dart, one DART window of the t8103 USB controller 0 (patch 0010).
 + *
@@ -309,7 +314,7 @@ diff -urN a/hw/arm/watari_m1_dart.c b/hw/arm/watari_m1_dart.c
 +        wm1_dart_fault(d, sid, iova, ERR_NO_PMD, is_write);
 +        return false;
 +    }
-+    l3 = e2 & 0xffffffc000ULL;
++    l3 = e2 & 0xfffffc000ULL;                       /* bits [35:14] */
 +    if (!wm1_dart_read_u64(l3 + 8 * ((iova >> 14) & 0x7ff), &e3) || !(e3 & 1)) {
 +        wm1_dart_fault(d, sid, iova, ERR_NO_PTE, is_write);
 +        return false;
@@ -318,7 +323,7 @@ diff -urN a/hw/arm/watari_m1_dart.c b/hw/arm/watari_m1_dart.c
 +        wm1_dart_fault(d, sid, iova, 0, is_write);
 +        return false;
 +    }
-+    *out = (e3 & 0xffffffc000ULL) | (iova & 0x3fff);
++    *out = (e3 & 0xfffffc000ULL) | (iova & 0x3fff);
 +    return true;
 +}
 +
@@ -328,13 +333,24 @@ diff -urN a/hw/arm/watari_m1_dart.c b/hw/arm/watari_m1_dart.c
 +
 +    WM1_FACT("HF-30");                  /* 16 streams, 32-bit input, 36-bit output */
 +    WM1_FACT("HF-31");
-+    if (sid >= WM1_DART_STREAMS || !(d->streams_enable & (1u << sid))) {
-+        /* a stream that is not enabled passes nothing [hypothesis: the ledger does not say] */
++    WM1_FACT("HF-57");
++    if (sid >= WM1_DART_STREAMS) {
 +        wm1_dart_fault(d, sid, iova, ERR_NO_TTBR, is_write);
 +        return false;
 +    }
++    if (!(d->streams_enable & (1u << sid))) {
++        wm1_hyp("HF-57");
++        if (wm1_var("HF-57") == 0) {               /* stream-disabled-faults: a stream that is not enabled passes nothing */
++            wm1_dart_fault(d, sid, iova, ERR_NO_TTBR, is_write);
++            return false;
++        }
++    }
 +    tcr = d->tcr[sid];
-+    if ((tcr & TCR_BYPASS_DART) && (d->params2 & 1)) {
++    WM1_FACT("HF-58");
++    if ((tcr & TCR_BYPASS_DART) && (tcr & TCR_TRANSLATE)) {
++        wm1_hyp("HF-58");                          /* both bits set: which one wins is not public */
++    }
++    if ((tcr & TCR_BYPASS_DART) && (d->params2 & 1) && !((tcr & TCR_TRANSLATE) && wm1_var("HF-58") == 1)) {
 +        WM1_FACT("HF-32");
 +        wm1_hyp("HF-32");
 +        switch (wm1_var("HF-32")) {
@@ -408,7 +424,7 @@ diff -urN a/hw/arm/watari_m1_dart.c b/hw/arm/watari_m1_dart.c
 +}
 +
 +/* HF-47: a write to a register that the lock covers. Returns true when the write may proceed. */
-+static bool wm1_dart_write_allowed(WM1DartState *d)
++static bool wm1_dart_write_allowed(WM1DartState *d, unsigned sid, hwaddr off)
 +{
 +    WM1_FACT("HF-47");
 +    if (!wm1_dart_locked(d)) {
@@ -418,7 +434,7 @@ diff -urN a/hw/arm/watari_m1_dart.c b/hw/arm/watari_m1_dart.c
 +    wm1_hyp("HF-47");
 +    d->n_blocked++;
 +    if (wm1_var("HF-47") == 1) {
-+        wm1_dart_fault(d, 0, 0, ERR_NO_TTBR, true);
++        wm1_dart_fault(d, sid, off, ERR_NO_TTBR, true);   /* the 'address' is the register offset */
 +    }
 +    return false;
 +}
@@ -451,7 +467,7 @@ diff -urN a/hw/arm/watari_m1_dart.c b/hw/arm/watari_m1_dart.c
 +        }
 +        return;
 +    case DART_STREAMS_ENABLE:
-+        if (wm1_dart_write_allowed(d)) {
++        if (wm1_dart_write_allowed(d, 0, off)) {
 +            d->streams_enable = v;
 +        }
 +        return;
@@ -459,15 +475,25 @@ diff -urN a/hw/arm/watari_m1_dart.c b/hw/arm/watari_m1_dart.c
 +        break;
 +    }
 +    if (off >= DART_TCR && off < DART_TCR + 4 * WM1_DART_STREAMS) {
-+        if (wm1_dart_write_allowed(d)) {
-+            uint32_t mask = TCR_TRANSLATE | TCR_BYPASS_DAPF | ((d->params2 & 1) ? TCR_BYPASS_DART : 0);
++        if (wm1_dart_write_allowed(d, (off - DART_TCR) / 4, off)) {
++            uint32_t mask = TCR_TRANSLATE | TCR_BYPASS_DAPF;
 +
-+            d->tcr[(off - DART_TCR) / 4] = v & mask;   /* bypass bit 8 is RAZ/WI when PARAMS2 bit 0 is clear */
++            WM1_FACT("HF-59");
++            if (d->params2 & 1) {
++                mask |= TCR_BYPASS_DART;
++            } else {
++                wm1_hyp("HF-59");
++                if (wm1_var("HF-59") == 1) {
++                    mask |= TCR_BYPASS_DART;       /* bit8-stores */
++                }
++            }
++
++            d->tcr[(off - DART_TCR) / 4] = v & mask;   /* bypass bit 8 is RAZ/WI when PARAMS2 bit 0 is clear (HF-59) */
 +        }
 +        return;
 +    }
 +    if (off >= DART_TTBR && off < DART_TTBR + 16 * WM1_DART_STREAMS) {
-+        if (wm1_dart_write_allowed(d)) {
++        if (wm1_dart_write_allowed(d, (off - DART_TTBR) / 16, off)) {
 +            d->ttbr[(off - DART_TTBR) / 16][((off - DART_TTBR) % 16) / 4] = v;
 +        }
 +        return;
@@ -515,6 +541,11 @@ diff -urN a/hw/arm/watari_m1_dart.c b/hw/arm/watari_m1_dart.c
 +    d->params2 = st == ST_NO_BYPASS_SUPPORT ? 0 : 1;
 +    d->config = 0;
 +    d->streams_enable = 1u << used;
++    WM1_FACT("HF-61");
++    if (d->instance == 1 && wm1_var("HF-61") == 1) {
++        wm1_hyp("HF-61");
++        d->streams_enable = 0;                         /* stream-disabled: the second DART has no enabled stream */
++    }
 +    d->stream_select = d->stream_command = 0;
 +    d->invalidated = false;
 +    d->error = d->error_addr_lo = d->error_addr_hi = 0;
@@ -598,7 +629,7 @@ diff -urN a/hw/arm/watari_m1_dart.c b/hw/arm/watari_m1_dart.c
 diff -urN a/hw/arm/watari_m1_dwc3.c b/hw/arm/watari_m1_dwc3.c
 --- a/hw/arm/watari_m1_dwc3.c
 +++ b/hw/arm/watari_m1_dwc3.c
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,310 @@
 +/*
 + * Watari m1-like bench: wm1-dwc3, the DWC3 of the t8103 USB controller 0 (patch 0010).
 + *
@@ -610,7 +641,8 @@ diff -urN a/hw/arm/watari_m1_dwc3.c b/hw/arm/watari_m1_dwc3.c
 + * The DMA of the xHCI goes through an IOMMU region (QEMU's IOMMU API) that asks the two DART instances for every
 + * access (HF-54): this is where bypass (HF-32), translation (HF-34) and DART faults (HF-45) reach the controller.
 + * The model keeps no cache and no PHY, knows nothing of tipd or VBUS, and does not model the Apple vendor block
-+ * (0x3_8228_cd00) nor the interrupts 778-780 and 736 (HARDWARE-FACTS section 5).
++ * (0x3_8228_cd00) nor the interrupts 778-780 and 736 (HARDWARE-FACTS section 5). The xHCI block is QEMU's layout (0x4000 bytes,
++ * CAPLENGTH 0x40, DBOFF 0x2000, RTSOFF 0x1000), not the real 0x8000 one: a consumer must read CAPLENGTH, DBOFF and RTSOFF.
 + *
 + * SPDX-License-Identifier: GPL-2.0-or-later
 + */
@@ -649,7 +681,7 @@ diff -urN a/hw/arm/watari_m1_dwc3.c b/hw/arm/watari_m1_dwc3.c
 +    WM1DartState *dart[2];
 +
 +    uint32_t gctl;
-+    uint64_t n_xhci_read, n_xhci_write, n_dma_ok, n_dma_fault;
++    uint64_t n_xhci_read, n_xhci_write, n_dma_ok, n_dma_fault, n_mismatch;
 +};
 +
 +static WM1Dwc3State *wm1_dwc3_exit_dev;
@@ -719,7 +751,9 @@ diff -urN a/hw/arm/watari_m1_dwc3.c b/hw/arm/watari_m1_dwc3.c
 +    case DWC3_GHWPARAMS0:
 +        WM1_FACT("HF-52");
 +        wm1_hyp("HF-52");
-+        return ((wm1_var("HF-52") == 0 ? 36u : 32u) << 24) | (64u << 8);
++        WM1_FACT("HF-60");
++        wm1_hyp("HF-60");
++        return ((wm1_var("HF-52") == 0 ? 36u : 32u) << 24) | (64u << 8) | (wm1_var("HF-60") == 0 ? 2u : 0u);   /* mode [2:0]: 2 = DRD */
 +    default:
 +        return 0;
 +    }
@@ -777,6 +811,13 @@ diff -urN a/hw/arm/watari_m1_dwc3.c b/hw/arm/watari_m1_dwc3.c
 +    if (ok && wm1_var("HF-54") == 0) {
 +        ok = wm1_dart_access(s->dart[1], 1, addr, is_write, &out1);
 +    }
++    if (ok && wm1_var("HF-54") == 0 && out0 != out1) {
++        wm1_hyp("HF-54");                           /* the two DARTs disagree: the first one's address is used */
++        if (++s->n_mismatch <= 4 && wm1_trace_enabled()) {
++            fprintf(stderr, "WM1-TRACE dart-output-mismatch iova=0x%" PRIx64 " dart0=0x%" PRIx64 " dart1=0x%" PRIx64 "\n",
++                    (uint64_t)addr, out0, out1);
++        }
++    }
 +    if (ok) {
 +        s->n_dma_ok++;
 +    } else {
@@ -804,8 +845,8 @@ diff -urN a/hw/arm/watari_m1_dwc3.c b/hw/arm/watari_m1_dwc3.c
 +
 +    if (s && wm1_trace_enabled()) {
 +        fprintf(stderr, "WM1-DWC3 xhci_reads=%" PRIu64 " xhci_writes=%" PRIu64 " dma_ok=%" PRIu64
-+                " dma_fault=%" PRIu64 " gctl=0x%x\n",
-+                s->n_xhci_read, s->n_xhci_write, s->n_dma_ok, s->n_dma_fault, s->gctl);
++                " dma_fault=%" PRIu64 " dart_mismatch=%" PRIu64 " gctl=0x%x\n",
++                s->n_xhci_read, s->n_xhci_write, s->n_dma_ok, s->n_dma_fault, s->n_mismatch, s->gctl);
 +    }
 +}
 +
@@ -817,7 +858,7 @@ diff -urN a/hw/arm/watari_m1_dwc3.c b/hw/arm/watari_m1_dwc3.c
 +    wm1_hyp("HF-50");
 +    /* after m1n1 the core is halted in device mode (HF-50) */
 +    s->gctl = (wm1_var("HF-50") == 0 ? PRTCAP_DEVICE : PRTCAP_HOST) << GCTL_PRTCAPDIR_SHIFT;
-+    s->n_xhci_read = s->n_xhci_write = s->n_dma_ok = s->n_dma_fault = 0;
++    s->n_xhci_read = s->n_xhci_write = s->n_dma_ok = s->n_dma_fault = s->n_mismatch = 0;
 +}
 +
 +static void wm1_dwc3_realize(DeviceState *dev, Error **errp)

@@ -55,6 +55,9 @@ eval "$(python3 -I "$HERE/variants.py" --shell "$SCEN")" || { echo "ERROR: scena
 [ -n "$OV_CPUIF" ] && CPUIF="$OV_CPUIF"
 [ -n "$OV_SMP" ] && SMP="$OV_SMP"
 [ "$KIND" = layer ] || STEP=""
+if [ "$KIND" = probe ]; then
+    "$QEMU" -M virt,help 2>&1 | grep -q 'wm1-usb=' || { echo "SKIP: $QEMU has no wm1-usb option (built without patch 0010)"; exit 77; }
+fi
 for v in ${EXTRA_VAR[@]+"${EXTRA_VAR[@]}"}; do VAR="${VAR:+$VAR+}$v"; done
 if [ "$ICOUNT" = auto ]; then
     if [ "$SMP" = 1 ] && [ "$KIND" = layer ]; then ICOUNT=yes; else ICOUNT=no; fi
