@@ -68,7 +68,9 @@ RUN="$WATARI_DATA/run/m1like/$SCEN-$STAMP"
 mkdir -p "$RUN"
 RAM_BASE=0x800000000
 PARK=$(( RAM_BASE + 0x2000 ))
-GUEST=$(( RAM_BASE + 0x280000 ))
+# The layer carves the first 0x2000000 bytes of RAM for itself (log: "carve-out size") and takes guest RAM from above it, so the
+# guest image must sit above the carve-out (it was at +0x280000, inside it: "entry is not 4 KB aligned guest RAM").
+GUEST=$(( RAM_BASE + 0x2000000 + 0x280000 ))
 
 # images: built by the existing Makefiles from the commit under test
 if [ "$KIND" = layer ]; then
@@ -90,7 +92,10 @@ CMD=("$QEMU" -M "virt,virtualization=on,gic-version=3,m1-like=on${VAR:+,wm1-var=
      -dtb "$DTB" -kernel "$KERNEL")
 [ "$ICOUNT" = yes ] && CMD+=(-icount shift=0,sleep=off)
 if [ "$KIND" = layer ]; then
-    CMD+=(-append "wel2.guest=$(printf '0x%x' "$GUEST") wel2.cpuif=$CPUIF${WEL2_ARGS:+ $WEL2_ARGS}"
+    # One active core = rung L4 of the boot ladder (docs/sessions: step 4 runs G1-G8, step 5 adds G9/G10 which need the other cores:
+    # without the step argument the guest starts the secondaries with PSCI CPU_ON and waits for cores that -smp 1 does not have).
+    STEP=""; [ "$SMP" = 1 ] && STEP=" wel2.step=4"
+    CMD+=(-append "wel2.guest=$(printf '0x%x' "$GUEST") wel2.cpuif=$CPUIF$STEP${WEL2_ARGS:+ $WEL2_ARGS}"
           -device "loader,file=$GUESTBIN,addr=$(printf '0x%x' "$GUEST"),force-raw=on")
 fi
 if [ "$SMP" -gt 1 ]; then

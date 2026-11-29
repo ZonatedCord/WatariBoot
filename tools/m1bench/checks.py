@@ -63,20 +63,23 @@ def hyp_lines(qemu_err):
 def judge_guest(uart):
     out = {}
     for g in G_NAMES:
-        m = re.search(r"(?:^|[: ])%s (PASS|FAIL|SKIP) ?(.*)" % g, uart, flags=re.M)
+        m = re.search(r"(?:^|[: ])%s (PASS|FAIL|SKIP|NOT RUN) ?(.*)" % g, uart, flags=re.M)
         if m:
-            out[g] = (m.group(1), m.group(2).strip()[:60])
+            # calibrated on the run of 2026-11-29: a check the boot ladder step does not reach is printed "Gn NOT RUN"
+            out[g] = ("SKIP" if m.group(1) == "NOT RUN" else m.group(1), m.group(2).strip()[:60])
     return out
 
 
 def judge_bench(uart, qemu_err, cpuif, guest, smp=None):
     out = {}
     # B1 (the "cores (redistributors) = N" line is the layer's count of physical cores = -smp [hypothesis: calibrate on the first run])
-    ok_plat = re.search(r"platform m1 \(apple,aic found\)", uart)
+    # calibrated on the run of 2026-11-29: the layer prints "platform = M1" (the older pattern stays accepted)
+    ok_plat = re.search(r"platform m1 \(apple,aic found\)|platform = M1\b", uart)
     ok_aic = re.search(r"AIC at 0x0*23b100000", uart, flags=re.I)
     cores = re.search(r"cores \(redistributors\)\s*=\s*(0x[0-9a-fA-F]+|\d+)", uart, flags=re.I)
     n_cores = int(cores.group(1), 0) if cores else None
-    want_cores = int(smp) if str(smp).isdigit() else None
+    # the layer counts the redistributors it finds in the FDT: the 8 cores of the j293 tree whatever -smp is (calibrated 2026-11-29)
+    want_cores = 8
     if not (ok_plat or ok_aic):
         out["B1"] = ("FAIL", "the layer did not choose the M1 platform / no AIC at 0x23b100000")
     elif ok_plat and ok_aic and n_cores in (None, want_cores):

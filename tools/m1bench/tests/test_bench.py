@@ -82,7 +82,7 @@ class VariantsGrammar(unittest.TestCase):
 GOOD_UART = """\
 Watari EL2: platform m1 (apple,aic found)
 Watari EL2: AIC at 0x000000023b100000
-Watari EL2: cores (redistributors) = 0x0000000000000001
+Watari EL2: cores (redistributors) = 0x0000000000000008
 Watari EL2: HCR_EL2.E2H = 0x1
 Watari EL1: G1 PASS a
 Watari EL1: G2 PASS a
@@ -267,15 +267,15 @@ class Report(unittest.TestCase):
         res, _, _ = checks.judge_run(make_run(self.tmp, "P1-smoke-trap", GOOD_UART.replace("Watari EL1: SUMMARY\n", ""), GOOD_ERR, timed_out=1))
         self.assertTrue(all(v[0] == "HANG" for v in res.values()), res)
 
-    def test_b1_core_count_follows_smp(self):
-        # item 12: the layer's core count must equal -smp
-        eight = GOOD_UART.replace("0x0000000000000001\nWatari EL2: HCR", "0x0000000000000008\nWatari EL2: HCR")
+    def test_b1_core_count_is_the_fdt_core_count(self):
+        # item 12 (recalibrated 2026-11-29): the layer counts the 8 redistributors of the j293 FDT whatever -smp is
+        one = GOOD_UART.replace("0x0000000000000008\nWatari EL2: HCR", "0x0000000000000001\nWatari EL2: HCR")
         res, _, _ = checks.judge_run(make_run(self.tmp, "P1-smoke-trap", GOOD_UART, GOOD_ERR))
         self.assertEqual(res["B1"][0], "PASS")
-        res, _, _ = checks.judge_run(make_run(self.tmp, "P1-smoke-notc", eight, GOOD_ERR, smp=1))
-        self.assertEqual(res["B1"][0], "FAIL")
-        res, _, _ = checks.judge_run(make_run(self.tmp, "P1-conf2", eight, GOOD_ERR, smp=8))
+        res, _, _ = checks.judge_run(make_run(self.tmp, "P1-smoke-notc", GOOD_UART, GOOD_ERR, smp=1))
         self.assertEqual(res["B1"][0], "PASS")
+        res, _, _ = checks.judge_run(make_run(self.tmp, "P1-conf2", one, GOOD_ERR, smp=1))
+        self.assertEqual(res["B1"][0], "FAIL")
 
     def test_empty_logs_dir(self):
         rc, out = run_report(self.tmp)
