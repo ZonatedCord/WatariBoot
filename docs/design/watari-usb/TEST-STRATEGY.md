@@ -62,7 +62,7 @@ Variants and mutation: the bench independence rules apply (`draft-m1-bench-indep
 - **First test (TDD):** `usb_windows_parse("")` returns `WEL2_USB_OFF`.
 
 ### 4.4 `ehw3` (host, Python)
-- The write-method-raises wrapper test; `--dry-run` row list equals a golden file; the power guards: a fake proxy returning "unpowered" for the `dart-usb0` gate makes the DART steps exit with code 2 **before any read of that block**, likewise per block for usb-drd and atc-phy (the fake records reads and the test checks it); the M5-before-M4 order and the `not valid in device mode` record when PRTCAPDIR reads device.
+- The write-method-raises wrapper test; `--dry-run` row list equals a golden file; the power guards: a fake proxy returning "unpowered" for the `dart-usb0` gate makes the DART steps exit with code 2 **before any read of that block**, likewise per block for usb-drd and atc-phy (the fake records reads and the test checks it); the hybrid refusal policy (a not-ACTIVE or PARENT_OFF/DEV_DISABLE block is skipped and the others are still read; an underivable gate, an untrusted PMGR table or an ADT address disagreement is a hard stop with only M0, M7, M8 running; both end with exit 2); the M5-before-M4 order and the `not valid in device mode` record when PRTCAPDIR reads device.
 - Edge: `--ctl 1` selects the absolute twin addresses of the table (0x5_0228_0000, 0x5_02f0_0000, 0x5_02f8_0000, i.e. +0x1_8000_0000).
 
 ### 4.5 `WatariUsbSsdtDxe` (bench)
@@ -99,7 +99,7 @@ Every hardware day needs the Time Machine backup and Marco's go of the day [veri
 
 | Gate | Step | Precondition | Expected | Abort and next action |
 |---|---|---|---|---|
-| G1 | M0 power gates | m1n1 proxy up, the controller's port not the proxy port if known | every block's ADT-derived gate ACTIVE (usb-drd, dart-usb, atc-phy/common) | unpowered: stop; no later read of that controller; try the other controller; report |
+| G1 | M0 power gates | m1n1 proxy up, the controller's port not the proxy port if known | every block's ADT-derived gate ACTIVE (usb-drd, dart-usb, atc-phy/common) | block not ACTIVE: that block is skipped, the other powered blocks are still read, exit 2; gate not derivable, PMGR table untrusted or ADT address mismatch: hard stop (only M0, M7, M8 run), exit 2; either way report, and try the other controller |
 | G1 | M1-M3 DART read | M0 passes for dart-usb | lock bit and PARAMS (`state-independent`); TCR, TTBR, STREAMS_ENABLE, ERROR (`pre-shutdown` only) on both instances | a hang or SError: stop the day; reboot; record the register read last |
 | G1 | M5 then M4 | M0 passes for usb-drd | M5 first: GCTL, GSNPSID, GHWPARAMS0; M4 (HCIVERSION, AC64, extended capabilities) only if PRTCAPDIR says host, else `not valid in device mode` | as above |
 | G1 | M6-M8 | M0 passes for atc-phy/common (M6) | pipehandler, ADT, memory map | |

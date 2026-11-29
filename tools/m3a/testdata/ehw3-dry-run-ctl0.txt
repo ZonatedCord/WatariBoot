@@ -66,24 +66,24 @@ M3 DART1 TTBR1.3 @0x3_82f8_021c [pre-shutdown] guard=dart-usb
 M5 DWC3 GSNPSID @0x3_8228_c120 [state-independent] guard=usb-drd
 M5 DWC3 GCTL @0x3_8228_c110 [pre-shutdown] guard=usb-drd
 M5 DWC3 GSTS @0x3_8228_c118 [pre-shutdown] guard=usb-drd
-M5 DWC3 GHWPARAMS0 @0x3_8228_c140 [state-independent] guard=usb-drd
-M5 DWC3 GHWPARAMS1 @0x3_8228_c144 [state-independent] guard=usb-drd
-M5 DWC3 GHWPARAMS2 @0x3_8228_c148 [state-independent] guard=usb-drd
-M5 DWC3 GHWPARAMS3 @0x3_8228_c14c [state-independent] guard=usb-drd
-M5 DWC3 GHWPARAMS4 @0x3_8228_c150 [state-independent] guard=usb-drd
-M5 DWC3 GHWPARAMS5 @0x3_8228_c154 [state-independent] guard=usb-drd
-M5 DWC3 GHWPARAMS6 @0x3_8228_c158 [state-independent] guard=usb-drd
-M5 DWC3 GHWPARAMS7 @0x3_8228_c15c [state-independent] guard=usb-drd
-M5 DWC3 GHWPARAMS8 @0x3_8228_c160 [state-independent] guard=usb-drd
-M4 xHCI CAPLENGTH/HCIVERSION @0x3_8228_0000 [state-independent] guard=usb-drd, only if PRTCAPDIR=host
-M4 xHCI HCSPARAMS1 @0x3_8228_0004 [state-independent] guard=usb-drd, only if PRTCAPDIR=host
-M4 xHCI HCSPARAMS2 @0x3_8228_0008 [state-independent] guard=usb-drd, only if PRTCAPDIR=host
-M4 xHCI HCSPARAMS3 @0x3_8228_000c [state-independent] guard=usb-drd, only if PRTCAPDIR=host
-M4 xHCI HCCPARAMS1 @0x3_8228_0010 [state-independent] guard=usb-drd, only if PRTCAPDIR=host
-M4 xHCI DBOFF @0x3_8228_0014 [state-independent] guard=usb-drd, only if PRTCAPDIR=host
-M4 xHCI RTSOFF @0x3_8228_0018 [state-independent] guard=usb-drd, only if PRTCAPDIR=host
-M4 xHCI HCCPARAMS2 @0x3_8228_001c [state-independent] guard=usb-drd, only if PRTCAPDIR=host
-M4 xHCI USBCMD, USBSTS @CAPLENGTH+0/+4, PORTSC1..4 @CAPLENGTH+0x400+0x10*n, extended capabilities from HCCPARAMS1.xECP (max 16) [pre-shutdown] guard=usb-drd, only if PRTCAPDIR=host
+M5 DWC3 GHWPARAMS0 @0x3_8228_c140 [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS1 @0x3_8228_c144 [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS2 @0x3_8228_c148 [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS3 @0x3_8228_c14c [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS4 @0x3_8228_c150 [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS5 @0x3_8228_c154 [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS6 @0x3_8228_c158 [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS7 @0x3_8228_c15c [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS8 @0x3_8228_c600 [state-independent] [offset: hypothesis] guard=usb-drd
+M4 xHCI CAPLENGTH/HCIVERSION @0x3_8228_0000 [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI HCSPARAMS1 @0x3_8228_0004 [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI HCSPARAMS2 @0x3_8228_0008 [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI HCSPARAMS3 @0x3_8228_000c [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI HCCPARAMS1 @0x3_8228_0010 [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI DBOFF @0x3_8228_0014 [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI RTSOFF @0x3_8228_0018 [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI HCCPARAMS2 @0x3_8228_001c [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI USBCMD, USBSTS @CAPLENGTH+0/+4, PORTSC1..4 @CAPLENGTH+0x400+0x10*n, extended capabilities from HCCPARAMS1.xECP (max 16) [pre-shutdown] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
 M6 PIPE MUX_CTRL @0x3_82a8_4000+0xc [pre-shutdown] guard=atc-phy+atc0_common
 M6 PIPE AON_GEN @0x3_82a8_4000+0x1c [pre-shutdown] guard=atc-phy+atc0_common
 M6 PIPE NONSELECTED_OVERRIDE @0x3_82a8_4000+0x20 [pre-shutdown] guard=atc-phy+atc0_common

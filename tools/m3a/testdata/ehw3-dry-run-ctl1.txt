@@ -66,27 +66,27 @@ M3 DART1 TTBR1.3 @0x5_02f8_021c [pre-shutdown] guard=dart-usb
 M5 DWC3 GSNPSID @0x5_0228_c120 [state-independent] guard=usb-drd
 M5 DWC3 GCTL @0x5_0228_c110 [pre-shutdown] guard=usb-drd
 M5 DWC3 GSTS @0x5_0228_c118 [pre-shutdown] guard=usb-drd
-M5 DWC3 GHWPARAMS0 @0x5_0228_c140 [state-independent] guard=usb-drd
-M5 DWC3 GHWPARAMS1 @0x5_0228_c144 [state-independent] guard=usb-drd
-M5 DWC3 GHWPARAMS2 @0x5_0228_c148 [state-independent] guard=usb-drd
-M5 DWC3 GHWPARAMS3 @0x5_0228_c14c [state-independent] guard=usb-drd
-M5 DWC3 GHWPARAMS4 @0x5_0228_c150 [state-independent] guard=usb-drd
-M5 DWC3 GHWPARAMS5 @0x5_0228_c154 [state-independent] guard=usb-drd
-M5 DWC3 GHWPARAMS6 @0x5_0228_c158 [state-independent] guard=usb-drd
-M5 DWC3 GHWPARAMS7 @0x5_0228_c15c [state-independent] guard=usb-drd
-M5 DWC3 GHWPARAMS8 @0x5_0228_c160 [state-independent] guard=usb-drd
-M4 xHCI CAPLENGTH/HCIVERSION @0x5_0228_0000 [state-independent] guard=usb-drd, only if PRTCAPDIR=host
-M4 xHCI HCSPARAMS1 @0x5_0228_0004 [state-independent] guard=usb-drd, only if PRTCAPDIR=host
-M4 xHCI HCSPARAMS2 @0x5_0228_0008 [state-independent] guard=usb-drd, only if PRTCAPDIR=host
-M4 xHCI HCSPARAMS3 @0x5_0228_000c [state-independent] guard=usb-drd, only if PRTCAPDIR=host
-M4 xHCI HCCPARAMS1 @0x5_0228_0010 [state-independent] guard=usb-drd, only if PRTCAPDIR=host
-M4 xHCI DBOFF @0x5_0228_0014 [state-independent] guard=usb-drd, only if PRTCAPDIR=host
-M4 xHCI RTSOFF @0x5_0228_0018 [state-independent] guard=usb-drd, only if PRTCAPDIR=host
-M4 xHCI HCCPARAMS2 @0x5_0228_001c [state-independent] guard=usb-drd, only if PRTCAPDIR=host
-M4 xHCI USBCMD, USBSTS @CAPLENGTH+0/+4, PORTSC1..4 @CAPLENGTH+0x400+0x10*n, extended capabilities from HCCPARAMS1.xECP (max 16) [pre-shutdown] guard=usb-drd, only if PRTCAPDIR=host
-M6 PIPE MUX_CTRL @ADT usb-drd1 reg[3]+0xc [pre-shutdown] guard=atc-phy+atc1_common
-M6 PIPE AON_GEN @ADT usb-drd1 reg[3]+0x1c [pre-shutdown] guard=atc-phy+atc1_common
-M6 PIPE NONSELECTED_OVERRIDE @ADT usb-drd1 reg[3]+0x20 [pre-shutdown] guard=atc-phy+atc1_common
+M5 DWC3 GHWPARAMS0 @0x5_0228_c140 [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS1 @0x5_0228_c144 [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS2 @0x5_0228_c148 [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS3 @0x5_0228_c14c [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS4 @0x5_0228_c150 [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS5 @0x5_0228_c154 [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS6 @0x5_0228_c158 [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS7 @0x5_0228_c15c [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS8 @0x5_0228_c600 [state-independent] [offset: hypothesis] guard=usb-drd
+M4 xHCI CAPLENGTH/HCIVERSION @0x5_0228_0000 [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI HCSPARAMS1 @0x5_0228_0004 [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI HCSPARAMS2 @0x5_0228_0008 [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI HCSPARAMS3 @0x5_0228_000c [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI HCCPARAMS1 @0x5_0228_0010 [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI DBOFF @0x5_0228_0014 [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI RTSOFF @0x5_0228_0018 [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI HCCPARAMS2 @0x5_0228_001c [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI USBCMD, USBSTS @CAPLENGTH+0/+4, PORTSC1..4 @CAPLENGTH+0x400+0x10*n, extended capabilities from HCCPARAMS1.xECP (max 16) [pre-shutdown] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M6 PIPE MUX_CTRL @0x5_02a8_4000+0xc [pre-shutdown] guard=atc-phy+atc1_common
+M6 PIPE AON_GEN @0x5_02a8_4000+0x1c [pre-shutdown] guard=atc-phy+atc1_common
+M6 PIPE NONSELECTED_OVERRIDE @0x5_02a8_4000+0x20 [pre-shutdown] guard=atc-phy+atc1_common
 M7 ADT dump of /arm-io/dart-usb1, /arm-io/usb-drd1, /arm-io/atc-phy1 (host side)
 M8 RAM below 4 GB? from ADT /chosen dram-base and /chosen/memory-map (host side)
 never read: I2C0/tipd, PHY power-up registers, Apple vendor block, STREAM_COMMAND/STREAM_SELECT, anything of an unpowered block

@@ -18,7 +18,7 @@ What it does (steps, fixed order M0 M1 M2 M3 M5 M4 M6 M7 M8):
   M6  pipehandler MUX_CTRL, AON_GEN, NONSELECTED_OVERRIDE                                      (guard: atc-phy AND atc<N>_common)
   M7  ADT dump of dart-usb<N>, usb-drd<N>, atc-phy<N> (host side, no hardware access)
   M8  is there RAM below 4 GB? (ADT /chosen dram-base, memory-map regions; host side)
-  and the DART verdict AlreadyBypass / CanSetBypass / LockedTranslating / ErrorPending / NoBypassSupport (pure function of M1+M2).
+  and the DART verdict AlreadyBypass / CanSetBypass / LockedTranslating / ErrorPending / NoBypassSupport / NoEnabledStream (pure function of M1+M2).
 
 Every value row is tagged "state-independent" (valid whatever m1n1 did) or "pre-shutdown" (valid only before m1n1's USB shutdown at
 hand-over; the post-hand-over values come from G1b). Only the DART lock bit and PARAMS are state-independent [verified: PRD gate G1].
@@ -27,11 +27,16 @@ What it never does: any write. The proxy object is wrapped by ReadOnlyProxy, whi
 get_exc_count; every other attribute (write8..64, set32, clear32, mask32, memcpy, ...) raises WriteForbidden. No import of m1n1.setup
 (it writes the PMU, F-29). No I2C/tipd, no PHY power-up registers, no STREAM_COMMAND / STREAM_SELECT (TLB commands), no Apple vendor
 block. A block is read only if ITS OWN gate is ACTIVE; otherwise the step prints REFUSED and nothing of that block is read.
+Refusal policy (hybrid): a block merely not ACTIVE (or with PARENT_OFF/DEV_DISABLE set) is skipped, the other powered blocks are still
+read, exit 2 at the end; a gate that cannot be derived, an untrusted PMGR table or an ADT address that disagrees with the table is a HARD
+STOP: no further hardware read (only M0, M7, M8 run), exit 2. GHWPARAMS0..7 are 0xc140..0xc15c, GHWPARAMS8 is 0xc600 [hypothesis]; rows
+whose offset is a [hypothesis] say so in the report (all xHCI rows, GHWPARAMS).
 A faulting read (get_exc_count > 0 or the marker value) STOPS the run at once (exit 3); every read is announced on stderr BEFORE it
 is issued, so after a hang the last stderr line is the register that was read last.
 
-Exit codes: 0 done, all selected blocks read; 1 error (no proxy, import failure); 2 REFUSED (a block was not ACTIVE / gate not
-derivable / ADT mismatch) or usage error; 3 a read faulted (the day stops). Text report on stdout; JSON with --out FILE.
+Exit codes: 0 done, all selected blocks read; 1 error (no proxy, import failure); 2 REFUSED (a block was not ACTIVE: soft; gate not
+derivable / PMGR table untrusted / ADT mismatch: hard stop) or usage error; 3 a read faulted (the day stops). Text report on stdout (the primary
+record); JSON with --out FILE only after exit 0 or 2.
 Usage: python3 ehw3.py --ctl 0|1 [--step M0 ...] [--out FILE.json] ; python3 ehw3.py --ctl 0 --dry-run   (no proxy at all)
 """
 import argparse
@@ -59,7 +64,7 @@ GB4 = 1 << 32
 # ---- absolute addresses, table data [verified: re/usb-route.md 1.1 and 6.1; ctl1 = ctl0 + 0x1_8000_0000] ----
 CTL = {
     0: {"dwc3": 0x382280000, "dart": (0x382f00000, 0x382f80000), "pipe": 0x382a84000},
-    1: {"dwc3": 0x502280000, "dart": (0x502f00000, 0x502f80000), "pipe": None},     # pipehandler 1: from the ADT only
+    1: {"dwc3": 0x502280000, "dart": (0x502f00000, 0x502f80000), "pipe": 0x502a84000},   # = ctl0 + 0x1_8000_0000 [hypothesis: twin of ctl0]; the ADT usb-drd1 reg[3] must say the same
 }
 ADT_NODES = {"dart": "/arm-io/dart-usb%d", "drd": "/arm-io/usb-drd%d", "phy": "/arm-io/atc-phy%d"}
 
@@ -72,7 +77,7 @@ DART_M1 = [(0x00, "PARAMS1", SI), (0x04, "PARAMS2", SI), (0x40, "ERROR", PRE), (
 DART_M2 = [(0x100 + 4 * s, "TCR%d" % s, PRE) for s in range(16)]
 DART_M3 = [(0x200 + 16 * s + 4 * i, "TTBR%d.%d" % (s, i), PRE) for s in range(2) for i in range(4)]
 # DWC3 global registers [verified: re/m3b-usb-display-windows.md 2.4 for GSNPSID 0xc120 and GCTL 0xc110; GHWPARAMS from 0xc140 is [hypothesis: from memory]]
-DWC3_M5 = [(0xc120, "GSNPSID", SI), (0xc110, "GCTL", PRE), (0xc118, "GSTS", PRE)] + [(0xc140 + 4 * i, "GHWPARAMS%d" % i, SI) for i in range(9)]
+DWC3_M5 = [(0xc120, "GSNPSID", SI), (0xc110, "GCTL", PRE), (0xc118, "GSTS", PRE)] + [(0xc140 + 4 * i, "GHWPARAMS%d" % i, SI) for i in range(8)] + [(0xc600, "GHWPARAMS8", SI)]
 # xHCI capability registers (xHCI spec, public) [hypothesis: positions from the spec, not re-read today]
 XHCI_CAP = [(0x00, "CAPLENGTH/HCIVERSION", SI), (0x04, "HCSPARAMS1", SI), (0x08, "HCSPARAMS2", SI), (0x0c, "HCSPARAMS3", SI),
             (0x10, "HCCPARAMS1", SI), (0x14, "DBOFF", SI), (0x18, "RTSOFF", SI), (0x1c, "HCCPARAMS2", SI)]
@@ -82,6 +87,16 @@ XECP_WALK_MAX = 16
 XHCI_WINDOW = 0x8000            # the xHCI register file stays inside the first 32 KB of the DWC3 window [verified: usb-route 7 item 5]
 # pipehandler [verified: tools/m3a/ehw2.py PIPE rows, re/m3b-usb-display-windows.md 2.2]
 PIPE_REGS = [(0x0c, "MUX_CTRL", PRE), (0x1c, "AON_GEN", PRE), (0x20, "NONSELECTED_OVERRIDE", PRE)]
+
+PIPE_MIN_SIZE = 0x24            # the three pipehandler words end at +0x24
+CAPLENGTH_RANGE = (0x20, 0x100)
+
+
+def is_hyp(block, name):
+    """Rows whose OFFSET is [hypothesis] (not verified against a public source today): GHWPARAMS0..8 (0xc140..0xc15c = 0..7; 0xc600 = 8)
+    and every xHCI register (positions from the xHCI spec, not re-read)."""
+    return block == "xHCI" or name.startswith("GHWPARAMS")
+
 
 PRTCAPDIR_NAME = {1: "host", 2: "device", 3: "otg"}      # DWC3 GCTL[13:12]; 0 reserved [hypothesis: public DWC3 documentation]
 
@@ -145,7 +160,7 @@ def fmt_addr(a):
 def dart_verdict(insts):
     """insts: list of two dicts {params2, config, streams_enable, error, tcr:{sid:value}} (None = not measured).
     Returns (verdict, detail). Precedence follows DESIGN-IN-THE-SMALL 3.2: already-bypass first (nothing to write), then the three
-    refusals in rule order (locked, error pending, no bypass support), else CanSetBypass. 'Unmeasured' (tool-only) when data is missing."""
+    refusals in rule order (locked, error pending, no bypass support), then NoEnabledStream (no stream 0/1 enabled), else CanSetBypass. 'Unmeasured' (tool-only) when data is missing."""
     need = ("params2", "config", "streams_enable", "error")
     for i in insts:
         if i is None or any(i.get(k) is None for k in need):
@@ -155,18 +170,19 @@ def dart_verdict(insts):
         for sid in (0, 1):
             if i["streams_enable"] >> sid & 1:
                 relevant.append((n, sid))
-    det = {"enabled_streams": ["dart%d.s%d" % r for r in relevant]}
+    det = {"enabled_streams": ["dart%d.s%d" % r for r in relevant],
+           "other_enabled_streams": ["dart%d.s%d" % (n, sid) for n, i in enumerate(insts) for sid in range(2, 32) if i["streams_enable"] >> sid & 1]}
     if relevant and all(insts[n]["tcr"].get(sid) is not None and (insts[n]["tcr"][sid] >> 8 & 1) and (insts[n]["tcr"][sid] >> 12 & 1)
                         and not (insts[n]["tcr"][sid] >> 7 & 1) for n, sid in relevant):
         return "AlreadyBypass", det
-    if not relevant:
-        det["note"] = "no stream of 0/1 enabled in STREAMS_ENABLE: a write limited to enabled streams would change nothing"
     if any(i["config"] >> 15 & 1 for i in insts):
         return "LockedTranslating", det
     if any(i["error"] >> 31 & 1 for i in insts):
         return "ErrorPending", det
     if any(not (i["params2"] & 1) for i in insts):
         return "NoBypassSupport", det
+    if not relevant:
+        return "NoEnabledStream", det           # unlocked and able, but streams 0/1 are not enabled: a write limited to enabled streams changes nothing
     return "CanSetBypass", det
 
 
@@ -199,6 +215,7 @@ class Power:
     """Result of M0: per-block gate state. ok(block) -> (bool, reason)."""
 
     def __init__(self):
+        self.warnings = []
         self.blocks = {}            # key -> {"ok": bool, "why": str, "gates": [{id,name,addr,value,state}]}
 
     def ok(self, key):
@@ -222,34 +239,46 @@ def step_m0(rd, adt, devs, ctl, ps_base, say, rows):
             for i, nm, addr in ents:
                 v = read_ps(rd, addr, nm)
                 st = (v >> 4) & 0xf
-                active = st == PS_ACTIVE
+                flagged = bool(v >> 11 & 1 or v >> 10 & 1)          # PARENT_OFF / DEV_DISABLE
+                active = st == PS_ACTIVE and not flagged
                 blk["gates"].append({"id": i, "name": nm, "addr": addr, "value": v, "active": active})
                 say("  M0 %-8s %-14s PS %s = 0x%08x  %s %s" % (key, nm, fmt_addr(addr), v, e2.decode_ps(v), "ACTIVE" if active else "NOT-ACTIVE"))
                 rows.append({"step": "M0", "block": key, "name": "PS " + nm, "addr": addr, "value": v, "tag": "HW", "life": SI})
                 if not active:
                     allok = False
-                    reasons.append("gate %s not ACTIVE (0x%08x)" % (nm, v))
+                    reasons.append("gate %s %s (0x%08x)" % (nm, "has PARENT_OFF/DEV_DISABLE set" if st == PS_ACTIVE else "not ACTIVE", v))
             blk["ok"], blk["why"] = allok, "; ".join(reasons)
         else:
-            say("  M0 %-8s gate not derivable: %s -> block REFUSED" % (key, why))
+            blk["hard"] = True                              # gate not derivable: hard stop (reported by run())
         pw.blocks[key] = blk
     # cross-check: the named domains of the Linux PMGR dtsi (atc<N>_usb, _usb_aon, _common); informational, plus the extra M6 guard
     say("  M0 cross-check (named domains, not the guard except atc-common for M6):")
+    named = {}
     for nm in ("atc%d_usb" % ctl, "atc%d_usb_aon" % ctl, "atc%d_common" % ctl):
         k, off = e2.PS[nm]
         base = ps_base[k]
         if base is None:
             say("    XCHECK %-14s PMGR%d base not in the ADT: not read" % (nm, k))
             if nm.endswith("common"):
-                pw.blocks["atc-common"] = {"ok": False, "why": "PMGR base for %s unknown" % nm, "gates": [], "path": nm}
+                pw.blocks["atc-common"] = {"ok": False, "why": "PMGR base for %s unknown" % nm, "gates": [], "path": nm, "hard": True}
             continue
         v = read_ps(rd, base + off, nm)
-        active = (v >> 4) & 0xf == PS_ACTIVE
+        active = (v >> 4) & 0xf == PS_ACTIVE and not (v >> 11 & 1 or v >> 10 & 1)
+        named[nm] = active
         say("    XCHECK %-14s PS %s = 0x%08x  %s" % (nm, fmt_addr(base + off), v, e2.decode_ps(v)))
         rows.append({"step": "M0", "block": "xcheck", "name": "PS " + nm, "addr": base + off, "value": v, "tag": "HW", "life": SI})
         if nm.endswith("common"):
             pw.blocks["atc-common"] = {"ok": active, "why": "" if active else "gate %s not ACTIVE (0x%08x)" % (nm, v),
                                        "gates": [{"name": nm, "addr": base + off, "value": v, "active": active}], "path": nm}
+    adt_up = [pw.blocks[k] for k in ("usb-drd", "dart-usb") if pw.blocks[k]["gates"]]
+    if len(adt_up) == 2 and len(named) >= 2:
+        adt_ok = all(b["ok"] for b in adt_up)
+        nm_ok = named.get("atc%d_usb" % ctl) and named.get("atc%d_usb_aon" % ctl)
+        if bool(adt_ok) != bool(nm_ok):
+            w = "named domains atc%d_usb/_usb_aon say %s but the ADT gates of usb-drd%d/dart-usb%d say %s" % (
+                ctl, "ACTIVE" if nm_ok else "not ACTIVE", ctl, ctl, "ACTIVE" if adt_ok else "not ACTIVE")
+            say("  M0 WARNING: " + w)
+            pw.warnings.append(w)
     return pw
 
 
@@ -271,10 +300,19 @@ def adt_agree(adt, idx, path, reg, const):
     return "absent", None
 
 
+def adt_regs(adt, path):
+    """[(addr, size)] of every reg entry of an ADT node, [] if the node is missing."""
+    try:
+        node = adt[path]
+        return [node.get_reg(i) for i in range(len(node._properties.get("reg", [])))]
+    except Exception:
+        return []
+
+
 class Run:
     def __init__(self, rd, adt, ctl, say, trail):
         self.rd, self.adt, self.ctl, self.say, self.trail = rd, adt, ctl, say, trail
-        self.rows, self.refused, self.power = [], [], None
+        self.rows, self.refused, self.power, self.hard = [], [], None, None
         self.idx = e2.adt_index(adt)
         self.tbl = CTL[ctl]
         self.dart = [dict(params2=None, config=None, streams_enable=None, error=None, tcr={}) for _ in range(2)]
@@ -288,36 +326,55 @@ class Run:
     # -- one row
     def row(self, step, block, name, addr, life):
         v = self.rd.read(addr, "%s %s" % (block, name))
-        self.rows.append({"step": step, "block": block, "name": name, "addr": addr, "value": v, "tag": "HW", "life": life})
+        self.rows.append({"step": step, "block": block, "name": name, "addr": addr, "value": v, "tag": "HW", "life": life,
+                          "hypothesis": is_hyp(block, name)})
         return v
 
     def line(self, step, block, name, addr, v, life, dec=""):
-        self.say("%s %s %s @%s = 0x%08x [HW|%s]%s" % (step, block, name, fmt_addr(addr), v, life, (" " + dec) if dec else ""))
+        self.say("%s %s %s @%s = 0x%08x [HW|%s]%s%s" % (step, block, name, fmt_addr(addr), v, life,
+                                                       " [offset: hypothesis]" if is_hyp(block, name) else "", (" " + dec) if dec else ""))
 
-    def refuse(self, step, block, why):
-        self.say("%s %s REFUSED: %s (nothing of this block was read)" % (step, block, why))
-        self.refused.append({"step": step, "block": block, "why": why})
+    def refuse(self, step, block, why, hard=False):
+        """Soft (block not ACTIVE): skip this block only. Hard (gate not derivable, PMGR table untrusted, ADT address disagreement):
+        every later hardware step is skipped; only M0, M7, M8 still run."""
+        if hard:
+            self.say("%s %s REFUSED: %s -> HARD STOP: no further hardware read (M7 and M8 still run)" % (step, block, why))
+            self.hard = self.hard or "%s %s: %s" % (step, block, why)
+        else:
+            self.say("%s %s REFUSED: %s (nothing of this block was read)" % (step, block, why))
+        self.refused.append({"step": step, "block": block, "why": why, "hard": hard})
         self.rows.append({"step": step, "block": block, "name": "-", "addr": None, "value": None, "tag": "REFUSED", "life": None, "note": why})
 
     def guard(self, step, block, keys):
         for k in keys:
             ok, why = self.power.ok(k)
             if not ok:
-                self.refuse(step, block, "%s gate: %s" % (k, why or "not derivable"))
+                self.refuse(step, block, "%s gate: %s" % (k, why or "not derivable"), hard=self.power.blocks.get(k) is None or bool(self.power.blocks[k].get("hard", False)))
                 return False
         return True
+
+    def skipped(self, step):
+        if self.hard:
+            self.say("%s SKIPPED: hard stop (%s)" % (step, self.hard))
+            return True
+        return False
 
     # -- DART M1..M3
     def dart_steps(self, steps):
         names = ("DART0", "DART1")
         for step, regs in (("M1", DART_M1), ("M2", DART_M2), ("M3", DART_M3)):
-            if step not in steps:
+            if step not in steps or self.skipped(step):
                 continue
             self.say("== %s DART %s ==" % (step, ", ".join("%s @%s" % (n, fmt_addr(a)) for n, a in zip(names, self.tbl["dart"]))))
             for n, base in enumerate(self.tbl["dart"]):
-                if not self.guard(step, names[n], ["dart-usb"]):
+                if self.hard or not self.guard(step, names[n], ["dart-usb"]):
                     continue
-                st, _ = adt_agree(self.adt, self.idx, None, 0, base)
+                regs_adt = [a for a, _z in adt_regs(self.adt, ADT_NODES["dart"] % self.ctl)]
+                st = "match" if base in regs_adt else ("mismatch" if regs_adt else "absent")
+                if st != "match":
+                    self.refuse(step, names[n], "%s reg entries %s do not contain %s (%s)" % (
+                        ADT_NODES["dart"] % self.ctl, [fmt_addr(a) for a in regs_adt] or "none", fmt_addr(base), st), hard=True)
+                    continue
                 self.say("  %s %s adt=%s" % (step, names[n], st))
                 for off, nm, life in regs:
                     v = self.row(step, names[n], nm, base + off, life)
@@ -360,13 +417,19 @@ class Run:
         cfg = ",".join("%08x" % self.dart[n]["config"] if self.dart[n]["config"] is not None else "-" for n in range(2))
         self.say("VERDICT DART ctl%d = %s  cfg=%s tcr0=%s  (inputs: lock bit and PARAMS state-independent; TCR/STREAMS_ENABLE/ERROR pre-shutdown, "
                  "so this is the pre-shutdown verdict; the post-hand-over verdict comes from G1b)" % (self.ctl, v, cfg, tcr))
-        if isinstance(det, dict) and det.get("note"):
-            self.say("  note: " + det["note"])
+        if isinstance(det, dict):
+            self.say("  enabled streams of 0/1: %s" % (", ".join(det["enabled_streams"]) or "none"))
+            if det["other_enabled_streams"]:
+                self.say("  note: streams above 1 are enabled too: %s (the design writes only streams 0/1)" % ", ".join(det["other_enabled_streams"]))
+            if v == "NoEnabledStream":
+                self.say("  note: no stream 0/1 is enabled in STREAMS_ENABLE: a write limited to enabled streams would change nothing")
         self.verdict_result = {"verdict": v, "detail": det, "config": cfg, "tcr0": tcr, "basis": PRE}
         return v
 
     # -- DWC3 M5 then M4
     def dwc3_guard(self, step):
+        if self.skipped(step):
+            return False
         ok, why = self.power.ok("usb-drd")
         if not ok:
             self.refuse(step, "DWC3", "usb-drd gate: %s" % (why or "not derivable"))
@@ -374,7 +437,7 @@ class Run:
         base = self.tbl["dwc3"]
         st, a = adt_agree(self.adt, self.idx, ADT_NODES["drd"] % self.ctl, 0, base)
         if st == "mismatch":
-            self.refuse(step, "DWC3", "ADT reg[0] of %s is %s, table says %s" % (ADT_NODES["drd"] % self.ctl, fmt_addr(a), fmt_addr(base)))
+            self.refuse(step, "DWC3", "ADT reg[0] of %s is %s, table says %s" % (ADT_NODES["drd"] % self.ctl, fmt_addr(a), fmt_addr(base)), hard=True)
             return False
         self.say("  %s DWC3 @%s adt=%s" % (step, fmt_addr(base), st))
         return True
@@ -427,8 +490,8 @@ class Run:
                 dec = "ac64=%d xecp=0x%x" % (v & 1, (v >> 16) << 2)
             self.line("M4", "xHCI", nm, base + off, v, life, dec)
         caplen = cap["CAPLENGTH/HCIVERSION"] & 0xff
-        if not (0x20 <= caplen <= 0x100):
-            self.say("M4 CAPLENGTH 0x%x implausible: operational registers not read" % caplen)
+        if not (CAPLENGTH_RANGE[0] <= caplen <= CAPLENGTH_RANGE[1]) or caplen % 4:
+            self.say("M4 CAPLENGTH 0x%x implausible (range 0x20..0x100, multiple of 4): operational registers not read" % caplen)
             self.xhci = {"valid": False, "reason": "implausible CAPLENGTH 0x%x" % caplen}
             return
         op = base + caplen
@@ -455,15 +518,17 @@ class Run:
     # -- M6
     def m6(self):
         self.say("== M6 pipehandler (guard: atc-phy AND atc%d_common) ==" % self.ctl)
-        if not self.guard("M6", "PIPE", ["atc-phy", "atc-common"]):
+        if self.skipped("M6") or not self.guard("M6", "PIPE", ["atc-phy", "atc-common"]):
             return
-        st, a = adt_agree(self.adt, self.idx, ADT_NODES["drd"] % self.ctl, 3, self.tbl["pipe"])
-        if st == "mismatch":
-            self.refuse("M6", "PIPE", "ADT reg[3] of usb-drd%d is %s, table says %s" % (self.ctl, fmt_addr(a), fmt_addr(self.tbl["pipe"])))
+        want = self.tbl["pipe"]
+        regs = adt_regs(self.adt, ADT_NODES["drd"] % self.ctl)
+        a, size = regs[3] if len(regs) > 3 else (None, 0)
+        st = "match" if a == want and size >= PIPE_MIN_SIZE else "mismatch"
+        if st != "match":
+            self.refuse("M6", "PIPE", "usb-drd%d reg[3] is %s (size 0x%x), need %s with size >= 0x%x" % (
+                self.ctl, fmt_addr(a) if a is not None else "absent", size, fmt_addr(want), PIPE_MIN_SIZE), hard=True)
             return
-        if a is None:
-            self.refuse("M6", "PIPE", "pipehandler address unknown (not in the table, not in the ADT)")
-            return
+        a = want
         self.say("  M6 PIPE @%s adt=%s" % (fmt_addr(a), st))
         for off, nm, life in PIPE_REGS:
             v = self.row("M6", "PIPE", nm, a + off, life)
@@ -577,6 +642,9 @@ def run(p, adt, ctl, steps, guard_skip_silent, guard_off, out, trail=None):
             ps_base[k] = e2.resolve(adt, R.idx, "PMGR%d" % k, path, 0, const, say)
         devs = e2.pmgr_devices(adt, say)
         R.power = step_m0(rd, adt, devs, ctl, ps_base, say, R.rows)
+        for key, blk in R.power.blocks.items():
+            if blk.get("hard"):
+                R.refuse("M0", key, "gate not derivable: %s" % (blk["why"] or "PMGR base unknown") + ("" if devs else " (PMGR device table untrusted)"), hard=True)
         if "M1" in steps or "M2" in steps or "M3" in steps:
             R.dart_steps(steps)
             if all(R.dart_read) and all(s in steps for s in ("M1", "M2")):
@@ -595,7 +663,7 @@ def run(p, adt, ctl, steps, guard_skip_silent, guard_off, out, trail=None):
         if "M8" in steps:
             R.m8()
         code = 2 if R.refused else 0
-        say("done: %d reads, %d faulted, %d block(s) refused%s" % (rd.reads, rd.faults, len(R.refused), "  -> exit 2" if R.refused else ""))
+        say("done: %d reads, %d faulted, %d block(s) refused%s" % (rd.reads, rd.faults, len(R.refused), "  -> exit 2" if R.refused else "") + ("  [HARD STOP: %s]" % R.hard if R.hard else ""))
     except StopDay as e:
         code = 3
         say("STOP: %s. The day stops: do not retry; reboot the target; record the register read last (stderr trail)." % e)
@@ -603,7 +671,7 @@ def run(p, adt, ctl, steps, guard_skip_silent, guard_off, out, trail=None):
         if guard_set:
             p.set_exc_guard(guard_off)
     rep = {"tool": "ehw3", "version": 1, "ctl": ctl, "steps": steps, "exit": code,
-           "read_only": True, "rows": R.rows if R else [], "refused": R.refused if R else [],
+           "read_only": True, "hard_stop": R.hard if R else None, "warnings": R.power.warnings if R and R.power else [], "rows": R.rows if R else [], "refused": R.refused if R else [],
            "power": {k: {"ok": b["ok"], "why": b["why"], "path": b.get("path"), "gates": b["gates"]} for k, b in (R.power.blocks.items() if R and R.power else [])},
            "dart_verdict": R.verdict_result if R else None,
            "prtcapdir": R.prtcapdir if R else None, "xhci": R.xhci if R else {}, "adt": R.adt_dump if R else {}, "ram": R.ram if R else {}}
@@ -628,16 +696,16 @@ def dry_run(ctl, steps, say):
                     say("%s %s %s @%s [%s] guard=dart-usb" % (s, names[n], nm, fmt_addr(base + off), life))
         elif s == "M5":
             for off, nm, life in DWC3_M5:
-                say("M5 DWC3 %s @%s [%s] guard=usb-drd" % (nm, fmt_addr(t["dwc3"] + off), life))
+                say("M5 DWC3 %s @%s [%s]%s guard=usb-drd" % (nm, fmt_addr(t["dwc3"] + off), life, " [offset: hypothesis]" if is_hyp("DWC3", nm) else ""))
         elif s == "M4":
             for off, nm, life in XHCI_CAP:
-                say("M4 xHCI %s @%s [%s] guard=usb-drd, only if PRTCAPDIR=host" % (nm, fmt_addr(t["dwc3"] + off), life))
+                say("M4 xHCI %s @%s [%s] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host" % (nm, fmt_addr(t["dwc3"] + off), life))
             say("M4 xHCI USBCMD, USBSTS @CAPLENGTH+0/+4, PORTSC1..%d @CAPLENGTH+0x400+0x10*n, extended capabilities from HCCPARAMS1.xECP (max %d) "
-                "[%s] guard=usb-drd, only if PRTCAPDIR=host" % (PORTS_MAX, XECP_WALK_MAX, PRE))
+                "[%s] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host" % (PORTS_MAX, XECP_WALK_MAX, PRE))
         elif s == "M6":
             for off, nm, life in PIPE_REGS:
                 say("M6 PIPE %s @%s+0x%x [%s] guard=atc-phy+atc%d_common"
-                    % (nm, fmt_addr(t["pipe"]) if t["pipe"] else "ADT usb-drd%d reg[3]" % ctl, off, life, ctl))
+                    % (nm, fmt_addr(t["pipe"]), off, life, ctl))
         elif s == "M7":
             say("M7 ADT dump of %s, %s, %s (host side)" % (ADT_NODES["dart"] % ctl, ADT_NODES["drd"] % ctl, ADT_NODES["phy"] % ctl))
         elif s == "M8":
@@ -673,7 +741,7 @@ def main(argv=None):
         print("ehw3: cannot open the m1n1 proxy: %s %s" % (type(e).__name__, e), file=sys.stderr)
         return 1
     code, rep, _ = run(ReadOnlyProxy(raw), adt, a.ctl, steps, GUARD.SKIP | GUARD.SILENT, GUARD.OFF, out, trail)
-    if a.out:
+    if a.out and code in (0, 2):                        # no JSON after exit 3 (fault) or an exception: the text report is the record
         with open(a.out, "w") as f:                     # host-side report file, not a proxy write
             json.dump(rep, f, indent=1, sort_keys=True, default=str)
             print(file=f)
