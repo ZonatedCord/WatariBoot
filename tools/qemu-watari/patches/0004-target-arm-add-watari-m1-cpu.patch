@@ -80,7 +80,7 @@ diff -urN a/target/arm/helper.c b/target/arm/helper.c
 diff -urN a/target/arm/tcg/cpu64.c b/target/arm/tcg/cpu64.c
 --- a/target/arm/tcg/cpu64.c
 +++ b/target/arm/tcg/cpu64.c
-@@ -1445,6 +1445,59 @@
+@@ -1445,6 +1445,61 @@
      qdev_property_add_static(DEVICE(obj), &arm_cpu_lpa2_property);
  }
  
@@ -96,6 +96,8 @@ diff -urN a/target/arm/tcg/cpu64.c b/target/arm/tcg/cpu64.c
 +    ARMISARegisters *isar = &cpu->isar;
 +    uint64_t t;
 +
++    /* as cpu_max_initfn() does: the base features (V8, AARCH64, EL2, ...) come from the A57 initfn */
++    aarch64_aa32_a57_init(obj, false);
 +    aarch64_max_tcg_initfn(obj);
 +    cpu->dtb_compatible = "apple,icestorm";
 +    /* "max" turns LPA2 on, and aarch64_cpu_lpa2_finalize() would rewrite the TGRAN fields of HF-03 */
@@ -140,7 +142,7 @@ diff -urN a/target/arm/tcg/cpu64.c b/target/arm/tcg/cpu64.c
  static const ARMCPUInfo aarch64_cpus[] = {
      { .name = "cortex-a35",         .initfn = aarch64_a35_initfn },
      { .name = "cortex-a55",         .initfn = aarch64_a55_initfn },
-@@ -1460,6 +1513,7 @@
+@@ -1460,6 +1515,7 @@
      { .name = "neoverse-n1",        .initfn = aarch64_neoverse_n1_initfn },
      { .name = "neoverse-v1",        .initfn = aarch64_neoverse_v1_initfn },
      { .name = "neoverse-n2",        .initfn = aarch64_neoverse_n2_initfn },
