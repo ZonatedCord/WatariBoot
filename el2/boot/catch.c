@@ -11,6 +11,8 @@
 #include "wel2_apple_sysreg.h"
 #include "wel2_vpmu_pmc0.h"
 
+static uint64_t g_diag_t;                  // CNTPCT of the last PSCI / IRQ row redraw (diag_tick)
+
 uint64_t g_hacr;                        // wel2.hacr mask ORed into HACR_EL2 on every core (M1: bit 56, main.c); 0 = never touched
 static uint64_t g_hacr_rb[MAX_CPUS];    // HACR_EL2 read back per core after the write (0 = not programmed)
 static uint64_t g_mdcr_stuck;           // MDCR_EL2 trap bits (of the mask) that read back 0 on some core
@@ -56,6 +58,51 @@ static bool hw_has_pmuv3(void)
 // Every core, before it enters the guest: MDCR_EL2 |= the trap bits. Only ORed in: HPMN and everything else keep the value
 // the firmware left. With HCR_EL2.E2H = 1 an EL2 access to MDCR_EL2 is MDCR_EL2 itself (only the *_EL1 names are redirected).
 // The read-back shows which bits stuck: a trap bit that is RES0 on this CPU (e.g. TPM without a PMU) reads back as 0 [hypothesis].
+// Photo diagnostics (INTERFACES 7.6): the PSCI record row and the interrupt activity row, text only (the next repaint shows them).
+static void diag_set(void)
+{
+    char p[WEL2_DIAG_LINE_MAX], q[WEL2_DIAG_LINE_MAX];
+    struct wel2_intr_sum s;
+
+    wel2_psci_format_row(p, sizeof(p), &g_psci_rec);
+    cpuif_intr_sum(&s);
+    wel2_intr_format_row(q, sizeof(q), &s);
+    wel2_fb_catch_set_diag(&g_fb, p, q);
+}
+
+// Called with the big lock held (exception tails, psci_handle). Without the catch area on the panel this is one load and a branch.
+void diag_tick(bool force)
+{
+    uint64_t now, frq;
+
+    if (!g_fb.catch_on)
+        return;
+    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(now));
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frq));
+    if (!force && now - g_diag_t < (frq ? frq / 2 : 12000000))
+        return;
+    g_diag_t = now;
+    diag_set();
+    wel2_fb_catch_redraw(&g_fb);
+}
+
+// The two rows as console text, in the final statistics.
+void diag_stats(void)
+{
+    char p[WEL2_DIAG_LINE_MAX], q[WEL2_DIAG_LINE_MAX];
+    struct wel2_intr_sum s;
+
+    wel2_psci_format_row(p, sizeof(p), &g_psci_rec);
+    cpuif_intr_sum(&s);
+    wel2_intr_format_row(q, sizeof(q), &s);
+    puts_("Watari EL2: stats: ");
+    puts_(p);
+    puts_("\n");
+    puts_("Watari EL2: stats: ");
+    puts_(q);
+    puts_("\n");
+}
+
 static void status_draw(void)
 {
     char line[WEL2_CATCH_LINE_MAX];
@@ -65,7 +112,8 @@ static void status_draw(void)
     line[k++] = ' ';
     wel2_catch_status_format(line + k, sizeof(line) - k, g_mdcr_stuck, g_hacr_rb[this_cpu() < MAX_CPUS ? this_cpu() : 0], g_tab.total,
                              g_have_last ? &g_last : 0);
-    wel2_fb_catch_status(&g_fb, line);
+    diag_set();
+    wel2_fb_catch_status(&g_fb, line);              // repaints the area: the two diagnostic rows too
     puts_("Watari EL2: catch status: ");
     puts_(line);
     puts_("\n");

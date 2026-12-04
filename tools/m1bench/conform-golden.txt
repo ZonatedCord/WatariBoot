@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MIT
+# Golden vectors of the conformance payload (el2/guest/bench/conform.S): one line per value, "<HF-id> <name>=<16 hex digits> <kind>".
+# kind "hw" = a measured value of the real M1 (ledger grade HW, the vector the model must reproduce, level L1/L4);
+# kind "asm" = the assumed behaviour of the model for a row that is not measured (reported as "conform ok (asm)", never as hardware).
+# Values are copied from docs/design/m1-like-bench/HARDWARE-FACTS.md; a change here is a ledger change.
+HF-01 core0.midr=00000000611f0221 hw
+HF-01 core1.midr=00000000611f0221 hw
+HF-01 core2.midr=00000000611f0221 hw
+HF-01 core3.midr=00000000611f0221 hw
+HF-01 core4.midr=00000000611f0231 hw
+HF-01 core5.midr=00000000611f0231 hw
+HF-01 core6.midr=00000000611f0231 hw
+HF-01 core7.midr=00000000611f0231 hw
+HF-02 core0.mpidr=0000000080000000 hw
+HF-02 core1.mpidr=0000000080000001 hw
+HF-02 core2.mpidr=0000000080000002 hw
+HF-02 core3.mpidr=0000000080000003 hw
+HF-02 core4.mpidr=0000000080010100 hw
+HF-02 core5.mpidr=0000000080010101 hw
+HF-02 core6.mpidr=0000000080010102 hw
+HF-02 core7.mpidr=0000000080010103 hw
+HF-03 mmfr0=000012120f100001 hw
+HF-03 mmfr1=0000000011212100 hw
+HF-03 pfr0=1101000010110111 hw
+HF-04 dfr0=0000000010305f09 hw
+HF-05 pmcr_esr=0000000002000000 hw
+HF-05 unknown_esr=0000000002000000 asm
+HF-06 mdcr_after=0000000000000e00 hw
+HF-07 ich_vtr=0000000090580007 hw
+HF-08 e2h_after_clear=0000000000000001 hw
+HF-10 cntfrq=00000000016e3600 hw
+HF-11 el3=0000000000000000 hw
+HF-12 aic_info=00000000000a0380 hw
+HF-12 aic_whoami=0000000000000000 hw
+HF-13 event1=0000000000010005 asm
+HF-13 event2=0000000000000000 asm
+HF-16 vm_tmr_fiq_ena=0000000000000003 asm

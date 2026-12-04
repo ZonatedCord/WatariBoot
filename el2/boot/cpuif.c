@@ -77,7 +77,7 @@ struct cif {
     bool vtimer_masked;                /* PPI 27 masked at the physical GIC */
     uint64_t hcr_base, hcr_cur;        /* ICH_HCR_EL2 without / as currently written */
     unsigned nap;                      /* number of ICH_AP<g>R<n> registers */
-    unsigned st_timer, st_spi, st_kick, st_kick_evict, st_lpi_badtable, st_maint, st_uie, st_lpi;
+    unsigned st_timer, st_spi, st_kick, st_kick_evict, st_lpi_badtable, st_maint, st_uie, st_lpi, st_unexp;
     unsigned st_iar, st_eoir, st_dir, st_pmr_w, st_pmr_r, st_other;
     unsigned pmr_reported;
     uint64_t st_reg[WEL2_STAT_COUNT];  /* trapped ICC accesses per register (WEL2_STATS, T7) */
@@ -230,7 +230,7 @@ void cpuif_init_cpu(void)
 
     *c = (struct cif){ 0 };
     c->st_timer = keep.st_timer; c->st_spi = keep.st_spi; c->st_lpi = keep.st_lpi; c->st_kick = keep.st_kick; c->st_kick_evict = keep.st_kick_evict; c->st_lpi_badtable = keep.st_lpi_badtable;
-    c->st_maint = keep.st_maint; c->st_uie = keep.st_uie; c->st_iar = keep.st_iar;
+    c->st_maint = keep.st_maint; c->st_uie = keep.st_uie; c->st_unexp = keep.st_unexp; c->st_iar = keep.st_iar;
     c->st_eoir = keep.st_eoir; c->st_dir = keep.st_dir; c->st_pmr_w = keep.st_pmr_w;
     c->st_pmr_r = keep.st_pmr_r; c->st_other = keep.st_other; c->pmr_reported = keep.pmr_reported;
     for (unsigned k = 0; k < WEL2_STAT_COUNT; k++)
@@ -529,6 +529,7 @@ void cpuif_irq(void)
             else if (!vgic_lpi_inject(g_v, me, id, prio))
                 put_kv("Watari EL2: LPI dropped (queue full or INTID beyond IDbits), INTID ", id);
         } else if (id >= 1024) {
+            c->st_unexp++;
             put_kv("Watari EL2: ignoring unexpected physical INTID ", id);   /* 1024..8191: reserved */
         } else if (id >= 32) {
             /* Forwarded SPI: mask at the physical GICD, raise the model line. */
@@ -549,6 +550,7 @@ void cpuif_irq(void)
              * deactivates, source not exposed = quieted. */
             pirq_arrive(&g_pirq, me, id);
         } else {
+            c->st_unexp++;
             put_kv("Watari EL2: unexpected physical INTID ", id);
         }
         g_plat->irq_eoi(id);
@@ -828,6 +830,26 @@ static unsigned lpi_dropped_total(void)
     return n;
 }
 
+/* Photo diagnostics (INTERFACES 7.6): the interrupt activity of all cores from counters that already exist, summed here at print
+ * time (nothing new on the hot path); the platform adds its own (M1: the FIQ module's). */
+void cpuif_intr_sum(struct wel2_intr_sum *s)
+{
+    *s = (struct wel2_intr_sum){ 0 };
+    for (unsigned i = 0; i < g_ncpu; i++) {
+        s->vtimer += g_cif[i].st_timer;
+        s->inject += g_cif[i].vc.st_inject;
+        s->evict += g_cif[i].vc.st_evict;
+        s->underflow += g_cif[i].st_uie;
+        s->maint += g_cif[i].st_maint;
+        s->unexpected += g_cif[i].st_unexp;
+    }
+    s->sgi = g_sgi_trapped;
+    if (g_aic_on)
+        s->unexpected += (uint64_t)g_aic.st.ipi_unexpected + g_aic.st.bad;
+    if (g_plat->intr_sum)
+        g_plat->intr_sum(s);             /* M1: timers and spurious FIQs from the FIQ module */
+}
+
 void cpuif_stats(void)
 {
     unsigned t[9] = { 0 };
@@ -887,6 +909,7 @@ void cpuif_stats(void)
     if (g_tid3)
         put_kv("Watari EL2: stats: TID3 ID-register reads emulated = ", g_idreg_n);
     catch_stats();
+    diag_stats();
     if (hvc_guest_exc_count())
         put_kv("Watari EL2: stats: guest exception reports (WEL2_REPORT_EXC; only the first 8 were printed) = ", hvc_guest_exc_count());
     if (g_plat->stats)

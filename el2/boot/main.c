@@ -18,6 +18,7 @@
 #include "wel2_guest_info.h"
 #include "wel2_guest_place.h"
 #include "wel2_fdt_build.h"
+#include "wel2_usb.h"
 #include "wel2_vmpidr.h"
 
 #define HCR_VM   (1ULL << 0)
@@ -90,6 +91,8 @@ void __attribute__((noreturn)) layer_reset(bool locked)
 {
     if (g_hold) {
         __asm__ volatile("msr daifset, #0xf" ::: "memory");
+        fbshadow_final();               /* F-44: the guest's last picture, converted in full, stays on the panel */
+        fbshadow_report();
         hold_notice();
         if (locked)
             big_unlock();
@@ -98,6 +101,7 @@ void __attribute__((noreturn)) layer_reset(bool locked)
         for (;;)
             __asm__ volatile("wfe");
     }
+    fbshadow_stat();                    /* the slice statistics also for a run that is not held (UART) */
     g_plat->system_reset();
     fatal_msg("system reset returned");
 }
@@ -112,6 +116,7 @@ static const char *const vec_names[16] = {
 
 void __attribute__((noreturn)) fatal_msg(const char *why)
 {
+    fbshadow_stop();                    /* F-44: the layer's own report must not be painted over by a converted slice */
     g_fb_mute = false;                  /* T17: a fault inside the muted stats must still reach the panel */
     checkpoint_fail();                  /* red square on the panel, even if the text path is the broken part */
     wel2_fb_set_error(&g_fb, why);      /* T6h: the reason stays in the last-error area after the log has scrolled */
@@ -125,16 +130,31 @@ void __attribute__((noreturn)) fatal_msg(const char *why)
 }
 
 /* Never hang silently (lesson F-14): dump state, then halt. */
+static const char *s_fatal_why;          /* set by fatal_dump(): the halt has a named reason, not an unexpected exception */
+
 static void __attribute__((noreturn)) fatal(struct frame *f, unsigned idx)
 {
+    fbshadow_stop();
     g_fb_mute = false;
     checkpoint_fail();
     if (g_fb.err_kind != 2)             /* fatal_dump() has set its reason already */
         wel2_fb_set_error(&g_fb, vec_names[idx & 15]);
-    put_kn("Watari EL2: cpu ", this_cpu(), " UNEXPECTED EXCEPTION: \n");
+    if (s_fatal_why)
+        put_kn("Watari EL2: cpu ", this_cpu(), " HALT: \n");
+    else
+        put_kn("Watari EL2: cpu ", this_cpu(), " UNEXPECTED EXCEPTION: \n");
     puts_(vec_names[idx & 15]);
     puts_("\n");
-    put_kv("  ESR_EL2  = ", f->esr);
+    /* Vector index bits [1:0]: 0 = synchronous (ESR/FAR describe it), 1 = irq, 2 = fiq, 3 = serror. An IRQ or FIQ writes
+     * neither ESR_EL2 nor FAR_EL2, so the frame holds what the last synchronous trap left there; an SError does write
+     * ESR_EL2 (its own syndrome) but not FAR_EL2. [verified: Arm ARM D1 exception entry, ESR_EL2 / FAR_EL2 descriptions] */
+    const bool stale_esr = (idx & 3) == 1 || (idx & 3) == 2;
+    const bool stale_far = (idx & 3) != 0;
+
+    if (stale_far)
+        puts_(stale_esr ? "  (irq/fiq vector: ESR_EL2 and FAR_EL2 below are stale, left by the last synchronous trap)\n"
+                        : "  (serror vector: FAR_EL2 below is stale)\n");
+    put_kv(stale_esr ? "  ESR_EL2 (stale) = " : "  ESR_EL2  = ", f->esr);
     put_kv("  ELR_EL2  = ", f->elr);
     {
         uint64_t afsr1;
@@ -142,7 +162,7 @@ static void __attribute__((noreturn)) fatal(struct frame *f, unsigned idx)
         __asm__ volatile("mrs %0, afsr1_el2" : "=r"(afsr1));      /* architectural; an EC 0x3F carries its ISS here [hypothesis] */
         put_kv("  AFSR1_EL2 = ", afsr1);
     }
-    put_kv("  FAR_EL2  = ", f->far);
+    put_kv(stale_far ? "  FAR_EL2 (stale) = " : "  FAR_EL2  = ", f->far);
     put_kv("  SPSR_EL2 = ", f->spsr);
     for (unsigned i = 0; i < 31; i++) {            /* guest registers at the fault */
         char nm[12] = "  x";
@@ -169,9 +189,12 @@ void __attribute__((noreturn)) fatal_dump(struct frame *f, unsigned idx, const c
 {
     g_fb_mute = false;
     wel2_fb_set_error(&g_fb, why);
+    s_fatal_why = why;
     puts_("Watari EL2: FATAL: ");
     puts_(why);
-    puts_("\n");
+    puts_(" (");
+    puts_(vec_names[idx & 15]);
+    puts_(")\n");
     fatal(f, idx);
 }
 
@@ -414,6 +437,8 @@ static void handle_smc(struct frame *f)
  */
 struct fdt_aic_info g_aic_info;         /* the Watari AIC node (#42), found when g_aic_on */
 static uint8_t s2_pool[WEL2_S2_POOL_BYTES] __attribute__((aligned(16384)));
+/* watari-usb G1b: wel2.usb=probe (el2/include/wel2_usb.h). Parsed in parse_bootargs(); off (the zeroed default) changes nothing. */
+static struct wel2_usb_cfg g_usb;
 static struct wel2_pt s2_pt;
 /* wel2.vgicipa=m1 (T16b, QEMU bench only): the guest-visible vGIC windows. Default: the platform's own (g_plat->vgic_*);
  * with the option the guest sees the distributor and redistributors at the M1 addresses (the j293 ACPI tables and the
@@ -494,8 +519,8 @@ static void stage2_init(void)
 
     /* The framebuffer is the layer's too (checkpoints and log text): never given to the guest. The guest's stage 2
      * is RAM plus these holes; unmapping the framebuffer pages makes a guest access fault to EL2 and be reported. */
-    if (!g_plat->m1_memory && g_fb.fmt && g_fb_plan.mode != WEL2_FBM_GUEST &&
-        wel2_s2_add_hole(holes, &nholes, HOLES_MAX, g_fb.base, g_fb_plan.mode == WEL2_FBM_BAND ? g_fb_plan.band_bytes : wel2_fb_bytes(&g_fb), g_gran))
+    if (!g_plat->m1_memory && g_fb.fmt && (g_fb_plan.mode != WEL2_FBM_GUEST || g_fbs.on) &&
+        wel2_s2_add_hole(holes, &nholes, HOLES_MAX, g_fb.base, g_fb_plan.mode == WEL2_FBM_BAND && !g_fbs.on ? g_fb_plan.band_bytes : wel2_fb_bytes(&g_fb), g_gran))
         fatal_msg("stage-2 holes: framebuffer does not fit");     /* E9: band mode: only the band; guest mode: none */
 
     /* wel2.split (QEMU bench): the gaps between the guest's RAM pieces are holes, so a guest access there is reported. */
@@ -525,8 +550,54 @@ static void stage2_init(void)
         fatal_msg("stage-2 tables: bad geometry or the table pool is too small");
     /* E9: wel2.fb=band|guest: the guest's part of the panel (Normal non-cacheable, never executable); in band mode the band
      * stays unmapped (QEMU: a hole above; the M1 maps RAM only) so a guest bug cannot wipe the layer's checkpoints. */
-    if (g_fb.fmt && g_fb_plan.mode != WEL2_FBM_LAYER && wel2_s2_map_fb(&s2_pt, g_fb_plan.guest_base, g_fb_plan.guest_bytes))
+    if (g_fb.fmt && g_fb_plan.mode != WEL2_FBM_LAYER && !g_fbs.on && wel2_s2_map_fb(&s2_pt, g_fb_plan.guest_base, g_fb_plan.guest_bytes))
         fatal_msg("stage-2 tables: the framebuffer does not fit the table pool");
+    /* F-44: with the shadow the guest never sees the real panel (above: a hole on QEMU, never mapped on the M1); it gets the shadow, the same way
+     * (Normal non-cacheable, read/write, never executable). */
+    if (g_fbs.on && wel2_s2_map_fb(&s2_pt, g_fbs.base, g_fbs.size))
+        fatal_msg("stage-2 tables: the framebuffer shadow does not fit the table pool");
+    /* watari-usb G1b: wel2.usb=probe maps the USB windows of one controller READ-ONLY (Device-nGnRnE, never executable); a guest
+     * write is a permission fault and halts in handle_dabt(). Off (default): this block does nothing and the tables are as before. */
+    if (g_usb.mode != WEL2_USB_OFF) {
+        unsigned ub = 0, ua = 0;
+        const struct wel2_usb_win *sel[WEL2_USB_NWIN];
+        unsigned nsel = usb_windows_select(&g_usb, sel);
+        int urc;
+
+        if (!g_plat->m1_memory)
+            fatal_msg("wel2.usb: only the M1 platform has the USB windows (QEMU virt and the m1-like bench are the M1 platform: -M virt,m1-like=on)");
+        urc = usb_windows_map(&s2_pt, &g_usb, &ub, &ua);
+        if (urc == WEL2_USB_E_POOL) {
+            put_kv("Watari EL2: wel2.usb: stage-2 table pool exhausted, tables used = ", s2_pt.used);
+            fatal_msg("wel2.usb: the stage-2 table pool is exhausted (grow WEL2_S2_POOL_BYTES in the same change)");
+        } else if (urc == WEL2_USB_E_NONE) {
+            fatal_msg("wel2.usb=probe: wel2.usb.powered clears every block: nothing to map");
+        } else if (urc) {
+            fatal_msg("wel2.usb: a window could not be mapped (alignment, inside guest RAM or beyond the IPA range)");
+        }
+        put_kv("Watari EL2: wel2.usb = probe, controller ", g_usb.ctl);
+        put_kv("Watari EL2:   powered mask = ", g_usb.powered);
+        for (unsigned i = 0; i < nsel; i++) {
+            puts_("Watari EL2: USB win ");
+            puts_(sel[i]->name);
+            puts_(" ");
+            puthex(sel[i]->base);
+            puts_(" ");
+            puthex(sel[i]->size);
+            puts_(" RO\n");
+        }
+        for (unsigned i = 0; i < WEL2_USB_NWIN; i++) {
+            const struct wel2_usb_win *w = usb_windows_table(g_usb.ctl, i);
+
+            if (w && !(g_usb.powered & (1u << w->block))) {
+                puts_("Watari EL2: USB win ");
+                puts_(w->name);
+                puts_(" NOT MAPPED (its block is not in wel2.usb.powered)\n");
+            }
+        }
+        put_kv("Watari EL2:   stage-2 tables used before = ", ub);
+        put_kv("Watari EL2:   stage-2 tables used after  = ", ua);
+    }
     /* VTCR_EL2.PS = min(ID_AA64MMFR0_EL1.PARange, 0b010 = 40 bit): the M1 may implement fewer physical address
      * bits than the 40-bit IPA space the QEMU guest is given (an output address above PARange is an address size fault);
      * on the M1 the IPA space is 36 bits itself (g_plat->s2_ipa_bits), the PARange measured on the j293. */
@@ -723,7 +794,7 @@ static void handle_dabt(struct frame *f, unsigned idx)
 #endif
 }
 
-void el2_exception(struct frame *f, unsigned idx)
+static void el2_exception_body(struct frame *f, unsigned idx)
 {
     uint32_t ec = (f->esr >> 26) & 0x3f;
 
@@ -748,10 +819,12 @@ void el2_exception(struct frame *f, unsigned idx)
         cpuif_flush();                       /* the FIQ may have raised a vGIC line (timer, IPI): deliver it */
         cpuif_maint_backstop();              /* the maintenance signal may be the FIQ (T6e D-1) */
         cpuif_kick_others();
+        diag_tick(false);                    /* photo diagnostics: the IRQ row, at most twice a second, nothing without the catch area */
         big_unlock();
         return;
     } else if (idx == 9) {
         cpuif_irq();                         /* physical IRQ: timer / maintenance / kick / SPI */
+        diag_tick(false);
         big_unlock();
         return;
     } else {
@@ -762,6 +835,14 @@ void el2_exception(struct frame *f, unsigned idx)
     cpuif_flush();
     cpuif_kick_others();
     big_unlock();
+}
+
+/* Every exit from the guest goes through here (sync traps, IRQ, the Apple FIQ): the body has dropped the big lock on every path that
+ * returns, so the framebuffer shadow (F-44) gets its slice with no lock held. The fatal paths never return. */
+void el2_exception(struct frame *f, unsigned idx)
+{
+    el2_exception_body(f, idx);
+    fbshadow_poll();
 }
 
 /* Identify this core among the redistributors and publish its index. */
@@ -827,11 +908,11 @@ static uint64_t write_guest_info(uint64_t at)
     if (g_fb.fmt && g_fb_plan.mode != WEL2_FBM_LAYER) {          /* E9: the guest owns (part of) the panel: version 2 */
         gi->version = WEL2_GINFO_VERSION;
         gi->flags |= WEL2_GINFO_F_FB;
-        gi->fb_base = g_fb_plan.guest_base;
+        gi->fb_base = g_fbs.on ? g_fbs.base : g_fb_plan.guest_base;       /* F-44: the shadow, an x8r8g8b8 buffer the layer converts */
         gi->fb_width = g_fb.width;
         gi->fb_height = g_fb_plan.guest_rows;
         gi->fb_stride = g_fb.stride;
-        gi->fb_format = g_fb.fmt == WEL2_FB_X2R10G10B10 ? WEL2_GFB_X2R10G10B10 : WEL2_GFB_X8R8G8B8;
+        gi->fb_format = g_fb.fmt == WEL2_FB_X2R10G10B10 && !g_fbs.on ? WEL2_GFB_X2R10G10B10 : WEL2_GFB_X8R8G8B8;
         gi->fb_mode = g_fb_plan.mode;
         gi->fb_band_rows = g_fb_plan.band_rows;
     }
@@ -1015,14 +1096,16 @@ static void __attribute__((noreturn)) chain_fdt(void)
         gi.pmlog_base = g_pmlog_base;
         gi.pmlog_size = g_pmlog_size;
     }
+    if (usb_windows_gfdt_fill(&gi.usb, &g_usb))              /* watari-usb G1b: /watari-usb (zero when wel2.usb is off: blob unchanged) */
+        fatal_msg("guest FDT: bad wel2.usb state");
     gi.fb_mode = "none";                                     /* wel2.fb=layer: the framebuffer stays the layer's */
     if (g_fb.fmt && g_fb_plan.mode != WEL2_FBM_LAYER) {      /* E9: a simple-framebuffer node for the guest's part */
-        gfb.base = g_fb_plan.guest_base;
+        gfb.base = g_fbs.on ? g_fbs.base : g_fb_plan.guest_base;           /* F-44: the shadow, format x8r8g8b8, the layer converts it */
         gfb.size = g_fb_plan.guest_bytes;
         gfb.width = g_fb.width;
         gfb.height = g_fb_plan.guest_rows;
         gfb.stride = g_fb.stride;
-        gfb.format = g_fb.fmt == WEL2_FB_X2R10G10B10 ? "x2r10g10b10" : "x8r8g8b8";
+        gfb.format = g_fb.fmt == WEL2_FB_X2R10G10B10 && !g_fbs.on ? "x2r10g10b10" : "x8r8g8b8";
         gi.fb = &gfb;
         gi.fb_mode = g_fb_plan.mode == WEL2_FBM_BAND ? "band" : "guest";
     }
@@ -1187,9 +1270,14 @@ static bool arg_is(const char *p, const char *key)
 static void parse_bootargs(uint64_t fdt)
 {
     char args[256];
+    const char *usb_err;
 
     if (!fdt || (fdt & 7) || fdt_check((void *)fdt) || fdt_get_bootargs((void *)fdt, args, sizeof(args)) < 0)
         return;
+    /* watari-usb G1b: the whole string, whatever the position. wel2.usb=host|dma and every malformed value stop the boot here. */
+    usb_err = usb_windows_parse(args, &g_usb);
+    if (usb_err)
+        fatal_msg(usb_err);
     for (const char *p = args; *p; p++) {
         if (p != args && p[-1] != ' ')
             continue;
@@ -1231,6 +1319,13 @@ static void parse_bootargs(uint64_t fdt)
                 g_hacr = hm;
             else
                 puts_("Watari EL2: WARNING: bad wel2.hacr value (hex mask, 0 = off), keeping the default\n");
+        } else if (arg_is(p, "wel2.fbshadow=off")) {
+            g_fbs.off = true;
+        } else if (arg_is(p, "wel2.fbshadow=on")) {
+            g_fbs.off = false;
+        } else if (p[0] == 'w' && p[1] == 'e' && p[2] == 'l' && p[3] == '2' && p[4] == '.' && p[5] == 'f' && p[6] == 'b' && p[7] == 's' &&
+                   p[8] == 'h' && p[9] == 'a' && p[10] == 'd' && p[11] == 'o' && p[12] == 'w' && p[13] == '=') {
+            puts_("Watari EL2: WARNING: unknown wel2.fbshadow value (on or off), the shadow stays on\n");
         } else if (arg_is(p, "wel2.test=tcoff")) {
             g_test_tc = -1;
         } else if (arg_is(p, "wel2.test=tcon")) {
@@ -1306,6 +1401,75 @@ static void parse_bootargs(uint64_t fdt)
 #endif
         }
     }
+}
+
+/* F-44: the framebuffer shadow. Called by the boot core after the boot arguments are read and before stage 2 is built, with the MMU on. When the guest is
+ * handed (part of) an x2r10g10b10 panel it gets an x8r8g8b8 shadow in guest RAM instead (see wel2_fbshadow.h, docs/design/watari-el2/fb-shadow.md); an
+ * x8r8g8b8 panel, wel2.fb=layer, wel2.fbshadow=off or no room: nothing changes (a WARNING says why when the shadow was wanted but cannot be had). Never fatal. */
+void fbshadow_start(uint64_t fdt)
+{
+#ifdef WEL2_CHAIN
+    struct wel2_range rs[WEL2_MAX_GUEST_RANGES], ex[5], cut[WEL2_MAX_GUEST_RANGES];
+    struct wel2_fbs_place_in in;
+    unsigned n, nex = 0, nc = 0;
+    uint64_t base = 0, size = 0;
+
+    if (!g_fb.fmt || g_fb.fmt != WEL2_FB_X2R10G10B10 || g_fb_plan.mode == WEL2_FBM_LAYER || (!g_abi_fdt && !g_guest_mode))
+        return;                                       /* nothing to convert (or no way to tell the guest: the chain build stops on that later) */
+    if (g_fbs.off) {
+        puts_("Watari EL2: fb shadow off (wel2.fbshadow=off): the guest writes the x2r10g10b10 panel directly\n");
+        return;
+    }
+    n = guest_ranges(rs);
+    ex[nex].base = g_carve_base;
+    ex[nex++].size = g_carve_size;
+    if (g_ramdisk_arg && !g_ramdisk_bad && g_ramdisk_size) {
+        ex[nex].base = g_ramdisk_base;
+        ex[nex++].size = g_ramdisk_size;
+    }
+    if (g_pmlog_status == PMLOG_OK) {
+        ex[nex].base = g_pmlog_base;
+        ex[nex++].size = g_pmlog_size;
+    }
+    if (fdt && !(fdt & 7) && !fdt_check((void *)fdt)) {
+        ex[nex].base = fdt;
+        ex[nex++].size = fdt_totalsize((void *)fdt);
+    }
+    if (g_fake_fb_lo) {
+        ex[nex].base = g_fake_fb_lo;
+        ex[nex++].size = g_ram_end - g_fake_fb_lo;
+    }
+    in = (struct wel2_fbs_place_in){ rs, n, g_fb_plan.guest_bytes, 1ULL << g_gran, ex, nex, g_guest_entry ? g_guest_entry : (g_plat->m1_memory ? 0 : EDK2_ENTRY) };
+    if (wel2_fbs_place(&in, &base, &size)) {
+        puts_("Watari EL2: WARNING: fb shadow: no room in guest RAM clear of the layer, the RAM disk, the log ring and the EDK2 range: the guest writes the x2r10g10b10 panel directly (wrong colours)\n");
+        return;
+    }
+    if (g_nguest_ram) {
+        if (wel2_ranges_carve(g_guest_ram, g_nguest_ram, base, size, cut, WEL2_MAX_GUEST_RANGES, &nc) || !nc) {
+            puts_("Watari EL2: WARNING: fb shadow: cutting it out of the guest RAM leaves too many pieces: the guest writes the x2r10g10b10 panel directly (wrong colours)\n");
+            return;
+        }
+        for (unsigned i = 0; i < nc; i++)
+            g_guest_ram[i] = cut[i];
+        g_nguest_ram = nc;
+    } else {
+        g_fbs.hole = true;                            /* QEMU, one span: guest_ranges() and guest_ram_contains() leave it out */
+    }
+    g_fbs.base = base;
+    g_fbs.size = size;
+    g_fbs.width = g_fb.width;
+    g_fbs.rows = g_fb_plan.guest_rows;
+    g_fbs.stride = g_fb.stride;
+    g_fbs.panel = g_fb_plan.guest_base;
+    fbshadow_arm(base, size);
+    put_kv("Watari EL2: fb shadow at ", base);
+    put_kv("Watari EL2:   shadow size = ", size);
+    put_kv("Watari EL2:   shadow stride = ", g_fbs.stride);
+    put_kn("Watari EL2:   shadow rows = ", g_fbs.rows, "\n");
+    puts_("Watari EL2:   shadow format = x8r8g8b8 (guest) -> x2r10g10b10 (panel), converted by the layer\n");
+#else
+    (void)fdt;
+#endif
 }
 
 /* Per-core EL2 regime registers that change layout with HCR_EL2.E2H (Arm ARM D8.13, D24.2.37).
@@ -1510,6 +1674,7 @@ void __attribute__((noreturn)) el2_main(uint64_t fdt)
         puts_("Watari EL2: wel2.step=2: platform and interrupt controller are up, resetting the machine\n");
         layer_reset(false);                     /* wel2.hold=1: stay on the screen instead */
     }
+    fbshadow_start(fdt);                        /* F-44: carve the framebuffer shadow out of the guest RAM before stage 2 is built */
     stage2_init();
     stage2_enable();
     set_virtual_ids();

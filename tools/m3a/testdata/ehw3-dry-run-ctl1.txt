@@ -1,0 +1,92 @@
+== ehw3 DRY RUN ctl1: nothing is sent to any proxy; this is the read plan (the ADT is consulted at run time for gates and agreement) ==
+proxy calls used: set_exc_guard(SKIP|SILENT) once, then read32 each followed by get_exc_count, set_exc_guard(OFF) at exit; no write method exists
+M0 power: PS word of every clock-gate of /arm-io/usb-drd1, /arm-io/dart-usb1, /arm-io/atc-phy1 (die 0, PMGR device table); cross-check atc1_usb, atc1_usb_aon, atc1_common
+M1 DART0 PARAMS1 @0x5_02f0_0000 [state-independent] guard=dart-usb
+M1 DART0 PARAMS2 @0x5_02f0_0004 [state-independent] guard=dart-usb
+M1 DART0 ERROR @0x5_02f0_0040 [pre-shutdown] guard=dart-usb
+M1 DART0 ERROR_ADDR_LO @0x5_02f0_0050 [pre-shutdown] guard=dart-usb
+M1 DART0 ERROR_ADDR_HI @0x5_02f0_0054 [pre-shutdown] guard=dart-usb
+M1 DART0 CONFIG @0x5_02f0_0060 [state-independent] guard=dart-usb
+M1 DART0 STREAMS_ENABLE @0x5_02f0_00fc [pre-shutdown] guard=dart-usb
+M1 DART1 PARAMS1 @0x5_02f8_0000 [state-independent] guard=dart-usb
+M1 DART1 PARAMS2 @0x5_02f8_0004 [state-independent] guard=dart-usb
+M1 DART1 ERROR @0x5_02f8_0040 [pre-shutdown] guard=dart-usb
+M1 DART1 ERROR_ADDR_LO @0x5_02f8_0050 [pre-shutdown] guard=dart-usb
+M1 DART1 ERROR_ADDR_HI @0x5_02f8_0054 [pre-shutdown] guard=dart-usb
+M1 DART1 CONFIG @0x5_02f8_0060 [state-independent] guard=dart-usb
+M1 DART1 STREAMS_ENABLE @0x5_02f8_00fc [pre-shutdown] guard=dart-usb
+M2 DART0 TCR0 @0x5_02f0_0100 [pre-shutdown] guard=dart-usb
+M2 DART0 TCR1 @0x5_02f0_0104 [pre-shutdown] guard=dart-usb
+M2 DART0 TCR2 @0x5_02f0_0108 [pre-shutdown] guard=dart-usb
+M2 DART0 TCR3 @0x5_02f0_010c [pre-shutdown] guard=dart-usb
+M2 DART0 TCR4 @0x5_02f0_0110 [pre-shutdown] guard=dart-usb
+M2 DART0 TCR5 @0x5_02f0_0114 [pre-shutdown] guard=dart-usb
+M2 DART0 TCR6 @0x5_02f0_0118 [pre-shutdown] guard=dart-usb
+M2 DART0 TCR7 @0x5_02f0_011c [pre-shutdown] guard=dart-usb
+M2 DART0 TCR8 @0x5_02f0_0120 [pre-shutdown] guard=dart-usb
+M2 DART0 TCR9 @0x5_02f0_0124 [pre-shutdown] guard=dart-usb
+M2 DART0 TCR10 @0x5_02f0_0128 [pre-shutdown] guard=dart-usb
+M2 DART0 TCR11 @0x5_02f0_012c [pre-shutdown] guard=dart-usb
+M2 DART0 TCR12 @0x5_02f0_0130 [pre-shutdown] guard=dart-usb
+M2 DART0 TCR13 @0x5_02f0_0134 [pre-shutdown] guard=dart-usb
+M2 DART0 TCR14 @0x5_02f0_0138 [pre-shutdown] guard=dart-usb
+M2 DART0 TCR15 @0x5_02f0_013c [pre-shutdown] guard=dart-usb
+M2 DART1 TCR0 @0x5_02f8_0100 [pre-shutdown] guard=dart-usb
+M2 DART1 TCR1 @0x5_02f8_0104 [pre-shutdown] guard=dart-usb
+M2 DART1 TCR2 @0x5_02f8_0108 [pre-shutdown] guard=dart-usb
+M2 DART1 TCR3 @0x5_02f8_010c [pre-shutdown] guard=dart-usb
+M2 DART1 TCR4 @0x5_02f8_0110 [pre-shutdown] guard=dart-usb
+M2 DART1 TCR5 @0x5_02f8_0114 [pre-shutdown] guard=dart-usb
+M2 DART1 TCR6 @0x5_02f8_0118 [pre-shutdown] guard=dart-usb
+M2 DART1 TCR7 @0x5_02f8_011c [pre-shutdown] guard=dart-usb
+M2 DART1 TCR8 @0x5_02f8_0120 [pre-shutdown] guard=dart-usb
+M2 DART1 TCR9 @0x5_02f8_0124 [pre-shutdown] guard=dart-usb
+M2 DART1 TCR10 @0x5_02f8_0128 [pre-shutdown] guard=dart-usb
+M2 DART1 TCR11 @0x5_02f8_012c [pre-shutdown] guard=dart-usb
+M2 DART1 TCR12 @0x5_02f8_0130 [pre-shutdown] guard=dart-usb
+M2 DART1 TCR13 @0x5_02f8_0134 [pre-shutdown] guard=dart-usb
+M2 DART1 TCR14 @0x5_02f8_0138 [pre-shutdown] guard=dart-usb
+M2 DART1 TCR15 @0x5_02f8_013c [pre-shutdown] guard=dart-usb
+M3 DART0 TTBR0.0 @0x5_02f0_0200 [pre-shutdown] guard=dart-usb
+M3 DART0 TTBR0.1 @0x5_02f0_0204 [pre-shutdown] guard=dart-usb
+M3 DART0 TTBR0.2 @0x5_02f0_0208 [pre-shutdown] guard=dart-usb
+M3 DART0 TTBR0.3 @0x5_02f0_020c [pre-shutdown] guard=dart-usb
+M3 DART0 TTBR1.0 @0x5_02f0_0210 [pre-shutdown] guard=dart-usb
+M3 DART0 TTBR1.1 @0x5_02f0_0214 [pre-shutdown] guard=dart-usb
+M3 DART0 TTBR1.2 @0x5_02f0_0218 [pre-shutdown] guard=dart-usb
+M3 DART0 TTBR1.3 @0x5_02f0_021c [pre-shutdown] guard=dart-usb
+M3 DART1 TTBR0.0 @0x5_02f8_0200 [pre-shutdown] guard=dart-usb
+M3 DART1 TTBR0.1 @0x5_02f8_0204 [pre-shutdown] guard=dart-usb
+M3 DART1 TTBR0.2 @0x5_02f8_0208 [pre-shutdown] guard=dart-usb
+M3 DART1 TTBR0.3 @0x5_02f8_020c [pre-shutdown] guard=dart-usb
+M3 DART1 TTBR1.0 @0x5_02f8_0210 [pre-shutdown] guard=dart-usb
+M3 DART1 TTBR1.1 @0x5_02f8_0214 [pre-shutdown] guard=dart-usb
+M3 DART1 TTBR1.2 @0x5_02f8_0218 [pre-shutdown] guard=dart-usb
+M3 DART1 TTBR1.3 @0x5_02f8_021c [pre-shutdown] guard=dart-usb
+M5 DWC3 GSNPSID @0x5_0228_c120 [state-independent] guard=usb-drd
+M5 DWC3 GCTL @0x5_0228_c110 [pre-shutdown] guard=usb-drd
+M5 DWC3 GSTS @0x5_0228_c118 [pre-shutdown] guard=usb-drd
+M5 DWC3 GHWPARAMS0 @0x5_0228_c140 [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS1 @0x5_0228_c144 [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS2 @0x5_0228_c148 [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS3 @0x5_0228_c14c [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS4 @0x5_0228_c150 [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS5 @0x5_0228_c154 [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS6 @0x5_0228_c158 [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS7 @0x5_0228_c15c [state-independent] [offset: hypothesis] guard=usb-drd
+M5 DWC3 GHWPARAMS8 @0x5_0228_c600 [state-independent] [offset: hypothesis] guard=usb-drd
+M4 xHCI CAPLENGTH/HCIVERSION @0x5_0228_0000 [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI HCSPARAMS1 @0x5_0228_0004 [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI HCSPARAMS2 @0x5_0228_0008 [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI HCSPARAMS3 @0x5_0228_000c [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI HCCPARAMS1 @0x5_0228_0010 [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI DBOFF @0x5_0228_0014 [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI RTSOFF @0x5_0228_0018 [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI HCCPARAMS2 @0x5_0228_001c [state-independent] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M4 xHCI USBCMD, USBSTS @CAPLENGTH+0/+4, PORTSC1..4 @CAPLENGTH+0x400+0x10*n, extended capabilities from HCCPARAMS1.xECP (max 16) [pre-shutdown] [offset: hypothesis] guard=usb-drd, only if PRTCAPDIR=host
+M6 PIPE MUX_CTRL @0x5_02a8_4000+0xc [pre-shutdown] guard=atc-phy+atc1_common
+M6 PIPE AON_GEN @0x5_02a8_4000+0x1c [pre-shutdown] guard=atc-phy+atc1_common
+M6 PIPE NONSELECTED_OVERRIDE @0x5_02a8_4000+0x20 [pre-shutdown] guard=atc-phy+atc1_common
+M7 ADT dump of /arm-io/dart-usb1, /arm-io/usb-drd1, /arm-io/atc-phy1 (host side)
+M8 RAM below 4 GB? from ADT /chosen dram-base and /chosen/memory-map (host side)
+never read: I2C0/tipd, PHY power-up registers, Apple vendor block, STREAM_COMMAND/STREAM_SELECT, anything of an unpowered block

@@ -37,6 +37,7 @@
 set -u
 cd "$(dirname "$0")"
 CPUIF="${CPUIF:-hw}"
+case " ${WEL2_ARGS:-} " in *" wel2.fbshadow=off "*) SHADOW=0 ;; *) SHADOW=1 ;; esac   # F-44: the 10-bit panel is fed through the BGRX8 shadow by default
 SIZE="${SIZE:-1280x800}"
 SPLIT="${SPLIT:-3}"
 EXITCHK="${EXITCHK:-1}"
@@ -149,7 +150,8 @@ EOF
         chk "WatariSimpleFb: GOP "
         chk "SELFTEST bars drawn"
         chk "SELFTEST roundtrip OK"
-        if [ "$fmt" = 10 ] && [ "${BGR8:-0}" != 1 ]; then chk "node format x2r10g10b10, reported as PixelBitMask R3FF00000 G000FFC00 B000003FF"
+        if [ "$fmt" = 10 ] && [ "$SHADOW" = 1 ]; then chk "node format x8r8g8b8, reported as PixelBlueGreenRedReserved8BitPerColor"   # F-44: the guest sees the BGRX8 shadow
+        elif [ "$fmt" = 10 ] && [ "${BGR8:-0}" != 1 ]; then chk "node format x2r10g10b10, reported as PixelBitMask R3FF00000 G000FFC00 B000003FF"
         elif [ "$fmt" = 10 ]; then chk "node format x2r10g10b10, reported as PixelBlueGreenRedReserved8BitPerColor"
         else chk "node format x8r8g8b8, reported as PixelBlueGreenRedReserved8BitPerColor"; fi
     else
@@ -164,11 +166,15 @@ EOF
     # --- the panel -------------------------------------------------------------------------------------------------
     if [ "$wantgop" = 1 ]; then
         if [ -s "$DUMP" ]; then
-            python3 -I - "$DUMP" "$W" "$H" "$STRIDE" "$fmt" "$mode" "${BAND:-0}" "${GROWS:-0}" "${BGR8:-0}" <<'EOF' || rc=1
+            python3 -I - "$DUMP" "$W" "$H" "$STRIDE" "$fmt" "$mode" "${BAND:-0}" "${GROWS:-0}" "${BGR8:-0}" "$SHADOW" <<'EOF' || rc=1
 import struct, sys
-dump, W, H, stride, fmt, mode, band, grows, bgr8 = sys.argv[1:10]
+dump, W, H, stride, fmt, mode, band, grows, bgr8, shadow = sys.argv[1:11]
 W, H, stride, band, grows = int(W), int(H), int(stride), int(band), int(grows)
-if fmt == "10" and bgr8 != "1":
+if fmt == "10" and shadow == "1":
+    # F-44: the guest draws 8-bit pixels into the BGRX8 shadow, the layer converts them exactly (0xFF -> 0x3FF)
+    bars = [0x3ff00000, 0x000ffc00, 0x000003ff, 0x3fffffff]
+    label = "x2r10g10b10 panel, converted exactly from the x8r8g8b8 shadow"
+elif fmt == "10" and bgr8 != "1":
     bars = [0x3fc00000, 0x003ff000, 0x00000ffc, 0x3ffffffc]
     label = "x2r10g10b10, GOP PixelBitMask"
 else:
@@ -206,7 +212,7 @@ if gop_rows > 128 and lit != 10:
     print("FAIL: %d of the 10 status boxes are white (every tick must have lit its box)" % lit); sys.exit(1)
 print("ok: status strip: %d of 10 boxes lit (ten timer ticks seen by the firmware)" % lit)
 if mode == "band":
-    test = [b for n, b in zip(names, bars) if not (n == "white" and fmt == "8")]
+    test = [b for n, b in zip(names, bars) if not (n == "white" and (fmt == "8" or shadow == "1"))]  # exact white = the layer's own text colour
     inband = 0; nonblack = 0
     for y in range(band):
         row = struct.unpack_from("<%dI" % W, d, y * stride)
@@ -229,7 +235,8 @@ EOF
 import struct, sys
 dump, stride, band, H, W = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
 d = open(dump, "rb").read()
-bars = {0x3fc00000, 0x003ff000, 0x00000ffc, 0x00ff0000, 0x0000ff00, 0x000000ff}
+bars = {0x3fc00000, 0x003ff000, 0x00000ffc, 0x00ff0000, 0x0000ff00, 0x000000ff,
+        0x3ff00000, 0x000ffc00, 0x000003ff}   # F-44: the exact shadow-converted values (exact white is the layer's own text colour, not listed)
 n = 0
 for y in range(band, H):
     for v in struct.unpack_from("<%dI" % W, d, y * stride):
