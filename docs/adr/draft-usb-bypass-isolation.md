@@ -3,7 +3,7 @@
 
 - Date: 2026-11-29 · Status: **proposed**. The number is assigned at merge. Subsystem design: `docs/design/watari-usb/`.
 - Context documents: `re/usb-route.md` 3.4, `re/m3b-usb-display-windows.md` 3, `docs/design/watari-el2-m1boot/DESIGN.md` D-2 (the 32 MB carve-out), `docs/adr/draft-plan-b-el2-layer.md`.
-- **Marco has not accepted this consequence.** Accepting it is part of gate G3 of the PRD, and of gate G2 when the DART verdict is `AlreadyBypass` (see Context). Nothing here approves DMA by bypass.
+- **Accepted as provisional by Marco on 2026-12-11** (Decision item 5). Before that: **Marco had not accepted this consequence.** Accepting it is part of gate G3 of the PRD, and of gate G2 when the DART verdict is `AlreadyBypass` (see Context). Nothing here approves DMA by bypass.
 
 ## Context
 The layer's stage 2 protects its own memory from the **CPU** of the guest: the carve-out (one 32 MB, 32 MB-aligned block on the M1, not in the guest map [verified: R: `docs/design/watari-el2-m1boot/DESIGN.md` D-2]) is simply not mapped. The DART sits on the **DMA** path and is not under the CPU's stage 2 [verified: usb-route 3.4, m3b-usb 3]. With both bypass bits set, the controller reaches every physical address it is told to use, including the carve-out. **The bits may already be set before any of our writes:** m1n1's USB shutdown writes the used stream's TCR to the two bypass bits and zeroes the TTBRs [verified: m3b-usb section 1, line 38], so at G2 the exposure exists if `WatariDartDecide` returns `AlreadyBypass`; the acceptance then moves from G3 to G2. The design keeps Run/Stop at 0 in `host`, so only a driver bug could use it. The project already treats the layer as not a security boundary against the guest [hypothesis: stated in m3b-usb 3]; this ADR makes that explicit for DMA.
@@ -22,6 +22,8 @@ Bypass reaches all physical RAM the controller is told to use, so besides the 32
    - **optional canary** (cost under 100 lines [hypothesis]): the layer already does time-sliced work for the band; it can add a CRC of its own text, rodata and stage-2 root tables once per second and print `LAYER CRC BAD` in the catch band if it changes. It detects, it does not prevent; it is built only if Marco asks (task U-22).
 3. **Real isolation = route (b)** (DART translation with tables the layer builds, only the mapped RAM reachable). It is the fallback of `draft-usb-dma-route.md`, not built now.
 4. **Mark the state on screen:** the layer's boot log prints `USB dma mode: bypass, layer RAM reachable by DMA` when mode `dma` is used, so a photo shows it.
+
+5. **Marco's decision of 2026-12-11:** bypass is accepted **only as a provisional route** (gate days G3 and the first install on his own M1); the definitive route is a dedicated DART driver (`draft-usb-dma-route.md` item 7). Until then stray DMA writes are to be avoided as far as the provisional route allows: bypass only in mode `dma` behind gate G3, never by default; the on-screen line of item 4; the layer canary of item 2 (task U-22) proposed together with the G2 work, so a write into the layer is seen at once instead of as an unexplained hang.
 
 ## Consequences
 - With bypass the guest owns all RAM by DMA; the layer's integrity depends on the guest drivers being correct.
