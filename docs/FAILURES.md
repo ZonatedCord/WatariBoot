@@ -306,3 +306,16 @@ W1c on the real M1 with `bgr8=1` firmware: the Windows stop screen is red instea
 - **Mapping verified 2026-11-24** (`docs/sessions/2026-11-24-marco-02.md`): BGRX8 read as x2r10g10b10, with X = 0xFF for some pixels and 0x00 for others. The shadow buffer was decided by Marco on 2026-11-17 (`docs/sessions/2026-11-17-marco-01.md`; it supersedes the "NOT approved" notes of `re/m3b-usb-display-windows.md`). Implementation in progress on `marco/m3a-1124-colours`, not yet run with Windows.
 - A `-as8.png` bench screenshot is the 10-bit panel's memory decoded as 8 bit: Windows looks right in it even when the panel is wrong. Judge colours only on `shot-NNNN.png`.
 - **Lesson:** a "lie" in the GOP format that a bench with an 8-bit display cannot show needs a colour check on the real panel before the first Windows screen. D5 was optional; it is not optional for M3b.
+- **Fixed on the M1 2026-12-11** (`docs/sessions/2026-12-11-ciani-01.md`): right colours in W1c-e1 and W2 [verified: videos].
+
+## F-45 · M3a 2026-12-11: `ehw3.py` stops with exit 2 on the real M1 (2026-12-11; renumber at merge if the number is taken)
+Context: `docs/sessions/2026-12-11-ciani-01.md`, rung G1. Two defects [verified: both fixed in a host copy, then exit 0 on both controllers].
+- `pmgr_devices()` (`ehw2.py`) does `bytes(props["devices"])`, but m1n1 `f41fa7b` returns already parsed containers. `usb_power.py` takes the same path and falls back to its static table.
+- `gate_entries()` (`ehw3.py`) refuses a clock-gate that is a virtual PMGR device (flag 0x10), such as ATCx-USB-DART: it has no power register. The fix follows the parents and requires every real one to be ACTIVE.
+- **Not fixed in the repository:** the scripts are on `marco/m3a-night1`.
+- **Lesson:** a dry run with fake ADT data does not test the ADT parser. Test against the real m1n1 checkout.
+
+## F-46 · M3a 2026-12-11: G1b's USB lines cannot be read on the M1 screen (2026-12-11; renumber at merge if the number is taken)
+In band mode the `USB:` lines appear only on the one-line ticker, each for about one video frame. During the 20 s hold the panel shows just `USB: PROBE DONE, HOLDING 20 S` and the area below is black [verified: photos, video]. The verdict was read from a single 60 fps frame, after a second jump.
+- **Not fixed.** Print the verdict as the last line, or repeat it during the hold.
+- **Lesson:** a key line must stay on screen during the hold that exists to photograph it.
