@@ -23,6 +23,9 @@
   WatariUsbProbeDxe.c
   WatariUsbProbeCore.c
   WatariUsbProbeCore.h
+  WatariUsbProbeBlock.c
+  WatariUsbProbeBlock.h
+  WatariUsbProbeFont.h
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -35,11 +38,14 @@
   DebugLib
   DxeServicesTableLib
   IoLib
+  MemoryAllocationLib
+  PrintLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
   UefiLib
 
 [Protocols]
+  gEfiGraphicsOutputProtocolGuid                ## CONSUMES
   gFdtClientProtocolGuid                        ## CONSUMES
 
 [Guids]

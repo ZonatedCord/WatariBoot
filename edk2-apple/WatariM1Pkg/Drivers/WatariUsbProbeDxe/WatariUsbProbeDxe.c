@@ -9,6 +9,8 @@
     4. WupProbe(): the reads, the DART verdict;
     5. print the lines through DEBUG (the hypercall console: the layer's log and the panel ticker) at once, and through Print()
        at ReadyToBoot (the screen), then hold ~20 s so that the photo can be taken before the self-test paints over the screen.
+       F-46: the console paths all end on the layer's one-row ticker, which the next console line wipes; so the result is also
+       painted as a block straight into the bottom rows of the GOP framebuffer and repainted ten times a second for the whole hold.
   The stage-2 map under EDK2 is read-only: a write here would halt the layer (it never happens: the core has no write path).
 
   Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
@@ -18,21 +20,27 @@
 #include <Uefi.h>
 #include <Guid/EventGroup.h>
 #include <Protocol/FdtClient.h>
+#include <Protocol/GraphicsOutput.h>
 
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DxeServicesTableLib.h>
 #include <Library/IoLib.h>
+#include <Library/MemoryAllocationLib.h>
+#include <Library/PrintLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 
 #include "WatariUsbProbeCore.h"
+#include "WatariUsbProbeBlock.h"
 
 #define WATARI_USB_NODE   "watari,usb-host"
 #define MAX_LINES         16
 #define LINE_SIZE         80
 #define HOLD_SECONDS      20
+#define TICKS_PER_SECOND  10                  /* the result block is repainted this often during the hold */
+#define BLOCK_MAX_SCALE   3
 
 STATIC CHAR8     mLines[MAX_LINES][LINE_SIZE];
 STATIC UINTN     mNumLines;
@@ -102,13 +110,32 @@ MapWindow (
 
 STATIC
 VOID
+SetFooter (
+  OUT CHAR8  *Footer,
+  IN  UINTN  Seconds
+  )
+{
+  AsciiSPrint (Footer, LINE_SIZE, "USB: PROBE DONE, HOLDING %d S", (INT32)Seconds);
+}
+
+STATIC
+VOID
 EFIAPI
 OnReadyToBoot (
   IN EFI_EVENT  Event,
   IN VOID       *Context
   )
 {
-  UINTN  I;
+  UINTN                          I;
+  UINTN                          Tick;
+  EFI_STATUS                     Status;
+  EFI_GRAPHICS_OUTPUT_PROTOCOL   *Gop;
+  UINTN                          Width;
+  UINTN                          Height;
+  UINTN                          Scale;
+  UINTN                          BlockH;
+  WUP_U32                        *Pixels;
+  CHAR8                          Footer[LINE_SIZE];
 
   gBS->CloseEvent (Event);
   for (I = 0; I < mNumLines; I++) {
@@ -116,8 +143,48 @@ OnReadyToBoot (
   }
 
   Print (L"USB: probe done, holding %d s\n", HOLD_SECONDS);
+
+  //
+  // The dedicated rows: the bottom of the guest's framebuffer, a block of title + result lines + footer, repainted for the whole hold
+  // (F-46). Without a GOP, or if the block does not fit or cannot be allocated, only the plain hold below remains.
+  //
+  Pixels = NULL;
+  Gop    = NULL;
+  Scale  = 0;
+  BlockH = 0;
+  Width  = 0;
+  Height = 0;
+  Status = gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop);
+  if (!EFI_ERROR (Status) && (Gop->Mode != NULL) && (Gop->Mode->Info != NULL)) {
+    Width  = Gop->Mode->Info->HorizontalResolution;
+    Height = Gop->Mode->Info->VerticalResolution;
+    Scale  = WupBlockScale ((unsigned)Width, (unsigned)Height, (unsigned)mNumLines, LINE_SIZE - 1, BLOCK_MAX_SCALE);
+    if (Scale != 0) {
+      BlockH = WupBlockHeight ((unsigned)mNumLines, (unsigned)Scale);
+      Pixels = AllocatePool (Width * BlockH * sizeof (WUP_U32));
+    }
+  }
+
   for (I = 0; I < HOLD_SECONDS; I++) {
-    gBS->Stall (1000000);
+    SetFooter (Footer, HOLD_SECONDS - I);
+    if (Pixels != NULL) {
+      WupBlockRender (Pixels, (unsigned)Width, (unsigned)Scale, "WATARI USB PROBE G1B (READ-ONLY)", &mLines[0][0], LINE_SIZE, (unsigned)mNumLines, Footer);
+    }
+
+    for (Tick = 0; Tick < TICKS_PER_SECOND; Tick++) {
+      if (Pixels != NULL) {
+        Gop->Blt (Gop, (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)Pixels, EfiBltBufferToVideo, 0, 0, 0, Height - BlockH, Width, BlockH, 0);
+      }
+
+      gBS->Stall (1000000 / TICKS_PER_SECOND);
+    }
+  }
+
+  if (Pixels != NULL) {
+    SetFooter (Footer, 0);
+    WupBlockRender (Pixels, (unsigned)Width, (unsigned)Scale, "WATARI USB PROBE G1B (READ-ONLY)", &mLines[0][0], LINE_SIZE, (unsigned)mNumLines, Footer);
+    Gop->Blt (Gop, (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)Pixels, EfiBltBufferToVideo, 0, 0, 0, Height - BlockH, Width, BlockH, 0);
+    FreePool (Pixels);
   }
 }
 
