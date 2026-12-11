@@ -204,10 +204,10 @@ def gate_entries(adt, path, devs):
         g = int(g)
         if (g >> 28) != 0:
             return None, "%s clock-gate 0x%x is not on die 0" % (path, g)
-        i = g & 0xffff
-        if i not in devs:
-            return None, "%s clock-gate id %d has no PS register in the PMGR device table" % (path, i)
-        out.append((i, devs[i][0], devs[i][1]))
+        # a virtual PMGR device has no PS register: it resolves to its real ancestors, ALL of which must be ACTIVE (see ehw2.resolve_gate)
+        res, why = e2.resolve_gate(devs, g & 0xffff, out)
+        if res is None:
+            return None, "%s %s" % (path, why)
     return out, ""
 
 

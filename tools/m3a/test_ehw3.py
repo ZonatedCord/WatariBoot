@@ -252,6 +252,86 @@ p, adt = machine()
 adt.nodes["/arm-io/pmgr"]._properties["devices"] = b"\x00" * 0x30
 code, rep, txt = go(p, adt)
 check(code == 2 and "HARD STOP" in txt and "PMGR device table untrusted" in txt and not any(inwin(a, t0["dwc3"], 0x10000) for a in reads(p)), "untrusted PMGR table: hard stop")
+# F-45: m1n1 f41fa7b returns the PMGR `devices` / `ps-regs` already parsed, and the USB clock-gates are VIRTUAL devices
+import struct
+
+
+class Cont(dict):
+    __getattr__ = dict.__getitem__
+
+
+class DevType:                     # stands in for the construct type recorded in node._types["devices"][0]
+    def build(self, v):
+        b = bytearray()
+        for c in v:
+            d = bytearray(0x30)
+            d[0], d[3], d[0x0a], d[0x0b] = c.flags, 5, c.addr_off, c.psidx
+            struct.pack_into("<HH", d, 4, *c.parents)
+            struct.pack_into("<H", d, 0x1a, c.id2)
+            d[0x20:0x20 + len(c.name)] = c.name
+            b += d
+        return bytes(b)
+
+
+class PsType:
+    def build(self, v):
+        return b"".join(struct.pack("<III", c.ridx, c.roff, 0) for c in v)
+
+
+def virtual_machine(ctl=0, common=True, aon=True, usb=True, parsed=True, drop=(), cycle=False):
+    """The t8103 shape seen on the real M1: gate ids 322 (dart-usb0), 260 and 345 (usb-drd0), 349 and 221 (atc-phy0) are virtual and
+    stand for the real domains atc0_usb / atc0_common / atc0_usb_aon (ids of the real domains are invented)."""
+    p, adt = machine(ctl=ctl)
+    U, C, A = 0x30, 0x31, 0x32
+    P = lambda *x: tuple(list(x) + [0] * (2 - len(x)))
+    dv = lambda i, nm, flags=0, par=(), ps=0, off=0: Cont(flags=flags, addr_off=off, psidx=ps, id2=i, name=nm, parents=P(*par))
+    ent = [(0, 0x3e0), (e2.PS["atc%d_usb" % ctl][0], e2.PS["atc%d_usb" % ctl][1]), (0, e2.PS["atc%d_common" % ctl][1]), (1, e2.PS["atc%d_usb_aon" % ctl][1])]
+    base = [dv(1, b"ANS2", ps=0, off=2), dv(U, b"ATC_USB", par=(C, A), ps=1), dv(C, b"ATC_COMMON", ps=2), dv(A, b"ATC_USB_AON", ps=3),
+            dv(322 + ctl, b"DART_V", 0x10, (U,)), dv(260 + ctl, b"DRD_V", 0x10, (345 + ctl,)), dv(345 + ctl, b"DRD_V2", 0x10, (U, C)),
+            dv(349 + ctl, b"PHY_V", 0x10, (A, C)), dv(221 + ctl, b"PHY_V2", 0x10, (349 + ctl,))]
+    if cycle:
+        base[6] = dv(345 + ctl, b"DRD_V2", 0x10, (U, 260 + ctl))
+    base = [d for d in base if d.id2 not in drop]
+    pm = adt.nodes["/arm-io/pmgr"]
+    if parsed:
+        pm._properties["devices"], pm._properties["ps-regs"] = base, [Cont(ridx=r, roff=o) for r, o in ent]
+        pm._types = {"devices": (DevType(),), "ps-regs": (PsType(),)}
+    else:
+        pm._properties["devices"], pm._properties["ps-regs"] = DevType().build(base), PsType().build([Cont(ridx=r, roff=o) for r, o in ent])
+    for key, kind, g in (("usb-drd", "drd", [260 + ctl, 345 + ctl]), ("dart-usb", "dart", [322 + ctl, 322 + ctl]), ("atc-phy", "phy", [349 + ctl, 221 + ctl])):
+        adt.nodes[e3.ADT_NODES[kind] % ctl]._properties["clock-gates"] = g
+    for nm, on in (("atc%d_common" % ctl, common), ("atc%d_usb_aon" % ctl, aon), ("atc%d_usb" % ctl, usb)):
+        k, off = e2.PS[nm]
+        p.mem[(e2.PMGR1 if k else e2.PMGR0) + off] = ACT if on else OFF
+    return p, adt
+
+
+for shape in (True, False):
+    p, adt = virtual_machine(parsed=shape)
+    code, rep, txt = go(p, adt)
+    check(code == 0 and "REFUSED" not in txt and "HARD STOP" not in txt, "virtual gates, %s properties: all three blocks resolve and are read (exit %d)" % ("parsed" if shape else "raw", code))
+    check(all(any(inwin(a, b, s) for a in reads(p)) for b, s in [(t0["dwc3"], 0x10000), (t0["dart"][0], 0x1000), (t0["pipe"], 0x100)]), "virtual gates: DWC3, DART and pipehandler are read")
+    check("ATC_COMMON" in txt and "ATC_USB_AON" in txt and "ATC_USB " in txt, "virtual gates: the real ancestors are listed in M0")
+for lab, kw in (("atc0_common", dict(common=False)), ("atc0_usb_aon", dict(aon=False)), ("atc0_usb", dict(usb=False))):
+    p, adt = virtual_machine(**kw)
+    code, rep, txt = go(p, adt)
+    check(code == 2 and "REFUSED" in txt, "virtual gates: a real ancestor (%s) not ACTIVE refuses (exit %d)" % (lab, code))
+    check(not any(inwin(a, t0["dwc3"], 0x10000) for a in reads(p)), "virtual gates: %s off -> DWC3 window not read" % lab)
+# the real PARENT of a real gate is checked too: atc0_usb (real) depends on atc0_common
+p, adt = virtual_machine(common=False)
+adt.nodes[e3.ADT_NODES["drd"] % 0]._properties["clock-gates"] = [0x30]
+code, rep, txt = go(p, adt)
+check(code == 2 and not any(inwin(a, t0["dwc3"], 0x10000) for a in reads(p)), "real gate whose real parent is off: refused")
+# a gate that cannot be resolved is a HARD STOP, no window read
+for lab, kw, word in (("missing gate device", dict(drop=(322,)), "id 322 has no PS register"), ("missing parent device", dict(drop=(0x31,)), "id 49 has no PS register"), ("cycle of virtuals", dict(cycle=True), "cycle")):
+    p, adt = virtual_machine(**kw)
+    code, rep, txt = go(p, adt)
+    check(code == 2 and "HARD STOP" in txt and not any(inwin(a, t0["dwc3"], 0x10000) or inwin(a, t0["dart"][0], 0x1000) for a in reads(p)), "virtual gates, %s: hard stop, no block read" % lab)
+    check(word in txt, "virtual gates, %s: reason names it (%s)" % (lab, word))
+p, adt = virtual_machine(ctl=1)
+code, rep, txt = go(p, adt, ctl=1)
+check(code == 0, "virtual gates on controller 1: exit 0 (got %d)" % code)
+
 # a block merely not ACTIVE is a SOFT refusal: not flagged hard, no hard_stop
 rep, txt = guard_case("dart-usb0 unpowered (soft)", dict(dart=False), dart_w, [(t0["dwc3"], 0x10000)], "dart-usb gate")
 check(rep["hard_stop"] is None and not rep["refused"][0]["hard"] and "SKIPPED" not in txt, "soft refusal: no hard stop, nothing skipped")

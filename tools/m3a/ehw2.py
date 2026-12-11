@@ -145,21 +145,50 @@ def resolve(adt, idx, name, path, reg, const, say):
     return None
 
 
+class PmgrDevs(dict):
+    """{id: (name, PS register address)} of the REAL devices (what pmgr_devices always returned), plus the whole table:
+    .parents {id: (virtual, name, (parent ids...))} for EVERY named device (virtual ones and ones without a usable PS register too),
+    .ambiguous = ids that appear twice with different content. A fresh object per call: nothing is kept between calls."""
+
+    def __init__(self):
+        super().__init__()
+        self.parents = {}
+        self.ambiguous = set()
+
+
+def adt_prop_bytes(node, key):
+    """The raw bytes of an ADT property. m1n1 returns some properties raw (bytes) and some already parsed by construct (a list of
+    Containers, e.g. /arm-io/pmgr `devices` and `ps-regs` at m1n1 f41fa7b); a parsed one is serialized back with the type the node
+    recorded for it (node._types[key][0].build(value)). Anything else raises (the caller then distrusts the table)."""
+    v = node._properties[key]
+    if isinstance(v, (bytes, bytearray, memoryview)):
+        return bytes(v)
+    types = getattr(node, "_types", None)
+    if not isinstance(types, dict) or key not in types:
+        raise TypeError("ADT property %s is a parsed %s and the node has no type to serialize it" % (key, type(v).__name__))
+    t = types[key]
+    out = (t[0] if isinstance(t, (tuple, list)) else t).build(v)
+    if not isinstance(out, (bytes, bytearray)):
+        raise TypeError("ADT property %s did not serialize to bytes" % key)
+    return bytes(out)
+
+
 def pmgr_devices(adt, say):
     """Parse /arm-io/pmgr `devices` + `ps-regs` (m1n1 v1.6.1 src/pmgr.c:23-48 struct pmgr_device, 0x30 bytes, and proxyclient adt.py:84-112):
     flags@0 (0x10 = virtual), id1@3, parents@4-7, addr_offset@0x0a, psreg_idx@0x0b, id2@0x1a, name@0x20.
-    Returns {id: (name, PS register address)}; {} if the table fails a sanity check, a derived address is outside the PMGR windows,
-    or "ANS2" does not resolve to PMGR0+0x3f0 (then the ADT-gate feature is off)."""
+    Returns a PmgrDevs ({id: (name, PS register address)} of the real devices, plus .parents / .ambiguous); it is EMPTY if the table
+    fails a sanity check, a derived address is outside the PMGR windows, or "ANS2" does not resolve to PMGR0+0x3f0 (then the ADT-gate
+    feature is off). Parents: with 16-bit ids (id2) two u16 at 4 and 6; with 8-bit ids the four bytes at 4..7 (also right if they are
+    two u16 below 256); 0 means "none" (see resolve_gate)."""
     try:
         node = adt["/arm-io/pmgr"]
-        props = node._properties
-        dev, ps = bytes(props["devices"]), bytes(props["ps-regs"])
+        dev, ps = adt_prop_bytes(node, "devices"), adt_prop_bytes(node, "ps-regs")
         wins = [node.get_reg(0), node.get_reg(1)]
         n = len(dev) // 0x30
         if n < 2 or len(dev) % 0x30:
             raise ValueError("devices length 0x%x is not a multiple of 0x30" % len(dev))
         u8id = dev[3] != dev[0x30 + 3]
-        out, named = {}, 0
+        out, named = PmgrDevs(), 0
         for i in range(n):
             d = dev[i * 0x30:(i + 1) * 0x30]
             flags, id1, addr_off, psidx = d[0], d[3], d[0x0a], d[0x0b]
@@ -168,6 +197,11 @@ def pmgr_devices(adt, say):
             if not raw or not all(32 <= c < 127 for c in raw):
                 raise ValueError("device %d has no printable name" % i)
             named += 1
+            did = id1 if u8id else id2
+            entry = (bool(flags & 0x10), raw.decode(), tuple(d[4:8]) if u8id else struct.unpack_from("<HH", d, 4))
+            if did in out.parents and out.parents[did] != entry:
+                out.ambiguous.add(did)
+            out.parents[did] = entry
             if flags & 0x10 or psidx * 12 + 12 > len(ps):
                 continue
             ridx, roff = struct.unpack_from("<II", ps, psidx * 12)
@@ -177,18 +211,74 @@ def pmgr_devices(adt, say):
             if a % 4 or not (wins[ridx][0] <= a < wins[ridx][0] + wins[ridx][1]):
                 say("  (PMGR device %s: derived address 0x%x outside its window, ignored)" % (raw.decode(), a))
                 continue
-            out[id1 if u8id else id2] = (raw.decode(), a)
+            out[did] = (raw.decode(), a)
         names = {v[0]: v[1] for v in out.values()}
         if names.get("ANS2") != wins[0][0] + 0x3f0:
             raise ValueError("cross-check failed: ANS2 -> %s, expected 0x%x" % ("0x%x" % names["ANS2"] if "ANS2" in names else "absent", wins[0][0] + 0x3f0))
         return out
     except Exception as e:
         say("  (PMGR device table not used: %s %s)" % (type(e).__name__, e))
-        return {}
+        return PmgrDevs()
+
+
+def resolve_gate(devs, gate_id, out=None):
+    """The REAL PMGR devices that gate `gate_id`: ([(id, name, PS register address)], "") or (None, reason).
+    A real device is itself plus every real ancestor (a parent that is off keeps the child off, so all of them must be ACTIVE).
+    A VIRTUAL device has no PS register: it stands for its parents. Refused (None): id not in the table, an id that appears twice with
+    different content, a real device without a usable PS register, a cycle, a virtual device with no real ancestor at all.
+    `devs` without .parents (a bare dict) can only resolve real devices directly."""
+    out = [] if out is None else out
+    parents = getattr(devs, "parents", None)
+    if parents is None:
+        if gate_id not in devs:
+            return None, "clock-gate id %d has no PS register in the PMGR device table" % gate_id
+        out.append((gate_id, devs[gate_id][0], devs[gate_id][1]))
+        return out, ""
+    ambiguous = getattr(devs, "ambiguous", ())
+    done, path, hit = set(), [], []
+
+    def walk(j):
+        if j in path:
+            return "cycle in the PMGR parent chain at id %d" % j
+        if j in done:
+            return None                                   # diamond: already resolved through another path
+        if j not in parents:
+            return "id %d has no PS register in the PMGR device table (not in the table)" % j
+        if j in ambiguous:
+            return "id %d appears twice in the PMGR device table with different content" % j
+        virt, nm, par = parents[j]
+        if not virt:
+            if j not in devs:
+                return "real device %s (id %d) has no usable PS register" % (nm, j)
+            hit.append(j)
+            if all(o[0] != j for o in out):
+                out.append((j, devs[j][0], devs[j][1]))
+        path.append(j)
+        for k in par:
+            if k == 0 and 0 not in parents:
+                continue                                  # 0 = no parent (unless a device 0 exists)
+            if k == j:
+                path.pop()
+                return "device %d lists itself as its parent" % j
+            r = walk(k)
+            if r:
+                path.pop()
+                return r
+        path.pop()
+        done.add(j)
+        return None
+
+    err = walk(gate_id)
+    if err:
+        return None, "clock-gate id %d: %s" % (gate_id, err)
+    if not hit:
+        return None, "clock-gate id %d: virtual device with no real PMGR ancestor" % gate_id
+    return out, ""
 
 
 def gate_from_adt(adt, path, devs):
-    """PS register address of the first clock-gate of an ADT node, or None."""
+    """PS register address of the first clock-gate of an ADT node, or None. A virtual first gate, or one with real ancestors besides
+    itself, gives None here (no single register): callers that need every gate use resolve_gate."""
     try:
         cg = adt[path]._properties.get("clock-gates")
         if cg is None:

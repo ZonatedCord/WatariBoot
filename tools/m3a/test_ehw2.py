@@ -218,5 +218,140 @@ check(7 in d and 9 not in d, "address outside the PMGR window is ignored")
 unaligned = table([(7, b"ANS2", 2, 0, 0), (9, b"ODD", 0, 1, 0)], [(0, 0x3e0), (0, 0x1001)])
 check(9 not in e2.pmgr_devices(unaligned, lambda s: None), "unaligned address is ignored")
 
+# 8. F-45: m1n1 f41fa7b hands `devices` / `ps-regs` over already PARSED (lists of Containers); virtual devices; parents
+import struct
+
+
+class Cont(dict):
+    __getattr__ = dict.__getitem__
+
+
+class DevType:                     # stands in for the construct type m1n1 recorded in node._types[key][0]
+    def build(self, v):
+        b = bytearray()
+        for c in v:
+            d = bytearray(0x30)
+            d[0], d[3], d[0x0a], d[0x0b] = c.flags, c.id1, c.addr_off, c.psidx
+            struct.pack_into("<HH", d, 4, *c.parents)
+            struct.pack_into("<H", d, 0x1a, c.id2)
+            d[0x20:0x20 + len(c.name)] = c.name
+            b += d
+        return bytes(b)
+
+
+class PsType:
+    def build(self, v):
+        return b"".join(struct.pack("<III", c.ridx, c.roff, 0) for c in v)
+
+
+def tdev(id2, nm, flags=0, parents=(0, 0), psidx=0, addr_off=0):
+    return Cont(flags=flags, id1=5, addr_off=addr_off, psidx=psidx, id2=id2, name=nm, parents=parents)
+
+
+def ptable(devs, ps_entries, parsed=True):
+    node = Node("/arm-io/pmgr", [(e2.PMGR0, 0x14000), (e2.PMGR1, 0x4000), (0x23b740000, 0x4000)], {})
+    if parsed:
+        node._types = {"devices": (DevType(),), "ps-regs": (PsType(),)}
+        node._properties["devices"] = list(devs)
+        node._properties["ps-regs"] = [Cont(ridx=r, roff=o) for r, o in ps_entries]
+    else:
+        node._properties["devices"] = DevType().build(devs)
+        node._properties["ps-regs"] = PsType().build([Cont(ridx=r, roff=o) for r, o in ps_entries])
+    return FakeAdt([node])
+
+
+# t8103 USB gates seen on the real M1 (2026-12-11): dart-usb0 gate 322, usb-drd0 gates 260 and 345, atc-phy0 gates 349 and 221.
+# The real domain ids/names below are invented; only the virtual gate ids come from the logs.
+ATC_USB, ATC_COM, ATC_AON = 0x30, 0x31, 0x32
+devs8103 = [tdev(7, b"ANS2", psidx=0, addr_off=2),
+            tdev(ATC_USB, b"ATC0_USB", psidx=1, parents=(ATC_COM, ATC_AON)),
+            tdev(ATC_COM, b"ATC0_COMMON", psidx=2),
+            tdev(ATC_AON, b"ATC0_USB_AON", psidx=3),
+            tdev(322, b"DART_USB0", flags=0x10, parents=(ATC_USB, 0)),
+            tdev(260, b"USB_DRD0", flags=0x10, parents=(345, 0)),
+            tdev(345, b"USB_DRD0_B", flags=0x10, parents=(ATC_USB, ATC_COM)),
+            tdev(349, b"ATC0_PHY", flags=0x10, parents=(ATC_AON, ATC_COM)),
+            tdev(221, b"ATC0_PHY_B", flags=0x10, parents=(349, 0))]
+ps8103 = [(0, 0x3e0), (1, 0x98 - 0x00), (0, 0x420), (1, 0x88)]
+PA = {ATC_USB: e2.PMGR1 + 0x98, ATC_COM: e2.PMGR0 + 0x420, ATC_AON: e2.PMGR1 + 0x88}
+
+for shape in (True, False):
+    d = e2.pmgr_devices(ptable(devs8103, ps8103, parsed=shape), lambda s: None)
+    check(d.get(7) == ("ANS2", e2.PMGR0 + 0x3f0) and d.get(ATC_COM) == ("ATC0_COMMON", PA[ATC_COM]),
+          "%s ADT properties: table parsed, real devices have registers" % ("m1n1-parsed" if shape else "raw-bytes"))
+    check(322 not in d and d.parents[322][0] and d.parents[322][2] == (ATC_USB, 0), "virtual device kept in .parents, not in the register map")
+    r, why = e2.resolve_gate(d, 322)
+    check(r and {x[0] for x in r} == {ATC_USB, ATC_COM, ATC_AON} and all(x[2] == PA[x[0]] for x in r), "virtual 322 -> its real ancestors (%s)" % why)
+    r, why = e2.resolve_gate(d, 221)
+    check(r and {x[0] for x in r} == {ATC_AON, ATC_COM}, "chain of virtuals 221 -> 349 -> real parents")
+    out = []
+    e2.resolve_gate(d, 322, out)
+    r, why = e2.resolve_gate(d, 260, out)
+    check(r is out and len(out) == 3 and r and len({x[0] for x in out}) == 3, "gates sharing ancestors are listed once (diamond: 260 -> 345 -> USB, COMMON, AON)")
+
+# a parsed property without a recorded type, or of an unknown shape: the table is not trusted
+nt = ptable(devs8103, ps8103)
+nt.nodes["/arm-io/pmgr"]._types = {}
+msgs = []
+check(e2.pmgr_devices(nt, msgs.append) == {} and "no type" in " ".join(msgs), "parsed property with no recorded type -> table not used")
+bn = ptable(devs8103, ps8103)
+bn.nodes["/arm-io/pmgr"]._properties["devices"] = bytearray(DevType().build(devs8103))
+check(e2.pmgr_devices(bn, lambda s: None).get(7) is not None, "bytearray property accepted")
+
+# no state between calls: a second table does not see the first one's devices
+d2 = e2.pmgr_devices(table([(7, b"ANS2", 2, 0, 0), (9, b"DART", 0, 0, 0)], [(0, 0x3e0)]), lambda s: None)
+check(322 not in d2.parents and 9 in d2.parents, "no stale parents across calls")
+bad = e2.pmgr_devices(wrong, lambda s: None)
+check(bad == {} and bad.parents == {}, "untrusted table: empty devs and empty parents")
+r, why = e2.resolve_gate(bad, 322)
+check(r is None and "not in the table" in why, "untrusted table resolves nothing")
+
+# virtual with no real ancestor; missing parent; cycle; self parent; real device without register; duplicate id
+def one(devlist, gid, ps=ps8103):
+    d = e2.pmgr_devices(ptable(devs8103[:4] + devlist, ps), lambda s: None)
+    return e2.resolve_gate(d, gid)
+
+
+r, why = one([tdev(400, b"VIRT_ONLY", flags=0x10)], 400)
+check(r is None and "no real PMGR ancestor" in why, "virtual device with no real ancestor refused (%s)" % why)
+r, why = one([tdev(400, b"VIRT", flags=0x10, parents=(999, 0))], 400)
+check(r is None and "999" in why and "not in the table" in why, "missing parent id refused (%s)" % why)
+r, why = one([tdev(400, b"VA", flags=0x10, parents=(401, 0)), tdev(401, b"VB", flags=0x10, parents=(400, 0))], 400)
+check(r is None and "cycle" in why, "cycle of virtuals refused (%s)" % why)
+r, why = one([tdev(400, b"SELF", flags=0x10, parents=(400, 0))], 400)
+check(r is None and "itself" in why, "self parent refused (%s)" % why)
+r, why = one([tdev(400, b"NOREG", psidx=40)], 400)
+check(r is None and "no usable PS register" in why, "real device without a PS register refused (%s)" % why)
+r, why = one([tdev(400, b"VIRT", flags=0x10, parents=(401, 0)), tdev(401, b"NOREG", psidx=40)], 400)
+check(r is None and "NOREG" in why, "virtual whose real parent has no PS register refused (%s)" % why)
+r, why = one([tdev(400, b"REAL", psidx=1, parents=(401, 0)), tdev(401, b"NOREG2", psidx=40)], 400)
+check(r is None and "NOREG2" in why, "real device whose own parent has no register refused (%s)" % why)
+r, why = one([tdev(400, b"D1", flags=0x10, parents=(ATC_COM, 0)), tdev(400, b"D2", flags=0x10, parents=(ATC_AON, 0))], 400)
+check(r is None and "twice" in why, "id listed twice with different content refused (%s)" % why)
+r, why = one([tdev(400, b"V", flags=0x10, parents=(0, ATC_COM))], 400)
+check(r and [x[0] for x in r] == [ATC_COM], "parent id 0 means none; the second parent slot is read")
+r, why = one([tdev(400, b"V", flags=0x10, parents=(0, 0))], 400)
+check(r is None, "virtual with only zero parents refused")
+# bare dict without .parents (older callers): only real devices, as before
+r, why = e2.resolve_gate({5: ("ATC0_USB", 0x23d280098)}, 5)
+check(r == [(5, "ATC0_USB", 0x23d280098)], "bare dict: real device resolves to itself")
+r, why = e2.resolve_gate({5: ("ATC0_USB", 0x23d280098)}, 6)
+check(r is None, "bare dict: unknown id refused")
+
+# u8-id layout: ids from byte 3, four parent bytes at 4..7
+u8 = bytearray(0x30 * 3)
+for i, (nid, nm, fl, par, ps_i) in enumerate([(1, b"ANS2", 0, (0, 0, 0, 0), 0), (2, b"REAL", 0, (0, 0, 0, 0), 1), (3, b"VIRT", 0x10, (2, 0, 0, 0), 0)]):
+    b = i * 0x30
+    u8[b], u8[b + 3] = fl, nid
+    u8[b + 4:b + 8] = bytes(par)
+    u8[b + 0x0a] = 2 if nm == b"ANS2" else 0
+    u8[b + 0x0b] = ps_i
+    u8[b + 0x20:b + 0x20 + len(nm)] = nm
+ps_u8 = struct.pack("<III", 0, 0x3e0, 0) + struct.pack("<III", 0, 0x500, 0)
+u8adt = FakeAdt([Node("/arm-io/pmgr", [(e2.PMGR0, 0x14000), (e2.PMGR1, 0x4000), (0x23b740000, 0x4000)], {"devices": bytes(u8), "ps-regs": ps_u8})])
+d = e2.pmgr_devices(u8adt, lambda s: None)
+r, why = e2.resolve_gate(d, 3)
+check(r == [(2, "REAL", e2.PMGR0 + 0x500)], "8-bit id layout: virtual 3 -> parent byte 2")
+
 print("\n%s: %d failure(s)" % ("FAIL" if FAILED else "PASS", len(FAILED)))
 sys.exit(1 if FAILED else 0)
