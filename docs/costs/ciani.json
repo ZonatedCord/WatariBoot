@@ -99,11 +99,11 @@
     "c2873c47f1cc": {
       "models": {
         "claude-opus-5-5": {
-          "cache_read": 13551734,
-          "cache_write_1h": 172503,
+          "cache_read": 16506620,
+          "cache_write_1h": 180036,
           "cache_write_5m": 0,
-          "input": 186,
-          "output": 55402
+          "input": 214,
+          "output": 61441
         }
       }
     },
@@ -166,6 +166,17 @@
           "cache_write_5m": 0,
           "input": 12,
           "output": 7354
+        }
+      }
+    },
+    "fff611a54690": {
+      "models": {
+        "claude-opus-5-5": {
+          "cache_read": 25615736,
+          "cache_write_1h": 463365,
+          "cache_write_5m": 0,
+          "input": 230,
+          "output": 79146
         }
       }
     }
