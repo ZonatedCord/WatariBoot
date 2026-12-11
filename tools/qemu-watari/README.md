@@ -22,6 +22,16 @@ QEMU's own device models were read for the API (`pl031.c`, `or-irq.h`, `virt.c`)
 | `0001-hw-intc-add-watari-aic.patch` | New device `watari-aic` (`hw/intc/watari_aic.c`, `include/hw/intc/watari_aic.h`): AICv1 layout of the t8103 (INFO, WHOAMI as the per-CPU view, EVENT with auto-mask, IPI_SEND/ACK/MASK_SET/MASK_CLR, TARGET_CPU, SW_SET/SW_CLR, MASK_SET/MASK_CLR, HW_STATE); one IRQ output per core. Simplifications are listed at the top of the file. |
 | `0002-hw-arm-virt-add-aic-machine-option.patch` | `virt` machine options `aic=on` and `aic-routes=none\|rtc\|uart\|rtc+uart` (default `rtc+uart`). The GICv3 stays (QEMU provides the `ICH_*` CPU interface only with it, and the M1 has `ICH_*` too). The AIC is mapped at `0x0f004000` (0x8000 bytes, a free hole of the memory map), each CPU's IRQ line becomes the OR (`TYPE_OR_IRQ`) of the GIC and AIC outputs, and the selected devices (PL031 RTC, PL011 UART0) are wired to AIC inputs instead of GIC SPIs. The AIC input number of a device is its usual SPI number (RTC 2, UART0 1), so a layer that exposes AIC hwirq `h` as vINTID `32 + h` (the intr_map rule) keeps the INTIDs that the FDT / ACPI already announce. The FDT gets a node `watari-aic@f004000`: `compatible = "watari,aic-v1"`, `reg`, `watari,num-irq`, `watari,num-cpu`, `watari,routed-irqs`. |
 | `0003-hw-arm-virt-add-ram-base-option.patch` | `virt` option `ram-base=<n GiB>`: guest RAM base (default 1 GiB), e.g. `ram-base=0x800000000` as on the M1 (all M1 RAM is above 4 GiB). |
+| `0004-target-arm-add-watari-m1-cpu.patch` | CPU type `watari-m1` (`-cpu watari-m1`): M1 ID registers (HF-03, HF-04), no EL3, no PMUv3, `HCR_EL2.E2H` stuck at 1 (HF-08), E-core MIDR, CNTFRQ 24 MHz, `ICH_VTR_EL2 = 0x90580007` (HF-07) behind a flag `ARMCPU.wm1_ids`. |
+| `0005-hw-arm-add-wm1-var-and-sysregs.patch` | `hw/arm/watari_m1_{var,sysregs}.c`: the variant table (`wm1-var`, ledger rows with alternatives) and the Apple system registers (part 1: `VM_TMR_FIQ_ENA_EL2`); P-core MIDR, the E2H0 variant. |
+| `0006-hw-arm-add-wm1-fiq-hub.patch` | `hw/arm/watari_m1_hub.c`: the one writer of each core's FIQ pin: guest and EL2 timers behind the gate bits, plus the GIC FIQ as a source; exit counters. |
+| `0007-hw-arm-virt-add-m1-like-machine-option.patch` | `virt` option `m1-like=on` (+ `m1-soc`, `wm1-var`, `wm1-trace`): `watari-m1` cores with the real MPIDRs, PSCI disabled, timers to the hub, AIC at 0x23b100000 (window 0xc000), project FDT through `-dtb`. |
+| `0008-hw-arm-add-wm1-uart-and-wdt.patch` | `hw/arm/watari_m1_{uart,wdt}.c`: the S5L UART (0x235200000, AIC IRQ 605) and the watchdog (0x23d2b0000, reset = guest reset request). |
+| `0010-hw-arm-add-wm1-dart-and-dwc3-xhci.patch` | Part 3 (machine option `wm1-usb=on`, needs `m1-like=on`): `hw/arm/watari_m1_dart.c` (two DARTs of USB controller 0 at 0x3_82f0_0000 and 0x3_82f8_0000: PARAMS, TCR, TTBR, CONFIG lock, ERROR, STREAMS_ENABLE; bypass `full36`/`trunc32`/`fault`, a simplified 3-level 16 KB translation, six initial states, AIC 781) and `hw/arm/watari_m1_dwc3.c` (DWC3 window 0xcd00 at 0x3_8228_0000 with GCTL, GSNPSID, GHWPARAMS0; QEMU's own `sysbus-xhci` behind it, its DMA through an IOMMU region that asks both DARTs; AIC 777). `hcd-xhci` gets one property, `wm1-ac64` (HCCPARAMS1.AC64, default on = stock). `ARM_VIRT` selects `USB_XHCI_SYSBUS`. Not modelled: coherency (QEMU has no cache), PHY, tipd, VBUS, the Apple vendor block, a TLB, DAPF, the real Apple PTE format, the twin controller dwc3_1. |
+
+The model behind 0004-0010 is written from `docs/design/m1-like-bench/HARDWARE-FACTS.md` only; every hunk cites an `HF-nn` row (`tools/m1bench/check_facts.py`). The MIT bench tooling that drives it is in `tools/m1bench/`.
+
+`tools/qemu-watari/check-patches.sh` applies the whole series to the pristine tarball (only the files it edits are extracted into a temporary directory) with no fuzz and no reject, without building anything.
 
 ## Build
 
@@ -30,7 +40,9 @@ tarball in `$WATARI_DATA/qemu-watari/dl/` (downloaded by hand after the Time Mac
 the script):
 
 ```
-curl -fLO https://download.qemu.org/qemu-11.1.2.tar.xz      # 135 MB, into $WATARI_DATA/qemu-watari/dl/
+# The tarball is already in $WATARI_DATA/qemu-watari/dl/ (with its .sig). Only if it is lost: Time Machine backup first, Marco's go,
+# then: curl -fLO https://download.qemu.org/qemu-11.1.2.tar.xz   (135 MB). build.sh checks the pinned sha256 only; the .sig is
+# stored but NOT verified (that would need the QEMU release signer's public key, a possible download: backup rule).
 tools/qemu-watari/build.sh             # unpack, patch, configure --target-list=aarch64-softmmu, ninja
 tools/qemu-watari/build.sh --clean     # start from the tarball again (after changing a patch)
 ```
@@ -64,3 +76,5 @@ tree: `cd /private/tmp/watari-qemu/src && diff -urN orig/<dir> qemu-11.1.2/<dir>
 - **Built and working:** the series (0001-0003) compiles offline (one fix: `qapi/error.h` in `watari_aic.c`), `run-m1-6.sh` PASSES and
   `el2/boot/run-aic.sh` (test guest G1-G12 on `aic=on`) PASSES. Patch 0003 adds `ram-base=` (RAM above 4 GiB).
 - **Not covered:** plat_m1 itself (Apple FIQ timer, fast IPI, Apple sysregs): no QEMU model, see `re/qemu-aic-bench.md`.
+
+The MIT-licensed bench tooling (run script, report, fact checker, parking stub) is deliberately NOT in this directory: it lives in `tools/m1bench/` (docs/design/m1-like-bench/, ADR draft-m1-bench-qemu-patch-licence).

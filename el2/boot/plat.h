@@ -80,6 +80,7 @@ struct wel2_platform {
 	 * 1 (the maintenance enables were quenched: the cached ICH_HCR_EL2 is stale) or 2 (not clearable: fatal). */
 	int (*maint_backstop)(unsigned me);
 	void (*stats)(void);                                /* cpuif_stats(): platform counters */
+	void (*intr_sum)(struct wel2_intr_sum *s);          /* photo diagnostics: add the platform's interrupt counters (M1: FIQ module); may be NULL */
 };
 
 /* The M1 PSCI state (plat_m1.c), used by psci.c when g_plat->native_psci. */

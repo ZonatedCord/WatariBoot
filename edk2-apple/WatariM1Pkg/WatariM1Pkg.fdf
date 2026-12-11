@@ -141,6 +141,9 @@ READ_LOCK_STATUS   = TRUE
   INF MdeModulePkg/Universal/SmbiosDxe/SmbiosDxe.inf
   INF WatariM1Pkg/Drivers/WatariM1SmbiosDxe/WatariM1SmbiosDxe.inf
   INF WatariM1Pkg/Application/WatariM1SelfTest/WatariM1SelfTest.inf
+!if $(WATARI_M1_USBPROBE) == TRUE
+  INF WatariM1Pkg/Drivers/WatariUsbProbeDxe/WatariUsbProbeDxe.inf
+!endif
 
 [FV.FVMAIN_COMPACT]
 FvAlignment        = 16

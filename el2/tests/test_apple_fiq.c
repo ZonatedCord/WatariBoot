@@ -576,8 +576,60 @@ static void t_init_ich_hcr_off_first(void)
 	CHECK_EQ(FS.log[0].val, 0);
 }
 
+/* A guest timer firing behind a closed gate (HF-17 ignored by the hardware): its own counter, still spurious, and the
+ * storm guard fires exactly as before. */
+static void t_gate_closed_timer_counted_and_still_spurious(void)
+{
+	fresh();
+	ready();
+	C.spurious_budget = 3;
+	FS.r[APPLE_SR_VM_TMR_FIQ_ENA] = VM_TMR_FIQ_P;                    /* V gate closed */
+	FS.r[APPLE_SR_CNTV_CTL_EL02] = CNT_CTL_ENABLE | CNT_CTL_ISTATUS;
+	for (int i = 0; i < 3; i++)
+		CHECK_EQ(apple_fiq_handle(&C), 0);
+	CHECK_EQ(C.st.gate_closed_timer, 3);
+	CHECK_EQ(C.st.spurious, 3);
+	CHECK_EQ(C.st.vtimer, 0);
+	CHECK_EQ(FS.r[APPLE_SR_CNTV_CTL_EL02], CNT_CTL_ENABLE | CNT_CTL_ISTATUS);   /* the guest's control is untouched */
+	CHECK_EQ(apple_fiq_handle(&C), APPLE_FIQ_STORM);
+	CHECK_EQ(C.st.storms, 1);
+	CHECK_EQ(C.st.gate_closed_timer, 4);
+	/* the guest timer stays asserted: the storm path never writes the guest's control */
+	CHECK_EQ(FS.r[APPLE_SR_CNTV_CTL_EL02], CNT_CTL_ENABLE | CNT_CTL_ISTATUS);
+}
+
+static void t_gate_open_or_idle_timer_not_counted(void)
+{
+	fresh();
+	ready();
+	FS.r[APPLE_SR_CNTV_CTL_EL02] = CNT_CTL_ENABLE | CNT_CTL_ISTATUS;  /* open gate: a real cause */
+	CHECK_EQ(apple_fiq_handle(&C), APPLE_FIQ_VTIMER);
+	FS.r[APPLE_SR_CNTV_CTL_EL02] = 0;
+	FS.r[APPLE_SR_VM_TMR_FIQ_ENA] = 0;                                /* closed gate, timer idle */
+	CHECK_EQ(apple_fiq_handle(&C), 0);
+	CHECK_EQ(C.st.gate_closed_timer, 0);
+}
+
+static void t_stats_add_sums_every_core(void)
+{
+	struct apple_fiq_stats a = { .fiq = 2, .spurious = 1, .storms = 1, .gate_closed_timer = 5, .spurious_max_run = 3 };
+	struct apple_fiq_stats b = { .fiq = 3, .spurious = 4, .gate_closed_timer = 2, .spurious_max_run = 7 };
+	struct apple_fiq_stats t = { 0 };
+
+	apple_fiq_stats_add(&t, &a);
+	apple_fiq_stats_add(&t, &b);
+	CHECK_EQ(t.fiq, 5);
+	CHECK_EQ(t.spurious, 5);
+	CHECK_EQ(t.storms, 1);
+	CHECK_EQ(t.gate_closed_timer, 7);
+	CHECK_EQ(t.spurious_max_run, 7);
+}
+
 int main(void)
 {
+	RUN(t_gate_closed_timer_counted_and_still_spurious);
+	RUN(t_gate_open_or_idle_timer_not_counted);
+	RUN(t_stats_add_sums_every_core);
 	RUN(t_ipi_value);
 	RUN(t_ipi_send_one_write_global_only);
 	RUN(t_init_resets_timers_before_gate);

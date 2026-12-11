@@ -7,7 +7,12 @@
 #   3 guest, x2r10g10b10                                                    "
 #   4 guest, x8r8g8b8                                                       "
 #   5 band,  x2r10g10b10, wel2.abi=fdt wel2.gfdt=build: no info block (G12 skips); the guest FDT read back from guest RAM has the
-#     simple-framebuffer node of the guest part, fb-mode "band", and /memory does not cover the fake panel.
+#     simple-framebuffer node, fb-mode "band", and /memory does not cover the fake panel. F-44: with an x2r10g10b10 panel the node is the
+#     SHADOW the layer converts (x8r8g8b8, base = the "fb shadow at" line, /memory clear of it too), not the panel.
+#   6 the same with wel2.fbshadow=off: the node is the panel itself, format x2r10g10b10 (the pre-F-44 behaviour).
+# F-44: with an x2r10g10b10 panel (runs 1, 3, 5) the guest is given the x8r8g8b8 shadow (G12 reports x8r8g8b8 and still reads its bars back) and
+# the layer converts it into the panel; the panel check below is unchanged: at the hold (the layer converts every row first) every guest-part
+# pixel is the bar colour in the PANEL's format, i.e. the conversion is exact.
 # Each run is held at the guest's final SYSTEM_RESET (wel2.hold=1: QEMU stays up); the script then dumps the fake panel with the QEMU
 # monitor (pmemsave) and checks it from outside, pixel by pixel, in Python:
 #   guest part (rows >= the band, or every row in guest mode): every pixel is the bar colour of its quarter of the width, in the
@@ -32,13 +37,14 @@ OUT=build-chain
 HOLDMSG="Watari EL2: HOLD: take the photo, then hold the power button"
 total_rc=0
 
-# run_case <name> <fakefb|fakefb8> <band|guest> <info|fdt>
+# run_case <name> <fakefb|fakefb8> <band|guest> <info|fdt> [extra boot arguments]
 run_case() {
-    local name="$1" fake="$2" mode="$3" abi="$4"
+    local name="$1" fake="$2" mode="$3" abi="$4" extra="${5:-}"
     local tag="fb-$name" rc=0
     local LOG=$OUT/$tag-uart.log SOCK=$OUT/$tag-mon.sock DUMP=$OUT/$tag.bin DTB=$OUT/$tag-guest.dtb
     local ARGS="wel2.guest=0x40280000 wel2.hold=1 wel2.cpuif=$CPUIF wel2.$fake=${W}x${H} wel2.fb=$mode"
     [ "$abi" = fdt ] && ARGS="$ARGS wel2.abi=fdt wel2.gfdt=build"
+    [ -n "$extra" ] && ARGS="$ARGS $extra"
     [ -n "${WEL2_ARGS:-}" ] && ARGS="$ARGS $WEL2_ARGS"
     rm -f "$SOCK" "$DUMP" "$DTB"
     : > "$LOG"
@@ -56,12 +62,13 @@ run_case() {
     done
     tr -d '\r' < "$LOG" > $OUT/$tag-uart.txt
     local T=$OUT/$tag-uart.txt
-    local BASE STRIDE BAND GBASE GROWS FDT_AT FDT_SZ
+    local BASE STRIDE BAND GBASE GROWS FDT_AT FDT_SZ SHADOW
     BASE=$(grep -a "Watari EL2: framebuffer at " $T | head -1 | sed 's/.*at //')
     STRIDE=$(grep -a "  stride = " $T | head -1 | sed 's/.*= \([0-9]*\).*/\1/')
     BAND=$(grep -a "  band rows = " $T | head -1 | sed 's/.*= \([0-9]*\).*/\1/')
     GBASE=$(grep -a "  guest part at " $T | head -1 | sed 's/.*at //')
     GROWS=$(grep -a "  guest rows = " $T | head -1 | sed 's/.*= \([0-9]*\).*/\1/')
+    SHADOW=$(grep -a "Watari EL2: fb shadow at " $T | head -1 | sed 's/.*at //')
     FDT_AT=$(grep -a "guest FDT at " $T | head -1 | sed 's/.*guest FDT at //')
     FDT_SZ=$(grep -a "  built, " $T | head -1 | sed 's/.*built, \([0-9]*\) bytes.*/\1/')
     grep -aE "framebuffer at|bench panel|wel2.fb =|band rows|guest part|guest rows|stage-2 tables|WARNING|FATAL|UNEXPECTED|halted" $T | head -12
@@ -101,6 +108,12 @@ EOF
     kill "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null
     [ "$HELD" = 1 ] && echo "ok: the guest ran to its final SYSTEM_RESET and the layer held" || { echo "FAIL: no HOLD message"; rc=1; }
     grep -v "not 2 MB aligned" $T | grep -q "UNEXPECTED\|FATAL\|unhandled guest\|non-PSCI SMC\|WARNING" && { echo "FAIL: unexpected event or warning reported"; rc=1; }
+    # F-44: the shadow exists exactly when the panel is x2r10g10b10 and it was not switched off
+    if [ "$fake" = fakefb ] && ! echo "$ARGS" | grep -q "wel2.fbshadow=off"; then
+        [ -n "$SHADOW" ] && echo "ok: fb shadow at $SHADOW (x8r8g8b8 -> x2r10g10b10)" || { echo "FAIL: no fb shadow for an x2r10g10b10 panel"; rc=1; }
+    else
+        [ -z "$SHADOW" ] || { echo "FAIL: an fb shadow where none is wanted ($SHADOW)"; rc=1; }
+    fi
     grep -aq "wel2.fb = $mode" $T || { echo "FAIL: the layer did not report wel2.fb = $mode (plan refused?)"; rc=1; }
     local g
     if [ "$abi" = info ]; then
@@ -168,10 +181,13 @@ EOF
     fi
     if [ "$abi" = fdt ]; then
         if [ -s "$DTB" ]; then
-            python3 -I - "$DTB" "$BASE" "$GBASE" "$W" "$GROWS" "$STRIDE" "$mode" "$fake" <<'EOF' || rc=1
+            python3 -I - "$DTB" "$BASE" "$GBASE" "$W" "$GROWS" "$STRIDE" "$mode" "$fake" "${SHADOW:-}" <<'EOF' || rc=1
 import struct, sys
-dtb, base, gbase, W, grows, stride, mode, fake = sys.argv[1:9]
+dtb, base, gbase, W, grows, stride, mode, fake, shadow = sys.argv[1:10]
 base, gbase, W, grows, stride = int(base, 16), int(gbase, 16), int(W), int(grows), int(stride)
+shadow = int(shadow, 16) if shadow else 0
+if shadow:
+    gbase = shadow                      # F-44: the node is the shadow (x8r8g8b8), not the panel
 b = open(dtb, "rb").read()
 magic, total, off_struct, off_strs = struct.unpack_from(">IIII", b, 0)
 assert magic == 0xd00dfeed, "no FDT magic"
@@ -196,7 +212,7 @@ if len(fb) != 1:
     print("FAIL: %d framebuffer nodes in the guest FDT" % len(fb)); sys.exit(1)
 k, v = fb[0]
 reg = struct.unpack(">4I", v["reg"]); rbase = (reg[0] << 32) | reg[1]; rsize = (reg[2] << 32) | reg[3]
-want = {"compatible": b"simple-framebuffer\0", "format": (b"x2r10g10b10\0" if fake == "fakefb" else b"x8r8g8b8\0"),
+want = {"compatible": b"simple-framebuffer\0", "format": (b"x2r10g10b10\0" if fake == "fakefb" and not shadow else b"x8r8g8b8\0"),
         "width": struct.pack(">I", W), "height": struct.pack(">I", grows), "stride": struct.pack(">I", stride)}
 for p, w in want.items():
     if v.get(p) != w:
@@ -206,15 +222,18 @@ if rbase != gbase or rsize != grows * stride:
 w = [v for kk, v in nodes.items() if kk.endswith("watari,el2")][0]
 if w.get("fb-mode") != (mode + "\0").encode():
     print("FAIL: fb-mode = %r" % w.get("fb-mode")); bad = 1
-for kk, v in nodes.items():
-    if v.get("device_type") == b"memory\0":
-        r = v["reg"]; n = len(r) // 16
+for kk, nv in nodes.items():
+    if nv.get("device_type") == b"memory\0":
+        r = nv["reg"]; n = len(r) // 16
         for i in range(n):
             a, s = struct.unpack_from(">QQ", r, 16 * i)
             if a < base + (grows * stride) and a + s > base:
                 print("FAIL: /memory range 0x%x-0x%x overlaps the fake panel at 0x%x" % (a, a + s, base)); bad = 1
+            if shadow and a < shadow + grows * stride and a + s > shadow:
+                print("FAIL: /memory range 0x%x-0x%x overlaps the framebuffer shadow at 0x%x" % (a, a + s, shadow)); bad = 1
 if bad: sys.exit(1)
-print("ok: guest FDT: %s reg=0x%x/0x%x %dx%d stride %d, fb-mode %s, /memory clear of the panel" % (k.split("/")[-1], rbase, rsize, W, grows, stride, mode))
+print("ok: guest FDT: %s reg=0x%x/0x%x %dx%d stride %d, format %s, fb-mode %s, /memory clear of the panel%s" % (
+    k.split("/")[-1], rbase, rsize, W, grows, stride, v["format"].rstrip(b"\0").decode(), mode, " and of the shadow" if shadow else ""))
 EOF
         else
             echo "FAIL: could not read the guest FDT back"; rc=1
@@ -228,5 +247,6 @@ run_case band-x8r8  fakefb8 band info
 run_case guest-x2r10 fakefb guest info
 run_case guest-x8r8 fakefb8 guest info
 run_case fdt-band fakefb band fdt
+run_case fdt-band-noshadow fakefb band fdt "wel2.fbshadow=off"
 [ $total_rc = 0 ] && echo "PASS: framebuffer hand-over (E9), $SIZE, CPUIF=$CPUIF, ARGS=${WEL2_ARGS:-}"
 exit $total_rc

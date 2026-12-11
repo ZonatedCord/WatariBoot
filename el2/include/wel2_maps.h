@@ -122,6 +122,12 @@ int wel2_s2_build_ram(struct wel2_pt *pt, const struct wel2_range *ranges, unsig
  * after wel2_s2_build / wel2_s2_build_ram. 0, or -1 (wraps, beyond the IPA range, pool exhausted). */
 int wel2_s2_map_fb(struct wel2_pt *pt, uint64_t base, uint64_t size);
 
+/* G1b (watari-usb): map [base, base+size) (rounded outward to the granule) in the guest stage 2 as a READ-ONLY Device window
+ * (S2AP read-only, Device-nGnRnE, never executable). Refused (-1) when any of its pages is already mapped as something other than
+ * Device-nGnRnE (a window inside guest RAM), when it wraps or lies beyond the IPA range, or when the table pool is exhausted
+ * (the tables are then partly built: the caller treats it as fatal). Call after wel2_s2_build / wel2_s2_build_ram. */
+int wel2_s2_map_dev_ro(struct wel2_pt *pt, uint64_t base, uint64_t size);
+
 /* 0, or -1 on bad arguments / pool exhausted. */
 int wel2_s2_build(struct wel2_pt *pt, const struct wel2_ram *ram, const struct wel2_range *holes, unsigned nholes);
 

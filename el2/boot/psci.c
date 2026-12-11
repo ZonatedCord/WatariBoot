@@ -18,6 +18,9 @@
 #include "wel2_coreidx.h"
 #include "wel2_cpu_start.h"
 #include "wel2_vmpidr.h"
+#include "wel2_diag.h"
+
+struct wel2_psci_rec g_psci_rec;       /* photo diagnostics (INTERFACES 7.6): counted and kept under the big lock */
 
 #define PSCI_VERSION          0x84000000u
 #define PSCI_CPU_SUSPEND_32   0x84000001u
@@ -63,6 +66,7 @@ static void final_stats(void)
 
 static void __attribute__((noreturn)) psci_system_off(void)
 {
+    fbshadow_stat();
     g_plat->system_off();
     fatal_msg("SYSTEM_OFF returned");
 }
@@ -86,7 +90,9 @@ static unsigned guest_cpu_from_target(uint64_t target)
     return g_vmpidr_m1 ? wel2_vm1_find(target) : cpu_from_mpidr(target);
 }
 
-static int64_t cpu_on(uint64_t target, uint64_t entry, uint64_t ctx, bool is64)
+static unsigned g_cpu_on_idx;   // the core index of the CPU_ON being handled (~0u: not a known core); under the big lock
+
+static int64_t cpu_on_do(uint64_t target, uint64_t entry, uint64_t ctx, bool is64)
 {
     report_bad_core();
     if (!is64) {                                   /* SMC32 convention: 32-bit args */
@@ -99,6 +105,7 @@ static int64_t cpu_on(uint64_t target, uint64_t entry, uint64_t ctx, bool is64)
     if (target & ~PSCI_MPIDR_MASK)
         return PSCI_INVALID_PARAMETERS;
     unsigned idx = guest_cpu_from_target(target);
+    g_cpu_on_idx = idx;
     if (idx == ~0u)
         return PSCI_INVALID_PARAMETERS;
     if (g_vmpidr_m1) {
@@ -153,6 +160,17 @@ static int64_t cpu_on(uint64_t target, uint64_t entry, uint64_t ctx, bool is64)
     }
     put_kn("Watari EL2: PSCI CPU_ON cpu ", idx, " accepted\n");
     return PSCI_SUCCESS;
+}
+
+// The panel's core count (wel2_fb_cpu_on, first band line): every CPU_ON, accepted or not, so a refusal is on the photo too.
+static int64_t cpu_on(uint64_t target, uint64_t entry, uint64_t ctx, bool is64)
+{
+    int64_t r;
+
+    g_cpu_on_idx = ~0u;
+    r = cpu_on_do(target, entry, ctx, is64);
+    wel2_fb_cpu_on(&g_fb, g_cpu_on_idx, r == PSCI_SUCCESS);
+    return r;
 }
 
 /* CPU_OFF: the calling core powers itself down and does not return. DENIED for
@@ -232,7 +250,7 @@ static int64_t features(uint32_t fid)
     }
 }
 
-bool psci_handle(struct frame *f, uint32_t fid)
+static bool psci_dispatch(struct frame *f, uint32_t fid)
 {
     int64_t ret;
 
@@ -262,11 +280,13 @@ bool psci_handle(struct frame *f, uint32_t fid)
         ret = features((uint32_t)f->x[1]);
         break;
     case PSCI_SYSTEM_OFF:
+        diag_tick(true);                   /* the panel keeps the last call, shown as not returned */
         final_stats();
         puts_(g_plat->native_psci ? "Watari EL2: PSCI SYSTEM_OFF -> halt (no firmware)\n"
                                   : "Watari EL2: PSCI SYSTEM_OFF -> forwarding to QEMU firmware (SMC)\n");
         psci_system_off();
     case PSCI_SYSTEM_RESET:                /* 5.11: EDK2 ResetSystem(); M1-4 */
+        diag_tick(true);
         final_stats();
         puts_(g_plat->native_psci ? "Watari EL2: PSCI SYSTEM_RESET -> watchdog (no firmware)\n"
                                   : "Watari EL2: PSCI SYSTEM_RESET -> forwarding to QEMU firmware (SMC)\n");
@@ -281,4 +301,25 @@ bool psci_handle(struct frame *f, uint32_t fid)
     f->x[0] = (uint64_t)ret;
     f->x[1] = f->x[2] = f->x[3] = 0;
     return true;
+}
+
+/* Photo diagnostics (INTERFACES 7.6): every guest PSCI call is counted and the last one kept; a refused call (a negative result, other
+ * than a PSCI_FEATURES probe answering NOT_SUPPORTED, which is counted apart) is also kept as the last refused one, and the first
+ * WEL2_DIAG_REFUSED_LOG of them get a console line. psci_handle answers every function id, so unknown ids and CPU_SUSPEND count here. */
+bool psci_handle(struct frame *f, uint32_t fid)
+{
+    bool ok, log;
+
+    wel2_psci_enter(&g_psci_rec, this_cpu(), fid, f->x[1], f->x[2]);
+    ok = psci_dispatch(f, fid);                    /* does not return for SYSTEM_OFF / SYSTEM_RESET / a successful CPU_OFF: LAST then shows "?" */
+    log = wel2_psci_leave(&g_psci_rec, (int64_t)f->x[0]);
+    if (log) {
+        char line[WEL2_DIAG_LINE_MAX + 32];
+
+        wel2_psci_format_refused(line, sizeof(line), &g_psci_rec.bad);
+        puts_(line);
+        puts_("\n");
+    }
+    diag_tick(log);
+    return ok;
 }

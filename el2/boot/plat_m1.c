@@ -124,10 +124,18 @@ static void m1_kick(unsigned cpu)
     apple_ipi_send(&g_afc[this_cpu()], g_m1.cpu[cpu].reg);
 }
 
+static void m1_stats(void);
+
 static void m1_fiq(struct frame *f)
 {
-    if (apple_fiq_handle(&g_afc[this_cpu()]) & APPLE_FIQ_STORM)
-        fatal_dump(f, 10, "FIQ storm: a source keeps asserting, every FIQ source is masked now");
+    if (apple_fiq_handle(&g_afc[this_cpu()]) & APPLE_FIQ_STORM) {
+        /* The same FIQ statistics as at SYSTEM_OFF, so the cause can be read from the log (UART only: the panel
+         * keeps the reason line). */
+        g_fb_mute = true;
+        m1_stats();
+        g_fb_mute = false;
+        fatal_dump(f, 10, "FIQ storm halt");
+    }
 }
 
 static void m1_timer_resync(unsigned me)
@@ -144,13 +152,8 @@ static void m1_stats(void)
 {
     struct apple_fiq_stats t = { 0 };
 
-    for (unsigned i = 0; i < g_ncpu; i++) {
-        const struct apple_fiq_stats *s = &g_afc[i].st;
-
-        t.fiq += s->fiq; t.vtimer += s->vtimer; t.ptimer += s->ptimer; t.ipi += s->ipi; t.maint += s->maint;
-        t.maint_quenched += s->maint_quenched; t.maint_fatal += s->maint_fatal; t.pmu += s->pmu; t.upmu += s->upmu;
-        t.spurious += s->spurious; t.storms += s->storms;
-    }
+    for (unsigned i = 0; i < g_ncpu; i++)
+        apple_fiq_stats_add(&t, &g_afc[i].st);
     put_kv("Watari EL2: stats: M1 FIQs = ", t.fiq);
     put_kv("Watari EL2: stats:   guest virtual timer (PPI 27) = ", t.vtimer);
     put_kv("Watari EL2: stats:   guest physical timer (PPI 30) = ", t.ptimer);
@@ -160,6 +163,21 @@ static void m1_stats(void)
     put_kv("Watari EL2: stats:   PMU / uncore PMU = ", t.pmu + t.upmu);
     put_kv("Watari EL2: stats:   spurious = ", t.spurious);
     put_kv("Watari EL2: stats:   storms = ", t.storms);
+    put_kv("Watari EL2: stats:   guest timer firing behind a closed gate (FIQ counted as spurious) = ", t.gate_closed_timer);
+}
+
+/* Photo diagnostics (INTERFACES 7.6): the timers and spurious FIQs are counted by the FIQ module; summed here at print time. */
+static void m1_intr_sum(struct wel2_intr_sum *out)
+{
+    for (unsigned i = 0; i < g_ncpu; i++) {
+        const struct apple_fiq_stats *s = &g_afc[i].st;
+
+        out->vtimer += s->vtimer;
+        out->ptimer += s->ptimer;
+        out->maint += s->maint;
+        out->spurious += s->spurious;
+        out->unexpected += s->storms;
+    }
 }
 
 /* ---- the IRQ path (T6d) ------------------------------------------------------------------------------------- */
@@ -361,4 +379,5 @@ const struct wel2_platform plat_m1 = {
     .timer_resync = m1_timer_resync,
     .maint_backstop = m1_maint_backstop,
     .stats = m1_stats,
+    .intr_sum = m1_intr_sum,
 };

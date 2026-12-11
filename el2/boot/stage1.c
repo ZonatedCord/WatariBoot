@@ -87,6 +87,8 @@ bool guest_ram_contains(uint64_t pa)
     if (!g_plat->m1_memory && !g_nguest_ram) {   /* QEMU: one span, unless wel2.split cut it into g_guest_ram[] */
         if (g_pmlog_hole && pa >= g_pmlog_base && pa - g_pmlog_base < g_pmlog_size)
             return false;
+        if (g_fbs.hole && pa >= g_fbs.base && pa - g_fbs.base < g_fbs.size)    /* F-44: the framebuffer shadow is not guest RAM */
+            return false;
         return pa >= g_ram_base && pa < guest_ram_span_end();
     }
     for (unsigned i = 0; i < g_nguest_ram; i++)
@@ -108,17 +110,25 @@ unsigned guest_ranges(struct wel2_range *out)
 
     out[0].base = g_carve_base + g_carve_size;
     out[0].size = top > out[0].base ? top - out[0].base : 0;
-    if (g_pmlog_hole && out[0].size) {            /* T16j: the ring is not guest RAM (the M1 and wel2.split cut g_guest_ram[] itself) */
-        struct wel2_range cut[2];
+    unsigned n = out[0].size ? 1 : 0;
+
+    /* The cuts that are holes of the one span (QEMU without wel2.split): T16j's ring and F-44's framebuffer shadow, each removed
+     * exactly from whatever pieces are left. stage1_build / fbshadow_start checked that every cut fits the array. */
+    for (unsigned k = 0; k < 2 && n; k++) {
+        bool on = k == 0 ? g_pmlog_hole : g_fbs.hole;
+        uint64_t cb = k == 0 ? g_pmlog_base : g_fbs.base, cs = k == 0 ? g_pmlog_size : g_fbs.size;
+        struct wel2_range cut[WEL2_MAX_GUEST_RANGES];
         unsigned nc = 0;
 
-        if (wel2_ranges_carve(out, 1, g_pmlog_base, g_pmlog_size, cut, 2, &nc))
-            return 1;                             /* cannot happen: stage1_build checked that the cut leaves at most two pieces */
+        if (!on)
+            continue;
+        if (wel2_ranges_carve(out, n, cb, cs, cut, WEL2_MAX_GUEST_RANGES, &nc))
+            return n;                             /* cannot happen: the cut left at most one more piece than before */
         for (unsigned i = 0; i < nc; i++)
             out[i] = cut[i];
-        return nc;
+        n = nc;
     }
-    return out[0].size ? 1 : 0;
+    return n;
 }
 
 /* The S5L console UART window found in the FDT (0 = none: PL011). Read by stage2_init to keep it from the guest. */

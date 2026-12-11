@@ -366,6 +366,13 @@ int guest_fdt_build(void *buf, uint32_t cap, const struct wel2_gfdt_in *in, uint
 	for (unsigned i = 0; i < in->nranges; i++)
 		if (in->ranges[i].size == 0 || in->ranges[i].base + in->ranges[i].size < in->ranges[i].base)
 			return -1;
+	if (in->usb.nwin) {
+		if (in->usb.nwin > WEL2_USB_NWIN || !in->usb.mode || !in->usb.win[0].name)
+			return -1;
+		for (unsigned i = 0; i < in->usb.nwin; i++)
+			if (!in->usb.win[i].name || !in->usb.win[i].size || in->usb.win[i].base + in->usb.win[i].size < in->usb.win[i].base)
+				return -1;
+	}
 	if (cap > WEL2_GFDT_MAX)                         /* the same bound for every caller, whatever buffer it passes */
 		cap = WEL2_GFDT_MAX;
 	wel2_fdtw_init(&w, buf, cap);
@@ -478,6 +485,32 @@ int guest_fdt_build(void *buf, uint32_t cap, const struct wel2_gfdt_in *in, uint
 		wel2_fdtw_end(&w);
 	}
 	wel2_fdtw_end(&w);
+
+	/* watari-usb G1b: the windows the layer mapped READ-ONLY into stage 2 and the facts a guest-side reader needs. Private to the
+	 * firmware's WatariUsbProbeDxe (nothing in EDK2 or Windows reads it); watari,gsiv is a private property, not `interrupts`
+	 * (that would need an interrupt-parent here). Absent when the member is zero: the blob is then byte-identical. */
+	if (in->usb.nwin) {
+		const char *names[WEL2_USB_NWIN];
+		uint32_t reg[4 * WEL2_USB_NWIN];
+
+		for (unsigned i = 0; i < in->usb.nwin; i++) {
+			names[i] = in->usb.win[i].name;
+			reg[4 * i + 0] = (uint32_t)(in->usb.win[i].base >> 32);
+			reg[4 * i + 1] = (uint32_t)in->usb.win[i].base;
+			reg[4 * i + 2] = (uint32_t)(in->usb.win[i].size >> 32);
+			reg[4 * i + 3] = (uint32_t)in->usb.win[i].size;
+		}
+		unit_name(name, sizeof(name), "watari-usb@", in->usb.win[0].base);
+		wel2_fdtw_begin(&w, name);
+		wel2_fdtw_prop_str(&w, "compatible", "watari,usb-host");
+		wel2_fdtw_prop_cells(&w, "reg", reg, 4 * in->usb.nwin);
+		wel2_fdtw_prop_strlist(&w, "reg-names", names, in->usb.nwin);
+		wel2_fdtw_prop_str(&w, "watari,mode", in->usb.mode);
+		wel2_fdtw_prop_u32(&w, "watari,ctl", in->usb.ctl);
+		wel2_fdtw_prop_u32(&w, "watari,gsiv", in->usb.gsiv);
+		wel2_fdtw_prop_u32(&w, "watari,powered", in->usb.powered);
+		wel2_fdtw_end(&w);
+	}
 
 	wel2_fdtw_begin(&w, "chosen");
 	if (in->fb) {
