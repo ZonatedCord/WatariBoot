@@ -33,3 +33,9 @@ Prompt `ralph/PROMPT-m3a.md`, tasks `ralph/TASKS-m3a.md` (T1-T16: fixes from the
 /ralph-loop "Run the instructions in ralph/PROMPT-m3a.md" --completion-promise "RALPH STOP" --max-iterations 40
 ```
 If a usage limit stops the loop, start the same command again in the same session on the same branch: Ralph resumes from `TASKS-m3a.md`/`PROGRESS-m3a.md`.
+
+## G2 night (2026-12-11)
+Prompt `ralph/PROMPT-g2.md`, tasks `ralph/TASKS-g2.md` (G2-1..G2-9: gate G2 in code and on the bench, the layer canary, the day-6 procedure and bundles, a brief for the dedicated DART driver), log `ralph/PROGRESS-g2.md`. Branch `ralph/g2-night`. Keep the data disk plugged in.
+```
+/ralph-loop "Run the instructions in ralph/PROMPT-g2.md" --completion-promise "RALPH STOP" --max-iterations 25
+```
