@@ -7,7 +7,7 @@
 > **Watari Boot: Native Windows on Apple Silicon**: an open research project to dual-boot Windows 11 ARM64 on Apple Silicon Macs, starting from the M1.
 
 > [!WARNING]
-> **Not usable yet.** Watari Boot is an early-stage research project. On a real M1, Windows now starts on top of our layer and reaches the first page of Windows Setup, with wrong colours and no keyboard or storage yet (2026-11-24). Those runs need a second Mac connected over USB as a debug host, and they write nothing to the M1's disk. Everything you can try yourself runs in **QEMU** on a Mac and never touches your Mac's disk or boot configuration. Do not expect a usable Windows install on Apple Silicon from this repository today.
+> **Not usable yet.** Watari Boot is an early-stage research project. On a real M1, Windows now starts on top of our layer and reaches the first page of Windows Setup with the right colours (2026-12-11), but with no keyboard or storage yet. Those runs need a second Mac connected over USB as a debug host, and they write nothing to the M1's disk. Everything you can try yourself runs in **QEMU** on a Mac and never touches your Mac's disk or boot configuration. Do not expect a usable Windows install on Apple Silicon from this repository today.
 
 ## What we are trying to do
 
@@ -56,8 +56,10 @@ Everything else stays native: cores, memory, and real peripherals (which still n
 | · day 2: the layer runs on the M1 at EL2 and hands over to a guest | ✅ 2026-11-13 |
 | · our EDK2 runs on the layer on the M1; Windows' boot manager starts from a 713 MiB RAM disk | ✅ 2026-11-16 |
 | · the M1 has no standard Arm PMU: `HACR_EL2[56]` routes those accesses to the layer, which emulates them; **Windows reaches its boot logo and the kernel**, then stops with `INTERNAL_POWER_ERROR` (0xA0, F-43, fixed on 2026-11-24) | ✅ 2026-11-17 |
-| · **Windows Setup's first page on the real M1**, with one core and with eight. Colours are wrong (F-44), no input or storage | ✅ 2026-11-24 |
-| Watari EL2: **M3b**: past Setup's driver page on the real M1, then USB input and storage | ⏭️ next |
+| · **Windows Setup's first page on the real M1**, with one core and with eight; no input or storage | ✅ 2026-11-24 |
+| · day 5: **colours right on the M1 panel** (F-44, shadow framebuffer), with one core and with eight | ✅ 2026-12-11 |
+| · day 5: **USB, read-only gates**: the DART of both USB controllers allows bypass (G1), confirmed from inside the layer on controller 1 (G1b). The 15-minute soak was not completed and is repeated next | ✅ 2026-12-11 |
+| Watari EL2: **M3b**: USB input and storage, then past Setup's driver page on the real M1. Next steps: G2 (DWC3 register writes, no DMA), then G3 (DMA). DART bypass is the **provisional** route; the definitive one is a dedicated DART driver ([ADR](docs/adr/draft-usb-dma-route.md)) | ⏭️ next |
 
 Current state and next steps: [docs/STATUS.md](docs/STATUS.md). Estimated time to a usable Windows on a real M1 (desktop, storage, keyboard, USB): months, not weeks.
 
@@ -71,6 +73,7 @@ Requirements: an Apple Silicon Mac, Homebrew, plenty of disk space (we keep 75�
 
 ```sh
 make -C tools/acpigen test          # host tests of the ACPI table generator
+make -C el2 test                    # host tests of the Watari EL2 layer (vGIC model, …)
 tools/build-edk2.sh                 # EDK2 ArmVirtQemu with our HVF fix
 tools/run-qemu-windows.sh           # Windows 11 ARM64 in QEMU (window)
 tools/build-edk2-watari.sh          # our EDK2 platform (WatariAcpiOverride, …)
@@ -85,9 +88,9 @@ Paths, options and caveats: [tools/](tools/) and the [plan](docs/PLAN.md).
 | [el2/](el2/) | **Watari EL2**, the layer: boot code, vGIC model and its host tests, a test guest |
 | [re/](re/) | research notes (Windows ARM64 HAL, interrupts, M1 FIQ/timer, prior art, Plan B feasibility, hardware-day results) |
 | [docs/](docs/) | plan, status, session diaries, ADRs, designs, failures, hardware procedures ([docs/procedures/](docs/procedures/)), a guide for newcomers ([docs/learn/](docs/learn/)) |
-| [edk2-apple/WatariM1Pkg/](edk2-apple/WatariM1Pkg/) | our EDK2 platform for the M1 (GOP on the panel, RAM disk, ACPI tables for the j293) |
+| [edk2-apple/WatariM1Pkg/](edk2-apple/WatariM1Pkg/) | our EDK2 platform for the M1 (GOP on the panel, RAM disk, ACPI tables for the j293, a read-only USB probe driver) |
 | [edk2-apple/WatariQemuPkg/](edk2-apple/WatariQemuPkg/) | our EDK2 drivers for the QEMU bench (ACPI override, timer-as-FIQ experiment, parking protocol) |
-| [tools/](tools/) | `acpigen` (ACPI table generator + tests), build and QEMU scripts, unattended install, token counter |
+| [tools/](tools/) | `acpigen` (ACPI table generator + tests), build and QEMU scripts, unattended install, host-side scripts for the hardware days ([tools/m3a/](tools/m3a/)), token counter |
 | [ralph/](ralph/) | prompts and logs of the autonomous agent loops |
 
 ## Team
