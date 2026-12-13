@@ -2,7 +2,7 @@
 # G2 night: progress
 
 ## HANDOFF
-Window A in progress (started 2026-12-13 23:50). G2-1 done; G2-2, G2-3, G2-4 next (parallel Sonnet agents).
+Window A in progress (started 2026-12-13 23:50). G2-1 done, PR 104 open. In flight since 00:05, Sonnet agents in their own worktrees, all based on c0d7831: G2-2 (loader), G2-3 (layer host, only agent allowed to run QEMU), G2-4 (DWC3 host init + --usbhost build), G2-7 (day-6 procedure), G2-9 (DART brief). If a window ends before they are merged: their branches are `worktree-agent-*` created after 00:00 on 2026-12-14 (check `git worktree list` and `git log c0d7831..<branch>`), review and merge them into ralph/g2-night after verifying.
 
 ## Log
 
