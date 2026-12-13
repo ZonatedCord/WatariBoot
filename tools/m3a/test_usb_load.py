@@ -3,7 +3,7 @@
 """Host test of the watari-usb G1b loader side: tools/m3a/usb_power.py and `watari-load.py --usb probe` and `--usb host --gate G2` (U-8).
 Run: python3 -I tools/m3a/test_usb_load.py   (no device, no m1n1 checkout, nothing downloaded)
 Asserts: the power check reads and never writes; the mask; every refusal happens before the first proxy write; the boot arguments are
-exactly `wel2.usb=probe wel2.usb.ctl=N wel2.usb.powered=0x7`; wel2.usb* in --args and host|dma anywhere are refused; D0 sends no wel2
+exactly `wel2.usb=probe wel2.usb.ctl=N wel2.usb.powered=0x7` (probe) or `wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=N wel2.usb.powered=0x7` (host + --gate G2); wel2.usb* in --args and host|dma|gate tokens are refused unless the loader generated them (host needs --gate G2, dma never); D0 sends no wel2
 argument; the argument-length guard."""
 import contextlib
 import hashlib
@@ -247,8 +247,30 @@ with tempfile.TemporaryDirectory() as tmp:
         rc, out = run(EDK + ["--usb", "host", "--gate", "G2", "--args", bad], t, tmp)
         check(rc == 2 and not any(x in names(t) for x in ("malloc", "writemem", "kboot_set_chosen", "kboot_boot")), "--usb host --gate G2 --args %r refused" % bad)
         t = Fake()
-        rc, out = run(EDK + ["--gate", "G2", "--args", bad], t, tmp)
-        check(rc == 2 and t.calls == [], "--gate G2 (no host) --args %r refused before any proxy call" % bad)
+        rc, out = run(EDK + ["--usb", "probe", "--args", bad], t, tmp)
+        check(rc == 2 and not any(x in names(t) for x in ("malloc", "writemem", "kboot_set_chosen", "kboot_boot")), "--usb probe --args %r refused by the scan" % bad)
+    for bad in ("wel2.usb=host", "wel2.usb.gate=G2"):
+        t = Fake()
+        rc, out = run(EDK + ["--usb", "probe", "--args", bad], t, tmp)
+        check(rc == 2 and not any(x in names(t) for x in ("malloc", "writemem", "kboot_set_chosen", "kboot_boot")), "--usb probe --args %r refused" % bad)
+    for bad in ("wel2.hold=1\twel2.usb=host", " wel2.usb=host", "  wel2.usb.gate=G2", "wel2.usb.gateX=1", "wel2.usb=host\twel2.usb.gate=G2"):
+        t = Fake()
+        rc, out = run(EDK + ["--args", bad], t, tmp)
+        check(rc == 2 and t.calls == [], "--args %r (tab / leading space / gateX) refused before any proxy call" % bad)
+        t = Fake()
+        rc, out = run(EDK + ["--usb", "host", "--gate", "G2", "--args", bad], t, tmp)
+        check(rc == 2 and not any(x in names(t) for x in ("malloc", "writemem", "kboot_set_chosen", "kboot_boot")), "--usb host --gate G2 --args %r refused" % bad)
+    t = Fake()
+    rc, out = run(EDK + ["--usb", "host", "--gate", "G2", "--args", "wel2.usb=host"], t, tmp)
+    check(rc == 2 and "kboot_boot" not in names(t), "duplicate wel2.usb=host (loader + --args) refused")
+    exp = ["wel2.usb=host", "wel2.usb.gate=G2", "wel2.usb.ctl=0", "wel2.usb.powered=0x7"]
+    check(wl.check_usb_args(None, " ".join(exp), exp) is None, "check_usb_args: exact expected tokens pass")
+    for ba, why in ((" ".join(exp + ["wel2.usb=host"]), "duplicate"), (" ".join(exp[:3]), "missing token"), (" ".join(exp + ["wel2.usb.x=1"]), "extra token")):
+        try:
+            wl.check_usb_args(None, ba, exp)
+            check(False, "check_usb_args sorted-mismatch branch: %s" % why)
+        except wl.LoadError as e:
+            check("wel2.usb" in str(e), "check_usb_args sorted-mismatch branch refuses: %s" % why)
     t = Fake()
     rc, out = run(EDK + ["--usb", "host", "--gate", "G2", "--args", "wel2.test=" + "x" * 200], t, tmp)
     check(rc == 2 and "255" in out and "kboot_boot" not in names(t), "the length guard applies to host+G2")
