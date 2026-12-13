@@ -51,15 +51,6 @@ ReadBe32 (
 }
 
 STATIC
-UINT64
-ReadBe64 (
-  IN CONST UINT32  *P
-  )
-{
-  return LShiftU64 ((UINT64)SwapBytes32 (P[0]), 32) | SwapBytes32 (P[1]);
-}
-
-STATIC
 WUH_U32
 MmioRd (
   IN VOID      *Ctx,
