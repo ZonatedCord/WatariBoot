@@ -34,6 +34,11 @@ all: build/wel2.bin
 chain:
 	$(MAKE) OUT=build-chain XFLAGS=-DWEL2_CHAIN=1 PAYLOAD_OBJS= build-chain/wel2.bin
 
+# U-22 bench image (wel2.canary.test=flip, el2/include/wel2_canary.h): the chain image plus the rodata bit-flip hook. Separate OUT:
+# objects do not depend on XFLAGS, so never mix it with build-chain/.
+chain-canary:
+	$(MAKE) OUT=build-canary-chain XFLAGS="-DWEL2_CHAIN=1 -DWEL2_CANARY_TEST=1" PAYLOAD_OBJS= build-canary-chain/wel2.bin
+
 $(OUT)/%.o: %.c pie.h boot.h plat.h gic_phys.h fdt.h fdt_m1.h ../include/wel2_vgic.h ../include/wel2_vcif.h ../include/wel2_pirq.h ../include/wel2_intr_map.h ../include/wel2_ram.h ../include/wel2_aic.h ../include/wel2_coreidx.h ../include/wel2_uart.h ../include/wel2_fb.h ../include/wel2_maps.h ../include/wel2_apple_fiq.h ../include/wel2_apple_sysreg.h ../include/wel2_cpu_start.h ../include/wel2_hvc.h ../include/wel2_hvc_vendor.h ../include/wel2_sysreg_catch.h ../include/wel2_vpmu_pmc0.h ../include/wel2_diag.h ../include/wel2_guest_info.h ../include/wel2_chk.h ../include/wel2_idreg.h ../include/wel2_guest_place.h ../include/wel2_fdt_build.h ../include/wel2_fbshadow.h ../include/wel2_usb.h ../include/wel2_canary.h | $(OUT)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -139,4 +144,4 @@ check-fdt-m1: $(OUT)/fdt_m1.o
 clean:
 	rm -rf build build-chain
 
-.PHONY: all chain check check-fdt-m1 clean
+.PHONY: all chain chain-canary check check-fdt-m1 clean
