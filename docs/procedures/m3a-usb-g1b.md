@@ -40,7 +40,7 @@ Expected: a line `boot arguments: "... wel2.abi=fdt wel2.gfdt=build wel2.fb=band
 python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --fb band --usb probe --usb-ctl <N> --m1n1 "$M1N1"        # preview: reads the 3 PMGR gates, sends no wel2.usb argument, never jumps
 python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb probe --usb-ctl <N> --go --args wel2.hold=1 --m1n1 "$M1N1"
 ```
-- The loader reads the PMGR power-state register of each block (the same sources as `ehw2.py`: the ADT clock-gate of `usb-drd<N>` / `dart-usb<N>`, cross-checked with the static table, e.g. `atc<N>_usb` = PMGR1 + 0x98 / 0xa0), also checks that the ADT `reg` of `usb-drd<N>` is the address the layer maps, and **exits 2 before it sends anything** if any block is not ACTIVE. It also refuses `--usb host|dma`, and any `wel2.usb*` token in `--args`.
+- The loader reads the PMGR power-state register of each block (the same sources as `ehw2.py`: the ADT clock-gate of `usb-drd<N>` / `dart-usb<N>`, cross-checked with the static table, e.g. `atc<N>_usb` = PMGR1 + 0x98 / 0xa0), also checks that the ADT `reg` of `usb-drd<N>` is the address the layer maps, and **exits 2 before it sends anything** if any block is not ACTIVE. It refuses `--usb dma` always, `--usb host` unless it comes with `--gate G2` (gate G2, not part of the G1b day), and any hand-written `wel2.usb*` token in `--args`.
 - The layer's log (UART/ticker) shows, in this order: `wel2.usb = probe, controller N`, `powered mask = 0x7`, three `USB win ... RO` lines, `stage-2 tables used before/after`.
 
 ## Expected on the screen (photo) and abort rules
