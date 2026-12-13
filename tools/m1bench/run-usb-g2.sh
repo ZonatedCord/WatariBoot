@@ -81,7 +81,7 @@ TMO=${TMO:-900}
 FBARG="wel2.fb=layer"; FBDTB=(); MONOPT=(-monitor none); SOCK=""
 VERDICT_RE="Watari EL2: halted|USB: dwc3 host ok|USB: dwc3 host FAIL"
 if [ "$SHOT" = 1 ]; then
-    FBARG="wel2.fb=guest"; FBDTB=(--fb 1024x768); SOCK="/private/tmp/wm1-g2-mon-$$.sock"; rm -f "$SOCK"
+    FBARG="wel2.fb=guest"; FBDTB=(--fb 1024x768); SOCK="$RUN/mon.sock"; rm -f "$SOCK"
     MONOPT=(-monitor "unix:$SOCK,server,nowait")
     VERDICT_RE="Watari EL2: halted|USB: dwc3 host FAIL"   # host ok is not the end: wait for the hold line and the screenshot
 fi
@@ -93,7 +93,10 @@ RUNS="${WM1_RUNS:-$WATARI_DATA/run/usb-g2}"
 LOCK="$WATARI_DATA/run/m1like.lock"
 mkdir -p "$RUNS"
 mkdir "$LOCK" 2>/dev/null || { echo "ERROR: lock $LOCK exists (another bench run, or a stale lock: remove it by hand)" >&2; exit 2; }
-trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+QPID=""
+cleanup() { [ -n "$QPID" ] && kill -0 "$QPID" 2>/dev/null && kill -9 "$QPID" 2>/dev/null; [ -n "$SOCK" ] && rm -f "$SOCK"; rmdir "$LOCK" 2>/dev/null; }
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 RUN="$RUNS/$CASE-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$RUN"
 RAM_BASE=0x800000000
@@ -135,7 +138,10 @@ for i in $(seq 1 $(( TMO * 10 ))); do
             FW=$(U | sed -n 's/^Watari EL2:   width  = \([0-9]*\).*/\1/p' | head -1)
             FH=$(U | sed -n 's/^Watari EL2:   height = \([0-9]*\).*/\1/p' | head -1)
             FS=$(U | sed -n 's/^Watari EL2:   stride = \([0-9]*\).*/\1/p' | head -1)
-            if [ -n "$FB" ] && [ -n "$FW" ] && [ -n "$FH" ] && [ -n "$FS" ]; then
+            RE=$(U | sed -n 's/^Watari EL2:   RAM end = \(0x[0-9a-fA-F]*\).*/\1/p' | head -1)
+            if [ -z "$RE" ] || [ -z "$FB" ] || [ $(( RE )) -gt $(( FB )) ]; then
+                echo "guest RAM end ${RE:-?} is not below the panel base ${FB:-?}: the panel would be guest memory, no screenshot" >"$RUN/shot.log"
+            elif [ -n "$FB" ] && [ -n "$FW" ] && [ -n "$FH" ] && [ -n "$FS" ]; then
                 /usr/bin/python3 -I "$HERE/fb2png.py" "$SOCK" "$FB" "$FW" "$FH" "$FS" x8r8g8b8 "$RUN/screen-hold.png" "$RUN/screen-block.png" 400 >"$RUN/shot.log" 2>&1 || echo "shot failed, see $RUN/shot.log" >&2
             else
                 echo "no framebuffer line in the layer log: no screenshot" >"$RUN/shot.log"
@@ -153,8 +159,9 @@ if kill -0 "$QPID" 2>/dev/null; then
     kill -0 "$QPID" 2>/dev/null && { kill -9 "$QPID" 2>/dev/null; TIMED_OUT=1; }
 fi
 wait "$QPID" 2>/dev/null
+QRC=$?
 [ -n "$SOCK" ] && rm -f "$SOCK"
-echo "qemu_rc=$?" >>"$RUN/meta.txt"; echo "timed_out=$TIMED_OUT" >>"$RUN/meta.txt"
+echo "qemu_rc=$QRC" >>"$RUN/meta.txt"; echo "timed_out=$TIMED_OUT" >>"$RUN/meta.txt"
 tr -d '\r' <"$RUN/uart.txt" >"$RUN/uart.tmp" && mv "$RUN/uart.tmp" "$RUN/uart.txt"
 LOG="$RUN/uart.txt"; ERR="$RUN/qemu.err"
 

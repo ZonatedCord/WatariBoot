@@ -88,6 +88,10 @@ if [ -n "$FB" ]; then
     fdtput -t i "$DTB" "$FN" stride "$FSTRIDE"
     fdtput -t s "$DTB" "$FN" format x8r8g8b8
     fdtput -t s "$DTB" "$FN" status okay
+    # The panel must not be guest RAM: the guest (EDK2) allocates from /memory, so /memory is also shrunk to end below the panel, on a
+    # 32 MB boundary (the layer rounds guest RAM inward to 32 MB anyway), and the no-map reservation below is the second fence.
+    # run-usb-g2.sh checks the layer's "RAM end" line against the panel base.
+    fdtput -t x "$DTB" /memory@800000000 reg "$(hi "$RAM_BASE")" "$(lo "$RAM_BASE")" "$(hi $(( (FBASE & ~0x1ffffff) - RAM_BASE )))" "$(lo $(( (FBASE & ~0x1ffffff) - RAM_BASE )))"
     fdtput -c "$DTB" "/reserved-memory/bench-fb@$(printf '%x' "$FBASE")"
     fdtput -t x "$DTB" "/reserved-memory/bench-fb@$(printf '%x' "$FBASE")" reg "$(hi "$FBASE")" "$(lo "$FBASE")" "$(hi "$FBYTES")" "$(lo "$FBYTES")"
     fdtput "$DTB" "/reserved-memory/bench-fb@$(printf '%x' "$FBASE")" no-map

@@ -59,13 +59,17 @@ def main():
     sock, base, w, h, stride, fmt, outp = sys.argv[1:8]
     w, h, stride = int(w), int(h), int(stride)
     if fmt not in ("x8r8g8b8", "x2r10g10b10"): raise SystemExit("bad format " + fmt)
-    dump = "/private/tmp/wm1-fb2png-%d.bin" % os.getpid()
+    dump = outp + ".raw"        # next to the PNG (the run folder), not a predictable name in /tmp
     ans = monitor(sock, "pmemsave %d %d \"%s\"" % (int(base, 0), stride * h, dump))
     for _ in range(100):
         if os.path.exists(dump) and os.path.getsize(dump) >= stride * h: break
         time.sleep(0.1)
-    if not os.path.exists(dump): raise SystemExit("pmemsave made no file; monitor said: %r" % ans[-300:])
-    data = open(dump, "rb").read(); os.unlink(dump)
+    if not os.path.exists(dump):
+        raise SystemExit("pmemsave made no file; monitor said: %r" % ans[-300:])
+    try:
+        data = open(dump, "rb").read()
+    finally:
+        os.path.exists(dump) and os.unlink(dump)
     rgb = convert(data, w, h, stride, fmt)
     png(outp, w, h, rgb)
     print("%s: %dx%d" % (outp, w, h))
