@@ -54,7 +54,7 @@ case "$CASE" in
     neighbour)        TEST=4; JUDGE=halt:0x382a84000 ;;
     ctl1)             TEST=5; JUDGE=halt:0x502280000 ;;
     mask3)            TEST=6; MASK=3; ARGS="wel2.usb=probe wel2.usb.powered=0x3"; JUDGE=mask3 ;;
-    refuse-host)      ARGS="wel2.usb=host wel2.usb.powered=0x7"; JUDGE=fatal:G2 ;;
+    refuse-host)      ARGS="wel2.usb=host wel2.usb.powered=0x7"; JUDGE=fatal:wel2.usb.gate=G2 ;;
     refuse-dma)       ARGS="wel2.usb=dma wel2.usb.powered=0x7"; JUDGE=fatal:G3 ;;
     refuse-nopowered) ARGS="wel2.usb=probe"; JUDGE=fatal:wel2.usb.powered ;;
     refuse-bad)       ARGS="wel2.usb=bogus"; JUDGE=fatal:bad.value ;;

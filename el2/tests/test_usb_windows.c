@@ -2,6 +2,7 @@
 /* Host tests: watari-usb G1b (boot/usb_windows.c, wel2_s2_map_dev_ro, the /watari-usb node of the guest FDT).
  * TEST-STRATEGY section 4.3 (layer): first test (TDD) = an empty command line is off. U1 (off is byte-identical), U2 (probe maps
  * read-only, nothing else), U3 (the FDT node) at the level of the tables and the blob; the bench repeats them on the M1-like machine. */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "test.h"
@@ -97,21 +98,62 @@ static void t_parse_probe(void)
 	CHECK(c.have_powered);
 }
 
+static void t_parse_host(void)
+{
+	struct wel2_usb_cfg c;
+
+	c = parse_ok("wel2.usb=host wel2.usb.gate=G2 wel2.usb.powered=0x7");
+	CHECK_EQ(c.mode, WEL2_USB_HOST);
+	CHECK(c.gate_g2);
+	CHECK_EQ(c.ctl, 0);
+	CHECK_EQ(c.powered, 7);
+	/* any order and position, controller 1 */
+	c = parse_ok("wel2.usb.powered=0x7 wel2.hold=1 wel2.usb.gate=G2 wel2.usb.ctl=1 wel2.usb=host");
+	CHECK_EQ(c.mode, WEL2_USB_HOST);
+	CHECK_EQ(c.ctl, 1);
+	CHECK(c.gate_g2);
+	/* probe never carries the gate */
+	c = parse_ok("wel2.usb=probe wel2.usb.powered=0x7");
+	CHECK(!c.gate_g2);
+}
+
 static void t_parse_refusals(void)
 {
 	const char *e;
 
-	/* host and dma: refused, the message names the missing gate */
+	/* host without its gate token, dma always: refused, the message names the missing gate */
 	e = parse_err("wel2.usb=host wel2.usb.powered=0x7");
-	CHECK(strstr(e, "G2") && strstr(e, "not implemented"));
+	CHECK(strstr(e, "G2") && strstr(e, "refused"));
 	e = parse_err("wel2.usb=dma wel2.usb.powered=0x7");
 	CHECK(strstr(e, "G3") && strstr(e, "not implemented"));
-	e = parse_err("wel2.usb=host wel2.usb.gate=G2 wel2.usb.powered=0x7");        /* even with its gate token */
-	CHECK(strstr(e, "refused") != NULL);
 	e = parse_err("wel2.usb=dma wel2.usb.gate=G3 wel2.usb.powered=0x7");
 	CHECK(strstr(e, "refused") != NULL);
+	e = parse_err("wel2.usb=dma wel2.usb.gate=G2 wel2.usb.powered=0x7");
+	CHECK(strstr(e, "refused") != NULL);
+	e = parse_err("wel2.usb.gate=G3 wel2.usb=dma wel2.usb.powered=0x7");          /* gate first: dma still refused */
+	CHECK(strstr(e, "refused") != NULL);
+	/* host: wrong gate value, G3 with host, repeated or empty gate, gate with probe or off or no mode */
+	e = parse_err("wel2.usb=host wel2.usb.gate=G3 wel2.usb.powered=0x7");
+	CHECK(strstr(e, "G3") && strstr(e, "refused"));
+	parse_err("wel2.usb=host wel2.usb.gate=g2 wel2.usb.powered=0x7");
+	parse_err("wel2.usb=host wel2.usb.gate= wel2.usb.powered=0x7");
+	parse_err("wel2.usb=host wel2.usb.gate=G2x wel2.usb.powered=0x7");
+	parse_err("wel2.usb=host wel2.usb.gate=G2 wel2.usb.gate=G2 wel2.usb.powered=0x7");
 	e = parse_err("wel2.usb=probe wel2.usb.gate=G2 wel2.usb.powered=0x7");       /* a gate token with probe: refused, never guessed */
 	CHECK(strstr(e, "gate") != NULL);
+	parse_err("wel2.usb=off wel2.usb.gate=G2");
+	parse_err("wel2.usb.gate=G2");
+	/* host: the powered mask must carry all three blocks, and must be given */
+	e = parse_err("wel2.usb=host wel2.usb.gate=G2");
+	CHECK(strstr(e, "powered") != NULL);
+	for (unsigned m = 0; m < 7; m++) {
+		char buf[96];
+
+		snprintf(buf, sizeof(buf), "wel2.usb=host wel2.usb.gate=G2 wel2.usb.powered=0x%x", m);
+		e = parse_err(buf);
+		CHECK(strstr(e, "powered") != NULL);
+	}
+	parse_err("wel2.usb=host wel2.usb.gate=G2 wel2.usb.powered=0xf");
 	/* probe without the loader's power mask */
 	e = parse_err("wel2.usb=probe");
 	CHECK(strstr(e, "powered") != NULL);
@@ -259,6 +301,83 @@ static void t_probe_maps_read_only(void)
 		uint64_t pa;
 
 		CHECK(wel2_pt_walk(&pt, 0x382280000ULL + 0xc110, &pa, 0, 0) && pa == 0x382280000ULL + 0xc110);   /* GCTL lies in the 4th granule */
+	}
+}
+
+static void t_host_maps_dwc3_rw_darts_ro(struct wel2_pt *pt, unsigned ctl)
+{
+	struct wel2_usb_cfg c = parse_ok(ctl ? "wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=1 wel2.usb.powered=0x7"
+	                                     : "wel2.usb=host wel2.usb.gate=G2 wel2.usb.powered=0x7");
+	uint64_t d = ctl ? 0x502280000ULL : 0x382280000ULL, a0 = ctl ? 0x502f00000ULL : 0x382f00000ULL, a1 = ctl ? 0x502f80000ULL : 0x382f80000ULL;
+	uint64_t base, at;
+
+	m1_tables(pt, POOL);
+	CHECK_EQ(usb_windows_map(pt, &c, NULL, NULL), 0);
+	for (base = d; base < d + 0x10000; base += 0x4000) {          /* DWC3: read/write Device, never executable */
+		at = leaf(pt, base);
+		CHECK(at != ~0ULL);
+		CHECK_EQ(S2AP(at), 3);
+		CHECK_EQ(MEMATTR(at), 0);
+		CHECK_EQ(XN(at), 1);
+	}
+	for (int k = 0; k < 2; k++) {                                 /* DARTs: still read-only */
+		base = k ? a1 : a0;
+		at = leaf(pt, base);
+		CHECK(at != ~0ULL && S2AP(at) == 1 && MEMATTR(at) == 0 && XN(at) == 1);
+		CHECK(leaf(pt, base + 0x4000) == ~0ULL && leaf(pt, base - 0x4000) == ~0ULL);
+	}
+	CHECK(leaf(pt, d - 0x4000) == ~0ULL && leaf(pt, d + 0x10000) == ~0ULL);
+	/* no PHY / pipehandler window (decision: G2 starts without them) */
+	CHECK(leaf(pt, d + 0x604000ULL) == ~0ULL);                                /* pipehandler 0x3_82a8_4000 / 0x5_02a8_4000 */
+	CHECK(leaf(pt, d + 0x610000ULL) == ~0ULL);                                /* PHY block 0x3_82a9_0000 / 0x5_02a9_0000 */
+	/* guest RAM unchanged */
+	at = leaf(pt, 0x802000000ULL);
+	CHECK(at != ~0ULL && S2AP(at) == 3 && MEMATTR(at) == 0xf);
+	/* the only RW window is the DWC3 */
+	{
+		const struct wel2_usb_win *sel[WEL2_USB_NWIN];
+		unsigned n = usb_windows_select(&c, sel), rw = 0;
+
+		CHECK_EQ(n, 3);
+		for (unsigned i = 0; i < n; i++)
+			if (usb_windows_is_rw(&c, sel[i])) {
+				rw++;
+				CHECK(!strcmp(sel[i]->name, "dwc3"));
+			}
+		CHECK_EQ(rw, 1);
+	}
+}
+
+static void t_host_maps(void)
+{
+	struct wel2_pt pt;
+	struct wel2_usb_cfg c = parse_ok("wel2.usb=probe wel2.usb.powered=0x7");
+	const struct wel2_usb_win *sel[WEL2_USB_NWIN];
+	unsigned n;
+
+	t_host_maps_dwc3_rw_darts_ro(&pt, 0);
+	t_host_maps_dwc3_rw_darts_ro(&pt, 1);
+	/* probe: nothing is read/write */
+	n = usb_windows_select(&c, sel);
+	for (unsigned i = 0; i < n; i++)
+		CHECK(!usb_windows_is_rw(&c, sel[i]));
+	/* host reaching the mapper without its gate flag (a parser bug) is refused and maps nothing */
+	c = parse_ok("wel2.usb=host wel2.usb.gate=G2 wel2.usb.powered=0x7");
+	c.gate_g2 = false;
+	m1_tables(&pt, POOL);
+	CHECK_EQ(usb_windows_map(&pt, &c, NULL, NULL), WEL2_USB_E_MODE);
+	CHECK(leaf(&pt, 0x382280000ULL) == ~0ULL);
+	CHECK(!usb_windows_is_rw(&c, usb_windows_table(0, 0)));
+	/* the RW mapper refuses a window inside RAM like the RO one */
+	{
+		struct wel2_range big[] = { { 0x380000000ULL, 0x100000000ULL } };
+
+		memset(POOL, 0, sizeof(POOL));
+		CHECK_EQ(wel2_pt_init(&pt, POOL, NTAB * 16384u, GRAN, 36), 0);
+		CHECK_EQ(wel2_s2_build_ram(&pt, big, 1), 0);
+		CHECK(wel2_s2_map_dev_rw(&pt, 0x382280000ULL, 0x10000) != 0);
+		CHECK_EQ(S2AP(leaf(&pt, 0x382280000ULL)), 3);
+		CHECK_EQ(MEMATTR(leaf(&pt, 0x382280000ULL)), 0xf);
 	}
 }
 
@@ -519,6 +638,25 @@ static void t_fdt_probe_node(void)
 	CHECK((p = find(&col, "watari-usb@382f00000", "reg")) && p->len == 32);
 }
 
+static void t_fdt_host_node(void)
+{
+	struct wel2_gfdt_in in;
+	struct wel2_usb_cfg c = parse_ok("wel2.usb=host wel2.usb.gate=G2 wel2.usb.powered=0x7");
+	uint32_t size = 0;
+	struct col col;
+	const struct pr *p;
+
+	base_input(&in);
+	CHECK_EQ(usb_windows_gfdt_fill(&in.usb, &c), 0);
+	CHECK_EQ(in.usb.nwin, 3);
+	CHECK_EQ(guest_fdt_build(BLOB, sizeof(BLOB), &in, &size), 0);
+	memset(&col, 0, sizeof(col));
+	CHECK_EQ(fdt_walk_props(BLOB, collect_cb, &col), 0);
+	CHECK((p = find(&col, "watari-usb@382280000", "watari,mode")) && !strcmp((const char *)p->val, "host"));
+	CHECK((p = find(&col, "watari-usb@382280000", "reg-names")) && p->len == 17 && !memcmp(p->val, "dwc3\0dart0\0dart1\0", 17));
+	CHECK((p = find(&col, "watari-usb@382280000", "watari,powered")) && be32(p->val) == 7);
+}
+
 static void t_fdt_bad_usb_input(void)
 {
 	struct wel2_gfdt_in in;
@@ -547,14 +685,17 @@ int main(void)
 {
 	RUN(t_parse_default_off);
 	RUN(t_parse_probe);
+	RUN(t_parse_host);
 	RUN(t_parse_refusals);
 	RUN(t_table);
 	RUN(t_off_is_untouched);
 	RUN(t_probe_maps_read_only);
+	RUN(t_host_maps);
 	RUN(t_probe_ctl1_and_masks);
 	RUN(t_probe_pool_and_ram_guards);
 	RUN(t_fdt_off_identical);
 	RUN(t_fdt_probe_node);
+	RUN(t_fdt_host_node);
 	RUN(t_fdt_bad_usb_input);
 	TESTS_DONE();
 }
