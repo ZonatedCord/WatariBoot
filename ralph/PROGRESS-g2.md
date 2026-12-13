@@ -2,6 +2,36 @@
 # G2 night: progress
 
 ## HANDOFF
-(none yet: window A starts from G2-1)
+Window A in progress (started 2026-12-13 23:50). G2-1 done; G2-2, G2-3, G2-4 next (parallel Sonnet agents).
 
 ## Log
+
+### 2026-12-13 23:58, G2-1 gap list [x]
+Haiku reader (read-only), key lines re-checked by Opus with sed/grep (`watari-load.py:1021-1023`, `usb_windows.c:128-129`, DIS:150-158, patch 0010:645-667, DESIGN-STATUS Q-2/Q-6).
+
+| Item | Design reference | Status | Evidence |
+|---|---|---|---|
+| Loader `--gate G2`, `wel2.usb=host` token | PRD FR-13, TASKS U-8 | missing | `tools/m3a/watari-load.py:1021-1023` refuses host |
+| Loader refuses `dma` | PRD FR-13 | exists | `watari-load.py:1021-1023`, `221-223` |
+| Loader whole-string scan | PRD FR-13 | exists for probe | `watari-load.py:214-230`, `1029`, `1122` |
+| Loader power check and mask | PRD FR-15 | exists | `usb_power.py:91-158` (bit 0 DWC3, 1 DART0, 2 DART1) |
+| Layer parses `host` | DIS:53, ARCH:116 | differs: refused always | `el2/boot/usb_windows.c:128-129`, gate token refused 154-155 |
+| Layer refuses `dma` | PRD FR-13 | exists | `usb_windows.c:130-131` |
+| Layer host map: DWC3 RW, DART RO | ARCH:127-131 | missing | `usb_windows.c:200-209` (probe only, `map_dev_ro`) |
+| FDT props `watari,dma-type`, `watari,route` | DIS:47-48, ARCH:182 | missing (not needed for G2) | `el2/vgic/fdt_build.c` usb block |
+| `WatariDwc3HostInit` steps 1-7 | DIS:129-162, TASKS U-3 | missing | no symbol in repo |
+| Build flag `--usbhost` | TASKS U-7 | missing | `tools/build-edk2-m1.sh:18-20,56,59` |
+| Payload refuses usbhost as fallback | G2-4 | missing (usbprobe only) | `tools/m3a/build-m1-payload.sh:113-115,141` |
+| Bench DWC3/xHCI model | TS:37-40 | exists | `tools/qemu-watari/patches/0010-*.patch` (HF-48/50/55/56) |
+| Bench per-register write log, USBCMD R/S, PORTSC | G2-5 | missing (counters only) | patch 0010 ~847 |
+| Bench check expects host refusal | - | will change with G2-3 | `tools/m1bench/run-usb-g1b.sh:57` (`fatal:G2`) |
+| Layer canary | ADR isolation items 2/5, U-22 | missing | no CRC code in `el2/` |
+| Procedure day 6 | G2-7 | missing | `docs/procedures/` has day5-ciani, usb-g1b |
+
+Design points the design leaves open, and the conservative choice taken tonight (all are Marco's to confirm on the PR; none runs on hardware without his yes):
+1. **Soft reset bits** (DIS:153 names "soft reset of the core and of the PHY", no register). Choice: `GCTL.CORESOFTRESET` (0xc110 bit 11, as the bench model) asserted, 100 ms, released; PHY reset through the DWC3-internal `GUSB2PHYCFG` (0xc200) and `GUSB3PIPECTL` (0xc2c0) `PHYSOFTRST` bit 31 in the same bracket [hypothesis: Synopsys DWC3 public register map; Linux dwc3 `core.h` read as hardware facts, not copied]. No PHY windows (Q-2: G2 starts without them, as the 2026-12-11 plan proposes).
+2. **Step 4** (FLADJ, GSBUSCFG, early SUSPHY: DIS:155, no values in the design): skipped in G2; no value source exists. Recorded so G2 results are read with it in mind.
+3. **`USBCMD`** is never written at all in G2 (stronger than "R/S never set"): after the core reset it is read and must show R/S = 0 and INTE = 0 (xHCI 1.2 section 5.4.1: R/S bit 0, HCRST bit 1, INTE bit 2 [verified: xHCI spec, public]); otherwise `devfault usbcmd`.
+4. **Canary** (DESIGN-STATUS Q-6 open, TASKS U-22 "only if Marco asks"): G2-6 is in Marco's own night plan, so it is built off by default (`wel2.canary=1`); Q-6 stays his.
+5. xHCI window: the code reads CAPLENGTH/DBOFF/RTSOFF instead of assuming the 0x8000 layout (bench uses 0x40/0x4000).
+6. Minor drifts recorded, not changed tonight: DIS verdict enum vs `WatariUsbProbeCore.h` (NotRead vs RouteIsLayer), DIS layer API signatures vs cfg structs, PRD FR-15 `EFI_NOT_READY` vs probe's `FAIL not-mapped`.
