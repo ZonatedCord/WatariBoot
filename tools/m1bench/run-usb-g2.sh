@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# run-usb-g2.sh: the watari-usb gate-G2 cases on the M1-like QEMU machine (-M virt,m1-like=on,wm1-usb=on,wm1-trace=on): the layer with
+# `wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=0 wel2.usb.powered=0x7` and the real EDK2 test firmware WatariDwc3HostDxe (a --usbhost build, TEST ONLY).
+# TEST-STRATEGY G2, USB-H, USB-J (host init against the DWC3 model of patches 0010 and 0011).
+#
+#   tools/m1bench/run-usb-g2.sh <case|all> [--layer wel2.bin] [--timeout S]
+#   cases:
+#     host-ok       HF-63=usb2-hs: expects "USB: dwc3 host ok", HCH=1, a port line with CCS=1, usbcmd_writes=0 and rs_set=0, no USBCMD-WRITE line,
+#                   and only the three allowed DWC3 writes (0xc110, 0xc200, 0xc2c0) in the write log
+#     reset-stuck   HF-55=core-reset-stuck + HF-62=stuck: expects "timeout dwc3-reset" and usbcmd_writes=0
+#     bad-id        HF-51=unsupported-id: expects "FAIL unsupported" and dwc3_writes=0 (nothing written)
+#     refuse-dma    wel2.usb=dma: the layer refuses at boot (FATAL ... G3), no USB line
+#     host-nogate   wel2.usb=host without wel2.usb.gate=G2: the layer refuses at boot (FATAL ... gate)
+#   all           every case above, one QEMU after the other; exit 0 only if all PASS
+# Each case prints "CASE <name> PASS|FAIL <why>" and the run directory (meta.txt, uart.txt, qemu.err). Exit 0 = PASS, 1 = FAIL, 2 = setup, 77 = no patched QEMU.
+#
+# The QEMU is the G2 build by default: QEMU=/private/tmp/watari-qemu-g2/build/qemu-system-aarch64 (attach its image first:
+#   WATARI_QEMU_IMG="$WATARI_DATA/qemu-watari/work-g2.sparseimage" WATARI_QEMU_WORK=/private/tmp/watari-qemu-g2 tools/qemu-watari/build.sh).
+# The firmware: FD=<file>, default $WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-usbhost-g2.fd. It is a --usbhost build of the normal firmware (not --bench:
+# g1b runs its --usbprobe firmware the same way, with wel2.abi=fdt wel2.gfdt=build wel2.fb=layer). Build command if it is missing:
+#   tools/build-edk2-m1.sh --bgr8 --usbhost      # -> $WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-usbhost.fd (copy or rename it, or pass FD=)
+# The bench has no display (-nographic, as run-usb-g1b.sh), so there is no screenshot: the judge is the serial log and the model's own log.
+# Nothing is downloaded or installed; one QEMU at a time (a lock directory and a refusal while any qemu-system runs).
+#
+# Honest limits: QEMU TCG models the DWC3 from the ledger rows (HF-48..HF-63): a PASS is "bench-consistent", not a statement about the real M1.
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+
+if [ -z "${WM1_CLEAN:-}" ]; then
+    PASS=(WM1_CLEAN=1 PATH="/opt/homebrew/bin:/opt/homebrew/opt/llvm/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+          QEMU="${QEMU:-/private/tmp/watari-qemu-g2/build/qemu-system-aarch64}"
+          WATARI_DATA="${WATARI_DATA:-/Volumes/Arthur Fonzarelli/WatariBoot-data}")
+    [ -n "${WM1_RUNS:-}" ] && PASS+=(WM1_RUNS="$WM1_RUNS")
+    [ -n "${FD:-}" ] && PASS+=(FD="$FD")
+    exec env -i "${PASS[@]}" bash "$0" "$@"
+fi
+
+CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,19p "$0"; exit 2; }
+shift
+LAYER_BIN=""; TMO=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --layer) LAYER_BIN="$2"; shift 2 ;;
+        --timeout) TMO="$2"; shift 2 ;;
+        *) echo "unknown option $1" >&2; exit 2 ;;
+    esac
+done
+
+if [ "$CASE" = all ]; then
+    RC=0
+    for c in host-ok reset-stuck bad-id refuse-dma host-nogate; do
+        bash "$0" "$c" ${LAYER_BIN:+--layer "$LAYER_BIN"} ${TMO:+--timeout "$TMO"} || RC=1
+    done
+    [ "$RC" = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
+    exit $RC
+fi
+
+[ -x "$QEMU" ] || { echo "SKIP: no G2 QEMU build at $QEMU (see the header of this script)"; exit 77; }
+"$QEMU" -M virt,help 2>&1 | grep -q 'wm1-usb=' || { echo "SKIP: $QEMU has no wm1-usb option"; exit 77; }
+[ -d "$WATARI_DATA" ] || { echo "ERROR: $WATARI_DATA not found" >&2; exit 2; }
+
+HOSTARGS="wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=0 wel2.usb.powered=0x7"
+VAR=""; ARGS="$HOSTARGS"; JUDGE=""
+case "$CASE" in
+    host-ok)     VAR="HF-63=usb2-hs"; JUDGE=hostok ;;
+    reset-stuck) VAR="HF-55=core-reset-stuck+HF-62=stuck"; JUDGE=stuck ;;
+    bad-id)      VAR="HF-51=unsupported-id"; JUDGE=badid ;;
+    refuse-dma)  ARGS="wel2.usb=dma wel2.usb.powered=0x7"; JUDGE=fatal:G3 ;;
+    host-nogate) ARGS="wel2.usb=host wel2.usb.powered=0x7"; JUDGE=fatal:wel2.usb.gate=G2 ;;
+    *) echo "unknown case $CASE" >&2; exit 2 ;;
+esac
+TMO=${TMO:-900}
+GUESTBIN="${FD:-$WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-usbhost-g2.fd}"
+[ -f "$GUESTBIN" ] || { echo "ERROR: $GUESTBIN missing: tools/build-edk2-m1.sh --bgr8 --usbhost (then FD=<the .fd>)" >&2; exit 2; }
+
+pgrep -f qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time)" >&2; exit 2; }
+RUNS="${WM1_RUNS:-$WATARI_DATA/run/usb-g2}"
+LOCK="$WATARI_DATA/run/m1like.lock"
+mkdir -p "$RUNS"
+mkdir "$LOCK" 2>/dev/null || { echo "ERROR: lock $LOCK exists (another bench run, or a stale lock: remove it by hand)" >&2; exit 2; }
+trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+RUN="$RUNS/$CASE-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$RUN"
+RAM_BASE=0x800000000
+GUEST=$(( RAM_BASE + 0x2000000 + 0x280000 ))
+
+if [ -n "$LAYER_BIN" ]; then
+    KERNEL="$LAYER_BIN"
+else
+    make -s -C "$ROOT/el2/boot" chain >"$RUN/build.log" 2>&1 || { echo "ERROR: layer build failed, see $RUN/build.log" >&2; exit 2; }
+    KERNEL="$ROOT/el2/boot/build-chain/wel2.bin"
+fi
+"$HERE/dtb-fixup.sh" --out "$RUN" --ram-base "$RAM_BASE" --ram-size 0x40000000 --layer "$KERNEL" >"$RUN/dtb.path" 2>"$RUN/dtb.log" || { echo "ERROR: dtb-fixup failed, see $RUN/dtb.log" >&2; exit 2; }
+DTB="$(cat "$RUN/dtb.path")"
+
+CMD=("$QEMU" -M "virt,virtualization=on,gic-version=3,m1-like=on,wm1-usb=on${VAR:+,wm1-var=$VAR},wm1-trace=on" -cpu watari-m1
+     -accel "tcg,thread=single" -smp 1 -m 1G -nographic -no-reboot -nic none -dtb "$DTB" -kernel "$KERNEL"
+     -append "wel2.guest=$(printf '0x%x' "$GUEST") wel2.cpuif=trap wel2.abi=fdt wel2.gfdt=build wel2.fb=layer ${ARGS}"
+     -device "loader,file=$GUESTBIN,addr=$(printf '0x%x' "$GUEST"),force-raw=on"
+     -serial "file:$RUN/uart.txt" -monitor none)
+{
+    echo "case=$CASE"; echo "var=$VAR"; echo "layer_args=$ARGS"; echo "layer=$KERNEL"; echo "firmware=$GUESTBIN"
+    echo "layer_sha256=$(shasum -a 256 "$KERNEL" | cut -d' ' -f1)"
+    echo "firmware_sha256=$(shasum -a 256 "$GUESTBIN" | cut -d' ' -f1)"
+    echo "commit=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    echo "command=${CMD[*]}"
+} >"$RUN/meta.txt"
+: >"$RUN/uart.txt"
+"${CMD[@]}" >"$RUN/qemu.out" 2>"$RUN/qemu.err" &
+QPID=$!
+TIMED_OUT=0
+for i in $(seq 1 $(( TMO * 10 ))); do
+    kill -0 "$QPID" 2>/dev/null || break
+    if [ $(( i % 10 )) = 0 ]; then
+        # the layer halts after a FATAL; the host driver prints its verdict and EDK2 would boot on: stop once the verdict (or the halt) is in the log
+        if grep -qaE "Watari EL2: halted|USB: dwc3 host ok|USB: dwc3 host FAIL" "$RUN/uart.txt" 2>/dev/null; then sleep 2; break; fi
+    fi
+    sleep 0.1
+done
+# SIGTERM first: QEMU then exits normally and the model prints its counter line (atexit); SIGKILL only if it does not go
+if kill -0 "$QPID" 2>/dev/null; then
+    kill "$QPID" 2>/dev/null
+    for i in $(seq 1 50); do kill -0 "$QPID" 2>/dev/null || break; sleep 0.1; done
+    kill -0 "$QPID" 2>/dev/null && { kill -9 "$QPID" 2>/dev/null; TIMED_OUT=1; }
+fi
+wait "$QPID" 2>/dev/null
+echo "qemu_rc=$?" >>"$RUN/meta.txt"; echo "timed_out=$TIMED_OUT" >>"$RUN/meta.txt"
+tr -d '\r' <"$RUN/uart.txt" >"$RUN/uart.tmp" && mv "$RUN/uart.tmp" "$RUN/uart.txt"
+LOG="$RUN/uart.txt"; ERR="$RUN/qemu.err"
+
+verdict() { echo "CASE $CASE $1 $2"; echo "run: $RUN"; [ "$1" = PASS ]; exit $(( $? )); }
+has() { grep -aqF -- "$1" "$LOG"; }
+hasre() { grep -aqE -- "$1" "$LOG"; }
+# value of a counter of the model's exit line (WM1-DWC3 xhci_reads=... usbcmd_writes=N ...); empty when the line is missing
+counter() { grep -a '^WM1-DWC3 xhci_reads=' "$ERR" | tail -1 | sed -n "s/.* $1=\([0-9]*\).*/\1/p"; }
+
+# common to the cases where the layer boots the firmware: no FATAL, no guest abort, the counter line exists and USBCMD was never written
+common() {
+    has "Watari EL2: FATAL" && verdict FAIL "a FATAL line in the layer log: $(grep -aF 'FATAL' "$LOG" | head -1)"
+    has "unhandled guest data abort" && verdict FAIL "a guest abort (an access the layer refused)"
+    [ -n "$(counter usbcmd_writes)" ] || verdict FAIL "no 'WM1-DWC3 xhci_reads=' counter line in qemu.err (QEMU killed hard, or an old QEMU build without patch 0011)"
+    grep -aq "USBCMD-WRITE" "$ERR" && verdict FAIL "USBCMD was written: $(grep -a 'USBCMD-WRITE' "$ERR" | head -1)"
+    [ "$(counter usbcmd_writes)" = 0 ] || verdict FAIL "usbcmd_writes=$(counter usbcmd_writes), expected 0"
+    [ "$(counter rs_set)" = 0 ] || verdict FAIL "rs_set=$(counter rs_set), expected 0"
+}
+
+case "$JUDGE" in
+    hostok)
+        common
+        has "USB: dwc3 host ok" || verdict FAIL "no 'USB: dwc3 host ok' line (see $LOG)"
+        has "USB: dwc3 reset ok" || verdict FAIL "no 'dwc3 reset ok' line"
+        has "prtcapdir=host" || verdict FAIL "no 'prtcapdir=host' line"
+        has "HCH=1" || verdict FAIL "no 'HCH=1' in the xhci line"
+        hasre "port[0-9]+ portsc=[0-9a-fA-Fx]+ CCS=1" || verdict FAIL "no port line with CCS=1 (HF-63=usb2-hs should show a device)"
+        has "FAIL" && verdict FAIL "a FAIL line: $(grep -aF 'FAIL' "$LOG" | head -1)"
+        BAD="$(grep -a '^WM1-DWC3 W off=' "$ERR" | sed -n 's/^WM1-DWC3 W off=0x\([0-9a-fA-F]*\) .*/\1/p' | tr 'A-F' 'a-f' | sort -u | grep -vxE '(0)*c110|(0)*c200|(0)*c2c0' | tr '\n' ' ')"
+        [ -z "$BAD" ] || verdict FAIL "writes at offsets other than 0xc110, 0xc200, 0xc2c0: $BAD"
+        grep -aq '^WM1-DWC3 W off=0x' "$ERR" || verdict FAIL "no write log line in qemu.err (wm1-trace)"
+        verdict PASS "host ok, HCH=1, CCS=1 on a port, usbcmd_writes=0, rs_set=0, DWC3 writes only at c110/c200/c2c0 (dwc3_writes=$(counter dwc3_writes), core_resets=$(counter core_resets), phy_resets=$(counter phy_resets))" ;;
+    stuck)
+        common
+        has "timeout dwc3-reset" || verdict FAIL "no 'timeout dwc3-reset' line (see $LOG)"
+        has "USB: dwc3 host ok" && verdict FAIL "host ok although the reset bits were stuck"
+        verdict PASS "timeout dwc3-reset reported, usbcmd_writes=0: $(grep -aF 'timeout dwc3-reset' "$LOG" | head -1 | sed 's/^.*USB: //')" ;;
+    badid)
+        common
+        has "FAIL unsupported" || verdict FAIL "no 'FAIL unsupported' line (see $LOG)"
+        has "USB: dwc3 host ok" && verdict FAIL "host ok with an unsupported id"
+        [ "$(counter dwc3_writes)" = 0 ] || verdict FAIL "dwc3_writes=$(counter dwc3_writes), expected 0 (nothing may be written before the id check)"
+        verdict PASS "unsupported id refused, dwc3_writes=0: $(grep -aF 'FAIL unsupported' "$LOG" | head -1 | sed 's/^.*USB: //')" ;;
+    fatal:*)
+        W="${JUDGE#fatal:}"
+        has "Watari EL2: FATAL: " || verdict FAIL "no FATAL line (see $LOG)"
+        grep -aF "FATAL:" "$LOG" | grep -qE "${W//./ }|${W}" || verdict FAIL "the FATAL line does not name '$W': $(grep -aF 'FATAL:' "$LOG" | head -1)"
+        has "USB: dwc3" && verdict FAIL "the firmware ran its USB init after a FATAL"
+        verdict PASS "refused at boot: $(grep -aF 'FATAL:' "$LOG" | head -1 | sed 's/^.*FATAL: //')" ;;
+esac
+verdict FAIL "no judge"
