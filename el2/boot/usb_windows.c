@@ -91,12 +91,13 @@ static bool hex_val(const char *v, unsigned n, uint32_t *out)
 const char *usb_windows_parse(const char *cmdline, struct wel2_usb_cfg *cfg)
 {
 	bool seen_mode = false, seen_ctl = false, seen_powered = false;
-	bool have_mode_val = false;
+	bool have_mode_val = false, seen_gate = false;
 
 	cfg->mode = WEL2_USB_OFF;
 	cfg->ctl = 0;
 	cfg->powered = 0;
 	cfg->have_powered = false;
+	cfg->gate_g2 = false;
 	if (!cmdline)
 		return 0;
 	for (const char *p = cmdline; *p;) {
@@ -126,11 +127,12 @@ const char *usb_windows_parse(const char *cmdline, struct wel2_usb_cfg *cfg)
 				cfg->mode = WEL2_USB_PROBE;
 				have_mode_val = true;
 			} else if (tok_eq(v, vn, "host")) {
-				return "wel2.usb=host refused: gate G2 (DWC3 register writes) is not implemented in this build, only wel2.usb=probe exists";
+				cfg->mode = WEL2_USB_HOST;
+				have_mode_val = true;
 			} else if (tok_eq(v, vn, "dma")) {
 				return "wel2.usb=dma refused: gate G3 (DART bypass and DMA) is not implemented in this build, only wel2.usb=probe exists";
 			} else {
-				return "wel2.usb: bad value (off|probe)";
+				return "wel2.usb: bad value (off|probe|host)";
 			}
 		} else if ((k = tok_key(t, n, "wel2.usb.ctl="))) {
 			if (seen_ctl)
@@ -151,19 +153,37 @@ const char *usb_windows_parse(const char *cmdline, struct wel2_usb_cfg *cfg)
 				return "wel2.usb.powered: bits outside the three blocks (0x7)";
 			cfg->powered = m;
 			cfg->have_powered = true;
-		} else if (tok_key(t, n, "wel2.usb.gate=")) {
-			return "wel2.usb.gate refused: gates G2 and G3 are not implemented in this build";
+		} else if ((k = tok_key(t, n, "wel2.usb.gate="))) {
+			if (seen_gate)
+				return "wel2.usb.gate given twice";
+			seen_gate = true;
+			if (tok_eq(t + k, n - k, "G2"))
+				cfg->gate_g2 = true;
+			else if (tok_eq(t + k, n - k, "G3"))
+				return "wel2.usb.gate=G3 refused: gate G3 (DART bypass and DMA) is not implemented in this build";
+			else
+				return "wel2.usb.gate: bad value (only G2, with wel2.usb=host)";
 		} else {
 			return "wel2.usb: unknown option";
 		}
 	}
 	if (!have_mode_val) {
+		if (seen_gate)
+			return "wel2.usb.gate refused: it is accepted only together with wel2.usb=host";
 		if (seen_ctl || seen_powered)
-			return "wel2.usb.ctl / wel2.usb.powered without wel2.usb=probe";
+			return "wel2.usb.ctl / wel2.usb.powered without wel2.usb=probe|host";
 		return 0;                                      /* off: nothing else is looked at */
 	}
+	if (cfg->mode == WEL2_USB_PROBE && seen_gate)
+		return "wel2.usb.gate refused: it is accepted only together with wel2.usb=host (not with probe)";
+	if (cfg->mode == WEL2_USB_HOST && !cfg->gate_g2)
+		return "wel2.usb=host refused: gate G2 (DWC3 register writes) needs the deliberate token wel2.usb.gate=G2";
 	if (!cfg->have_powered)
-		return "wel2.usb=probe needs wel2.usb.powered=<mask> (the loader's ADT power check): refusing to guess";
+		return cfg->mode == WEL2_USB_HOST
+		    ? "wel2.usb=host needs wel2.usb.powered=0x7 (the loader's ADT power check): refusing to guess"
+		    : "wel2.usb=probe needs wel2.usb.powered=<mask> (the loader's ADT power check): refusing to guess";
+	if (cfg->mode == WEL2_USB_HOST && cfg->powered != WEL2_USB_POWERED_ALL)
+		return "wel2.usb=host refused: wel2.usb.powered must have the DWC3 bit and both DART bits set (0x7)";
 	return 0;
 }
 
@@ -184,6 +204,11 @@ unsigned usb_windows_select(const struct wel2_usb_cfg *cfg, const struct wel2_us
 	return n;
 }
 
+bool usb_windows_is_rw(const struct wel2_usb_cfg *cfg, const struct wel2_usb_win *w)
+{
+	return cfg->mode == WEL2_USB_HOST && cfg->gate_g2 && w->block == 0;
+}
+
 int usb_windows_map(struct wel2_pt *pt, const struct wel2_usb_cfg *cfg, unsigned *used_before, unsigned *used_after)
 {
 	const struct wel2_usb_win *sel[WEL2_USB_NWIN];
@@ -197,7 +222,7 @@ int usb_windows_map(struct wel2_pt *pt, const struct wel2_usb_cfg *cfg, unsigned
 			*used_after = pt->used;
 		return 0;
 	}
-	if (cfg->mode != WEL2_USB_PROBE)
+	if (cfg->mode != WEL2_USB_PROBE && !(cfg->mode == WEL2_USB_HOST && cfg->gate_g2))
 		return WEL2_USB_E_MODE;
 	n = usb_windows_select(cfg, sel);
 	if (!n)
@@ -206,7 +231,8 @@ int usb_windows_map(struct wel2_pt *pt, const struct wel2_usb_cfg *cfg, unsigned
 		if ((sel[i]->base & (GRANULE - 1)) || (sel[i]->size & (GRANULE - 1)) || !sel[i]->size)
 			return WEL2_USB_E_ALIGN;
 	for (unsigned i = 0; i < n && !rc; i++) {
-		if (wel2_s2_map_dev_ro(pt, sel[i]->base, sel[i]->size))
+		if (usb_windows_is_rw(cfg, sel[i]) ? wel2_s2_map_dev_rw(pt, sel[i]->base, sel[i]->size)
+		                                    : wel2_s2_map_dev_ro(pt, sel[i]->base, sel[i]->size))
 			/* a refusal with the pool at its limit is exhaustion; anything else is a bad placement */
 			rc = pt->used >= pt->ntables ? WEL2_USB_E_POOL : WEL2_USB_E_MAP;
 	}

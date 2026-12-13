@@ -1,0 +1,136 @@
+/** @file
+  Watari Boot, watari-usb gate G2: the pure part of WatariDwc3HostInit (DESIGN-IN-THE-SMALL 3.3).
+
+  What it does: with the layer node saying mode "host" and the powered mask covering DWC3 + both DARTs, it brings the DWC3 core to
+  "xHCI halted and ready": soft reset of the core and of its two PHY interface registers, PRTCAPDIR = host, then it WAITS for
+  USBSTS.HCH = 1 and CNR = 0 and READS the xHCI capability and port registers. It prints what it saw as `USB: ...` lines.
+  What it never does: write USBCMD (nor any xHCI register at all: Run/Stop is never set, INTE is never set, no HCRST), program a
+  ring or DCBAA, use a DMA buffer, or touch a DART. The write accessor is guarded here: only three offsets (GCTL, GUSB2PHYCFG,
+  GUSB3PIPECTL, all inside the DWC3 vendor block) are writable; any other write is refused by the core itself and counted as a bug.
+
+  No libc, no EDK2 library: plain C, built (a) into the DXE driver WatariDwc3HostDxe, (b) into the host tests with a fake register file.
+
+  Register facts:
+    xHCI 1.2 [verified: xHCI spec 1.2, public]: CAPLENGTH byte 0, HCIVERSION 16 bits at +2, HCSPARAMS1 +4 (MaxPorts 31:24),
+      HCCPARAMS1 +0x10 (AC64 bit 0); operational base = CAPLENGTH: USBCMD +0 (R/S bit 0, HCRST bit 1, INTE bit 2), USBSTS +4
+      (HCH bit 0, CNR bit 11), PORTSC(n) at op + 0x400 + 0x10 * n (CCS bit 0, PED bit 1, port speed 13:10).
+    The reset recipe (GCTL bit 11 CORESOFTRESET, PHYSOFTRST bit 31 of GUSB2PHYCFG and GUSB3PIPECTL, the assert / 100 ms / release order) is
+      [hypothesis]: newer DWC3 cores use DCTL.CSFTRST instead, so on the M1 a `timeout dwc3-reset` or a reset that does nothing is possible.
+    DWC3 global block [verified: re/usb-route.md 2.1 and m3b-usb 2.4 for the offsets GCTL 0xc110, GSNPSID 0xc120]:
+      GCTL CORESOFTRESET bit 11, PRTCAPDIR 13:12 (1 host); GUSB2PHYCFG +0xc200 and GUSB3PIPECTL +0xc2c0 PHYSOFTRST bit 31, and
+      GSNPSID top 16 bits 0x5533 / 0x3331 / 0x3332 (usb3 / usb31 / usb32) [hypothesis: Synopsys id convention; the M1's own value
+      0x33313130 is verified, docs/sessions/2026-12-11-ciani-01.md]; anything else fails `unsupported gsnpsid=<v>`.
+    The xHCI registers sit at offset 0 of the DWC3 window (the ADT window is 0xcd00 long, the global block starts at 0xc100)
+      [verified: re/usb-route.md 1.2 for the window, the offset 0 is the design's choice, DESIGN-IN-THE-SMALL 3.3 step 5].
+
+  Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
+  SPDX-License-Identifier: BSD-2-Clause-Patent
+**/
+#ifndef WATARI_DWC3_HOST_CORE_H_
+#define WATARI_DWC3_HOST_CORE_H_
+
+#ifdef WUH_HOST
+#include <stdint.h>
+typedef uint32_t  WUH_U32;
+typedef uint64_t  WUH_U64;
+#else
+#include <Base.h>
+typedef UINT32  WUH_U32;
+typedef UINT64  WUH_U64;
+#endif
+
+/* DWC3 global block */
+#define WUH_DWC3_GCTL         0xc110u
+#define WUH_DWC3_GSNPSID      0xc120u
+#define WUH_DWC3_GUSB2PHYCFG  0xc200u
+#define WUH_DWC3_GUSB3PIPECTL 0xc2c0u
+#define WUH_GCTL_CORESOFTRESET (1u << 11)
+#define WUH_GCTL_PRTCAPDIR_SHIFT 12
+#define WUH_GCTL_PRTCAPDIR_MASK  (3u << WUH_GCTL_PRTCAPDIR_SHIFT)
+#define WUH_PRTCAPDIR_HOST    1u
+#define WUH_PHYSOFTRST        (1u << 31)
+/* GSNPSID top 16 bits accepted: 0x5533 DWC_usb3, 0x3331 DWC_usb31, 0x3332 DWC_usb32 [hypothesis: Synopsys IP id convention]. The M1
+ * reads 0x33313130, family 0x3331 [verified: docs/sessions/2026-12-11-ciani-01.md]. */
+#define WUH_GSNPSID_USB3      0x5533u
+#define WUH_GSNPSID_USB31     0x3331u
+#define WUH_GSNPSID_USB32     0x3332u
+
+/* xHCI */
+#define WUH_XHCI_CAPLENGTH_MIN 0x20u       /* the capability block is at least 0x20 bytes (xHCI 1.2 section 5.3) */
+#define WUH_XHCI_CAPLENGTH_MAX 0x100u      /* sanity bound, ours */
+#define WUH_XHCI_HCSPARAMS1    0x04u
+#define WUH_XHCI_HCCPARAMS1    0x10u
+#define WUH_OP_USBCMD          0x00u
+#define WUH_OP_USBSTS          0x04u
+#define WUH_OP_PORTSC          0x400u
+#define WUH_USBCMD_RS          (1u << 0)
+#define WUH_USBCMD_INTE        (1u << 2)
+#define WUH_USBSTS_HCH         (1u << 0)
+#define WUH_USBSTS_CNR         (1u << 11)
+#define WUH_MAX_PORTS_READ     16u
+
+/* The bounded waits (all times in microseconds; every loop counts iterations, so a stuck register costs at most these). */
+#define WUH_RESET_SETTLE_US    100000u     /* "100 ms settle" with the reset asserted [DESIGN-IN-THE-SMALL 3.3 step 2] */
+#define WUH_POLL_STEP_US       1000u
+#define WUH_RESET_POLLS        100u        /* up to 100 ms for the reset bits to read back clear */
+#define WUH_READY_POLLS        1000u       /* up to 1 s for HCH = 1, CNR = 0 */
+
+#define WUH_MAX_LINES          24u         /* 5 fixed lines + 16 ports + the verdict, with room */
+#define WUH_LINE_SIZE          80u
+
+/* The three accessors. Delay waits at least Us microseconds (the host tests just count them). */
+typedef WUH_U32 (*WUH_READ32)(void *Ctx, WUH_U64 Address);
+typedef void    (*WUH_WRITE32)(void *Ctx, WUH_U64 Address, WUH_U32 Value);
+typedef void    (*WUH_DELAY)(void *Ctx, unsigned Us);
+
+typedef struct {
+  WUH_READ32   Read32;
+  WUH_WRITE32  Write32;
+  WUH_DELAY    Delay;
+  void         *Ctx;
+} WUH_IO;
+
+/* What the DXE glue read from the layer's node. */
+typedef struct {
+  int      ModeIsHost;        /* watari,mode is exactly "host" */
+  WUH_U32  Powered;           /* watari,powered: bit 0 DWC3, bit 1 DART stream 0, bit 2 DART stream 1 */
+  int      HaveDwc3, HaveDart0, HaveDart1;   /* the three windows are in reg / reg-names and mapped (the DARTs are never read here) */
+  WUH_U64  Dwc3Base, Dwc3Len;
+  const char *ParseError;     /* NULL, or a full refusal text ("refused ...") from WuhParseNode or the glue (cells): nothing is touched */
+} WUH_CFG;
+
+/* The DWC3 window must cover every register the core touches: the highest is GUSB3PIPECTL 0xc2c0 (+4 = 0xc2c4) and the highest xHCI one is
+ * PORTSC of port 15 at CAPLENGTH (<= 0x100) + 0x400 + 0xf0 + 4 = 0x5f4 [verified: xHCI 1.2 section 5.4.8]. The ADT length of the block is
+ * 0xcd00 [verified: re/usb-route.md 1.2], which covers both. The layer maps 16 KB granules, so base and length are 16 KB aligned. */
+#define WUH_DWC3_MIN_LEN     0xcd00u
+#define WUH_WINDOW_ALIGN_MASK 0x3fffu
+#define WUH_MAX_WINDOWS      8u
+
+/* Pure parse of the node's `reg` (Size bytes of big-endian cells, 2 address + 2 size cells per window) and `reg-names` (NUL separated
+ * strings): every name is bounded inside NamesSize, a duplicate name or a count of names different from the count of windows is an error.
+ * Sets HaveDwc3/Dwc3Base/Dwc3Len/HaveDart0/HaveDart1. Returns NULL, or a full refusal text. */
+const char *WuhParseNode (WUH_CFG *Cfg, const unsigned char *Reg, unsigned RegSize, const char *Names, unsigned NamesSize);
+
+/* The preconditions alone (mode, powered mask, windows present and sane): NULL when all hold, else the full refusal text. WuhRun calls it
+ * first; the DXE glue calls it before mapping the window. Touches no register. */
+const char *WuhCheck (const WUH_CFG *Cfg);
+
+#define WUH_POWERED_ALL  0x7u
+
+typedef struct {
+  int       Ok;                                     /* 1 only after the last step */
+  int       Refused;                                /* the preconditions failed: no register was touched */
+  WUH_U32   Gsnpsid, Gctl, CapLength, HciVersion, Hcsparams1, Hccparams1, Usbsts, Usbcmd;
+  unsigned  MaxPorts, PortsRead;
+  WUH_U32   PortSc[WUH_MAX_PORTS_READ];
+  unsigned  NumLines;
+  char      Lines[WUH_MAX_LINES][WUH_LINE_SIZE];    /* "USB: ..." lines, each at most 79 characters + NUL; the last is the verdict */
+  int       HostWritten;                            /* PRTCAPDIR = host was written: later FAIL lines say so */
+  unsigned  BadWrites;                              /* writes the guard refused: must stay 0 */
+} WUH_RESULT;
+
+/* Run the whole sequence (steps 1..6 and the formatting of step 7). Never returns an error code: the verdict is Result->Ok and the
+ * last line. Any failure stops touching the hardware at once. */
+void WuhRun (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *Result);
+
+#endif

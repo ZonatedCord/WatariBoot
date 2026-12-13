@@ -557,7 +557,8 @@ static void stage2_init(void)
     if (g_fbs.on && wel2_s2_map_fb(&s2_pt, g_fbs.base, g_fbs.size))
         fatal_msg("stage-2 tables: the framebuffer shadow does not fit the table pool");
     /* watari-usb G1b: wel2.usb=probe maps the USB windows of one controller READ-ONLY (Device-nGnRnE, never executable); a guest
-     * write is a permission fault and halts in handle_dabt(). Off (default): this block does nothing and the tables are as before. */
+     * write is a permission fault and halts in handle_dabt(). G2: wel2.usb=host (gate token required by the parser) maps the DWC3
+     * window read/write, the DART windows stay read-only. Off (default): this block does nothing and the tables are as before. */
     if (g_usb.mode != WEL2_USB_OFF) {
         unsigned ub = 0, ua = 0;
         const struct wel2_usb_win *sel[WEL2_USB_NWIN];
@@ -571,11 +572,13 @@ static void stage2_init(void)
             put_kv("Watari EL2: wel2.usb: stage-2 table pool exhausted, tables used = ", s2_pt.used);
             fatal_msg("wel2.usb: the stage-2 table pool is exhausted (grow WEL2_S2_POOL_BYTES in the same change)");
         } else if (urc == WEL2_USB_E_NONE) {
-            fatal_msg("wel2.usb=probe: wel2.usb.powered clears every block: nothing to map");
+            fatal_msg("wel2.usb: wel2.usb.powered clears every block: nothing to map");
         } else if (urc) {
             fatal_msg("wel2.usb: a window could not be mapped (alignment, inside guest RAM or beyond the IPA range)");
         }
-        put_kv("Watari EL2: wel2.usb = probe, controller ", g_usb.ctl);
+        puts_("Watari EL2: wel2.usb = ");
+        puts_(usb_windows_mode_name(g_usb.mode));
+        put_kv(", controller ", g_usb.ctl);
         put_kv("Watari EL2:   powered mask = ", g_usb.powered);
         for (unsigned i = 0; i < nsel; i++) {
             puts_("Watari EL2: USB win ");
@@ -584,7 +587,7 @@ static void stage2_init(void)
             puthex(sel[i]->base);
             puts_(" ");
             puthex(sel[i]->size);
-            puts_(" RO\n");
+            puts_(usb_windows_is_rw(&g_usb, sel[i]) ? " RW\n" : " RO\n");
         }
         for (unsigned i = 0; i < WEL2_USB_NWIN; i++) {
             const struct wel2_usb_win *w = usb_windows_table(g_usb.ctl, i);
