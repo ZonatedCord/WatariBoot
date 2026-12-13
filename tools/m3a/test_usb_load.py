@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Host test of the watari-usb G1b loader side: tools/m3a/usb_power.py and `watari-load.py --usb probe`.
+"""Host test of the watari-usb G1b loader side: tools/m3a/usb_power.py and `watari-load.py --usb probe` and `--usb host --gate G2` (U-8).
 Run: python3 -I tools/m3a/test_usb_load.py   (no device, no m1n1 checkout, nothing downloaded)
 Asserts: the power check reads and never writes; the mask; every refusal happens before the first proxy write; the boot arguments are
 exactly `wel2.usb=probe wel2.usb.ctl=N wel2.usb.powered=0x7`; wel2.usb* in --args and host|dma anywhere are refused; D0 sends no wel2
@@ -205,10 +205,53 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, out = run(EDK + ["--usb", "probe", "--usb-ctl", "1"], t, tmp)
     check(rc == 0, "the other controller still works when only controller 0 is gated")
 
-    for mode, gate in (("host", "G2"), ("dma", "G3")):
+    # gate G2 (U-8): --usb host --gate G2
+    t = Fake()
+    rc, out = run(EDK + ["--usb", "host", "--gate", "G2"], t, tmp)
+    n = names(t)
+    ba = [c for c in t.calls if c[0] == "kboot_set_chosen"]
+    check(rc == 0 and len(ba) == 1, "D2 --usb host --gate G2 exits 0 and sets the boot arguments once")
+    check(ba and "wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=0 wel2.usb.powered=0x7" in ba[0][2], "host+G2 tokens exactly: %r" % (ba[0][2] if ba else None))
+    check(ba and ba[0][2].count("wel2.usb") == 4 and "wel2.usb=probe" not in ba[0][2], "host+G2 sends four wel2.usb tokens, no probe")
+    check(n.count("ps_read") == 3 and max(i for i, x in enumerate(n) if x == "ps_read") < n.index("malloc"), "host+G2: the same three power reads BEFORE the first allocation")
+    check("USB power check: PASS" in out, "host+G2 reports the power check")
+    check(ba and ba[0][2].split().index("wel2.usb=host") > ba[0][2].split().index("wel2.fb=layer" if "wel2.fb=layer" in ba[0][2] else "wel2.gfdt=build"),
+          "host+G2: the usb arguments follow the edk2 arguments, as for probe")
+    t = Fake()
+    rc, out = run(EDK + ["--usb", "host", "--gate", "G2", "--usb-ctl", "1"], t, tmp)
+    ba = [c for c in t.calls if c[0] == "kboot_set_chosen"]
+    check(rc == 0 and ba and "wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=1 wel2.usb.powered=0x7" in ba[0][2], "host+G2 with --usb-ctl 1")
+    t = Fake()
+    t.ps_values = {addr("atc0_usb"): 0x44}
+    rc, out = run(EDK + ["--usb", "host", "--gate", "G2"], t, tmp)
+    check(rc == 2 and "not ACTIVE" in out and not any(x in names(t) for x in ("malloc", "writemem", "kboot_set_chosen", "kboot_boot")),
+          "host+G2 with an unpowered block: exit 2 before any write")
+    t = Fake()
+    rc, out = run(["--rung", "D0", "--edk2", "WATARI_M1_EFI.fd", "--usb", "host", "--gate", "G2"], t, tmp)
+    check(rc == 0 and "kboot_set_chosen" not in names(t) and "kboot_boot" not in names(t) and names(t).count("ps_read") == 3,
+          "D0 host+G2: power check, no boot arguments, no jump")
+    t = Fake()
+    rc, out = run(["--rung", "L3", "--go", "--usb", "host", "--gate", "G2"], t, tmp)
+    check(rc == 2 and t.calls == [], "host+G2 without --edk2 is refused")
+    for argv, why in ((["--usb", "host"], "host without --gate"), (["--gate", "G2"], "--gate without --usb"),
+                      (["--usb", "probe", "--gate", "G2"], "--gate with probe"), (["--usb", "off", "--gate", "G2"], "--gate with --usb off"),
+                      (["--usb", "dma"], "dma"), (["--usb", "dma", "--gate", "G2"], "dma with --gate G2")):
         t = Fake()
-        rc, out = run(EDK + ["--usb", mode], t, tmp)
-        check(rc == 2 and gate in out and "not implemented" in out and t.calls == [], "--usb %s refused naming %s, no proxy call at all" % (mode, gate))
+        rc, out = run(EDK + argv, t, tmp)
+        check(rc == 2 and t.calls == [], "%s refused (exit 2), no proxy call at all" % why)
+    t = Fake()
+    rc, out = run(EDK + ["--usb", "dma"], t, tmp)
+    check("G3" in out and "not implemented" in out, "--usb dma names G3")
+    for bad in ("wel2.usb=host", "wel2.usb.gate=G2", "wel2.usb.powered=7", "wel2.usb=host wel2.usb.gate=G2", "wel2.usb=dma"):
+        t = Fake()
+        rc, out = run(EDK + ["--usb", "host", "--gate", "G2", "--args", bad], t, tmp)
+        check(rc == 2 and not any(x in names(t) for x in ("malloc", "writemem", "kboot_set_chosen", "kboot_boot")), "--usb host --gate G2 --args %r refused" % bad)
+        t = Fake()
+        rc, out = run(EDK + ["--gate", "G2", "--args", bad], t, tmp)
+        check(rc == 2 and t.calls == [], "--gate G2 (no host) --args %r refused before any proxy call" % bad)
+    t = Fake()
+    rc, out = run(EDK + ["--usb", "host", "--gate", "G2", "--args", "wel2.test=" + "x" * 200], t, tmp)
+    check(rc == 2 and "255" in out and "kboot_boot" not in names(t), "the length guard applies to host+G2")
     for bad in ("wel2.usb=host", "wel2.usb=dma", "wel2.usb=probe", "wel2.usb.powered=0x7", "wel2.usb.gate=G2", "wel2.usb=probe wel2.usb.powered=0x7",
                 "wel2.hold=1 wel2.usb=host wel2.fbshadow=off", "wel2.usbx=1"):
         t = Fake()
@@ -248,6 +291,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
 # the pure helpers
 check(wl.build_bootargs(None, None, None, "", usb=(1, 5)) == "wel2.usb=probe wel2.usb.ctl=1 wel2.usb.powered=0x5", "build_bootargs formats the usb arguments")
+check(wl.build_bootargs(None, None, None, "", usb=(1, 5, "host", "G2")) == "wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=1 wel2.usb.powered=0x5", "build_bootargs formats host+G2")
 check(wl.build_bootargs(None, None, None, "") == "", "build_bootargs without usb is unchanged")
 check(wl.usb_arg_tokens("a wel2.usb=probe b wel2.usb.ctl=0 wel2.us=3") == ["wel2.usb=probe", "wel2.usb.ctl=0"], "usb_arg_tokens finds the wel2.usb* tokens")
 
