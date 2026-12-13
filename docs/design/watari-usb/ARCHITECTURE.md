@@ -133,6 +133,27 @@ Not modules (configuration and tooling): the test-build DSC flag `WATARI_M1_USB`
 
 ATC1 (the second controller) is the same table with the +0x1_8000_0000 twins (0x3_8228_0000 -> 0x5_0228_0000; the table keeps absolute addresses as data, no offset arithmetic) (`0x5_0228_0000`, `0x5_02f0_0000`, `0x5_02f8_0000`) [verified: usb-route 1.2]; one row set per controller, selected by `wel2.usb.ctl=0|1`.
 
+### 4.1 Layer canary (task U-22, optional, off by default)
+
+Built from G2-6; `wel2.canary=1` turns it on, `0` or nothing leaves it off (any other value is a fatal boot-argument error). It is detection only: it
+does not prevent a stray DMA write into the layer and it never halts the layer.
+
+- **What is checked:** CRC-32 of the layer's `.text` (`__image_start` .. `__text_end`), of `.rela.dyn` + `.rodata` + `.data.rel.ro` (`__text_end` ..
+  `__rodata_end`) and of the used part of the stage-2 table pool (the root table and every table below it, 19 x 16 KB on the QEMU bench). Not `.data`,
+  `.bss`, stacks: they change by design. The CRC is taken once at boot (after `stage2_init`, after the relocation loop), then re-checked incrementally.
+- **Stage 2 is static after boot** [verified: el2/boot/main.c `stage2_init()` is the only place that builds or edits the stage-2 tables, run once before
+  the first eret; el2/vgic/pt.c `wel2_vtcr` leaves VTCR_EL2.HA/HD = 0, so the hardware walker never writes an access/dirty flag; `fb_handover` in stage1.c
+  does not touch stage 2], so no region needs excluding.
+- **Cost:** a slice is at most 64 KB of table-driven CRC (about 4 cycles per byte [hypothesis], roughly 0.1 ms on an M1 core), one slice per second,
+  taken at the end of an EL2 exit by one core at a time (try-lock, no lock held, same pattern as the framebuffer shadow); with the QEMU image
+  (192 KB text, 32 KB rodata, 304 KB tables) a full pass is 9 slices, so a change is seen within about 9 to 18 s. Off, the cost is one flag test per exit.
+  The layer measures the boot pass and the worst slice with CNTPCT and prints them (`canary: boot pass took ticks`, `canary: worst slice so far`).
+- **On a mismatch:** the console prints `LAYER CRC BAD <regions>` and the panel's last-error line shows the same (red, sticky; names TEXT, RODATA, S2).
+- **Bench test hook (not in normal builds):** build with `XFLAGS=-DWEL2_CANARY_TEST=1` and boot with `wel2.canary=1 wel2.canary.test=flip`: 3 s after boot a
+  test-only 16-byte const object in `.rodata` is changed by one bit. rodata is RO at EL2 stage 1, so that build maps `[__text_end, __rodata_end)` RW
+  (stage1.c, `layout.ro_hi = text_hi`); the object, the hook and the RW mapping do not exist in a normal build (nm shows no `canary_test_flip_hook` or
+  `g_can_victim`, and `wel2.canary.test=` is a fatal error there).
+
 ## 5. Data flows
 
 ### 5.1 Staged flow (what happens, in which gate)

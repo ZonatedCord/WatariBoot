@@ -18,6 +18,9 @@
 #   --usbprobe watari-usb gate G1b, TEST BUILD ONLY: -D WATARI_M1_USBPROBE=TRUE adds WatariUsbProbeDxe (edk2-apple/WatariM1Pkg/Drivers/WatariUsbProbeDxe), the
 #              read-only reader of the /watari-usb node that `wel2.usb=probe` creates. Reads only. Output name gets "-usbprobe", separate WORKSPACE.
 #              Check 2 then lets exactly that one module name through its unanchored `Usb` pattern; a build WITHOUT the flag must not contain it.
+#   --usbhost  watari-usb gate G2, TEST BUILD ONLY: -D WATARI_M1_USBHOST=TRUE adds WatariDwc3HostDxe (edk2-apple/WatariM1Pkg/Drivers/WatariDwc3HostDxe), WatariDwc3HostInit:
+#              with `wel2.usb=host` it resets the DWC3, sets PRTCAPDIR = host, waits for HCH/CNR and reads the xHCI registers. It never writes USBCMD.
+#              Not together with --usbprobe. Output name gets "-usbhost", separate WORKSPACE. A build WITHOUT the flag must not contain it.
 #   --bgr8     -D WATARI_FB_REPORT_BGR8=TRUE (E11): the 10-bit panel is reported as 8-bit BGR GOP (untruthful,
 #              DESIGN 8.5 stage 2). Output name gets "-bgr8", separate WORKSPACE.
 #   --model m  override the acpigen model.
@@ -46,6 +49,7 @@ BENCH=0
 BGR8=0
 RAMDISK=0
 USBPROBE=0
+USBHOST=0
 MODEL=""
 TARGET="DEBUG"
 while [ $# -gt 0 ]; do
@@ -54,12 +58,14 @@ while [ $# -gt 0 ]; do
         --bgr8) BGR8=1 ;;
         --ramdisk) RAMDISK=1 ;;
         --usbprobe) USBPROBE=1 ;;
+        --usbhost) USBHOST=1 ;;
         --model) MODEL="$2"; shift ;;
         DEBUG|RELEASE|NOOPT) TARGET="$1" ;;
-        *) echo "usage: $0 [--bench] [--bgr8] [--ramdisk] [--usbprobe] [--model <name>] [DEBUG|RELEASE]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost] [--model <name>] [DEBUG|RELEASE]" >&2; exit 2 ;;
     esac
     shift
 done
+if [ "$USBPROBE" = 1 ] && [ "$USBHOST" = 1 ]; then echo "ERROR: --usbprobe and --usbhost are mutually exclusive (one test firmware per gate)" >&2; exit 2; fi
 if [ "$BENCH" = 1 ]; then
     SUFFIX="-bench"; MODEL="${MODEL:-qemu-virt}"
 else
@@ -68,6 +74,7 @@ fi
 [ "$BGR8" = 1 ] && SUFFIX="${SUFFIX}-bgr8"
 [ "$RAMDISK" = 1 ] && SUFFIX="${SUFFIX}-ramdisk"
 [ "$USBPROBE" = 1 ] && SUFFIX="${SUFFIX}-usbprobe"
+[ "$USBHOST" = 1 ] && SUFFIX="${SUFFIX}-usbhost"
 case "$MODEL" in j293|j293-e4|j293-e1|qemu-virt|qemu-virt-bench) ;; *) echo "ERROR: --model must be j293, j293-e4, j293-e1, qemu-virt or qemu-virt-bench (got '$MODEL')" >&2; exit 2 ;; esac
 TAGSUF=""
 if [ -n "${WATARI_M1_BUILD_TAG:-}" ]; then
@@ -123,6 +130,7 @@ fi
 [ "$BGR8" = 1 ] && DEFS+=(-D WATARI_FB_REPORT_BGR8=TRUE)
 [ "$RAMDISK" = 1 ] && DEFS+=(-D WATARI_M1_BENCH_RAMDISK=TRUE)
 [ "$USBPROBE" = 1 ] && DEFS+=(-D WATARI_M1_USBPROBE=TRUE)
+[ "$USBHOST" = 1 ] && DEFS+=(-D WATARI_M1_USBHOST=TRUE)
 # T22 experiments: WATARI_M1_BUILD_PCD="gWatariM1TokenSpaceGuid.PcdWatariRamDiskType=0" (RAM disk as Reserved, NFIT published)
 [ -n "${WATARI_M1_BUILD_PCD:-}" ] && DEFS+=(--pcd "$WATARI_M1_BUILD_PCD")
 
@@ -149,6 +157,8 @@ if [ "$RAMDISK" = 0 ]; then FORBID="$FORBID|WatariM1BenchBootTest"; fi
 # watari-usb G1b: the read-only reader is the ONE module allowed to match the unanchored `Usb` pattern, and only in a --usbprobe build;
 # every other build must not contain it. (Anything else with Xhci/Usb in its name still fails.)
 if [ "$USBPROBE" = 0 ]; then FORBID="$FORBID|WatariUsbProbe"; else BUILT="$(echo "$BUILT" | grep -v 'WatariUsbProbeDxe' || true)"; fi
+# watari-usb G2: the same for WatariDwc3HostDxe (its name has no Usb/Xhci, so only the without-flag exclusion is needed).
+if [ "$USBHOST" = 0 ]; then FORBID="$FORBID|WatariDwc3Host"; fi
 if echo "$BUILT" | grep -E "$FORBID"; then
     echo "ERROR: forbidden module(s) listed above are part of this build (bench=$BENCH)" >&2
     exit 1
@@ -183,6 +193,7 @@ cp "$FD" "$DEST"
     echo "bench=$BENCH"
     echo "ramdisk_standin=$RAMDISK"
     echo "usbprobe=$USBPROBE"
+    echo "usbhost=$USBHOST"
     echo "bgr8=$BGR8"
     echo "target=$TARGET"
     echo "build_tag=${WATARI_M1_BUILD_TAG:-}"
