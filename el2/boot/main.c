@@ -572,7 +572,7 @@ static void stage2_init(void)
             put_kv("Watari EL2: wel2.usb: stage-2 table pool exhausted, tables used = ", s2_pt.used);
             fatal_msg("wel2.usb: the stage-2 table pool is exhausted (grow WEL2_S2_POOL_BYTES in the same change)");
         } else if (urc == WEL2_USB_E_NONE) {
-            fatal_msg("wel2.usb=probe: wel2.usb.powered clears every block: nothing to map");
+            fatal_msg("wel2.usb: wel2.usb.powered clears every block: nothing to map");
         } else if (urc) {
             fatal_msg("wel2.usb: a window could not be mapped (alignment, inside guest RAM or beyond the IPA range)");
         }

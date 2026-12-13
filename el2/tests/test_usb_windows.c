@@ -31,14 +31,16 @@ static uint32_t crc32(const void *buf, size_t n)
 	return ~c;
 }
 
+/* The guest RAM list the M1 tests use (the layer's carve-out lies outside it: g_guest_ram[] already excludes it on the M1). */
+static const struct wel2_range M1_RAM[2] = { { 0x802000000ULL, 0x100000000ULL }, { 0x980000000ULL, 0x40000000ULL } };
+#define M1_DRAM_BASE 0x800000000ULL         /* the M1 DRAM starts here (min_base of wel2_ram_set in test_fb.c); the SoC blocks lie below */
+
 /* The M1 shape: 36-bit IPA, 16 KB granule, RAM from 0x8_0000_0000 only (wel2_s2_build_ram), nothing else mapped. */
 static void m1_tables(struct wel2_pt *pt, uint8_t *pool)
 {
-	const struct wel2_range ram[] = { { 0x802000000ULL, 0x100000000ULL }, { 0x980000000ULL, 0x40000000ULL } };
-
 	memset(pool, 0, NTAB * 16384u);
 	CHECK_EQ(wel2_pt_init(pt, pool, NTAB * 16384u, GRAN, 36), 0);
-	CHECK_EQ(wel2_s2_build_ram(pt, ram, 2), 0);
+	CHECK_EQ(wel2_s2_build_ram(pt, M1_RAM, 2), 0);
 }
 
 static struct wel2_usb_cfg parse_ok(const char *s)
@@ -154,6 +156,8 @@ static void t_parse_refusals(void)
 		CHECK(strstr(e, "powered") != NULL);
 	}
 	parse_err("wel2.usb=host wel2.usb.gate=G2 wel2.usb.powered=0xf");
+	parse_err("wel2.usb=host wel2.usb.gate=G2 wel2.usb.powered=0x");               /* truncated mask */
+	parse_err("wel2.usb=host wel2.usb.gate=G2 wel2.usb.powered=0");
 	/* probe without the loader's power mask */
 	e = parse_err("wel2.usb=probe");
 	CHECK(strstr(e, "powered") != NULL);
@@ -379,6 +383,27 @@ static void t_host_maps(void)
 		CHECK_EQ(S2AP(leaf(&pt, 0x382280000ULL)), 3);
 		CHECK_EQ(MEMATTR(leaf(&pt, 0x382280000ULL)), 0xf);
 	}
+}
+
+/* Every window of both controllers lies below the DRAM base, outside every guest RAM range, and no RAM-like page covers it. */
+static void t_windows_clear_of_ram(void)
+{
+	struct wel2_pt pt;
+
+	m1_tables(&pt, POOL);
+	for (unsigned c = 0; c < 2; c++)
+		for (unsigned i = 0; i < WEL2_USB_NWIN; i++) {
+			const struct wel2_usb_win *w = usb_windows_table(c, i);
+
+			CHECK(w->base + w->size <= M1_DRAM_BASE);
+			for (unsigned r = 0; r < 2; r++)
+				CHECK(w->base + w->size <= M1_RAM[r].base || M1_RAM[r].base + M1_RAM[r].size <= w->base);
+			for (uint64_t a = w->base; a < w->base + w->size; a += 0x4000) {
+				uint64_t at = leaf(&pt, a);
+
+				CHECK(at == ~0ULL || MEMATTR(at) == 0);            /* nothing Normal (RAM) underneath */
+			}
+		}
 }
 
 static void t_probe_ctl1_and_masks(void)
@@ -691,6 +716,7 @@ int main(void)
 	RUN(t_off_is_untouched);
 	RUN(t_probe_maps_read_only);
 	RUN(t_host_maps);
+	RUN(t_windows_clear_of_ram);
 	RUN(t_probe_ctl1_and_masks);
 	RUN(t_probe_pool_and_ram_guards);
 	RUN(t_fdt_off_identical);
