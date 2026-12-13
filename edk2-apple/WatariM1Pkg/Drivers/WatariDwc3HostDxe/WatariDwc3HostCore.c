@@ -128,6 +128,7 @@ void WuhRun (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
   const WUH_U32  ResetBits[3] = { WUH_GCTL_CORESOFTRESET, WUH_PHYSOFTRST, WUH_PHYSOFTRST };
   LINE      L;
   int       Clear;
+  const char  *Fam;
 
   for (I = 0; I < sizeof (*R); I++) {
     ((unsigned char *)R)[I] = 0;
@@ -151,14 +152,23 @@ void WuhRun (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
 
   /* 1. identification */
   R->Gsnpsid = Rd (Cfg, Io, WUH_DWC3_GSNPSID);
-  if ((R->Gsnpsid >> 16) != WUH_GSNPSID_FAMILY) {
+  switch (R->Gsnpsid >> 16) {
+    case WUH_GSNPSID_USB3:  Fam = "usb3"; break;
+    case WUH_GSNPSID_USB31: Fam = "usb31"; break;
+    case WUH_GSNPSID_USB32: Fam = "usb32"; break;
+    default:                Fam = 0; break;
+  }
+
+  if (Fam == 0) {
     Fail (R, "unsupported gsnpsid", R->Gsnpsid, 1);
     return;
   }
 
   L = NewLine (R);
-  LStr (&L, "dwc3 gsnpsid=");
+  LStr (&L, "dwc3 gsnpsid=0x");
   LHex (&L, R->Gsnpsid, 8);
+  LStr (&L, " ");
+  LStr (&L, Fam);
 
   /* 2. soft reset: assert core and the two PHY interface resets, settle, release, read back that all three are clear. */
   for (I = 0; I < 3; I++) {

@@ -16,8 +16,8 @@
       (HCH bit 0, CNR bit 11), PORTSC(n) at op + 0x400 + 0x10 * n (CCS bit 0, PED bit 1, port speed 13:10).
     DWC3 global block [verified: re/usb-route.md 2.1 and m3b-usb 2.4 for the offsets GCTL 0xc110, GSNPSID 0xc120]:
       GCTL CORESOFTRESET bit 11, PRTCAPDIR 13:12 (1 host); GUSB2PHYCFG +0xc200 and GUSB3PIPECTL +0xc2c0 PHYSOFTRST bit 31, and
-      GSNPSID top 16 bits 0x5533 for the DWC3 family [hypothesis: public Synopsys DWC3 register description, from memory; the
-      first hardware run confirms or refutes it, the failure then reads `unsupported gsnpsid=<v>`].
+      GSNPSID top 16 bits 0x5533 / 0x3331 / 0x3332 (usb3 / usb31 / usb32) [hypothesis: Synopsys id convention; the M1's own value
+      0x33313130 is verified, docs/sessions/2026-12-11-ciani-01.md]; anything else fails `unsupported gsnpsid=<v>`.
     The xHCI registers sit at offset 0 of the DWC3 window (the ADT window is 0xcd00 long, the global block starts at 0xc100)
       [verified: re/usb-route.md 1.2 for the window, the offset 0 is the design's choice, DESIGN-IN-THE-SMALL 3.3 step 5].
 
@@ -47,7 +47,11 @@ typedef UINT64  WUH_U64;
 #define WUH_GCTL_PRTCAPDIR_MASK  (3u << WUH_GCTL_PRTCAPDIR_SHIFT)
 #define WUH_PRTCAPDIR_HOST    1u
 #define WUH_PHYSOFTRST        (1u << 31)
-#define WUH_GSNPSID_FAMILY    0x5533u      /* top 16 bits [hypothesis] */
+/* GSNPSID top 16 bits accepted: 0x5533 DWC_usb3, 0x3331 DWC_usb31, 0x3332 DWC_usb32 [hypothesis: Synopsys IP id convention]. The M1
+ * reads 0x33313130, family 0x3331 [verified: docs/sessions/2026-12-11-ciani-01.md]. */
+#define WUH_GSNPSID_USB3      0x5533u
+#define WUH_GSNPSID_USB31     0x3331u
+#define WUH_GSNPSID_USB32     0x3332u
 
 /* xHCI */
 #define WUH_XHCI_CAPLENGTH_MIN 0x20u       /* the capability block is at least 0x20 bytes (xHCI 1.2 section 5.3) */

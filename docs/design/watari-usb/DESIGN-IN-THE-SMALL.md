@@ -149,7 +149,7 @@ The step table (names fixed here, register positions read from the public source
 
 | # | Step | Read-back wait | Fail panel string |
 |---|---|---|---|
-| 1 | read `GSNPSID` (offset 0xc120 [verified: m3b-usb 2.4]); require the DWC3 family value in the top 16 bits [hypothesis: 0x5533] | none | `unsupported gsnpsid=<v>` |
+| 1 | read `GSNPSID` (offset 0xc120 [verified: m3b-usb 2.4]); require a known family in the top 16 bits: 0x5533 (DWC_usb3), 0x3331 (DWC_usb31), 0x3332 (DWC_usb32) [hypothesis: Synopsys id convention]; the M1 reads 0x33313130, family 0x3331 [verified: docs/sessions/2026-12-11-ciani-01.md]; the result line prints the value and the family, e.g. `gsnpsid=0x33313130 usb31` | none | `unsupported gsnpsid=<v>` |
 | 2 | soft reset of the core and of the PHY, with the 100 ms settle that the precedent uses [verified: usb-route 1.1 row "DWC3 core"] | reset bit clears | `timeout dwc3-reset` |
 | 3 | clean up `GCTL` (offset 0xc110 [verified]) and set PRTCAPDIR = host | field reads host | `devfault gctl` |
 | 4 | frame-length adjust, bus-config (`GSBUSCFG`), early SUSPHY | none (write-only configuration, then step 5 proves it) | |

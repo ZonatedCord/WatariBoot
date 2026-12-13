@@ -133,7 +133,7 @@ static void t_success(void)
 	CHECK(r.Gsnpsid == 0x5533310au);
 	CHECK(((r.Gctl >> 12) & 3) == 1);
 	CHECK(r.CapLength == 0x20 && r.HciVersion == 0x0110 && r.MaxPorts == 2 && r.PortsRead == 2);
-	CHECK(has(&r, "USB: dwc3 gsnpsid=5533310a"));
+	CHECK(has(&r, "USB: dwc3 gsnpsid=0x5533310a usb3"));
 	CHECK(has(&r, "USB: dwc3 reset ok"));
 	CHECK(has(&r, "prtcapdir=host"));
 	CHECK(has(&r, "HCH=1 CNR=0"));
@@ -177,12 +177,36 @@ static void t_gsnpsid(void)
 
 	printf("  wrong GSNPSID: nothing written\n");
 	fresh();
-	REG[WUH_DWC3_GSNPSID / 4] = 0x3331270au;               /* DWC_usb31: not this driver's family */
+	REG[WUH_DWC3_GSNPSID / 4] = 0x12340000u;               /* no known family */
 	WuhRun(&c, &IO, &r);
 	CHECK(r.Ok == 0 && !r.Refused);
-	CHECK(strcmp(last(&r), "USB: dwc3 host FAIL unsupported gsnpsid=3331270a") == 0);
+	CHECK(strcmp(last(&r), "USB: dwc3 host FAIL unsupported gsnpsid=12340000") == 0);
 	CHECK(NWRITES == 0 && NREADS == 1 && NDELAY == 0);
 	check_no_xhci_write();
+}
+
+static void t_families(void)
+{
+	WUH_CFG c = ok_cfg(); WUH_RESULT r;
+	struct { uint32_t id; const char *want; } t[] = {
+		{ 0x33313130u, "USB: dwc3 gsnpsid=0x33313130 usb31" },   /* the M1's own value */
+		{ 0x5533310au, "USB: dwc3 gsnpsid=0x5533310a usb3" },
+		{ 0x33320100u, "USB: dwc3 gsnpsid=0x33320100 usb32" },
+	};
+
+	printf("  accepted GSNPSID families\n");
+	for (unsigned i = 0; i < 3; i++) {
+		fresh();
+		REG[WUH_DWC3_GSNPSID / 4] = t[i].id;
+		WuhRun(&c, &IO, &r);
+		CHECK(r.Ok == 1 && has(&r, t[i].want));
+		check_lines(&r);
+		check_no_xhci_write();
+	}
+	fresh();
+	REG[WUH_DWC3_GSNPSID / 4] = 0x33330000u;                 /* near miss */
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Ok == 0 && NWRITES == 0);
 }
 
 static void t_reset_timeout(void)
@@ -333,6 +357,7 @@ int main(void)
 	t_success();
 	t_caplength40();
 	t_gsnpsid();
+	t_families();
 	t_reset_timeout();
 	t_gctl_readback();
 	t_xhci_ready_timeout();
