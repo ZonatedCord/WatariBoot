@@ -31,6 +31,18 @@ static inline uint64_t cnt(void)
 	return v;
 }
 
+// Clean + invalidate [p, p+n) to the point of coherency, so the CRC reads DRAM, not a stale line (see wel2_canary.h).
+static void civac_range(const uint8_t *p, uint32_t n)
+{
+	uint64_t ctr, line, a;
+
+	__asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+	line = 4ULL << ((ctr >> 16) & 0xf);          // DminLine: log2 of the words in the smallest data cache line
+	for (a = (uint64_t)(uintptr_t)p & ~(line - 1); a < (uint64_t)(uintptr_t)p + n; a += line)
+		__asm__ volatile("dc civac, %0" : : "r"(a) : "memory");
+	__asm__ volatile("dsb ish" ::: "memory");
+}
+
 static void report_bad(uint32_t now_bad)
 {
 	char msg[WEL2_FB_ERR_MAX];
@@ -126,6 +138,13 @@ void canary_poll(void)
 #ifdef WEL2_CANARY_TEST
 		canary_test_flip_hook(now);
 #endif
+		{
+			const uint8_t *sb;
+			uint32_t sl;
+
+			wel2_canary_next(&g_can, &sb, &sl);
+			civac_range(sb, sl);
+		}
 		bad = wel2_canary_step(&g_can);
 		t1 = cnt();
 		if (t1 - t0 > g_can_max)
@@ -139,6 +158,16 @@ void canary_poll(void)
 			put_kn("Watari EL2: canary: worst slice so far, ticks = ", (unsigned)g_can_max, "\n");
 			return;
 		}
+	}
+	if (g_can.bad_mask && !bad) {                  // sticky on the band: re-assert it each slice (a later wel2_fb_set_error must not erase it)
+		char msg[WEL2_FB_ERR_MAX];
+
+		wel2_canary_format(msg, sizeof(msg), &g_can);
+		__atomic_store_n(&g_can_lock, 0, __ATOMIC_RELEASE);
+		big_lock();
+		wel2_fb_set_error(&g_fb, msg);
+		big_unlock();
+		return;
 	}
 	__atomic_store_n(&g_can_lock, 0, __ATOMIC_RELEASE);
 	report_bad(bad);

@@ -15,6 +15,11 @@
  *
  * Checking is incremental: one chunk of at most WEL2_CANARY_CHUNK bytes per slice, one slice per WEL2_CANARY_PERIOD_MS (so a
  * slice is bounded whatever the image size); a full pass over every region takes ceil(total / chunk) slices.
+ * Polling runs at the end of guest exits (like the framebuffer shadow), so an idle core parked in WFI may delay a slice; timer FIQs/IRQs
+ * keep it near 1 s in practice [hypothesis].
+ * DMA coherence: whether the M1's USB DART/DWC3 DMA is cache-coherent with the cores is [hypothesis] (watari-usb Q-4, _CCA). A
+ * non-coherent stray write lands in DRAM behind a stale cache line, so the hardware glue runs DC CIVAC over each slice (cache lines
+ * of CTR_EL0.DminLine) and DSB ISH before the CRC: the CRC then reads what is really in memory. The boot CRC is taken without it.
  * CRC-32 (ISO 3309 / IEEE 802.3, reflected, poly 0xEDB88320, init and final xor 0xFFFFFFFF), written from the public definition.
  */
 #ifndef WEL2_CANARY_H
@@ -60,6 +65,8 @@ uint32_t wel2_crc32(const void *buf, size_t n);
 
 /* Take the boot CRC of every region (0 < n <= MAXREG, regions not overlapping is the caller's duty). chunk 0 = default. */
 void wel2_canary_init(struct wel2_canary *c, const struct wel2_canary_region *r, unsigned n, uint32_t chunk);
+/* The bytes the NEXT slice will read (so the caller can clean+invalidate them first); *len 0 when there is nothing to check. */
+void wel2_canary_next(const struct wel2_canary *c, const uint8_t **base, uint32_t *len);
 /* One slice: check up to `chunk` bytes. Returns the mask of regions that turned bad in THIS call (0 mostly). */
 uint32_t wel2_canary_step(struct wel2_canary *c);
 /* "LAYER CRC BAD TEXT RODATA" (no newline), "" when nothing is bad; returns the length. */

@@ -143,6 +143,26 @@ static void t_empty_regions(void)
 	CHECK_EQ(wel2_canary_step(&c), 0);
 }
 
+static void t_next_matches_step(void)
+{
+	struct wel2_canary_region r[3];
+	struct wel2_canary c;
+	const uint8_t *b;
+	uint32_t l;
+
+	fill();
+	wel2_canary_init(&c, r, set3(r), 40000);
+	wel2_canary_next(&c, &b, &l);
+	CHECK(b == A && l == 40000);
+	wel2_canary_step(&c);
+	wel2_canary_next(&c, &b, &l);
+	CHECK(b == A + 40000 && l == 40000);
+	wel2_canary_step(&c);
+	wel2_canary_step(&c);
+	wel2_canary_next(&c, &b, &l);
+	CHECK(b == B && l == sizeof(B));
+}
+
 static void t_parse(void)
 {
 	struct wel2_canary_cfg c;
@@ -179,6 +199,7 @@ int main(void)
 	RUN(t_flip_detected_within_one_pass);
 	RUN(t_region_names);
 	RUN(t_empty_regions);
+	RUN(t_next_matches_step);
 	RUN(t_parse);
 	TESTS_DONE();
 }

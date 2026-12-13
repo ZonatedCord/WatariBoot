@@ -47,6 +47,26 @@ void wel2_canary_init(struct wel2_canary *c, const struct wel2_canary_region *r,
 	c->run = 0xffffffffu;
 }
 
+void wel2_canary_next(const struct wel2_canary *c, const uint8_t **base, uint32_t *len)
+{
+	unsigned i = c->cur, guard = 0;
+	uint32_t off = c->off, n;
+
+	*base = 0;
+	*len = 0;
+	if (!c->n || !c->total)
+		return;
+	while (c->reg[i].len == 0 && guard++ < c->n) {
+		i = (i + 1) % c->n;
+		off = 0;
+	}
+	if (c->reg[i].len == 0)
+		return;
+	n = c->reg[i].len - off;
+	*len = n > c->chunk ? c->chunk : n;
+	*base = c->reg[i].base + off;
+}
+
 uint32_t wel2_canary_step(struct wel2_canary *c)
 {
 	uint32_t now_bad = 0, n;

@@ -142,6 +142,6 @@ check-fdt-m1: $(OUT)/fdt_m1.o
 	@if $(LLVM)/llvm-nm $< | grep -E ' U (memcpy|memset|memcmp|strlen)$$'; then echo "fdt_m1.o needs libc"; exit 1; fi
 
 clean:
-	rm -rf build build-chain
+	rm -rf build build-chain build-canary build-canary-chain
 
 .PHONY: all chain chain-canary check check-fdt-m1 clean
