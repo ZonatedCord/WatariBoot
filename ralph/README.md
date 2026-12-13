@@ -34,8 +34,8 @@ Prompt `ralph/PROMPT-m3a.md`, tasks `ralph/TASKS-m3a.md` (T1-T16: fixes from the
 ```
 If a usage limit stops the loop, start the same command again in the same session on the same branch: Ralph resumes from `TASKS-m3a.md`/`PROGRESS-m3a.md`.
 
-## G2 night (2026-12-11)
-Prompt `ralph/PROMPT-g2.md`, tasks `ralph/TASKS-g2.md` (G2-1..G2-9: gate G2 in code and on the bench, the layer canary, the day-6 procedure and bundles, a brief for the dedicated DART driver), log `ralph/PROGRESS-g2.md`. Branch `ralph/g2-night`. Keep the data disk plugged in.
+## G2 night (two windows: 00:00-05:00 and 05:00-10:00)
+Prompt `ralph/PROMPT-g2.md`, tasks `ralph/TASKS-g2.md` (G2-1..G2-9: gate G2 in code and on the bench, the layer canary, the day-6 procedure and bundles, a brief for the dedicated DART driver), log and handoff `ralph/PROGRESS-g2.md`. Branch `ralph/g2-night`. Keep the data disk plugged in. Start the same command at 00:00 (window A) and again at 05:00 (window B), each in a fresh session on the branch; window B reads the handoff and closes the night by 10:00.
 ```
 /ralph-loop "Run the instructions in ralph/PROMPT-g2.md" --completion-promise "RALPH STOP" --max-iterations 25
 ```

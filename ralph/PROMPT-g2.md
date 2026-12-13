@@ -5,8 +5,19 @@ Goal of this loop (night of 2026-12-11): everything needed for **gate G2 of `doc
 
 Push after every task so that nothing is lost if a usage limit stops the loop. Open the PR after the first completed task and only push afterwards: `gh pr list --head BRANCH` first; create it only once (title "G2 night: ..."). No comments, assignments or @-mentions on GitHub.
 
+## Two time windows, nothing lost between them
+The night runs in **two windows** (local time, Europe/Rome), each a fresh session started on purpose: **window A 00:00-05:00**, **window B 05:00-10:00**. A usage limit can also cut a window short at any moment. So:
+- **Start of a window:** read `## HANDOFF` at the top of `ralph/PROGRESS-g2.md` first (what was in flight, the next step, open doubts, QEMU state). Then check `git worktree list` and the agents' worktree branches not yet merged into BRANCH: finish merging verified work, or record why not.
+- **Small steps, saved at once:** split every task into sub-steps of at most about 30 minutes. After each sub-step commit on BRANCH (`WIP G2-n: <step>`) and `git push`, and update the task's line in PROGRESS (`in progress: step k of n, next: ...`). A cut then loses one sub-step at most.
+- **Clock check** (`date +%H:%M`) before starting any task or sub-step:
+  - window A: after **04:30** start nothing new;
+  - window B: after **09:15** start nothing new and go to the end-of-night wrap-up (below).
+- **Closing a window** (at the time above, or when a task ends close to it): close QEMU, rewrite `## HANDOFF` (task and step in flight, exact next command, files touched, doubts, which agent branches are unmerged), commit, push, end the turn **without** the promise in window A, so window B can carry on.
+- **Order of priority** if time runs short: G2-1, G2-2, G2-3, G2-4 (G2 in code), then G2-7 (procedure), then G2-5, G2-8, G2-6, G2-9.
+- **End of window B (from 09:15):** the end-of-night wrap-up of "When to stop" is done **even if tasks remain**: final summary, STATUS, diary, token counter, PR body; unfinished tasks stay `[ ]` with their state in HANDOFF for the next session. Then emit the promise.
+
 ## First of all, at EVERY iteration
-1. Read `CLAUDE.md`, `docs/CONTRIBUTING.md`, `docs/STATUS.md`, `docs/sessions/2026-12-11-marco-01.md`, `ralph/TASKS-g2.md` and `ralph/PROGRESS-g2.md` (create it if missing).
+1. Read `ralph/PROGRESS-g2.md` (`## HANDOFF` first; create the file with an empty `## HANDOFF` if missing), then `CLAUDE.md`, `docs/CONTRIBUTING.md`, `docs/STATUS.md`, `docs/sessions/2026-12-11-marco-01.md` and `ralph/TASKS-g2.md`.
 2. Check that you are on branch `ralph/g2-night` (`git branch --show-current`); call it BRANCH. If you are not, stop: write the problem in PROGRESS and emit the promise.
 3. Take the new work from `main` with `git fetch -q && git merge --no-edit origin/main`. **Never rebase or force-push.** If there are conflicts, stop and write the problem in PROGRESS under `## BLOCKER`.
 4. Check the external data disk: `ls "/Volumes/Arthur Fonzarelli/WatariBoot-data"`. If it is missing, tasks that need QEMU or an EDK2 build are marked `[!]` "disk missing" and host-only work goes on.
@@ -33,7 +44,7 @@ Push after every task so that nothing is lost if a usage limit stops the loop. O
 
 ## When to stop
 Emit exactly `<promise>RALPH STOP</promise>` only when:
-- **All** tasks are `[x]` or `[!]`. First: final summary in PROGRESS (what passed with evidence, what failed, decisions for Marco), update `docs/STATUS.md`, a session diary `docs/sessions/2026-12-12-ralph-01.md`, `python3 -I tools/token-usage.py --autore marco`, commit and push, update the PR body. Do not merge.
+- **All** tasks are `[x]` or `[!]`, **or it is window B after 09:15**. First: final summary in PROGRESS (what passed with evidence, what failed, decisions for Marco), update `docs/STATUS.md`, a session diary `docs/sessions/<date of the morning>-ralph-01.md`, `python3 -I tools/token-usage.py --autore marco`, commit and push, update the PR body. Do not merge.
 - Or a problem needs a human: write it in PROGRESS under `## BLOCKER`, commit and push.
 
 Never emit the promise to leave early if the work is not finished or truly blocked.
