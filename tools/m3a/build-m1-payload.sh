@@ -115,6 +115,11 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
             [ "${WATARI_M1_USBPROBE_OK:-0}" = 1 ] || die "firmware is a --usbprobe TEST build ($MANIFEST): it is for gate G1b only (docs/procedures/m3a-usb-g1b.md); set WATARI_M1_USBPROBE_OK=1 to bundle it on purpose"
             echo "  NOTE: --usbprobe test firmware (gate G1b: reads the USB windows, never writes)"
         fi
+        # watari-usb G2: a --usbhost build (WatariDwc3HostDxe resets the DWC3 and reads the xHCI) is a TEST firmware: only on the G2 day, only on purpose.
+        if [ "$(mval usbhost)" = 1 ]; then
+            [ "${WATARI_M1_USBHOST_OK:-0}" = 1 ] || die "firmware is a --usbhost TEST build ($MANIFEST): it is for gate G2 only; set WATARI_M1_USBHOST_OK=1 to bundle it on purpose"
+            echo "  NOTE: --usbhost test firmware (gate G2: resets the DWC3, reads the xHCI, never writes USBCMD)"
+        fi
         [ -z "$(mval build_tag)" ] || die "firmware has a build tag '$(mval build_tag)' ($MANIFEST)"
         [ -z "$(mval build_pcd)" ] || die "firmware was built with WATARI_M1_BUILD_PCD ($MANIFEST)"
         [ "$(mval fd_sha256)" = "$(shasum -a 256 "$EFI_SRC" | cut -d' ' -f1)" ] || die "firmware SHA-256 differs from its manifest: edited, copied from elsewhere or rebuilt since ($MANIFEST)"
@@ -139,6 +144,7 @@ if [ "${#FALLBACKS[@]}" -gt 0 ]; then
         [ "$(fval bench)" = 0 ] || die "--fallback-efi $fbn: firmware is a --bench build ($fbm)"
         [ "$(fval ramdisk_standin)" = 0 ] || die "--fallback-efi $fbn: firmware is a --ramdisk bench build ($fbm)"
         [ "$(fval usbprobe)" != 1 ] || die "--fallback-efi $fbn: a --usbprobe test build cannot be a fallback ($fbm)"
+        [ "$(fval usbhost)" != 1 ] || die "--fallback-efi $fbn: a --usbhost test build cannot be a fallback ($fbm)"
         [ "$(fval build_tag)" = "$fbn" ] || die "--fallback-efi $fbn: build tag is '$(fval build_tag)', expected '$fbn' ($fbm)"
         [ -z "$(fval build_pcd)" ] || die "--fallback-efi $fbn: firmware was built with WATARI_M1_BUILD_PCD ($fbm)"
         [ "$(fval bgr8)" = "$(mval bgr8)" ] || die "--fallback-efi $fbn: bgr8=$(fval bgr8) differs from the main firmware's bgr8=$(mval bgr8)"
