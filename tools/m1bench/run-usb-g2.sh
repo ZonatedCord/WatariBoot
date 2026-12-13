@@ -20,7 +20,10 @@
 # The firmware: FD=<file>, default $WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-usbhost-g2.fd. It is a --usbhost build of the normal firmware (not --bench:
 # g1b runs its --usbprobe firmware the same way, with wel2.abi=fdt wel2.gfdt=build wel2.fb=layer). Build command if it is missing:
 #   tools/build-edk2-m1.sh --bgr8 --usbhost      # -> $WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-usbhost.fd (copy or rename it, or pass FD=)
-# The bench has no display (-nographic, as run-usb-g1b.sh), so there is no screenshot: the judge is the serial log and the model's own log.
+# The judge is the serial log and the model's own log. host-ok (and any case with --shot) also gives the guest a bench x8r8g8b8 panel
+# (dtb-fixup.sh --fb 1024x768 + wel2.fb=guest: the F-46 result block lands in the bottom rows) and, during the 20 s hold, dumps it through the QEMU
+# monitor (pmemsave) and converts it with tools/m1bench/fb2png.py (stdlib only): <run>/screen-hold.png (whole panel) and
+# <run>/screen-block.png (the bottom 400 rows). --noshot turns this off (the old -nographic, no panel layout).
 # Nothing is downloaded or installed; one QEMU at a time (a lock directory and a refusal while any qemu-system runs).
 #
 # Honest limits: QEMU TCG models the DWC3 from the ledger rows (HF-48..HF-63): a PASS is "bench-consistent", not a statement about the real M1.
@@ -39,11 +42,13 @@ fi
 
 CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,19p "$0"; exit 2; }
 shift
-LAYER_BIN=""; TMO=""
+LAYER_BIN=""; TMO=""; SHOT=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --layer) LAYER_BIN="$2"; shift 2 ;;
         --timeout) TMO="$2"; shift 2 ;;
+        --shot) SHOT=1; shift ;;
+        --noshot) SHOT=0; shift ;;
         *) echo "unknown option $1" >&2; exit 2 ;;
     esac
 done
@@ -51,7 +56,7 @@ done
 if [ "$CASE" = all ]; then
     RC=0
     for c in host-ok reset-stuck bad-id refuse-dma host-nogate; do
-        bash "$0" "$c" ${LAYER_BIN:+--layer "$LAYER_BIN"} ${TMO:+--timeout "$TMO"} || RC=1
+        bash "$0" "$c" ${LAYER_BIN:+--layer "$LAYER_BIN"} ${TMO:+--timeout "$TMO"} ${SHOT:+--$([ "$SHOT" = 1 ] && echo shot || echo noshot)} || RC=1
     done
     [ "$RC" = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
     exit $RC
@@ -72,6 +77,14 @@ case "$CASE" in
     *) echo "unknown case $CASE" >&2; exit 2 ;;
 esac
 TMO=${TMO:-900}
+[ -z "$SHOT" ] && { [ "$CASE" = host-ok ] && SHOT=1 || SHOT=0; }
+FBARG="wel2.fb=layer"; FBDTB=(); MONOPT=(-monitor none); SOCK=""
+VERDICT_RE="Watari EL2: halted|USB: dwc3 host ok|USB: dwc3 host FAIL"
+if [ "$SHOT" = 1 ]; then
+    FBARG="wel2.fb=guest"; FBDTB=(--fb 1024x768); SOCK="$RUN/mon.sock"; rm -f "$SOCK"
+    MONOPT=(-monitor "unix:$SOCK,server,nowait")
+    VERDICT_RE="Watari EL2: halted|USB: dwc3 host FAIL"   # host ok is not the end: wait for the hold line and the screenshot
+fi
 GUESTBIN="${FD:-$WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-usbhost-g2.fd}"
 [ -f "$GUESTBIN" ] || { echo "ERROR: $GUESTBIN missing: tools/build-edk2-m1.sh --bgr8 --usbhost (then FD=<the .fd>)" >&2; exit 2; }
 
@@ -80,7 +93,10 @@ RUNS="${WM1_RUNS:-$WATARI_DATA/run/usb-g2}"
 LOCK="$WATARI_DATA/run/m1like.lock"
 mkdir -p "$RUNS"
 mkdir "$LOCK" 2>/dev/null || { echo "ERROR: lock $LOCK exists (another bench run, or a stale lock: remove it by hand)" >&2; exit 2; }
-trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+QPID=""
+cleanup() { [ -n "$QPID" ] && kill -0 "$QPID" 2>/dev/null && kill -9 "$QPID" 2>/dev/null; [ -n "$SOCK" ] && rm -f "$SOCK"; rmdir "$LOCK" 2>/dev/null; }
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 RUN="$RUNS/$CASE-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$RUN"
 RAM_BASE=0x800000000
@@ -92,14 +108,14 @@ else
     make -s -C "$ROOT/el2/boot" chain >"$RUN/build.log" 2>&1 || { echo "ERROR: layer build failed, see $RUN/build.log" >&2; exit 2; }
     KERNEL="$ROOT/el2/boot/build-chain/wel2.bin"
 fi
-"$HERE/dtb-fixup.sh" --out "$RUN" --ram-base "$RAM_BASE" --ram-size 0x40000000 --layer "$KERNEL" >"$RUN/dtb.path" 2>"$RUN/dtb.log" || { echo "ERROR: dtb-fixup failed, see $RUN/dtb.log" >&2; exit 2; }
+"$HERE/dtb-fixup.sh" --out "$RUN" --ram-base "$RAM_BASE" --ram-size 0x40000000 --layer "$KERNEL" ${FBDTB[@]+"${FBDTB[@]}"} >"$RUN/dtb.path" 2>"$RUN/dtb.log" || { echo "ERROR: dtb-fixup failed, see $RUN/dtb.log" >&2; exit 2; }
 DTB="$(cat "$RUN/dtb.path")"
 
 CMD=("$QEMU" -M "virt,virtualization=on,gic-version=3,m1-like=on,wm1-usb=on${VAR:+,wm1-var=$VAR},wm1-trace=on" -cpu watari-m1
      -accel "tcg,thread=single" -smp 1 -m 1G -nographic -no-reboot -nic none -dtb "$DTB" -kernel "$KERNEL"
-     -append "wel2.guest=$(printf '0x%x' "$GUEST") wel2.cpuif=trap wel2.abi=fdt wel2.gfdt=build wel2.fb=layer ${ARGS}"
+     -append "wel2.guest=$(printf '0x%x' "$GUEST") wel2.cpuif=trap wel2.abi=fdt wel2.gfdt=build ${FBARG} ${ARGS}"
      -device "loader,file=$GUESTBIN,addr=$(printf '0x%x' "$GUEST"),force-raw=on"
-     -serial "file:$RUN/uart.txt" -monitor none)
+     -serial "file:$RUN/uart.txt" "${MONOPT[@]}")
 {
     echo "case=$CASE"; echo "var=$VAR"; echo "layer_args=$ARGS"; echo "layer=$KERNEL"; echo "firmware=$GUESTBIN"
     echo "layer_sha256=$(shasum -a 256 "$KERNEL" | cut -d' ' -f1)"
@@ -110,12 +126,29 @@ CMD=("$QEMU" -M "virt,virtualization=on,gic-version=3,m1-like=on,wm1-usb=on${VAR
 : >"$RUN/uart.txt"
 "${CMD[@]}" >"$RUN/qemu.out" 2>"$RUN/qemu.err" &
 QPID=$!
-TIMED_OUT=0
+TIMED_OUT=0; SHOTDONE=0
 for i in $(seq 1 $(( TMO * 10 ))); do
     kill -0 "$QPID" 2>/dev/null || break
     if [ $(( i % 10 )) = 0 ]; then
         # the layer halts after a FATAL; the host driver prints its verdict and EDK2 would boot on: stop once the verdict (or the halt) is in the log
-        if grep -qaE "Watari EL2: halted|USB: dwc3 host ok|USB: dwc3 host FAIL" "$RUN/uart.txt" 2>/dev/null; then sleep 2; break; fi
+        if [ "$SHOT" = 1 ] && [ "$SHOTDONE" = 0 ] && grep -qaF "USB: host init done, holding" "$RUN/uart.txt" 2>/dev/null; then
+            sleep 2   # the block is painted before the hold line; give the panel a moment anyway
+            U() { tr -d '\r' <"$RUN/uart.txt"; }
+            FB=$(U | sed -n 's/^Watari EL2: framebuffer at \(0x[0-9a-fA-F]*\).*/\1/p' | head -1)
+            FW=$(U | sed -n 's/^Watari EL2:   width  = \([0-9]*\).*/\1/p' | head -1)
+            FH=$(U | sed -n 's/^Watari EL2:   height = \([0-9]*\).*/\1/p' | head -1)
+            FS=$(U | sed -n 's/^Watari EL2:   stride = \([0-9]*\).*/\1/p' | head -1)
+            RE=$(U | sed -n 's/^Watari EL2:   RAM end = \(0x[0-9a-fA-F]*\).*/\1/p' | head -1)
+            if [ -z "$RE" ] || [ -z "$FB" ] || [ $(( RE )) -gt $(( FB )) ]; then
+                echo "guest RAM end ${RE:-?} is not below the panel base ${FB:-?}: the panel would be guest memory, no screenshot" >"$RUN/shot.log"
+            elif [ -n "$FB" ] && [ -n "$FW" ] && [ -n "$FH" ] && [ -n "$FS" ]; then
+                /usr/bin/python3 -I "$HERE/fb2png.py" "$SOCK" "$FB" "$FW" "$FH" "$FS" x8r8g8b8 "$RUN/screen-hold.png" "$RUN/screen-block.png" 400 >"$RUN/shot.log" 2>&1 || echo "shot failed, see $RUN/shot.log" >&2
+            else
+                echo "no framebuffer line in the layer log: no screenshot" >"$RUN/shot.log"
+            fi
+            SHOTDONE=1
+        fi
+        if [ "$SHOTDONE" = 1 ] || grep -qaE "$VERDICT_RE" "$RUN/uart.txt" 2>/dev/null; then sleep 2; break; fi
     fi
     sleep 0.1
 done
@@ -126,7 +159,9 @@ if kill -0 "$QPID" 2>/dev/null; then
     kill -0 "$QPID" 2>/dev/null && { kill -9 "$QPID" 2>/dev/null; TIMED_OUT=1; }
 fi
 wait "$QPID" 2>/dev/null
-echo "qemu_rc=$?" >>"$RUN/meta.txt"; echo "timed_out=$TIMED_OUT" >>"$RUN/meta.txt"
+QRC=$?
+[ -n "$SOCK" ] && rm -f "$SOCK"
+echo "qemu_rc=$QRC" >>"$RUN/meta.txt"; echo "timed_out=$TIMED_OUT" >>"$RUN/meta.txt"
 tr -d '\r' <"$RUN/uart.txt" >"$RUN/uart.tmp" && mv "$RUN/uart.tmp" "$RUN/uart.txt"
 LOG="$RUN/uart.txt"; ERR="$RUN/qemu.err"
 
@@ -158,6 +193,7 @@ case "$JUDGE" in
         BAD="$(grep -a '^WM1-DWC3 W off=' "$ERR" | sed -n 's/^WM1-DWC3 W off=0x\([0-9a-fA-F]*\) .*/\1/p' | tr 'A-F' 'a-f' | sort -u | grep -vxE '(0)*c110|(0)*c200|(0)*c2c0' | tr '\n' ' ')"
         [ -z "$BAD" ] || verdict FAIL "writes at offsets other than 0xc110, 0xc200, 0xc2c0: $BAD"
         grep -aq '^WM1-DWC3 W off=0x' "$ERR" || verdict FAIL "no write log line in qemu.err (wm1-trace)"
+        [ "$SHOT" = 1 ] && { [ -s "$RUN/screen-hold.png" ] || verdict FAIL "no screenshot (see $RUN/shot.log)"; }
         verdict PASS "host ok, HCH=1, CCS=1 on a port, usbcmd_writes=0, rs_set=0, DWC3 writes only at c110/c200/c2c0 (dwc3_writes=$(counter dwc3_writes), core_resets=$(counter core_resets), phy_resets=$(counter phy_resets))" ;;
     stuck)
         common
