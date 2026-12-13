@@ -14,6 +14,8 @@
     xHCI 1.2 [verified: xHCI spec 1.2, public]: CAPLENGTH byte 0, HCIVERSION 16 bits at +2, HCSPARAMS1 +4 (MaxPorts 31:24),
       HCCPARAMS1 +0x10 (AC64 bit 0); operational base = CAPLENGTH: USBCMD +0 (R/S bit 0, HCRST bit 1, INTE bit 2), USBSTS +4
       (HCH bit 0, CNR bit 11), PORTSC(n) at op + 0x400 + 0x10 * n (CCS bit 0, PED bit 1, port speed 13:10).
+    The reset recipe (GCTL bit 11 CORESOFTRESET, PHYSOFTRST bit 31 of GUSB2PHYCFG and GUSB3PIPECTL, the assert / 100 ms / release order) is
+      [hypothesis]: newer DWC3 cores use DCTL.CSFTRST instead, so on the M1 a `timeout dwc3-reset` or a reset that does nothing is possible.
     DWC3 global block [verified: re/usb-route.md 2.1 and m3b-usb 2.4 for the offsets GCTL 0xc110, GSNPSID 0xc120]:
       GCTL CORESOFTRESET bit 11, PRTCAPDIR 13:12 (1 host); GUSB2PHYCFG +0xc200 and GUSB3PIPECTL +0xc2c0 PHYSOFTRST bit 31, and
       GSNPSID top 16 bits 0x5533 / 0x3331 / 0x3332 (usb3 / usb31 / usb32) [hypothesis: Synopsys id convention; the M1's own value
@@ -93,8 +95,25 @@ typedef struct {
   int      ModeIsHost;        /* watari,mode is exactly "host" */
   WUH_U32  Powered;           /* watari,powered: bit 0 DWC3, bit 1 DART stream 0, bit 2 DART stream 1 */
   int      HaveDwc3, HaveDart0, HaveDart1;   /* the three windows are in reg / reg-names and mapped (the DARTs are never read here) */
-  WUH_U64  Dwc3Base;
+  WUH_U64  Dwc3Base, Dwc3Len;
+  const char *ParseError;     /* NULL, or a full refusal text ("refused ...") from WuhParseNode or the glue (cells): nothing is touched */
 } WUH_CFG;
+
+/* The DWC3 window must cover every register the core touches: the highest is GUSB3PIPECTL 0xc2c0 (+4 = 0xc2c4) and the highest xHCI one is
+ * PORTSC of port 15 at CAPLENGTH (<= 0x100) + 0x400 + 0xf0 + 4 = 0x5f4 [verified: xHCI 1.2 section 5.4.8]. The ADT length of the block is
+ * 0xcd00 [verified: re/usb-route.md 1.2], which covers both. The layer maps 16 KB granules, so base and length are 16 KB aligned. */
+#define WUH_DWC3_MIN_LEN     0xcd00u
+#define WUH_WINDOW_ALIGN_MASK 0x3fffu
+#define WUH_MAX_WINDOWS      8u
+
+/* Pure parse of the node's `reg` (Size bytes of big-endian cells, 2 address + 2 size cells per window) and `reg-names` (NUL separated
+ * strings): every name is bounded inside NamesSize, a duplicate name or a count of names different from the count of windows is an error.
+ * Sets HaveDwc3/Dwc3Base/Dwc3Len/HaveDart0/HaveDart1. Returns NULL, or a full refusal text. */
+const char *WuhParseNode (WUH_CFG *Cfg, const unsigned char *Reg, unsigned RegSize, const char *Names, unsigned NamesSize);
+
+/* The preconditions alone (mode, powered mask, windows present and sane): NULL when all hold, else the full refusal text. WuhRun calls it
+ * first; the DXE glue calls it before mapping the window. Touches no register. */
+const char *WuhCheck (const WUH_CFG *Cfg);
 
 #define WUH_POWERED_ALL  0x7u
 
@@ -106,6 +125,7 @@ typedef struct {
   WUH_U32   PortSc[WUH_MAX_PORTS_READ];
   unsigned  NumLines;
   char      Lines[WUH_MAX_LINES][WUH_LINE_SIZE];    /* "USB: ..." lines, each at most 79 characters + NUL; the last is the verdict */
+  int       HostWritten;                            /* PRTCAPDIR = host was written: later FAIL lines say so */
   unsigned  BadWrites;                              /* writes the guard refused: must stay 0 */
 } WUH_RESULT;
 

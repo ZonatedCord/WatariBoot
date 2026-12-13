@@ -211,9 +211,6 @@ WatariDwc3HostEntry (
   WUH_CFG              Cfg;
   WUH_IO               Io;
   UINT32               I;
-  UINT32               NumWin;
-  UINT32               NameOff;
-  UINT64               Dwc3Len;
 
   Status = gBS->LocateProtocol (&gFdtClientProtocolGuid, NULL, (VOID **)&FdtClient);
   if (EFI_ERROR (Status)) {
@@ -227,7 +224,6 @@ WatariDwc3HostEntry (
   }
 
   ZeroMem (&Cfg, sizeof Cfg);
-  Dwc3Len = 0;
 
   Status = FdtClient->GetNodeProperty (FdtClient, Node, "watari,mode", &Prop, &Size);
   Cfg.ModeIsHost = (!EFI_ERROR (Status) && (Size == 5) && (AsciiStrCmp ((CONST CHAR8 *)Prop, "host") == 0)) ? 1 : 0;
@@ -238,45 +234,48 @@ WatariDwc3HostEntry (
   }
 
   //
-  // The windows: read their names and the DWC3 base, map nothing yet.
+  // The windows: reg is 2 address + 2 size cells per window only if the root says so (the layer's FDT does: #address-cells = #size-cells = 2).
+  // The parse itself (names bounded, no duplicate, as many names as windows) is the core's WuhParseNode. Nothing is mapped yet.
   //
-  Status = FdtClient->GetNodeProperty (FdtClient, Node, "reg", &Prop, &Size);
-  if (!EFI_ERROR (Status) && (Size != 0) && ((Size % 16) == 0)) {
-    CONST UINT32  *Reg = (CONST UINT32 *)Prop;
+  {
+    CONST VOID  *Cells;
+    UINT32      CellsSize;
+    BOOLEAN     CellsOk;
 
-    NumWin = Size / 16;
-    Status = FdtClient->GetNodeProperty (FdtClient, Node, "reg-names", (CONST VOID **)&Names, &NamesSize);
-    if (!EFI_ERROR (Status)) {
-      NameOff = 0;
-      for (I = 0; I < NumWin; I++) {
-        CONST CHAR8  *Name;
+    CellsOk = FALSE;
+    if (!EFI_ERROR (FdtClient->GetNodeProperty (FdtClient, 0, "#address-cells", &Cells, &CellsSize)) && (CellsSize == 4) &&
+        (ReadBe32 (Cells) == 2) &&
+        !EFI_ERROR (FdtClient->GetNodeProperty (FdtClient, 0, "#size-cells", &Cells, &CellsSize)) && (CellsSize == 4) &&
+        (ReadBe32 (Cells) == 2))
+    {
+      CellsOk = TRUE;
+    }
 
-        if (NameOff >= NamesSize) {
-          break;
-        }
+    Status = FdtClient->GetNodeProperty (FdtClient, Node, "reg", &Prop, &Size);
+    if (!CellsOk) {
+      Cfg.ParseError = "refused node-bad-cells";
+    } else if (EFI_ERROR (Status)) {
+      Cfg.ParseError = "refused node-bad-reg";
+    } else {
+      CONST VOID  *RegProp  = Prop;
+      UINT32      RegSize   = Size;
 
-        Name    = Names + NameOff;
-        NameOff += (UINT32)AsciiStrLen (Name) + 1;
-        if (AsciiStrCmp (Name, "dwc3") == 0) {
-          Cfg.Dwc3Base = ReadBe64 (Reg + 4 * I);
-          Dwc3Len      = ReadBe64 (Reg + 4 * I + 2);
-          Cfg.HaveDwc3 = 1;
-        } else if (AsciiStrCmp (Name, "dart0") == 0) {
-          Cfg.HaveDart0 = 1;
-        } else if (AsciiStrCmp (Name, "dart1") == 0) {
-          Cfg.HaveDart1 = 1;
-        }
+      Status = FdtClient->GetNodeProperty (FdtClient, Node, "reg-names", (CONST VOID **)&Names, &NamesSize);
+      if (EFI_ERROR (Status)) {
+        Cfg.ParseError = "refused node-bad-names";
+      } else {
+        Cfg.ParseError = WuhParseNode (&Cfg, (CONST UINT8 *)RegProp, RegSize, (CONST CHAR8 *)Names, NamesSize);
       }
     }
   }
 
   //
-  // Map the DWC3 window only when the preconditions hold; a failed map means "no window" and the core refuses.
+  // Map the DWC3 window only when every precondition holds (WuhCheck, the same one WuhRun applies); a failed map means "no window".
   //
-  if (Cfg.ModeIsHost && ((Cfg.Powered & WUH_POWERED_ALL) == WUH_POWERED_ALL) && Cfg.HaveDwc3 && Cfg.HaveDart0 && Cfg.HaveDart1) {
-    Status = MapWindow (Cfg.Dwc3Base, Dwc3Len);
+  if (WuhCheck (&Cfg) == NULL) {
+    Status = MapWindow (Cfg.Dwc3Base, Cfg.Dwc3Len);
     if (EFI_ERROR (Status)) {
-      DEBUG ((DEBUG_ERROR, "USB: dwc3 FAIL map %r base=%lx len=%lx\n", Status, Cfg.Dwc3Base, Dwc3Len));
+      DEBUG ((DEBUG_ERROR, "USB: dwc3 FAIL map %r base=%lx len=%lx\n", Status, Cfg.Dwc3Base, Cfg.Dwc3Len));
       Cfg.HaveDwc3 = 0;
     }
   }

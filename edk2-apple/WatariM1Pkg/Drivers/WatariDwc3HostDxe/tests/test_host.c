@@ -71,7 +71,7 @@ static WUH_CFG ok_cfg(void)
 	WUH_CFG c;
 
 	memset(&c, 0, sizeof c);
-	c.ModeIsHost = 1; c.Powered = 7; c.HaveDwc3 = c.HaveDart0 = c.HaveDart1 = 1; c.Dwc3Base = BASE;
+	c.ModeIsHost = 1; c.Powered = 7; c.HaveDwc3 = c.HaveDart0 = c.HaveDart1 = 1; c.Dwc3Base = BASE; c.Dwc3Len = WINDOW;
 	return c;
 }
 
@@ -221,7 +221,11 @@ static void t_reset_timeout(void)
 		fresh();
 		STICKY[offs[which] / 4] = bit[which];
 		WuhRun(&c, &IO, &r);
-		CHECK(r.Ok == 0 && strcmp(last(&r), "USB: dwc3 host FAIL timeout dwc3-reset") == 0);
+		CHECK(r.Ok == 0 && strncmp(last(&r), "USB: dwc3 host FAIL timeout dwc3-reset gctl=", 44) == 0);
+		CHECK(strstr(last(&r), " u2=") && strstr(last(&r), " u3=") && strstr(last(&r), "prtcapdir=host-left") == 0);   /* before step 3: nothing left in host mode */
+		CHECK(strlen(last(&r)) <= 79);
+		if (which == 0) CHECK(strstr(last(&r), "gctl=00002c00"));    /* 0x2400 | bit 11 stuck: the last value read */
+		if (which == 1) CHECK(strstr(last(&r), "u2=80000140"));
 		CHECK(NWRITES == 6);                                /* asserts and releases, and then it stops: no PRTCAPDIR write */
 		CHECK(DELAY_TOTAL <= WUH_RESET_SETTLE_US + (uint64_t)WUH_RESET_POLLS * WUH_POLL_STEP_US);
 		check_no_xhci_write();
@@ -237,7 +241,7 @@ static void t_gctl_readback(void)
 	fresh();
 	FORCE_CLEAR[WUH_DWC3_GCTL / 4] = 3u << 12;              /* the field never takes the value */
 	WuhRun(&c, &IO, &r);
-	CHECK(r.Ok == 0 && has(&r, "FAIL devfault gctl="));
+	CHECK(r.Ok == 0 && has(&r, "FAIL devfault gctl=") && has(&r, " prtcapdir=host-left"));
 	CHECK(NWRITES == 7);
 	check_no_xhci_write();
 	for (unsigned i = 0; i < NLOG; i++) CHECK(LOG[i].a - BASE >= 0xc100);   /* the xHCI block was not even read */
@@ -251,7 +255,7 @@ static void t_xhci_ready_timeout(void)
 	fresh();
 	READY_AFTER = 100000; USBSTS_NOTREADY = 0;              /* HCH stays 0 */
 	WuhRun(&c, &IO, &r);
-	CHECK(r.Ok == 0 && has(&r, "FAIL timeout xhci-ready="));
+	CHECK(r.Ok == 0 && has(&r, "FAIL timeout xhci-ready=") && has(&r, " prtcapdir=host-left"));
 	CHECK(NWRITES == 7);                                    /* nothing after the host-mode write */
 	CHECK(USBSTS_READS == WUH_READY_POLLS);
 	check_no_xhci_write();
@@ -275,7 +279,7 @@ static void t_usbcmd_devfault(void)
 		fresh();
 		REG[0x20 / 4] = bad[i];
 		WuhRun(&c, &IO, &r);
-		CHECK(r.Ok == 0 && has(&r, "FAIL devfault usbcmd="));
+		CHECK(r.Ok == 0 && has(&r, "FAIL devfault usbcmd=") && has(&r, " prtcapdir=host-left") && strlen(last(&r)) <= 79);
 		CHECK(NWRITES == 7);                                /* no write after the PRTCAPDIR one, and none to USBCMD */
 		CHECK(r.PortsRead == 0);                            /* it stops touching the hardware: no further reads either */
 		CHECK(REG[0x20 / 4] == bad[i]);                     /* untouched */
@@ -296,7 +300,7 @@ static void t_caplength_bad(void)
 		fresh();
 		REG[0] = (0x0110u << 16) | bad[i];
 		WuhRun(&c, &IO, &r);
-		CHECK(r.Ok == 0 && has(&r, "FAIL devfault caplength="));
+		CHECK(r.Ok == 0 && has(&r, "FAIL devfault caplength=") && has(&r, " prtcapdir=host-left"));
 		CHECK(NWRITES == 7);
 		check_no_xhci_write();
 	}
@@ -317,6 +321,71 @@ static void t_ports_cap(void)
 	CHECK(strcmp(last(&r), "USB: dwc3 host ok") == 0);
 	check_lines(&r);
 	check_no_xhci_write();
+}
+
+static void t_window_bad(void)
+{
+	WUH_RESULT r;
+	WUH_CFG c;
+	struct { uint64_t base, len; } t[] = {
+		{ BASE, 0xcc00 },                    /* too short for 0xc2c4 / the ADT length */
+		{ BASE, 0 },
+		{ BASE, 0xcd00 },                    /* long enough but not 16 KB aligned */
+		{ BASE + 0x1000, 0x10000 },          /* base not aligned */
+		{ 0xffffffffffffc000ULL, 0x10000 },  /* base + length overflows */
+	};
+
+	printf("  window validation: refuse with zero accesses\n");
+	for (unsigned i = 0; i < 5; i++) {
+		fresh();
+		c = ok_cfg(); c.Dwc3Base = t[i].base; c.Dwc3Len = t[i].len;
+		CHECK(WuhCheck(&c) != 0);
+		WuhRun(&c, &IO, &r);
+		CHECK(r.Ok == 0 && r.Refused == 1 && strcmp(last(&r), "USB: dwc3 host FAIL refused window-bad") == 0);
+		CHECK(NREADS == 0 && NWRITES == 0 && NDELAY == 0);
+	}
+	fresh();
+	c = ok_cfg(); c.Dwc3Len = 0xc000 + 0x4000;           /* exactly the smallest aligned length >= 0xcd00 */
+	CHECK(WuhCheck(&c) == 0);
+	c = ok_cfg(); c.ParseError = "refused node-bad-cells";
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Refused && strcmp(last(&r), "USB: dwc3 host FAIL refused node-bad-cells") == 0 && NREADS == 0 && NWRITES == 0);
+}
+
+static void be(unsigned char *p, uint64_t base, uint64_t len)
+{
+	for (int i = 0; i < 8; i++) { p[i] = (unsigned char)(base >> (56 - 8 * i)); p[8 + i] = (unsigned char)(len >> (56 - 8 * i)); }
+}
+
+static void t_parse(void)
+{
+	unsigned char reg[48];
+	WUH_CFG c;
+	static const char good[] = "dwc3\0dart0\0dart1";           /* the literal's own NUL terminates the last name */
+
+	printf("  reg / reg-names parse\n");
+	be(reg, BASE, 0x10000); be(reg + 16, 0x382f00000ULL, 0x4000); be(reg + 32, 0x382f80000ULL, 0x4000);
+	memset(&c, 0, sizeof c);
+	CHECK(WuhParseNode(&c, reg, 48, good, sizeof good) == 0);
+	CHECK(c.HaveDwc3 && c.HaveDart0 && c.HaveDart1 && c.Dwc3Base == BASE && c.Dwc3Len == 0x10000);
+	{ static const char order[] = "dart1\0dwc3\0dart0"; unsigned char r2[48];
+	  be(r2, 0x382f80000ULL, 0x4000); be(r2 + 16, BASE, 0x10000); be(r2 + 32, 0x382f00000ULL, 0x4000);
+	  memset(&c, 0, sizeof c); CHECK(WuhParseNode(&c, r2, 48, order, sizeof order) == 0 && c.Dwc3Base == BASE && c.HaveDart0); }
+	{ static const char dup[] = "dwc3\0dart0\0dwc3";           /* duplicate */
+	  memset(&c, 0, sizeof c); CHECK(strcmp(WuhParseNode(&c, reg, 48, dup, sizeof dup), "refused node-dup-name") == 0); }
+	{ static const char few[] = "dwc3\0dart0";                /* 2 names, 3 windows */
+	  memset(&c, 0, sizeof c); CHECK(strcmp(WuhParseNode(&c, reg, 48, few, sizeof few), "refused node-bad-names") == 0); }
+	{ static const char many[] = "dwc3\0dart0\0dart1\0extra"; /* 4 names, 3 windows */
+	  memset(&c, 0, sizeof c); CHECK(strcmp(WuhParseNode(&c, reg, 48, many, sizeof many), "refused node-bad-names") == 0); }
+	{ char unt[] = { 'd', 'w', 'c', '3', 0, 'd', 'a', 'r', 't', '0', 0, 'd', 'a', 'r', 't', '1' };   /* last name unterminated: no read past 16 */
+	  memset(&c, 0, sizeof c); CHECK(strcmp(WuhParseNode(&c, reg, 48, unt, sizeof unt), "refused node-bad-names") == 0); }
+	memset(&c, 0, sizeof c);
+	CHECK(strcmp(WuhParseNode(&c, reg, 40, good, sizeof good), "refused node-bad-reg") == 0);   /* not a multiple of 16 bytes */
+	CHECK(strcmp(WuhParseNode(&c, reg, 0, good, sizeof good), "refused node-bad-reg") == 0);
+	/* a missing dart name leaves HaveDart1 clear: WuhCheck says window-missing */
+	{ static const char x[] = "dwc3\0dart0\0other"; memset(&c, 0, sizeof c);
+	  CHECK(WuhParseNode(&c, reg, 48, x, sizeof x) == 0 && !c.HaveDart1);
+	  c.ModeIsHost = 1; c.Powered = 7; CHECK(strcmp(WuhCheck(&c), "refused window-missing") == 0); }
 }
 
 static void t_refusals(void)
@@ -364,6 +433,8 @@ int main(void)
 	t_usbcmd_devfault();
 	t_caplength_bad();
 	t_ports_cap();
+	t_window_bad();
+	t_parse();
 	t_refusals();
 	printf("%d checks, %d failed\n", t_checks, t_fail);
 	return t_fail ? 1 : 0;

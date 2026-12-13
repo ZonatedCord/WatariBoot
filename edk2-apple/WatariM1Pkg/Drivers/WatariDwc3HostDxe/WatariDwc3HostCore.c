@@ -84,7 +84,7 @@ static WUH_U32 Rd (const WUH_CFG *Cfg, const WUH_IO *Io, unsigned Off)
   return Io->Read32 (Io->Ctx, Cfg->Dwc3Base + Off);
 }
 
-static void Fail (WUH_RESULT *R, const char *Why, WUH_U32 Value, int WithValue)
+static void Fail2 (WUH_RESULT *R, const char *Why, WUH_U32 Value, int WithValue, int WithRegs, WUH_U32 U2, WUH_U32 U3)
 {
   LINE  L = NewLine (R);
 
@@ -95,13 +95,127 @@ static void Fail (WUH_RESULT *R, const char *Why, WUH_U32 Value, int WithValue)
     LHex (&L, Value, 8);
   }
 
+  if (WithRegs) {
+    LStr (&L, " u2=");
+    LHex (&L, U2, 8);
+    LStr (&L, " u3=");
+    LHex (&L, U3, 8);
+  }
+
+  if (R->HostWritten) {
+    LStr (&L, " prtcapdir=host-left");       /* the core was left in host mode: a later gate must not assume device mode */
+  }
+
   R->Ok = 0;
+}
+
+static void Fail (WUH_RESULT *R, const char *Why, WUH_U32 Value, int WithValue)
+{
+  Fail2 (R, Why, Value, WithValue, 0, 0, 0);
 }
 
 static void Refuse (WUH_RESULT *R, const char *Why)
 {
   Fail (R, Why, 0, 0);
   R->Refused = 1;
+}
+
+const char *WuhCheck (const WUH_CFG *Cfg)
+{
+  if (!Cfg->ModeIsHost) {
+    return "refused mode-not-host";
+  }
+
+  if ((Cfg->Powered & WUH_POWERED_ALL) != WUH_POWERED_ALL) {
+    return "refused powered-incomplete";
+  }
+
+  if (Cfg->ParseError != 0) {
+    return Cfg->ParseError;
+  }
+
+  if (!Cfg->HaveDwc3 || !Cfg->HaveDart0 || !Cfg->HaveDart1) {
+    return "refused window-missing";
+  }
+
+  if ((Cfg->Dwc3Len < WUH_DWC3_MIN_LEN) || ((Cfg->Dwc3Base + Cfg->Dwc3Len) < Cfg->Dwc3Base) ||
+      ((Cfg->Dwc3Base & WUH_WINDOW_ALIGN_MASK) != 0) || ((Cfg->Dwc3Len & WUH_WINDOW_ALIGN_MASK) != 0))
+  {
+    return "refused window-bad";
+  }
+
+  return 0;
+}
+
+static WUH_U32 Be32 (const unsigned char *P)
+{
+  return ((WUH_U32)P[0] << 24) | ((WUH_U32)P[1] << 16) | ((WUH_U32)P[2] << 8) | P[3];
+}
+
+static int StrEq (const char *A, const char *B)
+{
+  while (*A != 0 && *A == *B) {
+    A++;
+    B++;
+  }
+
+  return *A == *B;
+}
+
+const char *WuhParseNode (WUH_CFG *Cfg, const unsigned char *Reg, unsigned RegSize, const char *Names, unsigned NamesSize)
+{
+  unsigned  NumWin;
+  unsigned  Off;
+  unsigned  I;
+  unsigned  J;
+  unsigned  Len;
+  const char  *Seen[WUH_MAX_WINDOWS];
+
+  Cfg->HaveDwc3 = Cfg->HaveDart0 = Cfg->HaveDart1 = 0;
+  if ((Reg == 0) || (RegSize == 0) || ((RegSize % 16) != 0) || (Names == 0)) {
+    return "refused node-bad-reg";
+  }
+
+  NumWin = RegSize / 16;
+  if (NumWin > WUH_MAX_WINDOWS) {
+    return "refused node-bad-reg";
+  }
+
+  Off = 0;
+  for (I = 0; I < NumWin; I++) {
+    /* the name must end with a NUL before NamesSize: no read past the property */
+    for (Len = 0; (Off + Len < NamesSize) && (Names[Off + Len] != 0); Len++) {
+    }
+
+    if (Off + Len >= NamesSize) {
+      return "refused node-bad-names";           /* unterminated, or fewer names than windows */
+    }
+
+    for (J = 0; J < I; J++) {
+      if (StrEq (Seen[J], Names + Off)) {
+        return "refused node-dup-name";
+      }
+    }
+
+    Seen[I] = Names + Off;
+    if (StrEq (Names + Off, "dwc3")) {
+      Cfg->HaveDwc3 = 1;
+      Cfg->Dwc3Base = ((WUH_U64)Be32 (Reg + 16 * I) << 32) | Be32 (Reg + 16 * I + 4);
+      Cfg->Dwc3Len  = ((WUH_U64)Be32 (Reg + 16 * I + 8) << 32) | Be32 (Reg + 16 * I + 12);
+    } else if (StrEq (Names + Off, "dart0")) {
+      Cfg->HaveDart0 = 1;
+    } else if (StrEq (Names + Off, "dart1")) {
+      Cfg->HaveDart1 = 1;
+    }
+
+    Off += Len + 1;
+  }
+
+  if (Off != NamesSize) {
+    return "refused node-bad-names";             /* more names than windows */
+  }
+
+  return 0;
 }
 
 static const char *SpeedName (unsigned S)
@@ -129,25 +243,20 @@ void WuhRun (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
   LINE      L;
   int       Clear;
   const char  *Fam;
+  WUH_U32   Last[3];
 
   for (I = 0; I < sizeof (*R); I++) {
     ((unsigned char *)R)[I] = 0;
   }
 
-  /* Preconditions: nothing is read or written unless the layer said host and powered the DWC3 and both DARTs. */
-  if (!Cfg->ModeIsHost) {
-    Refuse (R, "refused mode-not-host");
-    return;
-  }
+  /* Preconditions: nothing is read or written unless the layer said host, powered the DWC3 and both DARTs, and the windows are sane. */
+  {
+    const char  *Why = WuhCheck (Cfg);
 
-  if ((Cfg->Powered & WUH_POWERED_ALL) != WUH_POWERED_ALL) {
-    Refuse (R, "refused powered-incomplete");
-    return;
-  }
-
-  if (!Cfg->HaveDwc3 || !Cfg->HaveDart0 || !Cfg->HaveDart1) {
-    Refuse (R, "refused window-missing");
-    return;
+    if (Why != 0) {
+      Refuse (R, Why);
+      return;
+    }
   }
 
   /* 1. identification */
@@ -170,7 +279,7 @@ void WuhRun (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
   LStr (&L, " ");
   LStr (&L, Fam);
 
-  /* 2. soft reset: assert core and the two PHY interface resets, settle, release, read back that all three are clear. */
+  /* 2. soft reset [hypothesis: the bits and the order, see the header; newer cores use DCTL.CSFTRST]: assert core and the two PHY interface resets, settle, release, read back that all three are clear. */
   for (I = 0; I < 3; I++) {
     V = Rd (Cfg, Io, ResetOffs[I]);
     Wr (Cfg, Io, R, ResetOffs[I], V | ResetBits[I]);
@@ -184,9 +293,12 @@ void WuhRun (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
 
   Clear = 0;
   for (Off = 0; Off < WUH_RESET_POLLS; Off++) {
-    Clear = 1;
+    Last[0] = Rd (Cfg, Io, ResetOffs[0]);
+    Last[1] = Rd (Cfg, Io, ResetOffs[1]);
+    Last[2] = Rd (Cfg, Io, ResetOffs[2]);
+    Clear   = 1;
     for (I = 0; I < 3; I++) {
-      if ((Rd (Cfg, Io, ResetOffs[I]) & ResetBits[I]) != 0) {
+      if ((Last[I] & ResetBits[I]) != 0) {
         Clear = 0;
       }
     }
@@ -199,7 +311,7 @@ void WuhRun (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
   }
 
   if (!Clear) {
-    Fail (R, "timeout dwc3-reset", 0, 0);
+    Fail2 (R, "timeout dwc3-reset gctl", Last[0], 1, 1, Last[1], Last[2]);   /* the values read on the last poll */
     return;
   }
 
@@ -208,6 +320,7 @@ void WuhRun (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
 
   /* 3. PRTCAPDIR = host, read back */
   V = Rd (Cfg, Io, WUH_DWC3_GCTL);
+  R->HostWritten = 1;                              /* from here on every FAIL line says the core was left in host mode */
   Wr (Cfg, Io, R, WUH_DWC3_GCTL, (V & ~WUH_GCTL_PRTCAPDIR_MASK) | (WUH_PRTCAPDIR_HOST << WUH_GCTL_PRTCAPDIR_SHIFT));
   R->Gctl = Rd (Cfg, Io, WUH_DWC3_GCTL);
   if (((R->Gctl & WUH_GCTL_PRTCAPDIR_MASK) >> WUH_GCTL_PRTCAPDIR_SHIFT) != WUH_PRTCAPDIR_HOST) {
