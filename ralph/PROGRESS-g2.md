@@ -2,7 +2,13 @@
 # G2 night: progress
 
 ## HANDOFF
-Window A in progress (started 2026-12-13 23:50). G2-1 done, PR 104 open. In flight since 00:05, Sonnet agents in their own worktrees, all based on c0d7831: G2-2 (loader), G2-3 (layer host, only agent allowed to run QEMU), G2-4 (DWC3 host init + --usbhost build), G2-7 (day-6 procedure), G2-9 (DART brief). If a window ends before they are merged: their branches are `worktree-agent-*` created after 00:00 on 2026-12-14 (check `git worktree list` and `git log c0d7831..<branch>`), review and merge them into ralph/g2-night after verifying.
+Window A (2026-12-13 23:50 to 2026-12-14 ~01:45) finished every task: all are [x] except G2-8 [!] (preflight needs the host setup, see below). The end-of-night wrap-up (summary below, STATUS, diary `docs/sessions/2026-12-14-ralph-01.md`, token counter, PR 104 body) was done in window A. Window B has nothing left in the plan; if it runs, it should only re-check that the branch is pushed and QEMU is closed. No agent branch is left unmerged (all merged into ralph/g2-night); no QEMU running.
+
+## Final summary (2026-12-14, window A)
+**Passed, with evidence in the Log:** G2-1 gap list; G2-2 loader gate (tests green); G2-3 layer host mode (`run-all.sh` 47/47 both configs); G2-4 `WatariDwc3HostDxe` (2651 host checks, `--usbhost` build); G2-5 G2 on the M1-like bench (5/5, screenshot read, write log: 7 writes at 0xc110/0xc200/0xc2c0, `usbcmd_writes=0 rs_set=0`, no DMA); G2-6 canary (screenshot of `LAYER CRC BAD RODATA`, run-all 47/47 both configs); G2-7 day-6 procedure (every command checked against the scripts); G2-9 DART brief.
+**Blocked:** G2-8: bundles built and hashed, preflight PASS on every item except `HOSTDIR` (no `~/WatariBoot-host` on Marco's Mac; creating it needs installs).
+**Caught on the way:** the G2 driver first refused the M1's real GSNPSID `0x33313130` (DWC_usb31); fixed before anything ran on hardware.
+**Decisions for Marco:** (1) the day-6 host Mac and its preflight; (2) the G2 reset bits and order (GCTL bit 11, PHYSOFTRST bit 31, [hypothesis]; newer cores may use DCTL.CSFTRST); (3) the canary on the M1 (Q-6, off by default); (4) G2 without PHY windows and without step 4 (FLADJ/GSBUSCFG/SUSPHY); (5) the DART brief's open questions. Nothing here approves G2: it needs Marco's yes on the M1 day.
 
 ## Log
 
