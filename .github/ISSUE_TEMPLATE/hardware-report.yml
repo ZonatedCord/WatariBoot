@@ -52,20 +52,20 @@ body:
     id: happened
     attributes:
       label: What happened
-      description: Include exact log lines. Remove serial numbers and personal data.
+      description: Include exact log lines. Remove serial numbers, personal data and `prepared-fdt.dtb` files.
     validations:
       required: true
   - type: textarea
     id: photos
     attributes:
       label: Photos of the screen
-      description: Drag images here. Make sure no serial number is visible.
+      description: Drag images here. Make sure no serial number is visible, and do not attach `prepared-fdt.dtb` files.
   - type: checkboxes
     id: safety
     attributes:
       label: Confirmations
       options:
-        - label: I removed serial numbers and personal data from everything attached.
+        - label: I removed serial numbers, personal data and `prepared-fdt.dtb` files from everything attached.
           required: true
         - label: Nothing was written to the Mac's internal disk, NVRAM or boot policy outside the documented procedure.
           required: true

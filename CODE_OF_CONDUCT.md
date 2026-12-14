@@ -18,7 +18,7 @@ Watari Boot is a small research project. We want it to be a pleasant place to wo
 
 ## Reporting
 
-If you see or experience a problem, report it privately. Do not post it in a public issue. Use GitHub: open a private security advisory on this repository (Security tab, "Report a vulnerability"), or message the repository owner directly through GitHub. We do not publish an email address.
+If you see or experience a problem, report it privately. Do not post it in a public issue. Message the repository owner privately through GitHub. Use a private security advisory (Security tab, "Report a vulnerability") only for a security issue. We do not publish an email address.
 
 ## Enforcement
 

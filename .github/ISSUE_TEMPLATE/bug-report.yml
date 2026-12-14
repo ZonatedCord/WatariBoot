@@ -36,7 +36,7 @@ body:
     id: output
     attributes:
       label: Output
-      description: Relevant output or log. Remove personal data first.
+      description: Relevant output or log. Remove personal data, serial numbers and `prepared-fdt.dtb` contents first.
       render: shell
     validations:
       required: true
