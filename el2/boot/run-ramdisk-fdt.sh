@@ -9,7 +9,7 @@
 set -u
 cd "$(dirname "$0")"
 CPUIF="${CPUIF:-trap}"
-CASES="${CASES:-split3 nosplit gran4k noarg badbase badsize overlap-image outside tiny-entry-range malformed zero nonfdt}"
+CASES="${CASES:-split3 nosplit gran4k noarg badbase badsize badsize64k overlap-image outside tiny-entry-range malformed zero nonfdt}"
 make -s chain || { echo "FAIL: layer build"; exit 2; }
 make -s -C ../guest || { echo "FAIL: guest build"; exit 2; }
 GUEST=../guest/build/m1guest.bin
@@ -124,18 +124,19 @@ run_case() {
 
 for c in $CASES; do
     case "$c" in
-        split3)     run_case "$c" 2G "wel2.split=3 wel2.ramdisk=0xB0000000,0x1001000" positive "b0000000:1001000:4" ;;
+        split3)     run_case "$c" 2G "wel2.split=3 wel2.ramdisk=0xB0000000,0x1010000" positive "b0000000:1010000:4" ;;
         nosplit)    run_case "$c" 2G "wel2.ramdisk=0x80000000,0x2000000" positive "80000000:2000000:2" ;;
-        gran4k)     run_case "$c" 2G "wel2.gran=4k wel2.ramdisk=0xB0001000,0x1001000" positive "b0001000:1001000:2" ;;
+        gran4k)     run_case "$c" 2G "wel2.gran=4k wel2.ramdisk=0xB0001000,0x1010000" positive "b0001000:1010000:2" ;;
         noarg)      run_case "$c" 1G "" none "" ;;
         badbase)    run_case "$c" 2G "wel2.ramdisk=0xB0000800,0x1001000" negative "not aligned to the granule" ;;
+        badsize64k) run_case "$c" 2G "wel2.ramdisk=0xB0000000,0x1001000" negative "size is not a multiple of 64 KiB" ;;
         badsize)    run_case "$c" 2G "wel2.ramdisk=0xB0000000,0x1000800" negative "not aligned to the granule, or size is not a multiple of 4 KB" ;;
         overlap-image) run_case "$c" 2G "wel2.ramdisk=0x40200000,0x1000000" negative "overlaps the guest image or the guest FDT" ;;
         outside)    run_case "$c" 2G "wel2.ramdisk=0xC0000000,0x1000000" negative "not wholly inside one guest RAM range" ;;
         tiny-entry-range) run_case "$c" 1G "wel2.ramdisk=0x44000000,0x8000000" negative "below 128 MB" ;;
         malformed)  run_case "$c" 1G "wel2.ramdisk=0xB0000000" negative "expected 0x<base>,0x<size>" ;;
         zero)       run_case "$c" 1G "wel2.ramdisk=0x60000000,0x0" negative "zero base, size not above the 4 KB trailer" ;;
-        nonfdt)     run_case "$c" 1G "wel2.abi=info wel2.ramdisk=0x60000000,0x1001000" negative "wel2.ramdisk needs wel2.abi=fdt" ;;
+        nonfdt)     run_case "$c" 1G "wel2.abi=info wel2.ramdisk=0x60000000,0x1010000" negative "wel2.ramdisk needs wel2.abi=fdt" ;;
         *) echo "unknown case $c"; total=1 ;;
     esac
 done

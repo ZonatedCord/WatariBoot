@@ -144,6 +144,7 @@ enum wel2_rd_err {
 	WEL2_RD_TOO_MANY,          /* the cut-out would leave more than WEL2_MAX_GUEST_RANGES pieces */
 	WEL2_RD_PLACE,             /* the placement of the image in the carved ranges fails: *place_rc says why (wel2_gfdt_place_err) */
 	WEL2_RD_PLACE0,            /* the placement fails even before the cut-out (*place_rc), as without wel2.ramdisk */
+	WEL2_RD_SIZE_64K,          /* size not a multiple of 64 KiB (F-38: DxeCore rounds the claim to 64 KiB, which then spans two memory map entries) */
 };
 
 /* wel2_gfdt_place for a guest with a RAM disk at [rd_base, rd_base + rd_size): validates the range, cuts it out of `ranges`
