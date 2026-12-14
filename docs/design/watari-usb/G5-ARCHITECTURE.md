@@ -82,18 +82,18 @@ Decision in [ADR install-method](../../adr/draft-usb-install-method.md): **apply
 
 Steps of `usb-image` (inside a WinPE VM on the bench, against a blank disk image):
 1. GPT with fixed GUIDs: ESP (FAT32, 300 MiB or more), MSR, NTFS Windows partition; Windows requires GPT and an ESP [verified: MS UEFI page, "Installation requirements"].
-2. `Dism /Apply-Image` of `install.wim`, then `bcdboot W:\Windows /s S: /f UEFI` [verified: https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/capture-and-apply-windows-using-a-single-wim; with `/s`, no NVRAM entry is written and the default path on the ESP is relied on: https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/bcdboot-command-line-options-techref-di].
+2. `Dism /Apply-Image` of `install.wim` [verified: https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/capture-and-apply-windows-using-a-single-wim], then `bcdboot W:\Windows /s S: /f UEFI`. The `/s` and `/f UEFI` options are documented on the BCDBoot options page: with `/s` no NVRAM entry is written and the firmware's default path on the ESP is relied on; `/f` needs `/s` [verified: https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/bcdboot-command-line-options-techref-di].
 3. Offline settings in the applied image: boot-start USB drivers (2.4), no hibernation, no sleep, BitLocker device encryption off.
 4. Answer file: skips OOBE, creates a local account, autologon once. Without it first boot waits for a keyboard we do not have.
 5. Later, when it exists, the internal keyboard driver is added offline (`watari-spi-kbd`).
-6. Marker file `\EFI\Watari\TARGET.TAG` on the ESP (format in 4.2).
+6. Tag partition: a 1 MiB partition of the Watari tag type, holding the tag line in its first sector (4.2). It is read raw, so the check needs no file-system driver.
 
 The second route (G5c) runs the same script from WinPE on the M1. It needs the RAM disk and USB together, and an `install.wim` source on the one disk (there is no second port).
 
 ### 2.7 Boot path
-What the firmware must do so that Setup or WinPE **sees** the disk: DART bypass (for DMA), DWC3 in host mode, controller halted, SSDT installed. No EDK2 USB stack is needed for that.
+What the firmware must do so that Setup or WinPE **sees** the disk: DART bypass (for DMA), DWC3 in host mode, controller halted, SSDT installed. Windows itself needs no EDK2 USB stack for that, but the SSDT is installed only after the disk guard approved (4.1), and the guard needs the stack. So **every firmware that installs the SSDT contains the stack and the guard**, including the G4 configuration of the base design.
 
-What it must do so that the machine **boots from** the disk: all of the above, plus `XhciDxe`, `UsbBusDxe`, `UsbMassStorageDxe` over a non-discoverable xHCI, then the existing `PartitionDxe` and `Fat` [verified: R: `WatariM1Pkg.fdf`], then the boot manager's existing search for `\EFI\Microsoft\Boot\bootmgfw.efi` [verified: R: `WatariM1BootManagerLib` header]. `winload` reads the kernel and boot drivers through the firmware's Block I/O, so a RAM-disk copy of the boot manager alone would not be enough [hypothesis].
+What it must do so that the machine **boots from** the disk: all of the above, plus `XhciDxe`, `UsbBusDxe` and the guarded mass-storage driver over a non-discoverable xHCI, then the existing `PartitionDxe` and `Fat` [verified: R: `WatariM1Pkg.fdf`], then the boot manager's existing search for `\EFI\Microsoft\Boot\bootmgfw.efi` [verified: R: `WatariM1BootManagerLib` header]. `winload` reads the kernel and boot drivers through the firmware's Block I/O, so a RAM-disk copy of the boot manager alone would not be enough [hypothesis].
 
 ```mermaid
 sequenceDiagram
@@ -103,8 +103,9 @@ sequenceDiagram
   participant W as Windows
   H->>L: payload, wel2.usb=dma gate G5, no ramdisk
   L->>F: FDT node, DWC3 and DART windows
-  F->>F: DART verdict, bypass, DWC3 host, XhciDxe, mass storage
-  F->>F: disk guard approves the marked target
+  F->>F: DART verdict, bypass, DWC3 host, XhciDxe
+  F->>F: mass-storage driver classifies from raw reads, writes blocked
+  F->>F: exactly one tagged disk, then writes allowed
   F->>F: install SSDT, then start bootmgfw from the target ESP
   F->>W: ExitBootServices (xHCI halted)
   W->>W: usbxhci starts, boot disk mounts
@@ -123,58 +124,88 @@ Restart facts. Windows variables are lost at each reset (RAM-backed), so the boo
 | Windows | no inbox driver binds ANS, and no ACPI or PCI node describes it [verified: R: `docs/design/install-target/OPTIONS.md` 2; hypothesis for "nothing else would bind"] |
 | m1n1 | stops NVMe before hand-over [verified: R: `docs/design/watari-el2-m1boot/DESIGN.md` line 52] |
 | DMA | bypass reaches all physical addresses the controller is told to use; reaching the NVMe controller's registers by a stray DMA is not excluded, turning that into a disk write would need a valid queue set-up and is considered not credible [hypothesis] |
-| Test | a host test asserts that no layer window overlaps the ADT ranges of `ans`/`sart` (fixture ADT) |
+| Test | a host test asserts that no layer window overlaps the ADT ranges of `ans`/`sart` (fixture ADT), part of task U-35 |
 
 ## 3. Modules
 
 | Module | Single responsibility | Interface | Depends on |
 |---|---|---|---|
 | `usb-image` (`tools/usb-install/`, bench) | Build a bootable Windows disk image | `make-image.sh <iso> <out.img>` plus manifest | existing bench VM tooling |
-| `usb-write` (`tools/usb-install/`, Mac) | Copy an image onto one approved physical disk | `write-image.py <img> <disk>` (dry run by default) | marker format |
-| `WatariUsbDiskGuardDxe` | Approve or refuse each USB block device | pure `WatariDiskClassify()`; protocol `gWatariUsbDiskApprovedProtocolGuid` | `WatariUsbPlatformLib`, `PartitionInfo`, `SimpleFileSystem` |
-| `WatariUsbSsdtDxe` (designed) | Install the xHCI SSDT | build inputs `CID`, `CCA` | ready protocol; approval protocol when the flavour includes the guard |
+| `usb-write` (`tools/usb-install/`, Mac) | Copy an image onto one approved physical disk | `write-image.py <img> <disk>` (dry run by default) | tag format |
+| `WatariUsbDiskGuardLib` | Classify one disk from raw block reads | pure `WatariDiskClassify()` plus a read-only collector | `WatariUsbPlatformLib` |
+| `WatariUsbMassStorageDxe` (project copy of EDK2 `UsbMassStorageDxe`, BSD-2-Clause-Patent) | Expose Block I/O only for a disk the library approved, with writes refused until the final decision | `EFI_BLOCK_IO_PROTOCOL` | guard library, `UsbIo` |
+| `WatariUsbDiskGuardDxe` | Take the final decision: exactly one approved disk | protocol `gWatariUsbDiskApprovedProtocolGuid` | mass-storage driver |
+| `WatariUsbSsdtDxe` (designed) | Install the xHCI SSDT | build inputs `CID`, `CCA` | ready protocol; **approval protocol, always** |
 | `WatariM1BootManagerLib` (existing, changed) | Choose the boot source | RAM disk if present, else approved USB | approval protocol |
 | `usb-windows` (existing, changed) | Accept the G5 gate token | `wel2.usb.gate=G5` with `dma` | G3 code |
 | `watari-load.py` (existing, changed) | Send the payload, repeatably | `--gate G5 --repeat N` | proxy |
-| `WatariUsbWriteTest` (test build) | Prove the write path without Windows | seeded pattern, fixed LBA range inside a marked scratch partition | approval protocol |
+| `WatariUsbWriteTest` (test build) | Prove the write path without Windows | seeded pattern inside the scratch partition | approval protocol |
 
 Not modules: the `--usbboot` DSC/FDF flavour and its build checks.
 
-Dependency graph (acyclic): `bootmgr -> guard -> platform lib`; `ssdt -> guard`, `ssdt -> dwc3`; `dwc3 -> dart`; host tools depend only on the marker format.
+Dependency graph (acyclic): `bootmgr -> guard dxe`; `ssdt -> guard dxe`, `ssdt -> dwc3`; `guard dxe -> mass storage -> guard lib -> platform lib`; `dwc3 -> dart`; host tools depend only on the tag format. The stock `UsbMassStorageDxe` is forbidden by a build check in every flavour.
 
 Changes to existing modules, and why they cannot be avoided: the boot manager gains a source policy (two bootable sources can now exist); the layer and loader gain one gate value (gates are closed lists on purpose).
 
 ## 4. Interfaces in the small
 
-### 4.1 Disk classifier (pure)
+### 4.1 Disk guard: classify before anything can write
+Why the guard cannot sit above the disk drivers: EDK2 `PartitionDxe` **writes** to a disk when it connects to a damaged GPT: it restores the primary table from the backup, or the backup from the primary [verified: E: `MdeModulePkg/Universal/Disk/PartitionDxe/Gpt.c` lines 146-185, calls to `PartitionRestoreGptTable`]. `UsbBusDxe` connects new devices recursively [hypothesis: from the EDK2 source, not re-read], so a guard that runs "later" runs too late.
+
+So the check is inside the mass-storage driver, **before Block I/O is installed**:
+1. Its `DriverBindingStart` reads the disk with raw USB read commands only: protective MBR, primary GPT header and entries, the backup at the primary's `AlternateLBA`, the tag sector.
+2. `WatariDiskClassify` decides. Any verdict but approved: **no Block I/O is installed**, so no disk, partition or file-system driver can bind.
+3. An approved disk gets Block I/O whose `WriteBlocks` and `WriteBlocksEx` return `EFI_WRITE_PROTECTED` until the final decision below. Both GPT copies are already valid, so `PartitionDxe` has nothing to repair.
+4. Final decision, by `WatariUsbDiskGuardDxe` before the SSDT and the boot: the xHCI is connected, the root ports are stable for a settle time (value from the bench, [hypothesis: 5 s or more]), and there is **exactly one USB device, a mass-storage device with exactly one unit, approved**. The RAM disk is not a USB device and is not counted. Zero, two or more, a hub, a unit with another verdict, or a device that appears after the decision: no SSDT, writes stay refused, no boot, one panel line `USB: disk REFUSED (<reason>)`, halt. There is no override.
+5. After `ExitBootServices` nothing checks a newly plugged device: hot-plug stays forbidden by the gate rules.
+
 ```c
 typedef enum {
-  DiskApproved,       /* marker present and valid, only allowed partition types */
-  DiskForeign,        /* any Apple partition type (APFS, HFS+, Core Storage, Apple boot) */
-  DiskUnmarked,       /* no TARGET.TAG, or tag does not match this disk GUID */
-  DiskUnreadable      /* GPT missing or damaged, read error */
+  DiskApproved,       /* both GPT copies valid and equal, every type allowed, one valid tag partition */
+  DiskForeign,        /* any partition type outside the allow-list */
+  DiskUntagged,       /* no tag partition, two of them, or a tag naming another disk GUID */
+  DiskUnreadable      /* no protective MBR, hybrid MBR, a GPT copy missing, damaged or different, read error */
 } WATARI_DISK_VERDICT;
 
-WATARI_DISK_VERDICT WatariDiskClassify (IN CONST WATARI_GPT_VIEW *Gpt, IN CONST CHAR8 *Tag, IN UINTN TagLen);
+WATARI_DISK_VERDICT WatariDiskClassify (IN CONST WATARI_GPT_VIEW *Gpt, IN CONST UINT8 *TagSector, IN UINTN Len);
 ```
-Pre: `Gpt` was filled from protocol data, or is marked invalid. Post: no I/O, no allocation. Rule order: unreadable, foreign, unmarked, approved; **foreign wins over a valid marker**. In the boot flavour, any attached device that is not approved means: no SSDT, no boot, one panel line `USB: disk REFUSED (<reason>)`, halt. There is no override flag.
+Pre: `Gpt` was filled from raw reads, or is marked invalid. Post: no I/O, no allocation, no write. Rule order: unreadable, foreign, untagged, approved; **foreign wins over a valid tag**.
 
-### 4.2 Marker `\EFI\Watari\TARGET.TAG`
-ASCII, one line: `WATARI-TARGET 1 <GPT disk GUID>`. Written by `usb-image`, checked by `usb-write` (refusing to overwrite a disk that carries data but no tag, unless Marco types the disk's size) and by the guard. It guards against mistakes, not against an attacker.
+Allowed partition type GUIDs; every other type is refused (the four Windows values are [hypothesis: written from memory, check against the Microsoft page before coding]):
+
+| Type | GUID |
+|---|---|
+| EFI system partition | `C12A7328-F81F-11D2-BA4B-00A0C93EC93B` |
+| Microsoft reserved | `E3C9E316-0B5C-4DB8-817D-F92DF00215AE` |
+| Basic data | `EBD0A0A2-B9E5-4433-87C0-68B6B72699C7` |
+| Windows recovery | `DE94BBA4-06D1-4D40-A16A-BFD50179D6AC` |
+| Watari tag (project value) | `68650C03-FE92-409A-99EE-5EEE56C908F3` |
+| Watari scratch (project value) | `4F33E938-A457-40F9-B699-AC58587BF364` |
+
+Apple types (APFS, HFS+, Core Storage, Apple boot) are therefore refused. That collides with the install target recorded on issue #103 (a 128 GB partition of Arthur, which keeps APFS partitions); whether the rule stays is question Q5-2, and until it is answered the refusal stands.
+
+### 4.2 Tag partition
+One partition of the Watari tag type, 1 MiB. First sector, ASCII, then zeros: `WATARI-TARGET 1 <GPT disk GUID>`. Written by the image builders, checked by `usb-write` and by the guard. It guards against mistakes, not against an attacker.
+
+The **scratch partition** (Watari scratch type, name `WATARI-SCRATCH`) has no file system. The write test may write only inside the LBA range of its GPT entry. The G5a scratch image holds a tag partition, a small FAT32 basic-data partition with known files (for the G3 reads and copy) and a scratch partition of at least 1.5 GiB.
 
 ### 4.3 `usb-write` refusal rules
-Refuse if any of: the disk is internal or synthesized; it holds an APFS container or any Apple partition; it is mounted as the system or a Time Machine volume; its size is below the image; more than one external disk is attached; the interactive confirmation (size and model typed back) does not match. Default is a dry run that prints the plan. Agents never run it against a physical disk.
+The image is first copied to the **internal storage of the writing Mac**, and the data disk "Arthur Fonzarelli" is ejected before writing; otherwise the one-external-disk rule below refuses (images are built on Arthur). The copy is deleted afterwards and never enters the repository.
+
+A disk is accepted only if it is **blank** (no partition table or file system: first and last MiB all zero) or carries a valid Watari tag. **Any other non-blank disk is refused, with no override**, whatever it holds (NTFS, exFAT, Linux, APFS). Blanking a new or old disk is a separate manual act by Marco, outside this tool.
+
+Also refused: an internal or synthesized disk; any Apple partition or APFS container, tag or not; a system or Time Machine volume; a disk smaller than the image; more than one external disk attached; an interactive confirmation (size and model typed back) that does not match. Default is a dry run that prints the plan. Agents never run it against a physical disk.
 
 ### 4.4 Errors and naming
 Same closed `EFI_STATUS` set and `USB: <module> <step> <ok|FAIL reason>` lines as `DESIGN-IN-THE-SMALL.md` section 1. Host tools exit 0 done, 1 refused, 2 usage.
 
 ## 5. Data flow and boundaries
-`install.wim` to image (bench) to disk (Mac) to RAM by DMA (M1). The only contract between bench, Mac and firmware is the disk itself: GPT plus marker. Between firmware and Windows: ACPI (SSDT) and hardware state left behind (host role, DART bypass, halted xHCI).
+`install.wim` to image (bench) to a copy on the writing Mac to disk to RAM by DMA (M1). The only contract between bench, Mac and firmware is the disk itself: GPT plus tag partition. Between firmware and Windows: ACPI (SSDT) and hardware state left behind (host role, DART bypass, halted xHCI). The loader is the only check that a G5 run uses the guarded firmware: it refuses `--gate G5` unless the payload manifest says `usbboot=1`; the layer cannot verify that.
 
 ## 6. Extension points
 | To add | How |
 |---|---|
-| A new refusal reason | one row in the classifier table |
+| A new allowed type or refusal reason | one row in the classifier table |
 | Internal keyboard driver in the image | one step in `make-image.sh` |
 | UAS in firmware | a new EDK2 driver beside `UsbMassStorageDxe`; nothing else changes |
 | Dedicated DART driver | `watari,route` and `WatariDartDxe` branch already exist; the image is rebuilt only if Windows must see a different DMA description |
@@ -183,7 +214,7 @@ Same closed `EFI_STATUS` set and `USB: <module> <step> <ok|FAIL reason>` lines a
 ## 7. Design patterns
 | Module | Pattern | Why | Rejected | Cost |
 |---|---|---|---|---|
-| disk guard | pure decision core + allow-list | the refusal must be testable without hardware | deny-list of known bad disks (misses the unknown) | the target must be prepared first |
+| disk guard | pure decision core + type allow-list, placed below Block I/O | testable without hardware; no driver can bind a refused disk | a guard after the disk drivers (`PartitionDxe` may already have written) | a project copy of the EDK2 mass-storage driver to maintain |
 | SSDT install | precondition chain through protocols | a failed step leaves Windows without USB, never with a half-ready one | static DSDT node | one more protocol |
 | build | flavour with negative build tests | production stays free of the stock stack | runtime switch in one image | one more artifact to hash |
 | image | declarative recipe with manifest | reproducible inputs | hand-run DISM session | script upkeep |

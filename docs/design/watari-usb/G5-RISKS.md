@@ -10,7 +10,7 @@
 | ID | Risk | P | I | Detection | Mitigation |
 |---|---|---|---|---|---|
 | R5-1 | The image is written over the wrong disk on a Mac (development Mac or the host Mac) | M | H | refusal rules, dry run | ARCHITECTURE 4.3; Marco only; no runnable erase commands in documents; no other external disk attached |
-| R5-2 | A disk with macOS data is plugged into the M1 and Windows initialises or writes it | L | H | guard line on the panel | guard (no override), SSDT withheld; one disk at a time; "Arthur never on the M1" stays |
+| R5-2 | A disk with data is plugged into the M1 and written by the firmware or by Windows | L | H | guard line on the panel | classification before Block I/O, writes refused until approval, exactly one disk, SSDT withheld in every flavour; policy for Arthur pending Q5-2 |
 | R5-3 | Internal NVMe written | L | H | host test on windows vs ADT | ARCHITECTURE 2.8 |
 | R5-4 | Bypass does not carry 36 bits or `AC64 = 0`: no DMA at all (R-1) | M | H | G3 | G5 is blocked; DART driver session |
 | R5-5 | Coherency wrong in the write direction: silent corruption on the medium | M | H | G5a verified on a Mac | two-direction probe; no G5b before it |
@@ -46,7 +46,9 @@ Bypass for every G5 run; no `ERROR` watch unless U-42 is approved; tethered rest
 
 ## 5. Findings about the existing design
 - G4 says "no write by Windows to the stick in the first run (read-only media)". Nothing in the design enforces read-only: Windows writes to a mounted volume unless the medium itself is write-protected [hypothesis]. Treat the G4 stick as disposable.
-- The coherency probe tests only one direction (ARCHITECTURE 2.2).
+- The coherency probe tests only one direction (ARCHITECTURE 2.2); task U-44 adds the other to G3.
+- EDK2 `PartitionDxe` repairs a damaged GPT by writing to the disk (`Gpt.c` lines 146-185). Any test firmware with the stock mass-storage driver can therefore write to a disk on connect; this design forbids that driver in every flavour.
+- G4 of the base design installed the SSDT from a firmware without a USB stack; with the guard rule it needs the `--usbboot` firmware.
 - The optional release call (U-19) is not needed for G5 and must not unmap anything the boot flavour still reads at `ExitBootServices`.
 
 ## 6. What would make us stop

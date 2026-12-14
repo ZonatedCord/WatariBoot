@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # PRD G5: Windows ARM64 installed on a USB disk on the M1 (watari-usb)
 
-- Project: Watari Boot, subsystem `watari-usb`, gate G5 · Date: 2026-12-14 · Version: 0.1 · Status: draft, **not independently reviewed**, approves nothing
+- Project: Watari Boot, subsystem `watari-usb`, gate G5 · Date: 2026-12-14 · Version: 0.2 · Status: draft, reviewed once on 2026-12-14 (failed on data-loss holes; fixes applied, **not re-reviewed**), approves nothing
 - Linked documents: [G5-ARCHITECTURE](G5-ARCHITECTURE.md) · [G5-RISKS](G5-RISKS.md) · [G5-TEST-STRATEGY](G5-TEST-STRATEGY.md) · [G5-TASKS](G5-TASKS.md) · base design: [PRD](PRD.md) · [ARCHITECTURE](ARCHITECTURE.md) · [DESIGN-STATUS](DESIGN-STATUS.md)
 - ADR drafts: [usb-install-method](../../adr/draft-usb-install-method.md) · [usb-boot-firmware](../../adr/draft-usb-boot-firmware.md) · [usb-disk-guard](../../adr/draft-usb-disk-guard.md) · existing [usb-dma-route](../../adr/draft-usb-dma-route.md), [usb-acpi-xhci-node](../../adr/draft-usb-acpi-xhci-node.md)
 - Marking: **[verified: source]** or **[hypothesis]**. `R:` = a file of this repository (branch `ralph/kbd-night`, commit ad367ea). Sources marked "third party" are community reports, never Microsoft statements, and count as [hypothesis].
@@ -55,16 +55,16 @@ Non-goals
 
 | ID | Requirement | Module (G5-ARCHITECTURE section 3) |
 |---|---|---|
-| G5-FR-1 | A script builds the target disk **image** in the bench VM: GPT, ESP, MSR, NTFS Windows partition; `Dism /Apply-Image`; `bcdboot W:\Windows /s S: /f UEFI`; offline settings of G5-ARCHITECTURE 2.6; answer file that completes first boot without input; target marker | `usb-image` |
-| G5-FR-2 | A host tool writes an image to a physical disk only if the disk passes its refusal rules; dry run by default; run by Marco only | `usb-write` |
-| G5-FR-3 | A firmware flavour `--usbboot` contains `WatariDartDxe`, `WatariDwc3HostDxe`, `NonDiscoverablePciDeviceDxe`, `XhciDxe`, `UsbBusDxe`, `UsbMassStorageDxe`, `WatariUsbSsdtDxe`, `WatariUsbDiskGuardDxe`; the default production build stays unchanged | build flavour |
-| G5-FR-4 | Before anything boots and before the SSDT is installed, the firmware classifies every USB block device and approves only a marked target without foreign (Apple) partitions | `WatariUsbDiskGuardDxe` |
-| G5-FR-5 | The xHCI SSDT is installed only when host init succeeded **and** the guard approved | `WatariUsbSsdtDxe` |
+| G5-FR-1 | A script builds the target disk **image** in the bench VM: GPT, ESP, MSR, NTFS Windows partition, tag partition; `Dism /Apply-Image`; `bcdboot W:\Windows /s S: /f UEFI`; offline settings of G5-ARCHITECTURE 2.6; answer file that completes first boot without input | `usb-image` |
+| G5-FR-2 | A host tool writes an image only to a blank or tagged disk that passes every refusal rule; no override; dry run by default; run by Marco only | `usb-write` |
+| G5-FR-3 | A firmware flavour `--usbboot` contains `WatariDartDxe`, `WatariDwc3HostDxe`, `NonDiscoverablePciDeviceDxe`, `XhciDxe`, `UsbBusDxe`, `WatariUsbMassStorageDxe`, `WatariUsbDiskGuardDxe`, `WatariUsbSsdtDxe`; the default production build stays unchanged; no flavour carries the stock `UsbMassStorageDxe`; the loader refuses `--gate G5` for any other payload | build flavour, `watari-load.py` |
+| G5-FR-4 | The firmware classifies every USB disk from raw reads **before** Block I/O exists for it, allows no write before the final decision, and approves only when exactly one USB disk is present, tagged, with allowed partition types only | `WatariUsbMassStorageDxe`, `WatariUsbDiskGuardDxe` |
+| G5-FR-5 | In **every** firmware flavour the xHCI SSDT is installed only when host init succeeded **and** the guard approved | `WatariUsbSsdtDxe` |
 | G5-FR-6 | The boot manager chooses deterministically: the RAM disk when one is passed, otherwise the approved USB disk; never a fallback from one to the other | `WatariM1BootManagerLib` |
 | G5-FR-7 | DART bypass is set on the enabled streams of both DARTs before EDK2 starts the xHCI and stays set for Windows | `WatariDartDxe` (designed; code is task U-1 of the night list) |
 | G5-FR-8 | `wel2.usb=dma` is accepted only with a gate token; G5 has its own token and loader flag `--gate G5` | `usb-windows`, `watari-load.py` |
 | G5-FR-9 | The loader can wait for the proxy to return and re-send the same payload, a bounded number of times | `watari-load.py` |
-| G5-FR-10 | A write test (no Windows) writes a seeded pattern to the marked target and is verified on a Mac | `WatariUsbWriteTest` (test build only) |
+| G5-FR-10 | A write test (no Windows) writes a seeded pattern to the scratch partition of the tagged target and is verified on a Mac | `WatariUsbWriteTest` (test build only) |
 
 ## 6. Non-functional requirements
 
@@ -72,10 +72,10 @@ Non-goals
 |---|---|---|
 | G5-NFR-1 Maintainability | One responsibility per module; pure decision cores (classifier, image plan, refusal rules) host-tested; errors as `EFI_STATUS` plus a panel line | ARCHITECTURE 3, 4 |
 | G5-NFR-2 Reproducibility | The image recipe takes its ISO by SHA-256, a fixed partition table with fixed GUIDs, a fixed answer file; a manifest records every input. Windows first boot itself is not bit-reproducible; the checks are behavioural | TEST-STRATEGY 5 |
-| G5-NFR-3 Modularity | The guard, the image builder and the write tool know nothing of each other beyond the marker file format; the DART route stays behind `watari,route` | ARCHITECTURE 3, 5 |
+| G5-NFR-3 Modularity | The guard, the image builder and the write tool know nothing of each other beyond the tag partition format; the DART route stays behind `watari,route` | ARCHITECTURE 3, 5 |
 | G5-NFR-4 Extensibility | A second target type, a new disk-refusal rule, UAS or a new DART route is a new table row or module (ARCHITECTURE 6) | ARCHITECTURE 6 |
-| G5-NFR-5 Safety | Internal disk structurally unreachable; foreign disks refused twice (host tool, firmware); one gate per step | ARCHITECTURE 2.8, section 8 |
-| G5-NFR-6 Licence | No Microsoft binaries in the repo, none analysed (F-01); images live on the data disk only; EDK2 modules BSD-2-Clause-Patent | ADRs |
+| G5-NFR-5 Safety | Internal disk structurally unreachable; unsuitable disks refused twice (host tool, firmware); one gate per step | ARCHITECTURE 2.8, 4, section 8 |
+| G5-NFR-6 Licence | No Microsoft binaries in the repo, none analysed (F-01); images are built and kept on the data disk, with one temporary copy on the writing Mac; EDK2 modules BSD-2-Clause-Patent | ADRs |
 
 ## 7. Success metrics
 1. Bench: the built image boots from `usb-storage` (and from `usb-uas`) to the desktop, three runs in a row, after a restart.
@@ -89,14 +89,16 @@ G5 is split. Each sub-gate needs the previous one, Marco's written yes, a Time M
 
 | Gate | Entry conditions | What it does | Abort at once if | Then |
 |---|---|---|---|---|
-| G5a write proof | G3 PASS, both coherency directions measured | EDK2 test driver writes and reads the marked scratch stick; no Windows | DART `ERROR` set; checksum differs; SoC reset; guard says anything but approved | stop; record; no retry the same day; no G5b |
+| G5a write proof | G3 PASS including the write-direction coherency probe verified on a Mac (task U-44) | EDK2 test driver writes and reads the scratch partition of the tagged stick; no Windows | DART `ERROR` set; checksum differs; SoC reset; guard says anything but approved | stop; record; no retry the same day; no G5b |
 | G5b boot | G4 PASS, G5a PASS, bench image boots from USB (U-30), SSDT values Q-3/Q-4 decided | Windows from the prepared disk, unattended, up to 2 restarts | bugcheck (0x7B or other); `LAYER CRC BAD`; DART `ERROR`; no progress on the panel or disk LED for 15 minutes; SoC reset | hold the power button; take the disk to the bench, inspect on a copy; change one thing per attempt |
-| G5c apply on the M1 (optional) | G5b PASS | WinPE from the RAM disk applies the image onto the marked, pre-partitioned disk | any mismatch between the disk the script selected and the marker; any G5b abort condition | as above |
+| G5c apply on the M1 (optional) | G5b PASS | WinPE from the RAM disk applies the image onto the tagged, pre-partitioned disk | any mismatch between the disk the script selected and the tag; any G5b abort condition | as above |
 | G5d persistent use | G5b PASS, soak 30 min, Marco's decision to extend bypass beyond "the first install" | ordinary use | any unexplained corruption | back to G5a |
 
-Standing rules, at every gate: only one USB disk attached to the M1; it is attached before boot and not unplugged while the machine runs; no disk with a Time Machine or APFS volume on the M1 (the existing rule for "Arthur Fonzarelli" stays until Marco lifts it in writing); no PMGR, I2C or PHY write; no command that erases a disk appears as a runnable block in a document.
+Standing rules, at every gate: only one USB disk attached to the M1; it is attached before boot and not unplugged while the machine runs; no disk with a Time Machine or APFS volume on the M1; no PMGR, I2C or PHY write; no command that erases a disk appears as a runnable block in a document.
 
-Bypass scope: Marco accepted bypass as provisional for gate day G3 and the first install [verified: R: `docs/adr/draft-usb-dma-route.md` item 7]. G5a to G5c fall inside that; **G5d does not** and needs a new decision.
+"Arthur Fonzarelli" on the M1: the plan recorded on issue #103 (agreed with Marco on 2026-12-11) makes a 128 GB partition of Arthur the install target and lifts the 2026-11-24 "never Arthur on the M1" rule **only** under these conditions: Time Machine also to the NAS (quota) and a plain copy of `WatariBoot-data` on the NAS, both done and checked; then Marco shrinks the APFS container with Disk Utility leaving 128 GB free, never the whole disk; only then is Arthur connected [verified: `gh issue view 103 --comments`, 2026-12-14; also R: `docs/design/install-target/OPTIONS.md` section 1]. That plan conflicts with the standing rule above and with the guard of this design. The policy on Apple partitions is therefore **pending Q5-2**; until Marco answers, the stricter rule applies and Arthur is not used.
+
+Bypass scope: Marco accepted bypass as provisional "for the gate days G3 and the first install" [verified: R: `docs/adr/draft-usb-dma-route.md` item 7]. That G5a, G5b and G5c fall inside that wording is **an inference of this design** [hypothesis], to be confirmed with Q5-7; **G5d certainly does not** and needs a new decision.
 
 ## 9. Risks
 Summary in one line each; full table in [G5-RISKS](G5-RISKS.md): wrong disk overwritten on a Mac; bypass cannot carry the address; wrong coherency corrupts the written data; Windows does not boot from USB (0x7B); the disk vanishes mid-write (power, cable, suspend); first boot needs input; the restart path fails.

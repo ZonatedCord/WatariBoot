@@ -56,18 +56,18 @@ Documents: [G5-PRD](G5-PRD.md), [G5-ARCHITECTURE](G5-ARCHITECTURE.md) (also desi
 
 - [x] 1. Discovery · [x] 2. Analysis · [x] 3. Stack (imposed) · [x] 4. Architecture · [x] 5. Patterns · [x] 6. Design-in-the-small · [x] 7. Test strategy · [x] 8. PRD · [x] 9. Self-review · [x] 10. Report
 - Quality gates: maintainability pass, reproducibility pass (Windows first boot is tested by behaviour, not byte equality), modularity pass, extensibility pass.
-- Self-review only. **No independent review yet**; web facts from third parties are tagged [hypothesis]. Nothing was built or run.
+- One independent review on 2026-12-14 (commit 5054ede): FAIL on data-loss holes; 14 findings fixed in the following commit, **not re-reviewed**. Web facts from third parties are tagged [hypothesis]. Nothing was built or run.
 
 ### Blocking questions (for the design)
 - (none; the questions below block hardware steps, not the no-hardware tasks)
 
 ### Questions for Marco (G5)
 - Q5-1 Install method: build the image on the bench and only boot it on the M1 (recommended), instead of installing on the M1?
-- Q5-2 Target disk: a dedicated disk (recommended: a BOT stick for G5a, a small SSD for G5b), or the 128 GB partition on Arthur of issue #103? The disk guard refuses Arthur by design.
+- Q5-2 Target disk and Apple-partition policy. Issue #103 records Arthur's 128 GB partition as the install target (conditions: NAS Time Machine and a copy of `WatariBoot-data` checked first; Marco shrinks the APFS container; never the whole disk). The guard of this design refuses that disk. Change the plan to a dedicated disk (recommended: a BOT stick for G3/G5a, a small SSD for G5b), or weaken the guard? Until answered, the refusal applies.
 - Q5-3 Accept the EDK2 stock USB stack in a separate `--usbboot` firmware?
 - Q5-4 May the layer read (never write) the DART `ERROR` registers periodically and print on the panel (U-42)?
 - Q5-5 Is a host re-push at every Windows restart acceptable, or should standalone boot (a persistent change to the boot chain) get its own design?
 - Q5-6 Which Mac writes the image to the disk, and which disks can be bought or erased?
-- Q5-7 Bypass is approved for G3 and the first install; G5d (ordinary use) needs a new decision. Is that the right line?
+- Q5-7 The approval of bypass reads "gate days G3 and the first install". Does it cover G5a (write test), G5b (boot and first boot) and G5c, as this design infers? G5d needs a new decision in any case.
 - Q5-8 Is editing documented registry settings in an offline Windows image on the bench acceptable under F-01 (configuration only, no binary analysis)?
 - Q5-9 Should the G4 text "read-only media" be corrected to "disposable stick", since nothing enforces read-only?

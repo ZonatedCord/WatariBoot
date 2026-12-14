@@ -8,9 +8,9 @@
 ## 1. Levels
 | Level | Proves | Cannot prove |
 |---|---|---|
-| Host unit tests | classifier, refusal rules, gate parsing, image plan, loader repeat | behaviour of real disks |
+| Host unit tests | classifier, write blocking, device count, refusal rules, gate parsing, layer windows vs `ans`/`sart`, image plan, loader repeat | behaviour of real disks |
 | Bench A: QEMU `virt` with HVF, stock-style EDK2, `qemu-xhci` + `usb-storage` or `usb-uas` (the Windows run script already uses `qemu-xhci` with `usb-storage` [verified: R: `tools/run-qemu-windows.sh`]; `usb-uas` is new) | the image boots from USB; which boot-start settings are needed; unattended first boot; restart | ACPI-described xHCI, DART, our DWC3 |
-| Bench B: M1-like machine (`wm1-usb`, TCG), layer + `--usbboot` firmware, a QEMU USB disk on the modelled xHCI | DART bypass set before the stack runs, guard, `bootmgfw` found on USB, xHCI halted at `ExitBootServices` | coherency, width, PHY, VBUS; Windows speed under TCG |
+| Bench B: M1-like machine (`wm1-usb`, TCG), layer + `--usbboot` firmware, a QEMU USB disk on the modelled xHCI | DART bypass set before the stack runs, guard with an **empty write log** on refused disks, `bootmgfw` found on USB, xHCI halted at `ExitBootServices` | coherency, width, PHY, VBUS; Windows speed under TCG |
 | Hardware G5a to G5c | the M1 | long-term stability (soak) |
 
 Bench B needs a check first: whether a QEMU USB device can be attached to the modelled controller's bus and whether patch 0011's synthetic `PORTSC` overlay must be switched off for it [hypothesis].
@@ -18,15 +18,16 @@ Bench B needs a check first: whether a QEMU USB device can be attached to the mo
 ## 2. Per module
 | Module | First test (TDD) | Then | Edge cases |
 |---|---|---|---|
-| classifier | APFS partition plus valid tag is `DiskForeign` | all verdicts as a table | no GPT, tag of another disk GUID, truncated tag, hybrid MBR, zero partitions |
-| `write-image.py` | internal disk is refused | each rule of ARCHITECTURE 4.3 against fixture property lists | two external disks, disk smaller than image, dry run writes nothing (fake writer raises) |
+| classifier | APFS partition plus valid tag is `DiskForeign` | all verdicts as a table; each allowed type; one unknown type | damaged primary or backup GPT, copies differ, hybrid MBR, no tag, two tags, tag of another disk GUID, zero partitions |
+| mass storage + guard | a refused disk gets no Block I/O | approved disk refuses writes before the decision | zero disks, two disks, hub, two units, device after the decision |
+| `write-image.py` | internal disk is refused | each rule of ARCHITECTURE 4.3 against fixture property lists | untagged NTFS/exFAT/Linux disk, two external disks, disk smaller than image, dry run writes nothing (fake writer raises) |
 | `make-image.sh` | manifest lists ISO hash and partition GUIDs | the image boots (bench A) | wrong ISO hash stops early |
 | boot manager policy | RAM disk present wins | USB only; neither | approved and RAM disk both present; refused disk never falls back |
 | layer gate | `dma` without token is fatal | `gate=G5` accepted only with `dma` | token with `probe`/`host`, repeated token |
 | loader repeat | stops after N | payload hash equal each time | proxy never returns (timeout), gate missing |
-| write test driver | refuses an unmarked disk with an empty write log | pattern, read back, checksum | LBA range outside the scratch partition is impossible by construction |
+| write test driver | refuses a disk without approval, empty write log | pattern, read back, checksum | LBA range outside the scratch partition is impossible by construction |
 | SSDT | no approval, no table | build fails without `CID`/`CCA` inputs | `check-dsdt-usb.py --filled` |
-| internal disk | layer windows do not overlap fixture `ans`/`sart` ranges | | |
+| internal disk (task U-35) | layer windows do not overlap fixture `ans`/`sart` ranges | | |
 
 ## 3. Bench A scenarios (task U-30)
 | # | Scenario | Expected |
@@ -38,10 +39,13 @@ Bench B needs a check first: whether a QEMU USB device can be attached to the mo
 | A5 | restart from Windows, then boot again | reaches the desktop; `chkdsk` clean |
 | A6 | `usb-storage,removable=on` | record differences (page file) |
 
+Guard scenarios on bench B (task U-39): APFS disk, untagged NTFS disk, damaged primary GPT, damaged backup GPT, two disks, no disk. Expected in each: no SSDT, halt line, **empty write log**, backing files byte-identical.
+
 ## 4. Hardware steps
 | Gate | Step | Expected line or result | Abort |
 |---|---|---|---|
-| G5a-1 | guard only, marked stick | `USB: disk approved` | any other verdict |
+| G3-w | write-direction probe (U-44) on the tagged stick | checksum equal on a Mac | mismatch, DART `ERROR`, reset |
+| G5a-1 | guard only, tagged stick | `USB: disk approved` | any other verdict |
 | G5a-2 | write 1 GiB seeded pattern without cache maintenance, then with | equal SHA-256 when the stick is read on a Mac | mismatch, DART `ERROR`, reset |
 | G5a-3 | repeat twice with power cycles | same | same |
 | G5b-1 | boot with `wel2.hold=1` | Windows starts; the panel holds at the first restart | bugcheck: photograph the code |

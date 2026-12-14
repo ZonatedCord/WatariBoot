@@ -12,27 +12,29 @@
 |---|---|---|---|
 | U-30 | Bench A: boot an applied Windows image from `usb-storage`/`usb-uas`; find the boot-start set | scenarios A1-A6 recorded with screenshots read by the reviewer; smallest tweak set written into the recipe | one QEMU slot; ISO on the data disk |
 | U-31 | `tools/usb-install/make-image.sh` + answer file + manifest | builds the image from a blank file; A4 and A5 pass; wrong ISO hash stops | U-30; if Q5-8 is refused, stop before offline registry settings |
-| U-32 | `WatariDiskClassify` and `WatariUsbDiskGuardDxe` | host tests (APFS first); test build boots on bench B with approved and refused disks | `WatariUsbPlatformLib` (exists) |
+| U-32 | `WatariDiskClassify`, `WatariUsbMassStorageDxe` (guarded copy) and `WatariUsbDiskGuardDxe` | **host tests only**: every verdict as a table (APFS with a valid tag first); no write before approval and none for a refused disk in a fake-device write log; zero, two and late devices give no approval. The Apple and allow-list rows are the proposal pending Q5-2 (default refuse) | `WatariUsbPlatformLib` (exists) |
 | U-33 | `--usbboot` build flavour and checks | build contains the listed modules; production build unchanged; production+flag negative test fails; payload script refuses it without `WATARI_M1_USBBOOT_OK=1` | G3 code (`WatariDartDxe`, night U-1) |
 | U-34 | Boot-source policy in `WatariM1BootManagerLib` | host or bench test of the three cases; no cross fallback | U-32 |
-| U-35 | Layer: `wel2.usb.gate=G5` with `dma` | `el2/tests/test_usb_windows.c` cases; `make -C el2 test` and `run-all.sh` green; `off` byte-equal | G3 layer code |
-| U-36 | Loader `--gate G5` and `--repeat N` | fake-proxy tests: bounded, identical payload, gate required | U-35 |
-| U-37 | `tools/usb-install/write-image.py` | every refusal rule against fixtures; dry run default; **never run on a physical disk by an agent** | marker format |
-| U-38 | `WatariUsbWriteTest` (test build) and the two-direction coherency probe | bench B: pattern equal when the backing file is read on the host; unmarked disk gives an empty write log | U-32, G3 code |
-| U-39 | Bench B: USB disk on the modelled xHCI; `--usbboot` firmware loads `bootmgfw` from it | console shows DART verdict, approval, boot manager start; xHCI halted at `ExitBootServices` | U-33; patch 0011 overlay question |
-| U-40 | `WatariUsbSsdtDxe` consumes the approval; `CID`/`CCA` as required build inputs | build fails without them; no approval, no table; `check-dsdt-usb.py --filled` passes | base task U-4, night B-4 |
-| U-41 | Measure the xHCI interrupt rate under disk load; check the guard budget | a number in `el2/boot/README.md`; the guard does not trip | U-30 or U-39 |
+| U-35 | Layer: `wel2.usb.gate=G5` with `dma`; test that no layer window overlaps `ans`/`sart` | `el2/tests/test_usb_windows.c` cases, including the overlap test against fixture ADT ranges; `make -C el2 test` and `run-all.sh` green; `off` byte-equal | G3 layer code (the overlap test needs none) |
+| U-36 | Loader `--gate G5` and `--repeat N` | fake-proxy tests: bounded, identical payload, gate required; `--gate G5` refused unless the manifest says `usbboot=1` | U-35; manifest field from U-33 |
+| U-37 | `tools/usb-install/write-image.py` | every refusal rule against fixtures (untagged non-blank NTFS, exFAT, Linux, APFS refused with no override; blank and tagged accepted); dry run default; **never run on a physical disk by an agent**. The Apple rule follows Q5-2 (default refuse) | tag format |
+| U-38 | `WatariUsbWriteTest` (test build) and the two-direction coherency probe | bench B: pattern equal when the backing file is read on the host; an untagged disk gives an empty write log | U-32, U-45, G3 code |
+| U-39 | Bench B: USB disk on the modelled xHCI; `--usbboot` firmware loads `bootmgfw` from it | console shows DART verdict, approval, boot manager start; xHCI halted at `ExitBootServices`. **Guard cases:** APFS, untagged NTFS, damaged primary GPT, damaged backup GPT, two disks, no disk: the model or QEMU write log is **empty** and the backing files are byte-identical; no SSDT | U-33; patch 0011 overlay question |
+| U-40 | `WatariUsbSsdtDxe` consumes the approval in every flavour; `CID`/`CCA` as required build inputs | build fails without them or without the guard; no approval, no table; `check-dsdt-usb.py --filled` passes | base task U-4, night B-4, U-32 |
+| U-41 | Interrupt rate with Windows on the layer (`run-m2.sh` setup plus `qemu-xhci` and `usb-storage`) during a 10-minute copy, guard on | zero guard trips, and the peak arrivals of the xHCI line in any guard window are at most half of `max_events`; numbers written in `el2/boot/README.md`. A proxy only: PCIe line, TCG speed [hypothesis] | U-30 image; **pirq-guard wired with budgets** (branch `ralph/g3-prep-p6`, night task B-3) |
 | U-42 | Layer: read-only periodic DART `ERROR` check, panel line | bench error variant prints the line; no write to the DART in the model log | **Marco's yes** (Q5-4) |
 | U-43 | Procedure `docs/procedures/m3a-usb-g5.md` with the abort rules, no runnable erase commands | independent reviewer checks every command against the tools' options | U-36, U-37 |
+| U-44 | Add the write-direction coherency probe to the G3 test firmware and procedure; the stick is read back on a Mac. The G3 firmware uses the guarded mass-storage driver | host tests of the probe; bench: equal checksum from the backing file; the procedure names the Mac-side check | U-32, U-45, night U-1 |
+| U-45 | `tools/usb-install/make-scratch-image.py`: the G3/G5a stick image (GPT, tag, FAT32 data partition with known files, scratch partition, ARCHITECTURE 4.2) | deterministic output (same hash twice); the classifier approves it; a copy with one byte of the tag changed is refused | tag format |
 
-Order: U-30, U-31, then U-32 and U-37 (independent), then U-33 to U-36, then U-38 to U-41, U-43 last. U-30, U-32, U-37 and the host part of U-35/U-36 do not depend on the unfinished G3 code.
+Order: U-30, U-31; U-32, U-37 and U-45 (independent); then U-33 to U-36, U-44, then U-38 to U-41, U-43 last. U-30, U-32, U-37, U-45 and the overlap test of U-35 do not depend on the unfinished G3 code.
 
 ## B. Needs hardware (each: backup, Marco's written yes, Marco present)
 
 | ID | Task | Gate | Criterion |
 |---|---|---|---|
-| U-50 | Prerequisites: G2, then G3 (with the write-direction probe added), then G4 | G2-G4 | their own criteria; `_CCA`, `_CID`, DMA type decided |
-| U-51 | Prepare the target disk on a Mac with `write-image.py` | before G5a | dry run reviewed, then Marco runs it |
+| U-50 | Prerequisites: G2, then G3 with the write-direction probe (U-44), then G4 with the `--usbboot` firmware and a tagged stick | G2-G4 | their own criteria; `_CCA`, `_CID`, DMA type decided |
+| U-51 | Copy the image to the writing Mac, eject Arthur, write the target with `write-image.py` | before G3 (scratch stick) and before G5b (Windows disk) | dry run reviewed, then Marco runs it |
 | U-52 | Write proof on the scratch stick | G5a | SHA-256 equal on a Mac, three runs |
 | U-53 | First boot from USB | G5b | lock screen or desktop; bugcheck code recorded otherwise |
 | U-54 | Restart and re-push | G5b | same installation boots again; VBUS question answered |
