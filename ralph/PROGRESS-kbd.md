@@ -2,6 +2,7 @@
 # Keyboard night (2026-12-14/15): progress
 
 ## HANDOFF
+Matrix on 6cdce53 finished after the handoff was written: default rc=0 PASS=47 FAIL=0 SKIP=0 / e2h0 rc=0 PASS=47 FAIL=0 SKIP=0.
 Session: end 22:55, last: no
 EULA line below is still valid. Session A started 18:09 and was **cut by the usage limit at about 18:30**.
 Backup check: PASS 2026-12-14 18:12 (`diskutil apfs listSnapshots "/Volumes/Time Machine"`: snapshot 2026-12-14-091343, a new backup was running).
