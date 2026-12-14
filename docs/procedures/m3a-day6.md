@@ -57,7 +57,11 @@ Between jumps: power off (hold about 10 s), boot macOS once, boot m1n1 again. **
 
 Why: on day 5 the soak was first reported as arriving, but its photos never reached the host, and the M1 was restarted before they did; the soak is "NOT COMPLETED", evidence ends at 10:38:06 [verified: `docs/sessions/2026-12-11-ciani-01.md`]. One rule, no exceptions:
 
-1. **One folder on the host:** every photo and video of the day goes to `$HOSTDIR/work/photos/` on the host Mac that runs m1n1 (the folder the `ehw3.py` output of step 2 already uses) [verified: this file, step 2]. Create it before step 1 if it is missing [check]. Nothing stays only on the phone. At the end the folder is part of the zip and is stored on Marco's Mac under `$WATARI_DATA/hw-photos/2026-12-<day>-m3a-day6/` (section 6).
+1. **One folder on the host:** every photo and video of the day goes to `$HOSTDIR/work/photos/` on the host Mac that runs m1n1 (the folder the `ehw3.py` output of step 2 already uses) [verified: this file, step 2]. Create it before step 1:
+   ```sh
+   mkdir -p "$HOSTDIR/work/photos"
+   ```
+   Nothing stays only on the phone. At the end the folder is part of the zip and is stored on Marco's Mac under `$WATARI_DATA/hw-photos/2026-12-<day>-m3a-day6/` (section 6).
 2. **Name with the time:** `HHMMSS-<step>-<what>.jpg` (or `.mov`), step = `soak`, `g1`, `g1b`, `g2`, for example `103806-soak-band-20min.jpg`. The phone's original name may stay as a suffix. The time is the phone clock, the same as the clock note in frame [hypothesis: the phone clock is close enough to the host clock; note any offset in the log].
 3. **List and hash on the host** after each soak checkpoint (0, 5, 10, 15, 20 min), after each other step, and before any power-off:
    ```sh
@@ -84,7 +88,7 @@ python3 monday.py rung W2 --marco-go --force-gate "D4 passed 2026-11-24 (W2 PASS
 - **At the 20-minute mark, two photos 30 s apart** of the band rows to read `CATCH N` growing.
 - **PASS:** after 20 min the screen is alive and unchanged: `CATCH N` grows between the two photos, `GUEST EXCEPTION: NONE`, `LAST ERROR: NONE`, `CPU_ON OK 7 REF 0 UP 01234567` (or the fallback evidence of day 5 section 1.3), colours right, no reset, no stop code, `UP` list unchanged [verified: day 5 sections 1.3, 1.4].
 - **FAIL / abort:** frozen counters, a stop code (photograph all four parameters), a layer `FATAL`, a reset. Photograph first, record the minute, power off. A FAIL here does not stop step 2, which needs no jump; steps 3 and 4 only with Marco's go.
-- After: `python3 monday.py verdict W2 PASS|FAIL|ABORT --note "..."`, then power off (hold about 10 s), boot macOS once.
+- After: `python3 monday.py verdict W2 PASS|FAIL|ABORT --note "..."`, then power off (hold about 10 s; only after the 0b listing, safety aborts excepted), boot macOS once.
 
 ## 2. G1 again with the fixed `ehw3.py` (about 40 min, no jump)
 
@@ -105,7 +109,7 @@ Then the same with `ctl0` in the dry run, `--ctl 0`, and the two file names. **`
 - **Exit codes [verified: README ehw3]:** 0 = done (the `.txt` and `.json` exist, the verdict line is present). 1 = no proxy (check the cable and `M1N1DEVICE`; nothing touched). 2 = a block refused or a hard stop (keep the `.txt`, no retry with edits, tell Marco; the other controller can still be tried). 3 = a read faulted: **stop, power-cycle, do not repeat the same read**; the last `[read]` line is the cause; no JSON.
 - **Save:** both `.txt` and both `.json` (and the `.txt` of any run that ended 2 or 3); a photo of the terminal with the verdict line and the exit code. Never the device name or serial numbers in anything shown.
 
-Then: power off (hold about 10 s), boot macOS once, boot m1n1 again.
+Then: power off (hold about 10 s; only after the 0b listing, safety aborts excepted), boot macOS once, boot m1n1 again.
 
 ## 3. G1b again with the F-46 firmware, controller 1 (about 50 min)
 
@@ -124,7 +128,7 @@ python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb probe -
 - **PASS:** the verdict reads `can-set-bypass` on at least three photos, no `FATAL`, no `not-read`.
 - **Abort:** a hang or a reset with no `USB:` line; a layer halt with `unhandled guest data abort` (record IPA, ESR, ELR); any unexpected `FATAL`: photo, stop, power off. **No retry the same day;** after any reset not explained by the protocol repeat step 2 for controller 1 before anything else. A verdict other than `can-set-bypass` is a result (it differs from G1 and from day 5): Marco decides whether G2 goes on.
 
-Then: power off (hold about 10 s), boot macOS once.
+Then: power off (hold about 10 s; only after the 0b listing, safety aborts excepted), boot macOS once.
 
 ## 4. G2: DWC3 host init on controller 1, device plugged before boot (about 50 min)
 
@@ -180,6 +184,7 @@ On the M1 read: GSNPSID `0x33313130` (day-5 value), `HCH=1 CNR=0`, `usbcmd=00000
 
 **Zip as `m3a-day6-results.zip` from `$HOSTDIR`** (never serial numbers, never `prepared-fdt.dtb`, never a Microsoft binary):
 - Photos and videos of steps 1, 3 and 4 (panel photos with the clock note; the `USB:` blocks; the stopwatch videos).
+- `work/photos/` (all of it, including the step-2 terminal photos) and `work/photos-manifest.txt`.
 - `$MONDAY_OUT` (`results.md`, the logs of every rung, `ehw2-out.txt`).
 - `ehw3-ctl1.txt/.json`, `ehw3-ctl0.txt/.json` (and the `.txt` of any run that ended 2 or 3).
 - The loader console logs of steps 3 and 4 (no `prepared-fdt.dtb` from `--out`; it holds device data) and any UART capture.
