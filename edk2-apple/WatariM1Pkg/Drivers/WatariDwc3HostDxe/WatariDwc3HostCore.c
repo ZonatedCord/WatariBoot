@@ -56,7 +56,7 @@ static LINE NewLine (WUH_RESULT *R)
   LINE  L;
 
   if (R->NumLines >= WUH_MAX_LINES) {
-    R->NumLines = WUH_MAX_LINES - 1;           /* never happens (the budget is 24), and a full table overwrites the last line */
+    R->NumLines = WUH_MAX_LINES - 1;           /* never happens (the budget is 26, the longest run uses 25), and a full table overwrites the last line */
   }
 
   L.P    = R->Lines[R->NumLines++];
@@ -144,6 +144,8 @@ const char *WuhCheck (const WUH_CFG *Cfg)
     return "refused window-missing";
   }
 
+  /* Defence in depth: with the 16 KB alignment rule below, any length >= WUH_DWC3_MIN_LEN (0xcd00) is already >= 0x10000, so this check
+   * cannot fire today; it documents the requirement should the alignment or the minimum ever change. */
   if (Cfg->VendorCio && (Cfg->Dwc3Len < WUH_VND_MIN_LEN)) {
     return "refused window-bad";
   }

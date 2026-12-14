@@ -288,7 +288,7 @@ static void t_optin(void)
 	  for (unsigned i = 0; i < NLOG; i++) if (LOG[i].w) { CHECK(k < 6 && LOG[i].a == BASE + want[k].off && LOG[i].v == want[k].v); k++; }
 	  CHECK(k == 6); }
 	check_no_xhci_write();
-	/* the vendor block needs a window that covers 0xcd44 */
+	/* a too short window is refused with VendorCio on too (by WUH_DWC3_MIN_LEN; the VendorCio-specific check is defence in depth and unreachable) */
 	fresh();
 	c = ok_cfg(); c.VendorCio = 1; c.Dwc3Len = 0x4000;
 	WuhRun(&c, &IO, &r);
