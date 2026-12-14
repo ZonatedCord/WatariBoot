@@ -4,7 +4,7 @@
 ## HANDOFF
 Session 2026-12-14 09:13-10:00 ended by Marco's change of plan (loop end moved from 14:15 to 10:00; the 10:07 and 12:07 restarts are disabled). What remains, in order:
 1. **P-3** is merged (8dfc94f) but not ticked: tick it after Opus's own `el2/boot/run-t16a.sh`, `el2/boot/run-all.sh` and `WEL2_ARGS="wel2.e2h=0 wel2.gran=4k" el2/boot/run-all.sh` (47/47 each) are green on this branch. See the P-3 log entries for the state of the re-run started at the end of this session.
-2. **P-1b** (G2 step 4) not started. Research collected by Haiku, **not verified**: Asahi `dwc3-apple.c` (branch asahi, about L236-273) sets SUSPHY via `dwc3_enable_susphy(true)` after core init and PRTCAPDIR=host, before the USB3 PHY switch; GUSB2PHYCFG SUSPHY bit 6, GUSB3PIPECTL SUSPHY bit 17, GSBUSCFG0 0xc100, GSBUSCFG1 0xc104, GFLADJ 0xc630 (upstream `core.h`); the glue, m1n1 `usb_dwc3.c` and the t8103 dtsi (no `snps,*` property) write neither GFLADJ nor GSBUSCFG; m1n1's reset order differs from our step 2. Next: an independent reader opens the raw files and confirms with file:line, then Sonnet adds step 4 (SUSPHY only; GFLADJ/GSBUSCFG left at reset as [hypothesis]) to `WatariDwc3HostDxe`, host tests on write order, bench `run-usb-g2.sh all` (the model patch may need to accept bit 6/17 writes: check `dwc3_writes` expectations in the host-ok judge), update `m3a-day6.md`.
+2. **P-1b** (G2 step 4) not started as code. Facts are ready and independently checked: `re/dwc3-m1-step4-facts.md` (5d4cfa4, from Marco's main session; Sonnet author, fact check against torvalds/linux and AsahiLinux/linux CONFIRMED). Key point: for this core Linux resets through DCTL.CSFTRST (0xc704 bit 30, RUN_STOP cleared, polled 10 x 20 ms for usb31 >= 1.90a), does not toggle PHYSOFTRST and uses GCTL bit 11 only in the role-switch path; t8103 nodes carry no `snps,*` and no clocks, so FLADJ/GSBUSCFG are intentional no-writes; SUSPHY after PRTCAPDIR. **Next:** rework `WatariDwc3HostDxe` reset to DCTL.CSFTRST and add step 4 per the table in that note (never RUN_STOP set: it is cleared, as the facts say; USBCMD never written), host tests on write order and values, bench model patch may need DCTL support (check `tools/qemu-watari/patches` 0011 first; no new QEMU build without checking the rules), `run-usb-g2.sh all`, update `m3a-day6.md`.
 3. **P-5b** (`WatariUsbSsdtDxe` in a test build only) not started.
 4. **P-6** (pirq-guard switch) not started.
 5. **B-2**, **B-3** not started (B-1, B-4, B-5 done by Marco's main session and merged).
@@ -15,7 +15,7 @@ Bench note: the G2 QEMU image must be attached after a reboot: `hdiutil attach "
 - **Merged, not ticked:** P-3 (see HANDOFF 1).
 - **Failed:** nothing. One false start: the first G2 bench run printed SKIP x5 because the QEMU image was detached; re-attached and re-run.
 - **Not started:** P-1b, P-5b, P-6, B-2, B-3.
-- **Decisions for Marco:** see `docs/sessions/2026-12-14-ralph-02.md` "Decisions for Marco" (library error/panel words and ctl default, Q-3 wording vs the ADR, step-4 scope and reset order, shipping a new layer with a rebuilt `gfdt_dump`).
+- **Decisions for Marco:** P-1b: rework WatariDwc3HostDxe reset to DCTL.CSFTRST and add step 4 per re/dwc3-m1-step4-facts.md table; G2 should not go to the M1 on day 6 before this lands (current bundle uses GCTL bit 11 + PHYSOFTRST). Also see `docs/sessions/2026-12-14-ralph-02.md` "Decisions for Marco" (library error/panel words and ctl default, Q-3 wording vs the ADR, step-4 scope and reset order, shipping a new layer with a rebuilt `gfdt_dump`).
 
 ## Log
 
