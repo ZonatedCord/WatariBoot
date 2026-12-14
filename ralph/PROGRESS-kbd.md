@@ -3,8 +3,19 @@
 
 ## HANDOFF
 Session: end 22:55, last: no
-Session A started 18:09 (on branch ralph/kbd-night already, no lock, clean tree).
-Backup check: PASS 2026-12-14 18:12 (`diskutil apfs listSnapshots "/Volumes/Time Machine"`: latest backup snapshot 2026-12-14-091343, a new backup running at 68%; `tmutil latestbackup` needs Full Disk Access, not used).
+EULA line below is still valid. Session A started 18:09 and was **cut by the usage limit at about 18:30**.
+Backup check: PASS 2026-12-14 18:12 (`diskutil apfs listSnapshots "/Volumes/Time Machine"`: snapshot 2026-12-14-091343, a new backup was running).
+
+**State (PR 110, all pushed):** N-3, U-2, B-2 ticked (P-3 too). Merged, not yet ticked: N-0, N-1 (all three libraries), N-2, B-1.
+**Next, in order:**
+1. N-0 + N-2: a background `run-all.sh` (both configs) was started on 6cdce53; results in `$WATARI_DATA/logs/kbd-n2-runall.log` and `kbd-n2-runall-e2h0.log` (need 47/47 each; rerun if incomplete). N-0 review PASS (2 low: `stage1.c:635-641` fb map failure continues; `wel2_maps.h:27` stale count). N-2 (d33cf12, b15cfef) has **no independent review yet** (start one); open: nub pin-controller address missing (take it from t8103.dtsi), `wel2.spi=off` byte-equal on the bench still to check, `LAYOUT_PROP` unknown.
+2. N-1: core `cb58950` merged, **review not done**, and its wire tables are still invented: update them from the public Apple SPI HID facts (Linux/Asahi `spi-hid-apple-core.c`, `applespi.c`, `lib/crc16.c`: 256-byte packet, flags/device/offset/remain/length/CRC16 init 0, 8-byte message header + message CRC, boot packet a0 80 00 00, status AC 27 68 D5; details were in the session scratchpad `spi-hid-wire-facts.md`, may be gone). Ctrl: `00ae6ce` in branch `worktree-agent-a8cd0696dcc1611cb` (register map from `spi-apple.c`), re-review pending, then merge; first review PASS. Pin: merged (a72261e), reviewed PASS except the last small commit.
+3. B-1: bench G2 ALL PASS on the merged tree (screenshot read), new bundle `$WATARI_DATA/day6-usbhost-p1b/bundle` (commit ef258cc, dirty=0, usbhost=1; EFI sha 68112a64...d2d27; SHA256SUMS sha 42f2fb37...e6ce1). Left: fix `docs/procedures/m3a-day6.md` (review FAIL: bundle table still names the old day6-usbhost; usbcmd/hcsparams1 lines swapped; bench values gfladj=00008020 sbus0=0000000e sbus1=00000300 u2=00002440 u3=00010e02; add VBUS to CCS=0; GCTL SCALEDOWN deviation; devfault wording), then tick B-1, N-0b and P-1b.
+4. N-5 (bench model; author must not read the libraries) and N-6 (build VM on Arthur; QEMU slot shared): agents were started and stopped at the cut; check their worktrees for partial commits (`git worktree list`), else restart.
+5. Then N-4 (EDK2; needs N-1), U-1 (read-only, raw SCSI over UsbIo, FR-7/U-44 as amended: never UsbMassStorageDxe), N-7, N-8, N-9, Backlog.
+
+Note: `drivers/spi-hid` tests need the Homebrew clang (Apple cc + ASan hangs; the Makefile picks it). `drivers/spi-hid/.gitkeep` is left in place.
+
 EULA: yes. Marco, 2026-12-14, in his session: "Sì, autorizzo" to accepting the licence terms of Visual Studio Build Tools and the WDK, to install them in the build VM on Arthur (only those, only from Microsoft, after the backup check).
 
 ## Log
