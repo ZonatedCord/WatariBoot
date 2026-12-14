@@ -32,10 +32,11 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 
+#include <Library/WatariUsbPlatformLib.h>
+
 #include "WatariUsbProbeCore.h"
 #include "WatariUsbProbeBlock.h"
 
-#define WATARI_USB_NODE   "watari,usb-host"
 #define MAX_LINES         16
 #define LINE_SIZE         80
 #define HOLD_SECONDS      20
@@ -47,24 +48,6 @@ STATIC UINTN     mNumLines;
 STATIC EFI_EVENT mReadyToBootEvent;
 
 STATIC
-UINT32
-ReadBe32 (
-  IN CONST UINT32  *P
-  )
-{
-  return SwapBytes32 (*P);
-}
-
-STATIC
-UINT64
-ReadBe64 (
-  IN CONST UINT32  *P
-  )
-{
-  return LShiftU64 ((UINT64)SwapBytes32 (P[0]), 32) | SwapBytes32 (P[1]);
-}
-
-STATIC
 WUP_U32
 EFIAPI
 MmioRead (
@@ -72,40 +55,7 @@ MmioRead (
   IN WUP_U64   Address
   )
 {
-  return MmioRead32 ((UINTN)Address);
-}
-
-/** Make [Base, Base+Length) device memory for the firmware's own page tables. The layer's stage 2 decides what the CPU
-    may do there (read-only); this only gives EDK2 a mapping to read through. */
-STATIC
-EFI_STATUS
-MapWindow (
-  IN UINT64  Base,
-  IN UINT64  Length
-  )
-{
-  EFI_STATUS                       Status;
-  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Gcd;
-
-  Status = gDS->GetMemorySpaceDescriptor (Base, &Gcd);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-
-  if (Gcd.GcdMemoryType == EfiGcdMemoryTypeNonExistent) {
-    Status = gDS->AddMemorySpace (EfiGcdMemoryTypeMemoryMappedIo, Base, Length, EFI_MEMORY_UC);
-    if (EFI_ERROR (Status)) {
-      return Status;
-    }
-  } else if (Gcd.GcdMemoryType != EfiGcdMemoryTypeMemoryMappedIo) {
-    return EFI_ACCESS_DENIED;                 /* RAM or reserved memory: never touch it */
-  }
-
-  //
-  // UC only: the GCD refuses attributes that are not in the capabilities given to AddMemorySpace (EFI_UNSUPPORTED), and the
-  // ARM MMU library maps device memory never-executable anyway.
-  //
-  return gDS->SetMemorySpaceAttributes (Base, Length, EFI_MEMORY_UC);
+  return WatariUsbRealOps ()->Read32 ((UINTN)Address);
 }
 
 STATIC
@@ -213,7 +163,7 @@ WatariUsbProbeEntry (
     return EFI_SUCCESS;
   }
 
-  Status = FdtClient->FindCompatibleNode (FdtClient, WATARI_USB_NODE, &Node);
+  Status = FdtClient->FindCompatibleNode (FdtClient, WATARI_USB_COMPATIBLE, &Node);
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "USB: no-node (wel2.usb is off)\n"));
     return EFI_SUCCESS;
@@ -228,12 +178,12 @@ WatariUsbProbeEntry (
   ZeroMem (&R, sizeof R);
   Status = FdtClient->GetNodeProperty (FdtClient, Node, "watari,ctl", &Prop, &Size);
   if (!EFI_ERROR (Status) && (Size == 4)) {
-    R.Ctl = ReadBe32 (Prop);
+    R.Ctl = WatariUsbReadBe32 (Prop);
   }
 
   Status = FdtClient->GetNodeProperty (FdtClient, Node, "watari,powered", &Prop, &Size);
   if (!EFI_ERROR (Status) && (Size == 4)) {
-    R.Powered = ReadBe32 (Prop);
+    R.Powered = WatariUsbReadBe32 (Prop);
   }
 
   Status = FdtClient->GetNodeProperty (FdtClient, Node, "reg", &Prop, &Size);
@@ -264,9 +214,9 @@ WatariUsbProbeEntry (
 
       Name    = Names + NameOff;
       NameOff += (UINT32)AsciiStrLen (Name) + 1;
-      Base    = ReadBe64 (Reg + 4 * I);
-      Len     = ReadBe64 (Reg + 4 * I + 2);
-      Status  = MapWindow (Base, Len);
+      Base    = WatariUsbReadBe64 (Reg + 4 * I);
+      Len     = WatariUsbReadBe64 (Reg + 4 * I + 2);
+      Status  = WatariUsbMapWindow (Base, Len);
       if (EFI_ERROR (Status)) {
         DEBUG ((DEBUG_ERROR, "USB: %a FAIL map %r base=%lx len=%lx\n", Name, Status, Base, Len));
         continue;

@@ -296,6 +296,8 @@
   PerformanceLib|MdeModulePkg/Library/DxeCorePerformanceLib/DxeCorePerformanceLib.inf
 
 [LibraryClasses.common.DXE_DRIVER]
+  # watari-usb P-4c: built only when a module lists it in [LibraryClasses] (the --usbprobe / --usbhost test builds); a production build never does.
+  WatariUsbPlatformLib|WatariM1Pkg/Library/WatariUsbPlatformLib/WatariUsbPlatformLib.inf
   SecurityManagementLib|MdeModulePkg/Library/DxeSecurityManagementLib/DxeSecurityManagementLib.inf
   PerformanceLib|MdeModulePkg/Library/DxePerformanceLib/DxePerformanceLib.inf
   MemoryAllocationLib|MdePkg/Library/UefiMemoryAllocationLib/UefiMemoryAllocationLib.inf

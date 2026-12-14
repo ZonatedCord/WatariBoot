@@ -3,7 +3,7 @@
 #  WATARI_USB_NODE, gives the USB DXE drivers a WATARI_MMIO_OPS table (volatile MMIO + DSB) and the panel-line helpers
 #  (`USB: <module> <step> <ok|FAIL reason>`). Pure parser and formatter are in WatariUsbPlatformCore.c, tested on the host
 #  (Library/WatariUsbPlatformLib/tests). Design: docs/design/watari-usb/DESIGN-IN-THE-SMALL.md 1 and 3.1.
-#  NOT linked by any production module yet (P-4c wires the test-build drivers to it).
+#  NOT linked by any production module: only the test-build drivers WatariUsbProbeDxe and WatariDwc3HostDxe link it (P-4c, helpers only).
 #
 #  Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
 #  SPDX-License-Identifier: BSD-2-Clause-Patent
@@ -29,6 +29,8 @@
 
 [LibraryClasses]
   ArmLib
+  BaseLib
+  DxeServicesTableLib
   IoLib
   UefiBootServicesTableLib
 
