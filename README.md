@@ -7,7 +7,9 @@
 > **Watari Boot: Native Windows on Apple Silicon**: an open research project to dual-boot Windows 11 ARM64 on Apple Silicon Macs, starting from the M1.
 
 > [!WARNING]
-> **Not usable yet.** Watari Boot is an early-stage research project. On a real M1, Windows now starts on top of our layer and reaches the first page of Windows Setup with the right colours (2026-12-11), but with no keyboard or storage yet. Those runs need a second Mac connected over USB as a debug host, and they write nothing to the M1's disk. Everything you can try yourself runs in **QEMU** on a Mac and never touches your Mac's disk or boot configuration. Do not expect a usable Windows install on Apple Silicon from this repository today.
+> **Not usable yet.** Watari Boot is an early-stage research project. On a real M1, Windows now starts on top of our layer and reaches the first page of Windows Setup with the right colours (2026-12-11), but with no keyboard or storage yet. Those runs need a second Mac connected over USB as a debug host, and the runs themselves write nothing to the M1's disk (they load into RAM; a one-time Asahi installer step on 2026-11-10 created a small m1n1 partition on the test Mac, see [F-29](docs/FAILURES.md)). Everything you can try yourself runs in **QEMU** on a Mac and never touches your Mac's disk or boot configuration. Do not expect a usable Windows install on Apple Silicon from this repository today.
+
+Questions? See the [FAQ](docs/FAQ.md).
 
 ## What we are trying to do
 
@@ -107,14 +109,14 @@ Watari Boot is developed by **Marco** ([@ZonatedCord](https://github.com/Zonated
 
 ## Tokens and costs
 <!-- TOKEN-COUNTER:START -->
-**Total tokens: 3,394,349,512 · Estimated cost: $1357.49** (updated 2026-12-11; ciani: 15 sessions, $102.16, marco: 26 sessions, $1255.33)
+**Total tokens: 3,617,727,718 · Estimated cost: $1443.02** (updated 2026-12-14; ciani: 15 sessions, $102.16, marco: 34 sessions, $1340.87)
 
 | Model | Input | Output | Cache written | Cache read | Estimated cost |
 |---|---:|---:|---:|---:|---:|
 | `claude-fable-5-2` | 492 | 445,448 | 3,182,474 | 36,831,998 | $80.26 |
-| `claude-haiku-5-5` | 592 | 349,837 | 2,809,868 | 25,278,443 | $0.78 |
-| `claude-opus-5-5` | 11,362 | 3,640,099 | 37,694,736 | 1,493,169,474 | $673.04 |
-| `claude-sonnet-5-5` | 23,132 | 9,108,181 | 67,601,879 | 1,714,201,497 | $603.41 |
+| `claude-haiku-5-5` | 794 | 534,513 | 4,034,074 | 33,506,729 | $1.11 |
+| `claude-opus-5-5` | 12,946 | 4,080,704 | 39,690,883 | 1,624,472,271 | $723.23 |
+| `claude-sonnet-5-5` | 24,792 | 9,869,301 | 72,624,738 | 1,788,415,561 | $638.42 |
 
 <sub>Estimate at Anthropic API prices, computed from local Claude Code transcripts with `tools/token-usage.py`. With a subscription (Pro/Max) the real cost is the subscription fee: this is the equivalent pay-as-you-go cost. Subagent output may be under-reported in the logs.</sub>
 <!-- TOKEN-COUNTER:END -->
