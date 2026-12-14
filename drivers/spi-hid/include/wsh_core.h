@@ -2,9 +2,11 @@
 /*
  * SPI HID protocol, sans-I/O (DESIGN-IN-THE-SMALL.md section 2.3).
  *
- * The transport is described by no public specification. Every wire and device fact used
- * here is [hypothesis] H-3 or H-4 of DESIGN-STATUS.md and lives in a table marked ASM
- * (src/core_tables.c); the functions read the tables, never literals.
+ * The transport is described by no public specification. The wire facts (packet layout, CRC,
+ * flags, device codes, reassembly rule, message framing, boot/status words, timing) are
+ * sourced from the facts note [verified: Asahi spi-hid-apple-core.c, facts note 2026-12-14]
+ * and live in the table src/core_tables.c; what the note leaves unconfirmed stays
+ * [hypothesis] there. The functions read the tables, never literals.
  */
 #ifndef WSH_CORE_H
 #define WSH_CORE_H
@@ -12,12 +14,14 @@
 #include "wsh_common.h"
 #include "wsh_hid.h"
 
-#define WSH_PKT_SIZE    256u  /* ASM H-3: buffer capacity; wsh_wire.pkt_size may be smaller */
-#define WSH_IFACE_MAX   3u    /* ASM H-4 */
+#define WSH_PKT_SIZE    256u  /* buffer capacity; wsh_wire.pkt_size may be smaller */
+#define WSH_IFACE_MAX   3u    /* [verified: S1 SPIHID_MAX_DEVICES = 3] */
 #define WSH_MSG_HDR_MAX 16u   /* capacity; the real size is wsh_wire.msg_hdr_size */
+#define WSH_MSG_TRL_MAX 2u    /* capacity of the message CRC; real size wsh_wire.msg_crc_size */
+#define WSH_PWR_STEPS   4u    /* capacity of the power-on GPIO sequence */
 #define WSH_REQ_MAX     16u   /* capacity of one request in the discovery script */
 #define WSH_SCRIPT_MAX  16u   /* rows in a discovery script */
-#define WSH_MSG_MAX     (WSH_MSG_HDR_MAX + WSH_DESC_MAX)
+#define WSH_MSG_MAX     (WSH_MSG_HDR_MAX + WSH_DESC_MAX + WSH_MSG_TRL_MAX)
 
 /* ---- wire profile ------------------------------------------------------------------- */
 
@@ -31,6 +35,18 @@ enum wsh_dev_kind {
     WSH_DEV_MGMT = 0, WSH_DEV_KEYBOARD, WSH_DEV_TRACKPAD, WSH_DEV_INFO, WSH_DEV_COUNT
 };
 
+typedef struct wsh_pwr_step {
+    uint8_t  level;              /* enable GPIO level */
+    uint32_t wait_us;            /* wait after setting it */
+} wsh_pwr_step;
+
+typedef struct wsh_timing {
+    uint32_t     cmd_timeout_us;  /* a command or get-report must answer within this */
+    uint32_t     change_delay_us; /* SPI delay between the write and the status read */
+    uint32_t     n_pwr;
+    wsh_pwr_step pwr[WSH_PWR_STEPS]; /* power-on sequence of the enable GPIO */
+} wsh_timing;
+
 typedef struct wsh_wire {
     const char *name;
     uint16_t    pkt_size, data_off, data_size;
@@ -40,21 +56,35 @@ typedef struct wsh_wire {
     bool        big_endian;              /* two-byte fields, CRC included */
     uint8_t     flag[WSH_FLAG_COUNT];
     uint8_t     dev[WSH_DEV_COUNT];
-    uint16_t    msg_hdr_size;            /* opaque header at the start of every message */
-    wsh_crc16   crc;
+    uint16_t    msg_hdr_size;            /* header at the start of every message */
+    uint16_t    msg_len_off;             /* two-byte payload length inside the header */
+    uint16_t    msg_crc_size;            /* message CRC after the payload: 0 or 2 */
+    uint8_t     boot[4];                 /* boot (hello) word, a short read */
+    uint8_t     status_ok[4];            /* status clocked in after every write */
+    wsh_crc16   crc;                     /* packet CRC and message CRC */
+    wsh_timing  timing;
 } wsh_wire;
 
-extern const wsh_wire wsh_wire_asm;
-/* The three CRC variants of the bench (TEST-STRATEGY S6); wsh_wire_asm uses variant A. */
-extern const wsh_crc16 wsh_crc_asm_a, wsh_crc_asm_b, wsh_crc_asm_c;
+extern const wsh_wire wsh_wire_apple;
+/* CRC-16/ARC: the variant of the profile [verified: S4 + S1/S3 seed 0; name = inference]. */
+extern const wsh_crc16 wsh_crc_arc;
+/* Two other parameter sets, test-only: they prove the code is table-driven. */
+extern const wsh_crc16 wsh_crc_asm_b, wsh_crc_asm_c;
 
 uint16_t wsh_crc16_calc(const wsh_crc16 *c, const uint8_t *p, uint32_t len);
+
+/* Internal helpers shared by the core sources: profile byte order, profile sanity check. */
+uint16_t wsh_get16(const wsh_wire *w, const uint8_t *p);
+void     wsh_put16(const wsh_wire *w, uint8_t *p, uint16_t v);
+bool     wsh_wire_ok(const wsh_wire *w);
 
 /* ---- packets ------------------------------------------------------------------------ */
 
 /*
- * `remaining` follows the rule of TEST-STRATEGY 4.1: offset + length <= remaining, so it is
- * the declared size of the whole message and is the same in every fragment (ASM H-3).
+ * `offset` is the position of this fragment inside the message and `remaining` the number of
+ * message bytes still to come after it, so a single packet has offset 0 and remaining 0
+ * and the whole message is offset + length + remaining bytes
+ * [verified: Asahi spi-hid-apple-core.c, facts note 2026-12-14, section 2].
  */
 typedef struct wsh_pkt_hdr {
     uint8_t  flags, device;
@@ -63,8 +93,8 @@ typedef struct wsh_pkt_hdr {
 
 /*
  * WSH_E_PARAM: null pointer (data may be null when length is 0) or an inconsistent profile.
- * WSH_E_FRAME: unknown flags, length over the data area, offset + length over remaining, or
- * an empty fragment of an unfinished message. `out` is written only on WSH_OK.
+ * WSH_E_FRAME: unknown flags, length over the data area, offset + length + remaining over
+ * 0xFFFF, or an empty fragment of an unfinished message. `out` is written only on WSH_OK.
  */
 wsh_err wsh_pkt_encode(const wsh_wire *w, const wsh_pkt_hdr *h, const uint8_t *data,
                        uint8_t out[WSH_PKT_SIZE]);
@@ -74,6 +104,29 @@ wsh_err wsh_pkt_encode(const wsh_wire *w, const wsh_pkt_hdr *h, const uint8_t *d
  */
 wsh_err wsh_pkt_decode(const wsh_wire *w, const uint8_t in[WSH_PKT_SIZE], wsh_pkt_hdr *h,
                        const uint8_t **data);
+
+/* ---- messages ----------------------------------------------------------------------- */
+
+/* The 8-byte header [verified: S1; field names of S1 are its own placeholders]. */
+typedef struct wsh_msg_hdr {
+    uint8_t  type0, type1, type2; /* unknown0, unknown1, unknown2 */
+    uint8_t  id;                  /* message counter, wraps at 255 */
+    uint16_t rsplen;              /* response length hint */
+    uint16_t length;              /* payload length; the message is length + 10 bytes */
+} wsh_msg_hdr;
+
+/*
+ * Header, payload, then the message CRC over both. WSH_E_PARAM: null pointer, `cap` too small
+ * or an unusable profile; WSH_E_FRAME: payload does not fit 16 bits. `*total` = bytes written.
+ */
+wsh_err wsh_msg_build(const wsh_wire *w, const wsh_msg_hdr *h, const uint8_t *payload,
+                      uint8_t *out, uint32_t cap, uint32_t *total);
+/*
+ * Checks a reassembled message: WSH_E_FRAME when total != length + header + CRC size,
+ * WSH_E_CRC when the message CRC fails. On WSH_OK `*payload` points inside `msg`.
+ */
+wsh_err wsh_msg_parse(const wsh_wire *w, const uint8_t *msg, uint32_t total, wsh_msg_hdr *h,
+                      const uint8_t **payload);
 
 /* ---- reassembly --------------------------------------------------------------------- */
 
@@ -87,8 +140,9 @@ typedef struct wsh_msg {
 
 wsh_err wsh_msg_init(wsh_msg *m, uint8_t *buf, uint32_t cap);
 /*
- * WSH_E_FRAME: message larger than the buffer, or offset + length over the total.
- * WSH_E_PROTO: repeated or out-of-order fragment, or flags/device/total changed.
+ * The first fragment fixes total = length + remaining. WSH_E_FRAME: message larger than the
+ * buffer or than 0xFFFF, or a fragment that makes no progress. WSH_E_PROTO: first fragment
+ * with offset over 0, repeated or out-of-order fragment, or flags/device/total changed.
  * Every error drops the partial message.
  */
 wsh_err wsh_msg_feed(wsh_msg *m, const wsh_pkt_hdr *h, const uint8_t *data, bool *complete);
@@ -98,6 +152,7 @@ wsh_err wsh_msg_feed(wsh_msg *m, const wsh_pkt_hdr *h, const uint8_t *data, bool
 #define WSH_ROW_SEND      0x01u   /* send the request */
 #define WSH_ROW_RECV      0x02u   /* wait for the ready line and read one message */
 #define WSH_ROW_PER_IFACE 0x04u   /* run the row once per interface */
+#define WSH_ROW_BOOT      0x08u   /* the read is the 4-byte boot word, RECV only */
 #define WSH_IFACE_NONE    0xffu   /* iface_off: the request carries no interface number */
 
 enum wsh_take { WSH_TAKE_NONE = 0, WSH_TAKE_IFACE_COUNT, WSH_TAKE_DESCRIPTOR };
@@ -108,11 +163,13 @@ typedef struct wsh_disc_row {
     uint8_t     dev;             /* enum wsh_dev_kind */
     uint8_t     tx_flag, rx_flag;/* enum wsh_flag_kind */
     uint8_t     take;            /* enum wsh_take */
-    uint8_t     take_off;        /* IFACE_COUNT: byte offset after the message header */
+    uint8_t     take_off;        /* IFACE_COUNT: byte offset in the message payload */
     uint8_t     iface_off;       /* byte of req that receives the interface number */
-    uint8_t     req_len;
+    uint8_t     msg[3];          /* header type0..type2 of the request message */
+    uint16_t    rsplen;          /* header rsplen of the request message */
+    uint8_t     req_len;         /* payload bytes of the request message */
     uint8_t     req[WSH_REQ_MAX];
-    uint32_t    timeout_us;
+    uint32_t    timeout_us;      /* 0 = the profile's command timeout */
 } wsh_disc_row;
 
 typedef struct wsh_disc_script {
@@ -121,7 +178,7 @@ typedef struct wsh_disc_script {
     const wsh_disc_row *rows;
 } wsh_disc_script;
 
-extern const wsh_disc_script wsh_disc_script_asm;
+extern const wsh_disc_script wsh_disc_script_m1;
 
 typedef struct wsh_disc_iface {
     uint32_t        desc_len;
@@ -131,6 +188,7 @@ typedef struct wsh_disc_iface {
 
 typedef struct wsh_disc_result {
     uint32_t       n_iface;
+    uint32_t       status_bad;  /* writes whose status word was not status_ok (a warning only) */
     wsh_disc_iface iface[WSH_IFACE_MAX];
 } wsh_disc_result;
 
@@ -144,11 +202,12 @@ enum wsh_ev_type {
 
 typedef struct wsh_event {
     enum wsh_ev_type type;
-    const uint8_t   *pkt;
+    const uint8_t   *pkt;     /* PACKET_RX: action.rx_len bytes at least */
+    const uint8_t   *status;  /* SENT: the 4 status bytes clocked in after the write, or NULL */
 } wsh_event;
 
 enum wsh_act_type {
-    WSH_ACT_SEND_PACKET = 0, /* send pkt, then report SENT */
+    WSH_ACT_SEND_PACKET = 0, /* send pkt (4 status bytes follow in the same transaction), then SENT */
     WSH_ACT_WAIT_READY,      /* report READY_SEEN, or TIMEOUT after timeout_us */
     WSH_ACT_READ_PACKET,     /* clock one packet in, report PACKET_RX */
     WSH_ACT_DONE,            /* result is valid until the next START */
@@ -161,6 +220,8 @@ typedef struct wsh_action {
     const char            *step;       /* row name, or "idle"/"done" */
     uint32_t               iface;
     uint32_t               timeout_us; /* WAIT_READY */
+    uint32_t               status_len; /* SEND_PACKET: status bytes clocked in after the write */
+    uint32_t               rx_len;     /* READ_PACKET: bytes to clock in (4 for the boot word) */
     const wsh_disc_result *result;     /* DONE */
     uint8_t                pkt[WSH_PKT_SIZE]; /* SEND_PACKET */
 } wsh_action;
@@ -171,6 +232,7 @@ typedef struct wsh_disc {
     const wsh_disc_script *s;
     uint32_t               phase, row, iface;
     wsh_msg                msg;
+    uint8_t                id;           /* message counter of the next request */
     wsh_disc_result        res;
     uint8_t                buf[WSH_MSG_MAX];
 } wsh_disc;

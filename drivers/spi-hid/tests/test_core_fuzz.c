@@ -5,7 +5,7 @@
 #include "test_core_util.h"
 #include "wsh_core.h"
 
-static const wsh_wire *W = &wsh_wire_asm;
+static const wsh_wire *W = &wsh_wire_apple;
 
 static void seal(uint8_t *pkt)
 {
@@ -39,7 +39,7 @@ static void fuzz_decode(void)
         ok++;
         uint16_t c = wsh_crc16_calc(&W->crc, pkt, W->crc_off);
         CHECK(c == (uint16_t)(pkt[W->crc_off] | (pkt[W->crc_off + 1] << 8)));
-        CHECK(h.length <= W->data_size && (uint32_t)h.offset + h.length <= h.remaining);
+        CHECK(h.length <= W->data_size && (uint32_t)h.offset + h.length + h.remaining <= 0xffffu);
         uint32_t sum = 0;
         for (uint32_t k = 0; k < h.length; k++)
             sum += d[k];
@@ -64,9 +64,10 @@ static void fuzz_msg(void)
         h.length = (uint16_t)(rnd(&s) % (WSH_PKT_SIZE + 1));
         if (rnd(&s) % 4) { /* the expected continuation */
             h.offset = (uint16_t)(m.active ? m.got : 0);
-            h.remaining = (uint16_t)(m.active ? m.total : h.length + rnd(&s) % 500);
-            if (h.offset + h.length > h.remaining && rnd(&s) % 4)
-                h.length = (uint16_t)(h.remaining - h.offset);
+            if (m.active && h.length > m.total - m.got && rnd(&s) % 4)
+                h.length = (uint16_t)(m.total - m.got);
+            h.remaining = (uint16_t)(m.active ? m.total - m.got - h.length
+                                              : rnd(&s) % 500);
         } else {
             h.offset = (uint16_t)rnd(&s);
             h.remaining = (uint16_t)(rnd(&s) % 2 ? rnd(&s) : rnd(&s) % 700);
@@ -98,7 +99,7 @@ static void fuzz_disc(void)
     enum wsh_ev_type ev = WSH_EV_START;
     wsh_action a;
 
-    CHECK(pkt && wsh_disc_init(&disc, W, &wsh_disc_script_asm) == WSH_OK);
+    CHECK(pkt && wsh_disc_init(&disc, W, &wsh_disc_script_m1) == WSH_OK);
     memset(&a, 0, sizeof a);
     for (int i = 0; i < 300000; i++) {
         uint32_t roll = rnd(&s) % 100;
@@ -113,20 +114,29 @@ static void fuzz_disc(void)
         case WSH_ACT_SEND_PACKET: ev = WSH_EV_SENT; break;
         case WSH_ACT_WAIT_READY:  ev = WSH_EV_READY_SEEN; break;
         case WSH_ACT_READ_PACKET: {
-            const wsh_disc_row *row = &wsh_disc_script_asm.rows[disc.row];
-            uint8_t body[64] = { 0 };
-            uint16_t len = (uint16_t)(W->msg_hdr_size + sizeof desc);
-            if (row->take == WSH_TAKE_IFACE_COUNT)
-                body[W->msg_hdr_size] = (uint8_t)(1 + rnd(&s) % 3);
-            else
-                memcpy(body + W->msg_hdr_size, desc, sizeof desc);
-            wsh_pkt_hdr h = { .flags = W->flag[row->rx_flag], .device = W->dev[row->dev],
-                              .remaining = len, .length = len };
-            CHECK(wsh_pkt_encode(W, &h, body, pkt) == WSH_OK);
-            if (rnd(&s) % 8 == 0) { /* damage it, with or without repairing the CRC */
-                pkt[rnd(&s) % (W->data_off + len)] ^= (uint8_t)(1u << (rnd(&s) % 8));
-                if (rnd(&s) % 4)
-                    seal(pkt);
+            const wsh_disc_row *row = &wsh_disc_script_m1.rows[disc.row];
+            uint8_t body[64] = { 0 }, cnt = (uint8_t)(1 + rnd(&s) % 3);
+            uint32_t len;
+            wsh_msg_hdr mh = { .type0 = 0x20, .type1 = 0x01 };
+            mh.length = row->take == WSH_TAKE_IFACE_COUNT ? 1
+                      : row->take == WSH_TAKE_DESCRIPTOR ? (uint16_t)sizeof desc : 1;
+            CHECK(wsh_msg_build(W, &mh, row->take == WSH_TAKE_DESCRIPTOR ? desc : &cnt, body,
+                                sizeof body, &len) == WSH_OK);
+            if (row->opts & WSH_ROW_BOOT) {
+                memset(pkt, 0, WSH_PKT_SIZE);
+                memcpy(pkt, W->boot, sizeof W->boot);
+                len = sizeof W->boot;
+                if (rnd(&s) % 8 == 0)
+                    pkt[rnd(&s) % 4] ^= (uint8_t)(1u << (rnd(&s) % 8));
+            } else {
+                wsh_pkt_hdr h = { .flags = W->flag[row->rx_flag], .device = W->dev[row->dev],
+                                  .remaining = 0, .length = (uint16_t)len };
+                CHECK(wsh_pkt_encode(W, &h, body, pkt) == WSH_OK);
+                if (rnd(&s) % 8 == 0) { /* damage it, with or without repairing the CRC */
+                    pkt[rnd(&s) % (W->data_off + len)] ^= (uint8_t)(1u << (rnd(&s) % 8));
+                    if (rnd(&s) % 4)
+                        seal(pkt);
+                }
             }
             ev = WSH_EV_PACKET_RX;
             break;
