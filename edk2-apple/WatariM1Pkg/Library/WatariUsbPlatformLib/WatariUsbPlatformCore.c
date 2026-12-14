@@ -197,3 +197,78 @@ WUPL_STATUS WuplParseNode (WUPL_CONST WUPL_NODE_PROPS *P, WATARI_USB_NODE *Node)
   *Node = N;
   return WUPL_SUCCESS;
 }
+
+/* ---- panel strings ---- */
+
+WUPL_BOOL WuplStatusIsKnown (WUPL_STATUS S)
+{
+  return (S == WUPL_SUCCESS) || (S == WUPL_NOT_FOUND) || (S == WUPL_UNSUPPORTED) || (S == WUPL_ACCESS_DENIED) ||
+         (S == WUPL_NOT_READY) || (S == WUPL_TIMEOUT) || (S == WUPL_DEVICE_ERROR) || (S == WUPL_INVALID_PARAMETER);
+}
+
+WUPL_CONST char *WuplStatusWord (WUPL_STATUS S)
+{
+  if (S == WUPL_SUCCESS)           { return "ok"; }
+  if (S == WUPL_NOT_FOUND)         { return "no-node"; }
+  if (S == WUPL_UNSUPPORTED)       { return "unsupported"; }
+  if (S == WUPL_ACCESS_DENIED)     { return "locked"; }
+  if (S == WUPL_NOT_READY)         { return "not-ready"; }
+  if (S == WUPL_TIMEOUT)           { return "timeout"; }
+  if (S == WUPL_DEVICE_ERROR)      { return "devfault"; }
+  return "badparam";                          /* INVALID_PARAMETER and everything outside the closed set */
+}
+
+typedef struct {
+  char       *Buf;
+  WUPL_U32   Cap;                             /* characters that may still be written (NUL excluded) */
+  WUPL_U32   N;
+} LINE;
+
+static void Put (LINE *L, WUPL_CONST char *S)
+{
+  while ((S != 0) && (*S != 0) && (L->N < L->Cap)) {
+    L->Buf[L->N++] = *S++;
+  }
+}
+
+static void PutField (LINE *L, WUPL_CONST char *S)
+{
+  Put (L, ((S != 0) && (*S != 0)) ? S : "?");
+}
+
+WUPL_U32 WuplFormatLine (char *Buf, WUPL_U32 Size, WUPL_CONST char *Module, WUPL_CONST char *Step, WUPL_STATUS Status,
+                         WUPL_CONST char *Detail, WUPL_CONST char *Extra)
+{
+  LINE  L;
+
+  if ((Buf == 0) || (Size == 0)) {
+    return 0;
+  }
+
+  L.Buf = Buf;
+  L.N   = 0;
+  L.Cap = ((Size - 1) < WUPL_LINE_MAX) ? (Size - 1) : WUPL_LINE_MAX;
+
+  Put (&L, "USB: ");
+  PutField (&L, Module);
+  Put (&L, " ");
+  PutField (&L, Step);
+  if (Status == WUPL_SUCCESS) {
+    Put (&L, " ok");
+  } else {
+    Put (&L, " FAIL ");
+    Put (&L, WuplStatusWord (Status));
+    if ((Detail != 0) && (*Detail != 0)) {
+      Put (&L, " ");
+      Put (&L, Detail);
+    }
+  }
+
+  if ((Extra != 0) && (*Extra != 0)) {
+    Put (&L, " ");
+    Put (&L, Extra);
+  }
+
+  Buf[L.N] = 0;
+  return L.N;
+}

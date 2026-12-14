@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
-/* Host tests: WatariUsbPlatformLib (node parser, fake MMIO ops). */
+/* Host tests: WatariUsbPlatformLib (node parser, panel strings, fake MMIO ops). */
 #include <stdio.h>
 #include <string.h>
 #include "fake_mmio.h"
@@ -194,6 +194,102 @@ static void test_parse_errors (void)
   CHECK (WuplParseNode (&P, &N) == WUPL_SUCCESS);                      /* Good() restores the table */
 }
 
+static void test_status_words (void)
+{
+  CHECK (!strcmp (WuplStatusWord (WUPL_SUCCESS), "ok"));
+  CHECK (!strcmp (WuplStatusWord (WUPL_NOT_FOUND), "no-node"));
+  CHECK (!strcmp (WuplStatusWord (WUPL_UNSUPPORTED), "unsupported"));
+  CHECK (!strcmp (WuplStatusWord (WUPL_ACCESS_DENIED), "locked"));
+  CHECK (!strcmp (WuplStatusWord (WUPL_NOT_READY), "not-ready"));
+  CHECK (!strcmp (WuplStatusWord (WUPL_TIMEOUT), "timeout"));
+  CHECK (!strcmp (WuplStatusWord (WUPL_DEVICE_ERROR), "devfault"));
+  CHECK (!strcmp (WuplStatusWord (WUPL_INVALID_PARAMETER), "badparam"));
+  /* outside the closed set: the fixed fallback, no crash */
+  CHECK (!strcmp (WuplStatusWord (WUPL_ERR (9)), "badparam"));
+  CHECK (!strcmp (WuplStatusWord (5), "badparam"));
+  CHECK (!strcmp (WuplStatusWord ((WUPL_STATUS)-1), "badparam"));
+  CHECK (WuplStatusIsKnown (WUPL_SUCCESS) && WuplStatusIsKnown (WUPL_TIMEOUT) && WuplStatusIsKnown (WUPL_INVALID_PARAMETER));
+  CHECK (!WuplStatusIsKnown (WUPL_ERR (9)) && !WuplStatusIsKnown (5));
+  /* the numeric values agree with the UEFI ones (error bit + code) */
+  CHECK (WUPL_NOT_FOUND == (((WUPL_STATUS)1 << 63) | 14) && WUPL_TIMEOUT == (((WUPL_STATUS)1 << 63) | 18));
+}
+
+static void test_format (void)
+{
+  char      B[200];
+  WUPL_U32  N;
+
+  N = WuplFormatLine (B, sizeof B, "dwc3", "reset", WUPL_SUCCESS, 0, 0);
+  CHECK (N == strlen (B) && !strcmp (B, "USB: dwc3 reset ok"));
+  N = WuplFormatLine (B, sizeof B, "dwc3", "hci", WUPL_SUCCESS, "ignored", "ports=2");
+  CHECK (!strcmp (B, "USB: dwc3 hci ok ports=2"));
+  WuplFormatLine (B, sizeof B, "dwc3", "ready", WUPL_TIMEOUT, "USBSTS.HCH", 0);
+  CHECK (!strcmp (B, "USB: dwc3 ready FAIL timeout USBSTS.HCH"));
+  WuplFormatLine (B, sizeof B, "dwc3", "id", WUPL_DEVICE_ERROR, "gsnpsid=0x12345678", "ctl=0");
+  CHECK (!strcmp (B, "USB: dwc3 id FAIL devfault gsnpsid=0x12345678 ctl=0"));
+  WuplFormatLine (B, sizeof B, "node", "get", WUPL_NOT_FOUND, "", "");
+  CHECK (!strcmp (B, "USB: node get FAIL no-node"));
+  WuplFormatLine (B, sizeof B, "dart", "cfg", WUPL_ACCESS_DENIED, "mode-too-low", 0);
+  CHECK (!strcmp (B, "USB: dart cfg FAIL locked mode-too-low"));
+  WuplFormatLine (B, sizeof B, "a", "b", WUPL_NOT_READY, 0, 0);
+  CHECK (!strcmp (B, "USB: a b FAIL not-ready"));
+  WuplFormatLine (B, sizeof B, "a", "b", WUPL_UNSUPPORTED, 0, 0);
+  CHECK (!strcmp (B, "USB: a b FAIL unsupported"));
+  WuplFormatLine (B, sizeof B, "a", "b", WUPL_INVALID_PARAMETER, 0, 0);
+  CHECK (!strcmp (B, "USB: a b FAIL badparam"));
+  WuplFormatLine (B, sizeof B, "a", "b", WUPL_ERR (77), 0, 0);       /* outside the set -> badparam */
+  CHECK (!strcmp (B, "USB: a b FAIL badparam"));
+  WuplFormatLine (B, sizeof B, 0, "", WUPL_SUCCESS, 0, 0);
+  CHECK (!strcmp (B, "USB: ? ? ok"));
+
+  /* truncation at 80 characters, NUL after */
+  {
+    char  Long[200];
+
+    memset (Long, 'x', 150);
+    Long[150] = 0;
+    N = WuplFormatLine (B, sizeof B, "m", "s", WUPL_DEVICE_ERROR, Long, 0);
+    CHECK (N == 80 && strlen (B) == 80 && B[80] == 0);
+    CHECK (!strncmp (B, "USB: m s FAIL devfault xxx", 26));
+    /* a line of exactly 80 is not cut; one of 81 is */
+    memset (Long, 'y', 80 - strlen ("USB: m s ok "));
+    Long[80 - strlen ("USB: m s ok ")] = 0;
+    N = WuplFormatLine (B, sizeof B, "m", "s", WUPL_SUCCESS, 0, Long);
+    CHECK (N == 80 && strlen (B) == 80);
+    Long[strlen (Long)] = 'y'; Long[strlen (Long) + 1] = 0;
+    N = WuplFormatLine (B, sizeof B, "m", "s", WUPL_SUCCESS, 0, Long);
+    CHECK (N == 80 && strlen (B) == 80 && B[79] == 'y' && B[80] == 0);
+  }
+
+  /* small buffers: Size - 1 characters at most, always NUL-terminated */
+  {
+    char  S[8];
+
+    memset (S, 'Z', sizeof S);
+    N = WuplFormatLine (S, 8, "dwc3", "reset", WUPL_SUCCESS, 0, 0);
+    CHECK (N == 7 && !strcmp (S, "USB: dw"));
+    memset (S, 'Z', sizeof S);
+    N = WuplFormatLine (S, 1, "dwc3", "reset", WUPL_SUCCESS, 0, 0);
+    CHECK (N == 0 && S[0] == 0 && S[1] == 'Z');
+    memset (S, 'Z', sizeof S);
+    N = WuplFormatLine (S, 0, "dwc3", "reset", WUPL_SUCCESS, 0, 0);
+    CHECK (N == 0 && S[0] == 'Z');
+    N = WuplFormatLine (0, 8, "dwc3", "reset", WUPL_SUCCESS, 0, 0);
+    CHECK (N == 0);
+  }
+
+  /* an 80-byte buffer (the drivers' LINE_SIZE) holds 79 characters */
+  {
+    char  L[80];
+    char  Long[100];
+
+    memset (Long, 'k', 99);
+    Long[99] = 0;
+    N = WuplFormatLine (L, 80, "m", "s", WUPL_SUCCESS, 0, Long);
+    CHECK (N == 79 && L[79] == 0);
+  }
+}
+
 static void test_fake_ops (void)
 {
   const WATARI_MMIO_OPS  *Ops = &FakeOps;
@@ -248,6 +344,8 @@ int main (void)
   test_parse_good ();
   test_parse_modes ();
   test_parse_errors ();
+  test_status_words ();
+  test_format ();
   test_fake_ops ();
   printf ("%d checks, %d failed\n", t_checks, t_fail);
   return t_fail ? 1 : 0;

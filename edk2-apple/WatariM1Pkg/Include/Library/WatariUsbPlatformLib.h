@@ -1,8 +1,9 @@
 /** @file
-  Watari Boot, watari-usb U-1: WatariUsbPlatformLib (DESIGN-IN-THE-SMALL 1 and 3.1). One header for the parts:
+  Watari Boot, watari-usb U-1: WatariUsbPlatformLib (DESIGN-IN-THE-SMALL 1 and 3.1). One header for the three parts:
 
     1. the node parser (pure, no boot services): turns the properties of the layer's /watari-usb node into WATARI_USB_NODE;
     2. WATARI_MMIO_OPS and the EDK2 glue (WatariUsbGetNode, WatariUsbRealOps; WatariUsbPlatformLib.c, EDK2 builds only);
+    3. the panel strings: the closed status set and the `USB: <module> <step> <ok|FAIL reason> [k=v ...]` line formatter.
 
   Built two ways: in EDK2 (WatariUsbPlatformLib.inf) and on the host with -DWUPL_HOST (tests/Makefile). On the host the status
   constants carry the same numeric values as the UEFI ones (error = bit 63 set + code) [verified: UEFI spec appendix D status codes].
@@ -67,6 +68,9 @@ typedef EFI_STATUS  WUPL_STATUS;
 #define WATARI_USB_POWERED_DART0  (1u << 1)
 #define WATARI_USB_POWERED_DART1  (1u << 2)
 
+/* The panel line limit: DESIGN-IN-THE-SMALL 1, at most 80 characters (NUL not counted). */
+#define WUPL_LINE_MAX  80u
+
 /* Parser bounds (ours). */
 #define WUPL_MAX_WINDOWS  8u
 #define WUPL_MAX_NAME     16u
@@ -116,6 +120,23 @@ WUPL_STATUS WuplParseMode (WUPL_CONST char *Str, WUPL_U32 Size, WUPL_U32 *Mode);
  *                           duplicate name, unterminated names, a window with length 0 / wrapping / dwc3 length above 32 bits
  * Node is written only on WUPL_SUCCESS. */
 WUPL_STATUS WuplParseNode (WUPL_CONST WUPL_NODE_PROPS *Props, WATARI_USB_NODE *Node);
+
+/* ---- 3. panel strings ---- */
+
+/* The short reason word of a status: "ok", "no-node", "unsupported", "locked", "not-ready", "timeout", "devfault", "badparam".
+ * Any status outside the closed set returns "badparam" (a fixed fallback: the caller's status is itself the bug; never ASSERTs). */
+WUPL_CONST char *WuplStatusWord (WUPL_STATUS Status);
+
+/* True if Status is one of the eight members of the closed set. */
+WUPL_BOOL WuplStatusIsKnown (WUPL_STATUS Status);
+
+/* Build `USB: <Module> <Step> ok` or `USB: <Module> <Step> FAIL <word>[ <Detail>][ <Extra>]` into Buf (Size bytes, always NUL-terminated
+ * when Size > 0). Detail carries the register for timeout ("dwc3-reset") and "<reg>=<val>" for devfault; it is appended for any failure
+ * when non-empty. Extra is a free " k=v k=v" tail (also appended after "ok"). Module / Step NULL or empty print as "?". The line is cut at
+ * WUPL_LINE_MAX characters (and at Size - 1). ACCESS_DENIED always prints "locked"; the cause (mode too low, stage-2 fault) goes in Detail.
+ * Returns the number of characters written (NUL not counted); 0 if Buf is NULL or Size is 0. */
+WUPL_U32 WuplFormatLine (char *Buf, WUPL_U32 Size, WUPL_CONST char *Module, WUPL_CONST char *Step, WUPL_STATUS Status,
+                         WUPL_CONST char *Detail, WUPL_CONST char *Extra);
 
 /* ---- 2. EDK2 glue (WatariUsbPlatformLib.c; not built on the host) ---- */
 #ifndef WUPL_HOST
