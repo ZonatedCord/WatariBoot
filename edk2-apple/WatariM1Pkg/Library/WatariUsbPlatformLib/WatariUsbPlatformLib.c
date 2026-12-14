@@ -9,17 +9,33 @@
 #include <Protocol/FdtClient.h>
 
 #include <Library/ArmLib.h>
-#include <Library/DebugLib.h>
 #include <Library/IoLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/WatariUsbPlatformLib.h>
 
 #define WATARI_USB_COMPATIBLE  "watari,usb-host"
 
-/* The node sits directly under the root; the layer writes #address-cells = #size-cells = 2 there [verified: el2/vgic/fdt_build.c:381-382].
- * FDT_CLIENT_PROTOCOL has no parent accessor [hypothesis: from the protocol's member list, as used by the sibling drivers], so the
- * values are passed as constants and the parser still refuses anything else if this ever changes. */
-#define WATARI_ROOT_CELLS  2
+/* Root cells: the node sits directly under the root and the layer writes #address-cells = #size-cells = 2 there [verified:
+ * el2/vgic/fdt_build.c:381-382]. Read from node 0 as WatariDwc3HostDxe does. A failed read or a wrong size returns 0, which the parser
+ * refuses (UNSUPPORTED). */
+STATIC
+UINT32
+ReadRootCells (
+  IN FDT_CLIENT_PROTOCOL  *FdtClient,
+  IN CONST CHAR8          *Name
+  )
+{
+  CONST UINT8  *P;
+  VOID         *Prop;
+  UINT32       Size;
+
+  if (EFI_ERROR (FdtClient->GetNodeProperty (FdtClient, 0, Name, (CONST VOID **)&Prop, &Size)) || (Size != 4)) {
+    return 0;
+  }
+
+  P = (CONST UINT8 *)Prop;
+  return ((UINT32)P[0] << 24) | ((UINT32)P[1] << 16) | ((UINT32)P[2] << 8) | P[3];
+}
 
 STATIC
 UINT32
@@ -91,8 +107,8 @@ WatariUsbGetNode (
   }
 
   P.CompatFound  = TRUE;
-  P.AddressCells = WATARI_ROOT_CELLS;
-  P.SizeCells    = WATARI_ROOT_CELLS;
+  P.AddressCells = ReadRootCells (FdtClient, "#address-cells");
+  P.SizeCells    = ReadRootCells (FdtClient, "#size-cells");
 
   P.Mode = NULL; P.ModeSize = 0;
   Status = FdtClient->GetNodeProperty (FdtClient, FdtNode, "watari,mode", &Prop, &Size);
