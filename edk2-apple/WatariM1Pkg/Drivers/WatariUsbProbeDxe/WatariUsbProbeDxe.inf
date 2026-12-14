@@ -43,6 +43,7 @@
   UefiBootServicesTableLib
   UefiDriverEntryPoint
   UefiLib
+  WatariUsbPlatformLib
 
 [Protocols]
   gEfiGraphicsOutputProtocolGuid                ## CONSUMES

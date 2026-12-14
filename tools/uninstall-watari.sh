@@ -41,6 +41,18 @@ if [[ "$(mount)" == *" on $QW "* ]]; then
 else
     echo "QEMU work image: not mounted."
 fi
+# Second work image (G2-5a): mounted at /private/tmp/watari-qemu-g2, the image file is in $WATARI_DATA/qemu-watari/.
+QW2=/private/tmp/watari-qemu-g2
+if [[ "$(mount)" == *" on $QW2 "* ]]; then
+    echo "QEMU G2 work image mounted at $QW2 ($(du -sh "$QW2" 2>/dev/null | cut -f1))"
+    if [ "$DO" = 1 ]; then
+        hdiutil detach "$QW2" && echo "QEMU G2 work image detached."
+    else
+        echo "  (dry-run) hdiutil detach $QW2"
+    fi
+else
+    echo "QEMU G2 work image: not mounted."
+fi
 [ -d "$HOME/.gnupg" ] && echo "Note: ~/.gnupg was created by 'gpg --verify' on 2026-11-03 (empty keyring); not removed by this script, delete it by hand if you want."
 
 if [ ! -f "$BEFORE" ]; then

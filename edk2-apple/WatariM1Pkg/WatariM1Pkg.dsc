@@ -23,6 +23,8 @@
 #                                    WatariM1RamDiskDxe, is in every build and does nothing without the FDT node.
 #    -D WATARI_M1_USBPROBE=TRUE      watari-usb gate G1b (TEST BUILD ONLY, tools/build-edk2-m1.sh --usbprobe): add WatariUsbProbeDxe, the read-only
 #                                    reader of the USB windows that `wel2.usb=probe` gives the guest (/watari-usb node). Reads only; never in production.
+#    -D WATARI_M1_USBHOST=TRUE       watari-usb gate G2 (TEST BUILD ONLY, tools/build-edk2-m1.sh --usbhost; not together with WATARI_M1_USBPROBE): add
+#                                    WatariDwc3HostDxe, WatariDwc3HostInit: DWC3 reset, PRTCAPDIR = host, wait HCH/CNR, read xHCI + ports. Never writes USBCMD.
 #    -D WATARI_FB_REPORT_BGR8=TRUE   report the 10-bit panel as 8-bit BGR (untruthful, E11/DESIGN 8.5).
 #
 #  Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
@@ -46,6 +48,7 @@
   DEFINE WATARI_M1_SHELL_BOOT    = FALSE
   DEFINE WATARI_M1_BENCH_RAMDISK = FALSE
   DEFINE WATARI_M1_USBPROBE      = FALSE
+  DEFINE WATARI_M1_USBHOST       = FALSE
   DEFINE WATARI_FB_REPORT_BGR8   = FALSE
 
   # Shell: useful for the bench and for the RAM-disk step; the build script reports it.
@@ -293,6 +296,8 @@
   PerformanceLib|MdeModulePkg/Library/DxeCorePerformanceLib/DxeCorePerformanceLib.inf
 
 [LibraryClasses.common.DXE_DRIVER]
+  # watari-usb P-4c: built only when a module lists it in [LibraryClasses] (the --usbprobe / --usbhost test builds); a production build never does.
+  WatariUsbPlatformLib|WatariM1Pkg/Library/WatariUsbPlatformLib/WatariUsbPlatformLib.inf
   SecurityManagementLib|MdeModulePkg/Library/DxeSecurityManagementLib/DxeSecurityManagementLib.inf
   PerformanceLib|MdeModulePkg/Library/DxePerformanceLib/DxePerformanceLib.inf
   MemoryAllocationLib|MdePkg/Library/UefiMemoryAllocationLib/UefiMemoryAllocationLib.inf
@@ -582,4 +587,7 @@
 !endif
 !if $(WATARI_M1_USBPROBE) == TRUE
   WatariM1Pkg/Drivers/WatariUsbProbeDxe/WatariUsbProbeDxe.inf
+!endif
+!if $(WATARI_M1_USBHOST) == TRUE
+  WatariM1Pkg/Drivers/WatariDwc3HostDxe/WatariDwc3HostDxe.inf
 !endif

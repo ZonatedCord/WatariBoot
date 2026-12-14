@@ -123,7 +123,7 @@ Branch `marco/m1bench-part3` (from `marco/m3a-night1`).
 |---|---|---|
 | P3-0 source read | **done** | SOURCE-READ.md section 7; HF-34 stays ASM (no public PTE text reachable) |
 | ledger | **done**: HF-33/HF-34 rewritten, HF-42..HF-56 added | `check_facts.py` ok (56 rows) |
-| P3-1/P3-2 patch 0010 | **written, applies with no fuzz, the new C files and `virt.c` pass `clang -fsyntax-only` against the 11.1.2 build flags**; not built, not run | `check-patches.sh` ok |
+| P3-1/P3-2 patches 0010 and 0011 | **built and run** (the earlier "syntax-checked only" state is stale): 0010 was built (`build.sh --clean` rc 0, 0 compiler warnings) and ran the 29 P3 scenarios as declared on 2026-11-28 (`docs/sessions/2026-11-28-marco-01.md:52`, 203 ok, 0 DIFF, logs `$WATARI_DATA/run/m1bench-part3/`) and the G1b cases; 0011 (DWC3 G2 registers, per-write log, exit counters) was built into the separate G2 QEMU image and ran `run-usb-g2.sh` ALL PASS on 2026-12-14 (`ralph/PROGRESS-g2.md`, G2-5 entries, section dated 2026-12-14 01:40) | `check-patches.sh` ok; `docs/STATUS.md` line 3 |
 | P3-3 checks | **done on the host**: U4-U8, B10, B11 as log judges (`checks.py judge_usb`), 26 part-3 scenarios in `variants.conf`, `tests/test_usb_bench.py` (an emulation of probe + model replayed through the judge for every scenario) | unit tests ok |
 | probe | **written, compiles without warnings, never run** | `el2/guest/bench/usbprobe.c`, `build-usbprobe.sh` |
 | P3-4 window W3 (build and run) | **not done** | needs Opus's go |

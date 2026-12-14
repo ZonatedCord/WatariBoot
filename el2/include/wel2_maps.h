@@ -128,6 +128,9 @@ int wel2_s2_map_fb(struct wel2_pt *pt, uint64_t base, uint64_t size);
  * (the tables are then partly built: the caller treats it as fatal). Call after wel2_s2_build / wel2_s2_build_ram. */
 int wel2_s2_map_dev_ro(struct wel2_pt *pt, uint64_t base, uint64_t size);
 
+/* G2 (watari-usb, mode host): as wel2_s2_map_dev_ro but READ/WRITE Device-nGnRnE (S2AP 0b11), never executable; same refusals. */
+int wel2_s2_map_dev_rw(struct wel2_pt *pt, uint64_t base, uint64_t size);
+
 /* 0, or -1 on bad arguments / pool exhausted. */
 int wel2_s2_build(struct wel2_pt *pt, const struct wel2_ram *ram, const struct wel2_range *holes, unsigned nholes);
 

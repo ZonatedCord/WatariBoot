@@ -33,3 +33,15 @@ Prompt `ralph/PROMPT-m3a.md`, tasks `ralph/TASKS-m3a.md` (T1-T16: fixes from the
 /ralph-loop "Run the instructions in ralph/PROMPT-m3a.md" --completion-promise "RALPH STOP" --max-iterations 40
 ```
 If a usage limit stops the loop, start the same command again in the same session on the same branch: Ralph resumes from `TASKS-m3a.md`/`PROGRESS-m3a.md`.
+
+## G2 night (two windows: 00:00-05:00 and 05:00-10:00)
+Prompt `ralph/PROMPT-g2.md`, tasks `ralph/TASKS-g2.md` (G2-1..G2-9: gate G2 in code and on the bench, the layer canary, the day-6 procedure and bundles, a brief for the dedicated DART driver), log and handoff `ralph/PROGRESS-g2.md`. Branch `ralph/g2-night`. Keep the data disk plugged in. Start the same command at 00:00 (window A) and again at 05:00 (window B), each in a fresh session on the branch; window B reads the handoff and closes the night by 10:00.
+```
+/ralph-loop "Run the instructions in ralph/PROMPT-g2.md" --completion-promise "RALPH STOP" --max-iterations 25
+```
+
+## G3 prep (2026-12-14, 10:00-15:00)
+Prompt `ralph/PROMPT-g3prep.md`, tasks `ralph/TASKS-g3prep.md` (Main P-1..P-6: day-6 photo path, STATUS cleanup, F-38, `WatariUsbPlatformLib`, `WatariUsbSsdtDxe`, pirq-guard behind a switch; then a Backlog so the window is used to the end), log and handoff `ralph/PROGRESS-g3prep.md`. Branch `ralph/g3-prep` (stacks on `ralph/g2-night`, PR 104), one instance, nobody else on the branch, data disk plugged in. The loop ends only at 14:15 (wrap-up) or on a blocker that stops every task.
+```
+/ralph-loop:ralph-loop "Run the instructions in ralph/PROMPT-g3prep.md" --completion-promise "RALPH STOP" --max-iterations 40
+```
