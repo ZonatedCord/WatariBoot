@@ -56,7 +56,7 @@ static LINE NewLine (WUH_RESULT *R)
   LINE  L;
 
   if (R->NumLines >= WUH_MAX_LINES) {
-    R->NumLines = WUH_MAX_LINES - 1;           /* never happens (the budget is 24), and a full table overwrites the last line */
+    R->NumLines = WUH_MAX_LINES - 1;           /* never happens (the budget is 26, the longest run uses 25), and a full table overwrites the last line */
   }
 
   L.P    = R->Lines[R->NumLines++];
@@ -66,11 +66,17 @@ static LINE NewLine (WUH_RESULT *R)
   return L;
 }
 
-/* The one place a register is written. Only the three DWC3 offsets below are allowed; anything else is refused and counted
- * (a bug, the tests assert BadWrites == 0), so no code path of this file can reach USBCMD or any other xHCI register. */
+/* The one place a register is written. DCTL, GCTL and GUSB2PHYCFG are allowed; GUSB3PIPECTL only with Cfg->Usb3Susphy and the three vendor
+ * offsets only with Cfg->VendorCio (both default off). Anything else is refused and counted (a bug, the tests assert BadWrites == 0),
+ * so no code path of this file can reach USBCMD or any other xHCI register. */
 static int Wr (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R, unsigned Off, WUH_U32 V)
 {
-  if ((Off != WUH_DWC3_GCTL) && (Off != WUH_DWC3_GUSB2PHYCFG) && (Off != WUH_DWC3_GUSB3PIPECTL)) {
+  int  Allowed;
+
+  Allowed = (Off == WUH_DWC3_DCTL) || (Off == WUH_DWC3_GCTL) || (Off == WUH_DWC3_GUSB2PHYCFG) ||
+            ((Off == WUH_DWC3_GUSB3PIPECTL) && Cfg->Usb3Susphy) ||
+            (((Off == WUH_VND_CD38) || (Off == WUH_VND_CD3C) || (Off == WUH_VND_CD40)) && Cfg->VendorCio);
+  if (!Allowed) {
     R->BadWrites++;
     return 0;
   }
@@ -136,6 +142,12 @@ const char *WuhCheck (const WUH_CFG *Cfg)
 
   if (!Cfg->HaveDwc3 || !Cfg->HaveDart0 || !Cfg->HaveDart1) {
     return "refused window-missing";
+  }
+
+  /* Defence in depth: with the 16 KB alignment rule below, any length >= WUH_DWC3_MIN_LEN (0xcd00) is already >= 0x10000, so this check
+   * cannot fire today; it documents the requirement should the alignment or the minimum ever change. */
+  if (Cfg->VendorCio && (Cfg->Dwc3Len < WUH_VND_MIN_LEN)) {
+    return "refused window-bad";
   }
 
   if ((Cfg->Dwc3Len < WUH_DWC3_MIN_LEN) || ((Cfg->Dwc3Base + Cfg->Dwc3Len) < Cfg->Dwc3Base) ||
@@ -238,12 +250,9 @@ void WuhRun (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
   WUH_U32   V;
   WUH_U32   Cap;
   WUH_U32   Op;
-  const WUH_U32  ResetOffs[3] = { WUH_DWC3_GCTL, WUH_DWC3_GUSB2PHYCFG, WUH_DWC3_GUSB3PIPECTL };
-  const WUH_U32  ResetBits[3] = { WUH_GCTL_CORESOFTRESET, WUH_PHYSOFTRST, WUH_PHYSOFTRST };
   LINE      L;
   int       Clear;
   const char  *Fam;
-  WUH_U32   Last[3];
 
   for (I = 0; I < sizeof (*R); I++) {
     ((unsigned char *)R)[I] = 0;
@@ -279,44 +288,36 @@ void WuhRun (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
   LStr (&L, " ");
   LStr (&L, Fam);
 
-  /* 2. soft reset [hypothesis: the bits and the order, see the header; newer cores use DCTL.CSFTRST]: assert core and the two PHY interface resets, settle, release, read back that all three are clear. */
-  for (I = 0; I < 3; I++) {
-    V = Rd (Cfg, Io, ResetOffs[I]);
-    Wr (Cfg, Io, R, ResetOffs[I], V | ResetBits[I]);
-  }
-
-  Io->Delay (Io->Ctx, WUH_RESET_SETTLE_US);
-  for (I = 0; I < 3; I++) {
-    V = Rd (Cfg, Io, ResetOffs[I]);
-    Wr (Cfg, Io, R, ResetOffs[I], V & ~ResetBits[I]);
-  }
-
+  /* 2. core soft reset through DCTL.CSFTRST [verified: Linux dwc3_core_soft_reset, facts note 2]: one write that clears RUN_STOP and sets
+   *    CSFTRST, then poll until CSFTRST reads 0 (10 x 20 ms). Before PRTCAPDIR = host. No GCTL bit 11, no PHYSOFTRST. */
+  V = Rd (Cfg, Io, WUH_DWC3_DCTL);
+  Wr (Cfg, Io, R, WUH_DWC3_DCTL, (V | WUH_DCTL_CSFTRST) & ~WUH_DCTL_RUN_STOP);
   Clear = 0;
   for (Off = 0; Off < WUH_RESET_POLLS; Off++) {
-    Last[0] = Rd (Cfg, Io, ResetOffs[0]);
-    Last[1] = Rd (Cfg, Io, ResetOffs[1]);
-    Last[2] = Rd (Cfg, Io, ResetOffs[2]);
-    Clear   = 1;
-    for (I = 0; I < 3; I++) {
-      if ((Last[I] & ResetBits[I]) != 0) {
-        Clear = 0;
-      }
-    }
-
-    if (Clear) {
+    R->Dctl = Rd (Cfg, Io, WUH_DWC3_DCTL);
+    if ((R->Dctl & WUH_DCTL_CSFTRST) == 0) {
+      Clear = 1;
       break;
     }
 
-    Io->Delay (Io->Ctx, WUH_POLL_STEP_US);
+    Io->Delay (Io->Ctx, WUH_RESET_STEP_US);
   }
 
   if (!Clear) {
-    Fail2 (R, "timeout dwc3-reset gctl", Last[0], 1, 1, Last[1], Last[2]);   /* the values read on the last poll */
+    Fail (R, "timeout dwc3-reset dctl", R->Dctl, 1);        /* the value read on the last poll */
     return;
   }
 
   L = NewLine (R);
   LStr (&L, "dwc3 reset ok");
+
+  /* 2x. opt-in [hypothesis, default OFF]: the Apple vendor block, before PRTCAPDIR as in dwc3-apple.c [verified: order, facts note 1.3] */
+  if (Cfg->VendorCio) {
+    Wr (Cfg, Io, R, WUH_VND_CD38, WUH_VND_CD38_VAL);
+    Wr (Cfg, Io, R, WUH_VND_CD3C, WUH_VND_CD3C_VAL);
+    V = Rd (Cfg, Io, WUH_VND_CD40);
+    Wr (Cfg, Io, R, WUH_VND_CD40, (V & ~WUH_VND_CD40_MASK) | WUH_VND_CD40_VAL);
+  }
 
   /* 3. PRTCAPDIR = host, read back */
   V = Rd (Cfg, Io, WUH_DWC3_GCTL);
@@ -333,8 +334,33 @@ void WuhRun (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
   LHex (&L, R->Gctl, 8);
   LStr (&L, " prtcapdir=host");
 
-  /* 4. FLADJ / GSBUSCFG / early SUSPHY: skipped in G2. The design gives no values and there is no source for them; step 5 shows
-   *    whether the controller comes up without. A later gate adds them with values from a verified source. */
+  /* 4. [verified: facts note 1.1/1.2/4] GFLADJ and GSBUSCFG0/1: NO write (the device tree supplies none), read once and reported.
+   *    GUSB2PHYCFG.SUSPHY is set AFTER PRTCAPDIR = host (dwc3-apple.c order); GUSB3PIPECTL.SUSPHY only with Cfg->Usb3Susphy [hypothesis]. */
+  R->Gfladj    = Rd (Cfg, Io, WUH_DWC3_GFLADJ);
+  R->Gsbuscfg0 = Rd (Cfg, Io, WUH_DWC3_GSBUSCFG0);
+  R->Gsbuscfg1 = Rd (Cfg, Io, WUH_DWC3_GSBUSCFG1);
+  L = NewLine (R);
+  LStr (&L, "dwc3 gfladj=");
+  LHex (&L, R->Gfladj, 8);
+  LStr (&L, " sbus0=");
+  LHex (&L, R->Gsbuscfg0, 8);
+  LStr (&L, " sbus1=");
+  LHex (&L, R->Gsbuscfg1, 8);
+
+  V = Rd (Cfg, Io, WUH_DWC3_GUSB2PHYCFG);
+  Wr (Cfg, Io, R, WUH_DWC3_GUSB2PHYCFG, V | WUH_SUSPHY_U2);
+  if (Cfg->Usb3Susphy) {
+    V = Rd (Cfg, Io, WUH_DWC3_GUSB3PIPECTL);
+    Wr (Cfg, Io, R, WUH_DWC3_GUSB3PIPECTL, V | WUH_SUSPHY_U3);
+  }
+
+  R->Gusb2 = Rd (Cfg, Io, WUH_DWC3_GUSB2PHYCFG);
+  R->Gusb3 = Rd (Cfg, Io, WUH_DWC3_GUSB3PIPECTL);
+  L = NewLine (R);
+  LStr (&L, "dwc3 u2=");
+  LHex (&L, R->Gusb2, 8);
+  LStr (&L, " u3=");
+  LHex (&L, R->Gusb3, 8);
 
   /* 5. xHCI: capability length, then wait for HCH = 1 and CNR = 0, then require USBCMD R/S = 0 and INTE = 0 (read only). */
   Cap          = Rd (Cfg, Io, 0);

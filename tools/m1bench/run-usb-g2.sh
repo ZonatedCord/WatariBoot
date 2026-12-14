@@ -6,9 +6,10 @@
 #
 #   tools/m1bench/run-usb-g2.sh <case|all> [--layer wel2.bin] [--timeout S]
 #   cases:
-#     host-ok       HF-63=usb2-hs: expects "USB: dwc3 host ok", HCH=1, a port line with CCS=1, usbcmd_writes=0 and rs_set=0, no USBCMD-WRITE line,
-#                   and only the three allowed DWC3 writes (0xc110, 0xc200, 0xc2c0) in the write log
-#     reset-stuck   HF-55=core-reset-stuck + HF-62=stuck: expects "timeout dwc3-reset" and usbcmd_writes=0
+#     host-ok       HF-63=usb2-hs: expects "USB: dwc3 host ok", the lines "USB: dwc3 gfladj=... sbus0=... sbus1=..." and "USB: dwc3 u2=... u3=...",
+#                   HCH=1, a port line with CCS=1, usbcmd_writes=0 and rs_set=0, no USBCMD-WRITE line, and only the three allowed DWC3 writes
+#                   (DCTL 0xc704, GCTL 0xc110, GUSB2PHYCFG 0xc200) in the write log
+#     reset-stuck   HF-55=core-reset-stuck (DCTL.CSFTRST never clears): expects "timeout dwc3-reset dctl=<v>" and usbcmd_writes=0
 #     bad-id        HF-51=unsupported-id: expects "FAIL unsupported" and dwc3_writes=0 (nothing written)
 #     refuse-dma    wel2.usb=dma: the layer refuses at boot (FATAL ... G3), no USB line
 #     host-nogate   wel2.usb=host without wel2.usb.gate=G2: the layer refuses at boot (FATAL ... gate)
@@ -70,7 +71,7 @@ HOSTARGS="wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=0 wel2.usb.powered=0x7"
 VAR=""; ARGS="$HOSTARGS"; JUDGE=""
 case "$CASE" in
     host-ok)     VAR="HF-63=usb2-hs"; JUDGE=hostok ;;
-    reset-stuck) VAR="HF-55=core-reset-stuck+HF-62=stuck"; JUDGE=stuck ;;
+    reset-stuck) VAR="HF-55=core-reset-stuck"; JUDGE=stuck ;;
     bad-id)      VAR="HF-51=unsupported-id"; JUDGE=badid ;;
     refuse-dma)  ARGS="wel2.usb=dma wel2.usb.powered=0x7"; JUDGE=fatal:G3 ;;
     host-nogate) ARGS="wel2.usb=host wel2.usb.powered=0x7"; JUDGE=fatal:wel2.usb.gate=G2 ;;
@@ -187,19 +188,21 @@ case "$JUDGE" in
         has "USB: dwc3 host ok" || verdict FAIL "no 'USB: dwc3 host ok' line (see $LOG)"
         has "USB: dwc3 reset ok" || verdict FAIL "no 'dwc3 reset ok' line"
         has "prtcapdir=host" || verdict FAIL "no 'prtcapdir=host' line"
+        hasre "USB: dwc3 gfladj=[^ ]+ sbus0=[^ ]+ sbus1=[^ ]+" || verdict FAIL "no 'USB: dwc3 gfladj=... sbus0=... sbus1=...' line"
+        hasre "USB: dwc3 u2=[^ ]+ u3=[^ ]+" || verdict FAIL "no 'USB: dwc3 u2=... u3=...' line"
         has "HCH=1" || verdict FAIL "no 'HCH=1' in the xhci line"
         hasre "port[0-9]+ portsc=[0-9a-fA-Fx]+ CCS=1" || verdict FAIL "no port line with CCS=1 (HF-63=usb2-hs should show a device)"
         has "FAIL" && verdict FAIL "a FAIL line: $(grep -aF 'FAIL' "$LOG" | head -1)"
-        BAD="$(grep -a '^WM1-DWC3 W off=' "$ERR" | sed -n 's/^WM1-DWC3 W off=0x\([0-9a-fA-F]*\) .*/\1/p' | tr 'A-F' 'a-f' | sort -u | grep -vxE '(0)*c110|(0)*c200|(0)*c2c0' | tr '\n' ' ')"
-        [ -z "$BAD" ] || verdict FAIL "writes at offsets other than 0xc110, 0xc200, 0xc2c0: $BAD"
+        BAD="$(grep -a '^WM1-DWC3 W off=' "$ERR" | sed -n 's/^WM1-DWC3 W off=0x\([0-9a-fA-F]*\) .*/\1/p' | tr 'A-F' 'a-f' | sort -u | grep -vxE '(0)*c704|(0)*c110|(0)*c200' | tr '\n' ' ')"
+        [ -z "$BAD" ] || verdict FAIL "writes at offsets other than 0xc704, 0xc110, 0xc200: $BAD"
         grep -aq '^WM1-DWC3 W off=0x' "$ERR" || verdict FAIL "no write log line in qemu.err (wm1-trace)"
         [ "$SHOT" = 1 ] && { [ -s "$RUN/screen-hold.png" ] || verdict FAIL "no screenshot (see $RUN/shot.log)"; }
-        verdict PASS "host ok, HCH=1, CCS=1 on a port, usbcmd_writes=0, rs_set=0, DWC3 writes only at c110/c200/c2c0 (dwc3_writes=$(counter dwc3_writes), core_resets=$(counter core_resets), phy_resets=$(counter phy_resets))" ;;
+        verdict PASS "host ok, HCH=1, CCS=1 on a port, usbcmd_writes=0, rs_set=0, DWC3 writes only at c704/c110/c200 (dwc3_writes=$(counter dwc3_writes), core_resets=$(counter core_resets), phy_resets=$(counter phy_resets))" ;;
     stuck)
         common
-        has "timeout dwc3-reset" || verdict FAIL "no 'timeout dwc3-reset' line (see $LOG)"
+        has "timeout dwc3-reset dctl=" || verdict FAIL "no 'timeout dwc3-reset dctl=' line (see $LOG)"
         has "USB: dwc3 host ok" && verdict FAIL "host ok although the reset bits were stuck"
-        verdict PASS "timeout dwc3-reset reported, usbcmd_writes=0: $(grep -aF 'timeout dwc3-reset' "$LOG" | head -1 | sed 's/^.*USB: //')" ;;
+        verdict PASS "timeout dwc3-reset reported, usbcmd_writes=0: $(grep -aF 'timeout dwc3-reset dctl=' "$LOG" | head -1 | sed 's/^.*USB: //')" ;;
     badid)
         common
         has "FAIL unsupported" || verdict FAIL "no 'FAIL unsupported' line (see $LOG)"

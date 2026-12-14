@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /* Host tests: WatariDwc3HostCore (watari-usb G2). A fake DWC3 window with a register file; every read and write is logged in order.
+ * P-1b: the core reset is DCTL.CSFTRST (RUN_STOP cleared), not GCTL bit 11 / PHYSOFTRST; step 4 = SUSPHY after PRTCAPDIR, FLADJ/GSBUSCFG read only.
  * Checks: the exact write order, that nothing in the xHCI part of the window (USBCMD included) is ever written in ANY path, every
  * failure and timeout path, the refusal paths (zero accesses), the line format and the port decode. */
 #include <stdio.h>
@@ -23,6 +24,8 @@ static uint32_t STICKY[WINDOW / 4];         /* bits that stay set whatever is wr
 static uint32_t FORCE_CLEAR[WINDOW / 4];    /* bits that stay clear whatever is written */
 static unsigned READY_AFTER;                /* USBSTS reads before HCH=1/CNR=0 appear; 0 = ready at once, 100000 = never */
 static unsigned USBSTS_READS;
+static unsigned DCTL_BUSY;                  /* DCTL reads that still show CSFTRST after it was written (0 = clears at the first read) */
+static int OPT_U3, OPT_VND;                 /* which opt-ins the test config enables (for the write-guard check) */
 static uint32_t USBSTS_NOTREADY = 0;        /* what USBSTS reads until ready */
 static uint32_t USBSTS_READY = 1;           /* HCH=1 */
 
@@ -35,6 +38,10 @@ static uint32_t rd(void *c, uint64_t a)
 	if (a == BASE + (REG[0] & 0xff) + WUH_OP_USBSTS) {
 		if (USBSTS_READS++ < READY_AFTER) return USBSTS_NOTREADY;
 		return USBSTS_READY;
+	}
+	if (a == BASE + WUH_DWC3_DCTL && (REG[idx(a)] & WUH_DCTL_CSFTRST) && !(STICKY[idx(a)] & WUH_DCTL_CSFTRST)) {
+		if (DCTL_BUSY > 0) { DCTL_BUSY--; return REG[idx(a)]; }
+		REG[idx(a)] &= ~WUH_DCTL_CSFTRST;                  /* the reset completes */
 	}
 	return REG[idx(a)];
 }
@@ -54,13 +61,15 @@ static void fresh(void)
 {
 	memset(REG, 0, sizeof REG); memset(STICKY, 0, sizeof STICKY); memset(FORCE_CLEAR, 0, sizeof FORCE_CLEAR);
 	NLOG = NREADS = NWRITES = NDELAY = 0; DELAY_TOTAL = 0;
-	READY_AFTER = 0; USBSTS_READS = 0; USBSTS_NOTREADY = 0; USBSTS_READY = 1;
+	READY_AFTER = 0; USBSTS_READS = 0; DCTL_BUSY = 0; OPT_U3 = OPT_VND = 0; USBSTS_NOTREADY = 0; USBSTS_READY = 1;
 	REG[0] = (0x0110u << 16) | 0x20u;                       /* HCIVERSION 1.10, CAPLENGTH 0x20 */
 	REG[WUH_XHCI_HCSPARAMS1 / 4] = (2u << 24) | (4u << 8) | 16u;   /* MaxPorts 2 */
 	REG[WUH_XHCI_HCCPARAMS1 / 4] = 0x0200ffc1u;             /* AC64 = 1 */
 	REG[WUH_DWC3_GSNPSID / 4] = 0x5533310au;
 	REG[WUH_DWC3_GCTL / 4] = 0x00002400u;                   /* PRTCAPDIR = 2 (device) and an unrelated bit that must survive */
-	REG[WUH_DWC3_GUSB2PHYCFG / 4] = 0x00000140u;
+	REG[WUH_DWC3_DCTL / 4] = 0x80000300u;                   /* RUN_STOP set (must be cleared) and an unrelated bit that must survive */
+	REG[WUH_DWC3_GFLADJ / 4] = 0x00000a24u; REG[WUH_DWC3_GSBUSCFG0 / 4] = 0x0000000fu; REG[WUH_DWC3_GSBUSCFG1 / 4] = 0x00000700u;
+	REG[WUH_DWC3_GUSB2PHYCFG / 4] = 0x00000100u;
 	REG[WUH_DWC3_GUSB3PIPECTL / 4] = 0x00010000u;
 	REG[(0x20 + 0x400) / 4] = 0x00000e03u;                  /* port 0: CCS, PED, PP, speed 3 = hs */
 	REG[(0x20 + 0x410) / 4] = 0x00000200u;                  /* port 1: PP only */
@@ -76,15 +85,17 @@ static WUH_CFG ok_cfg(void)
 }
 
 /* The invariant of the whole gate: no write lands in the xHCI part of the window (offsets below the vendor block at 0xc100),
- * and none outside the three allowed registers. */
+ * and none outside the allowed registers (DCTL, GCTL, GUSB2PHYCFG; GUSB3PIPECTL and 0xcd38/3c/40 only with the opt-ins). */
 static void check_no_xhci_write(void)
 {
 	for (unsigned i = 0; i < NLOG; i++) {
 		if (!LOG[i].w) continue;
 		uint64_t off = LOG[i].a - BASE;
 		CHECK(off >= 0xc100);
-		CHECK(off == WUH_DWC3_GCTL || off == WUH_DWC3_GUSB2PHYCFG || off == WUH_DWC3_GUSB3PIPECTL);
+		CHECK(off == WUH_DWC3_DCTL || off == WUH_DWC3_GCTL || off == WUH_DWC3_GUSB2PHYCFG ||
+		      (OPT_U3 && off == WUH_DWC3_GUSB3PIPECTL) || (OPT_VND && (off == WUH_VND_CD38 || off == WUH_VND_CD3C || off == WUH_VND_CD40)));
 		CHECK(LOG[i].a != BASE + 0x20 + WUH_OP_USBCMD);
+		CHECK(LOG[i].a != BASE + 0x00 + WUH_OP_USBCMD);
 	}
 }
 
@@ -112,24 +123,33 @@ static void t_success(void)
 	WuhRun(&c, &IO, &r);
 	CHECK(r.Ok == 1 && !r.Refused && r.BadWrites == 0);
 	CHECK(strcmp(last(&r), "USB: dwc3 host ok") == 0);
-	/* exact write sequence: assert x3 (read-modify-write, other bits kept), then release x3, then PRTCAPDIR = host */
-	CHECK(NWRITES == 7);
-	unsigned k = 0; struct { uint64_t off; uint32_t v; } want[7] = {
-		{ WUH_DWC3_GCTL, 0x00002400u | (1u << 11) },
-		{ WUH_DWC3_GUSB2PHYCFG, 0x00000140u | (1u << 31) },
-		{ WUH_DWC3_GUSB3PIPECTL, 0x00010000u | (1u << 31) },
-		{ WUH_DWC3_GCTL, 0x00002400u },
-		{ WUH_DWC3_GUSB2PHYCFG, 0x00000140u },
-		{ WUH_DWC3_GUSB3PIPECTL, 0x00010000u },
-		{ WUH_DWC3_GCTL, 0x00001400u },                 /* PRTCAPDIR 2 -> 1, bit 10 kept */
+	/* exact write sequence: DCTL (RUN_STOP cleared, CSFTRST set, other bits kept), PRTCAPDIR = host, then GUSB2PHYCFG SUSPHY.
+	 * No GCTL bit 11, no PHYSOFTRST, GUSB3PIPECTL / GFLADJ / GSBUSCFG / vendor block never written. */
+	CHECK(NWRITES == 3);
+	unsigned k = 0; struct { uint64_t off; uint32_t v; } want[3] = {
+		{ WUH_DWC3_DCTL, 0x40000300u },
+		{ WUH_DWC3_GCTL, 0x00001400u },                 /* PRTCAPDIR 2 -> 1, bit 10 kept, bit 11 untouched */
+		{ WUH_DWC3_GUSB2PHYCFG, 0x00000140u },          /* SUSPHY bit 6 set, after PRTCAPDIR */
 	};
 	for (unsigned i = 0; i < NLOG; i++) if (LOG[i].w) {
-		CHECK(k < 7 && LOG[i].a == BASE + want[k].off && LOG[i].v == want[k].v);
+		CHECK(k < 3 && LOG[i].a == BASE + want[k].off && LOG[i].v == want[k].v);
 		k++;
 	}
-	CHECK(k == 7);
-	/* the 100 ms settle sits between the assert writes and the release writes */
-	CHECK(DELAY_TOTAL == WUH_RESET_SETTLE_US);
+	CHECK(k == 3);
+	CHECK(REG[WUH_DWC3_GUSB3PIPECTL / 4] == 0x00010000u);   /* untouched (SUSPHY u3 is opt-in) */
+	CHECK(REG[WUH_DWC3_GFLADJ / 4] == 0x00000a24u && REG[WUH_DWC3_GSBUSCFG0 / 4] == 0xfu && REG[WUH_DWC3_GSBUSCFG1 / 4] == 0x700u);
+	CHECK(REG[WUH_VND_CD38 / 4] == 0 && REG[WUH_VND_CD3C / 4] == 0 && REG[WUH_VND_CD40 / 4] == 0);
+	CHECK(DELAY_TOTAL == 0);                               /* CSFTRST cleared at the first read: no wait */
+	CHECK(r.Dctl == 0x00000300u);
+	CHECK(r.Gfladj == 0xa24u && r.Gsbuscfg0 == 0xfu && r.Gsbuscfg1 == 0x700u);
+	CHECK(has(&r, "USB: dwc3 gfladj=00000a24 sbus0=0000000f sbus1=00000700"));
+	CHECK(has(&r, "USB: dwc3 u2=00000140 u3=00010000"));
+	/* order of the log: the three reads of step 4 come after the PRTCAPDIR write and before the SUSPHY write */
+	{ int gw = -1, sw = -1, fr = -1; for (unsigned i = 0; i < NLOG; i++) {
+		if (LOG[i].w && LOG[i].a == BASE + WUH_DWC3_GCTL) gw = (int)i;
+		if (LOG[i].w && LOG[i].a == BASE + WUH_DWC3_GUSB2PHYCFG) sw = (int)i;
+		if (!LOG[i].w && LOG[i].a == BASE + WUH_DWC3_GFLADJ) fr = (int)i; }
+	  CHECK(gw >= 0 && fr > gw && sw > fr); }
 	CHECK(r.Gsnpsid == 0x5533310au);
 	CHECK(((r.Gctl >> 12) & 3) == 1);
 	CHECK(r.CapLength == 0x20 && r.HciVersion == 0x0110 && r.MaxPorts == 2 && r.PortsRead == 2);
@@ -213,24 +233,72 @@ static void t_reset_timeout(void)
 {
 	WUH_CFG c = ok_cfg(); WUH_RESULT r;
 
-	printf("  reset bit stuck\n");
-	for (int which = 0; which < 3; which++) {
-		unsigned offs[3] = { WUH_DWC3_GCTL, WUH_DWC3_GUSB2PHYCFG, WUH_DWC3_GUSB3PIPECTL };
-		uint32_t bit[3] = { 1u << 11, 1u << 31, 1u << 31 };
+	printf("  DCTL.CSFTRST stuck / slow\n");
+	fresh();
+	STICKY[WUH_DWC3_DCTL / 4] = WUH_DCTL_CSFTRST;
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Ok == 0 && !r.Refused && strncmp(last(&r), "USB: dwc3 host FAIL timeout dwc3-reset dctl=", 44) == 0);
+	CHECK(strstr(last(&r), "dctl=40000300"));                 /* the last value read: CSFTRST still set, RUN_STOP cleared */
+	CHECK(strstr(last(&r), "prtcapdir=host-left") == 0);       /* before step 3: nothing left in host mode */
+	CHECK(strlen(last(&r)) <= 79);
+	CHECK(NWRITES == 1);                                       /* the DCTL write only: no PRTCAPDIR, no SUSPHY */
+	CHECK(NDELAY == WUH_RESET_POLLS && DELAY_TOTAL == (uint64_t)WUH_RESET_POLLS * WUH_RESET_STEP_US);   /* 10 x 20 ms, bounded */
+	check_no_xhci_write();
+	for (unsigned i = 0; i < NLOG; i++) CHECK(LOG[i].a - BASE >= 0xc100);   /* no xHCI register touched at all, read or write */
+	CHECK(REG[WUH_DWC3_GCTL / 4] == 0x00002400u);              /* GCTL untouched, bit 11 never set */
 
-		fresh();
-		STICKY[offs[which] / 4] = bit[which];
-		WuhRun(&c, &IO, &r);
-		CHECK(r.Ok == 0 && strncmp(last(&r), "USB: dwc3 host FAIL timeout dwc3-reset gctl=", 44) == 0);
-		CHECK(strstr(last(&r), " u2=") && strstr(last(&r), " u3=") && strstr(last(&r), "prtcapdir=host-left") == 0);   /* before step 3: nothing left in host mode */
-		CHECK(strlen(last(&r)) <= 79);
-		if (which == 0) CHECK(strstr(last(&r), "gctl=00002c00"));    /* 0x2400 | bit 11 stuck: the last value read */
-		if (which == 1) CHECK(strstr(last(&r), "u2=80000140"));
-		CHECK(NWRITES == 6);                                /* asserts and releases, and then it stops: no PRTCAPDIR write */
-		CHECK(DELAY_TOTAL <= WUH_RESET_SETTLE_US + (uint64_t)WUH_RESET_POLLS * WUH_POLL_STEP_US);
-		check_no_xhci_write();
-		for (unsigned i = 0; i < NLOG; i++) CHECK(LOG[i].a - BASE >= 0xc100);   /* no xHCI register touched at all, read or write */
-	}
+	/* slow but finishing: CSFTRST reads set 9 times, clears on the 10th read (the last allowed) */
+	fresh();
+	DCTL_BUSY = WUH_RESET_POLLS - 1;
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Ok == 1 && NDELAY == WUH_RESET_POLLS - 1);
+	check_no_xhci_write();
+	/* one more busy read than the bound allows: timeout */
+	fresh();
+	DCTL_BUSY = WUH_RESET_POLLS;
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Ok == 0 && has(&r, "FAIL timeout dwc3-reset dctl=") && NWRITES == 1);
+}
+
+static void t_optin(void)
+{
+	WUH_CFG c = ok_cfg(); WUH_RESULT r;
+
+	printf("  opt-ins: USB3 SUSPHY and the vendor block (default off)\n");
+	/* default off was checked in t_success (3 writes). USB3 SUSPHY alone: */
+	fresh();
+	c.Usb3Susphy = 1; OPT_U3 = 1;
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Ok == 1 && r.BadWrites == 0 && NWRITES == 4);
+	{ unsigned k = 0; struct { uint64_t off; uint32_t v; } want[4] = {
+		{ WUH_DWC3_DCTL, 0x40000300u }, { WUH_DWC3_GCTL, 0x00001400u }, { WUH_DWC3_GUSB2PHYCFG, 0x00000140u },
+		{ WUH_DWC3_GUSB3PIPECTL, 0x00030000u } };            /* bit 17 set after PRTCAPDIR, bit 16 kept */
+	  for (unsigned i = 0; i < NLOG; i++) if (LOG[i].w) { CHECK(k < 4 && LOG[i].a == BASE + want[k].off && LOG[i].v == want[k].v); k++; }
+	  CHECK(k == 4); }
+	check_no_xhci_write();
+	/* vendor block alone: before PRTCAPDIR, after the reset; 0xcd40 read-modify-write of three fields */
+	fresh();
+	c = ok_cfg(); c.VendorCio = 1; OPT_VND = 1;
+	REG[WUH_VND_CD40 / 4] = 0xff0000ffu;
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Ok == 1 && r.BadWrites == 0 && NWRITES == 6);
+	{ unsigned k = 0; struct { uint64_t off; uint32_t v; } want[6] = {
+		{ WUH_DWC3_DCTL, 0x40000300u }, { WUH_VND_CD38, 0x0f800f80u }, { WUH_VND_CD3C, 0x0fc00fc0u },
+		{ WUH_VND_CD40, 0xff140a10u }, { WUH_DWC3_GCTL, 0x00001400u }, { WUH_DWC3_GUSB2PHYCFG, 0x00000140u } };
+	  for (unsigned i = 0; i < NLOG; i++) if (LOG[i].w) { CHECK(k < 6 && LOG[i].a == BASE + want[k].off && LOG[i].v == want[k].v); k++; }
+	  CHECK(k == 6); }
+	check_no_xhci_write();
+	/* a too short window is refused with VendorCio on too (by WUH_DWC3_MIN_LEN; the VendorCio-specific check is defence in depth and unreachable) */
+	fresh();
+	c = ok_cfg(); c.VendorCio = 1; c.Dwc3Len = 0x4000;
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Refused && NREADS == 0 && NWRITES == 0);
+	/* the guard itself: nothing in the xHCI block is reachable even with every opt-in on */
+	fresh();
+	c = ok_cfg(); c.VendorCio = 1; c.Usb3Susphy = 1; OPT_U3 = OPT_VND = 1;
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Ok == 1 && r.BadWrites == 0);
+	check_no_xhci_write();
 }
 
 static void t_gctl_readback(void)
@@ -242,7 +310,7 @@ static void t_gctl_readback(void)
 	FORCE_CLEAR[WUH_DWC3_GCTL / 4] = 3u << 12;              /* the field never takes the value */
 	WuhRun(&c, &IO, &r);
 	CHECK(r.Ok == 0 && has(&r, "FAIL devfault gctl=") && has(&r, " prtcapdir=host-left"));
-	CHECK(NWRITES == 7);
+	CHECK(NWRITES == 2);                                    /* DCTL and PRTCAPDIR; no SUSPHY write after a failed host readback */
 	check_no_xhci_write();
 	for (unsigned i = 0; i < NLOG; i++) CHECK(LOG[i].a - BASE >= 0xc100);   /* the xHCI block was not even read */
 }
@@ -256,7 +324,7 @@ static void t_xhci_ready_timeout(void)
 	READY_AFTER = 100000; USBSTS_NOTREADY = 0;              /* HCH stays 0 */
 	WuhRun(&c, &IO, &r);
 	CHECK(r.Ok == 0 && has(&r, "FAIL timeout xhci-ready=") && has(&r, " prtcapdir=host-left"));
-	CHECK(NWRITES == 7);                                    /* nothing after the host-mode write */
+	CHECK(NWRITES == 3);                                    /* nothing after the SUSPHY write */
 	CHECK(USBSTS_READS == WUH_READY_POLLS);
 	check_no_xhci_write();
 	for (unsigned i = 0; i < NLOG; i++) if (!LOG[i].w && LOG[i].a - BASE < 0xc100) CHECK(LOG[i].a - BASE == 0 || LOG[i].a - BASE == 0x24);   /* only CAPLENGTH and USBSTS */
@@ -265,7 +333,7 @@ static void t_xhci_ready_timeout(void)
 	READY_AFTER = 100000; USBSTS_NOTREADY = 1u | (1u << 11);   /* HCH = 1 but CNR stuck */
 	WuhRun(&c, &IO, &r);
 	CHECK(r.Ok == 0 && has(&r, "FAIL timeout xhci-ready=00000801"));
-	CHECK(NWRITES == 7);
+	CHECK(NWRITES == 3);
 	check_no_xhci_write();
 }
 
@@ -280,7 +348,7 @@ static void t_usbcmd_devfault(void)
 		REG[0x20 / 4] = bad[i];
 		WuhRun(&c, &IO, &r);
 		CHECK(r.Ok == 0 && has(&r, "FAIL devfault usbcmd=") && has(&r, " prtcapdir=host-left") && strlen(last(&r)) <= 79);
-		CHECK(NWRITES == 7);                                /* no write after the PRTCAPDIR one, and none to USBCMD */
+		CHECK(NWRITES == 3);                                /* no write after the SUSPHY one, and none to USBCMD */
 		CHECK(r.PortsRead == 0);                            /* it stops touching the hardware: no further reads either */
 		CHECK(REG[0x20 / 4] == bad[i]);                     /* untouched */
 		check_no_xhci_write();
@@ -301,7 +369,7 @@ static void t_caplength_bad(void)
 		REG[0] = (0x0110u << 16) | bad[i];
 		WuhRun(&c, &IO, &r);
 		CHECK(r.Ok == 0 && has(&r, "FAIL devfault caplength=") && has(&r, " prtcapdir=host-left"));
-		CHECK(NWRITES == 7);
+		CHECK(NWRITES == 3);
 		check_no_xhci_write();
 	}
 }
@@ -428,6 +496,7 @@ int main(void)
 	t_gsnpsid();
 	t_families();
 	t_reset_timeout();
+	t_optin();
 	t_gctl_readback();
 	t_xhci_ready_timeout();
 	t_usbcmd_devfault();
