@@ -142,6 +142,19 @@ WUPL_U32 WuplFormatLine (char *Buf, WUPL_U32 Size, WUPL_CONST char *Module, WUPL
 #ifndef WUPL_HOST
 EFI_STATUS WatariUsbGetNode (OUT WATARI_USB_NODE *Node);   /* EFI_NOT_FOUND if the node is absent; Node filled only on EFI_SUCCESS */
 CONST WATARI_MMIO_OPS *WatariUsbRealOps (VOID);            /* volatile MMIO with a DSB after each write; never NULL */
+
+/* The node's compatible string (also what the drivers hand to FdtClient->FindCompatibleNode). Not WATARI_USB_NODE: that is the struct. */
+#define WATARI_USB_COMPATIBLE  "watari,usb-host"
+
+/* Shared helpers of the test-build drivers (P-4c): big-endian cell readers over an FDT property (read as 32-bit words exactly as the
+ * drivers always did) and the EDK2 device-memory mapping. */
+UINT32 WatariUsbReadBe32 (IN CONST UINT32 *P);
+UINT64 WatariUsbReadBe64 (IN CONST UINT32 *P);          /* two cells: high word first */
+
+/* Make [Base, Base+Length) device memory (UC) for the firmware's own page tables: GCD AddMemorySpace if the range does not exist yet,
+ * EFI_ACCESS_DENIED if it is RAM / reserved memory (never touched), then SetMemorySpaceAttributes UC. The layer's stage 2 decides
+ * what the CPU may actually do there. */
+EFI_STATUS WatariUsbMapWindow (IN UINT64 Base, IN UINT64 Length);
 #endif
 
 #endif

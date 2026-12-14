@@ -1077,6 +1077,9 @@ static void __attribute__((noreturn)) chain_fdt(void)
                 "wel2.ramdisk: the range is not wholly inside one guest RAM range (layer, framebuffer or a hole in it?)",
                 "wel2.ramdisk: the range overlaps the guest image or the guest FDT",
                 "wel2.ramdisk: cutting the range out of the guest RAM leaves too many pieces",
+                "wel2.ramdisk: placement failed",   /* WEL2_RD_PLACE, handled above: keeps the table index = code */
+                "wel2.ramdisk: placement failed",   /* WEL2_RD_PLACE0, same */
+                "wel2.ramdisk: size is not a multiple of 64 KiB (F-38)",
             };
             fatal_msg(rwhy[(unsigned)rc < sizeof(rwhy) / sizeof(rwhy[0]) ? (unsigned)rc : 0]);
         }

@@ -28,7 +28,8 @@
       only read once for the evidence line. GUSB2PHYCFG SUSPHY bit 6 is set after PRTCAPDIR. Opt-in, default OFF, [hypothesis] (Marco decides):
       GUSB3PIPECTL SUSPHY bit 17 (Usb3Susphy) and the vendor block (VendorCio), placed before PRTCAPDIR as in dwc3-apple.c.
     DWC3 global block [verified: re/usb-route.md 2.1 and m3b-usb 2.4 for the offsets GCTL 0xc110, GSNPSID 0xc120]:
-      GCTL CORESOFTRESET bit 11, PRTCAPDIR 13:12 (1 host); GUSB2PHYCFG +0xc200 and GUSB3PIPECTL +0xc2c0 PHYSOFTRST bit 31, and
+      GCTL PRTCAPDIR 13:12 (1 host); GUSB2PHYCFG +0xc200 SUSPHY bit 6; GUSB3PIPECTL +0xc2c0 SUSPHY bit 17 (opt-in); DCTL +0xc704
+      (reset, see above). GCTL bit 11 and PHYSOFTRST bit 31 exist but are not used by this core. And
       GSNPSID top 16 bits 0x5533 / 0x3331 / 0x3332 (usb3 / usb31 / usb32) [hypothesis: Synopsys id convention; the M1's own value
       0x33313130 is verified, docs/sessions/2026-12-11-ciani-01.md]; anything else fails `unsupported gsnpsid=<v>`.
     The xHCI registers sit at offset 0 of the DWC3 window (the ADT window is 0xcd00 long, the global block starts at 0xc100)
@@ -127,7 +128,7 @@ typedef struct {
   const char *ParseError;     /* NULL, or a full refusal text ("refused ...") from WuhParseNode or the glue (cells): nothing is touched */
 } WUH_CFG;
 
-/* The DWC3 window must cover every register the core touches: the highest is GUSB3PIPECTL 0xc2c0 (+4 = 0xc2c4) and the highest xHCI one is
+/* The DWC3 window must cover every register the core touches: the highest DWC3-global one is DCTL 0xc704 (+4 = 0xc708), and with the VendorCio opt-in 0xcd40 (+4 = 0xcd44, see WUH_VND_MIN_LEN), and the highest xHCI one is
  * PORTSC of port 15 at CAPLENGTH (<= 0x100) + 0x400 + 0xf0 + 4 = 0x5f4 [verified: xHCI 1.2 section 5.4.8]. The ADT length of the block is
  * 0xcd00 [verified: re/usb-route.md 1.2], which covers both. The layer maps 16 KB granules, so base and length are 16 KB aligned. */
 #define WUH_DWC3_MIN_LEN     0xcd00u

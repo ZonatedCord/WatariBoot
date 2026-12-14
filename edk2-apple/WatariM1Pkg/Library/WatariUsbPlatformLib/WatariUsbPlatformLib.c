@@ -9,11 +9,11 @@
 #include <Protocol/FdtClient.h>
 
 #include <Library/ArmLib.h>
+#include <Library/BaseLib.h>
+#include <Library/DxeServicesTableLib.h>
 #include <Library/IoLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/WatariUsbPlatformLib.h>
-
-#define WATARI_USB_COMPATIBLE  "watari,usb-host"
 
 /* Root cells: the node sits directly under the root and the layer writes #address-cells = #size-cells = 2 there [verified:
  * el2/vgic/fdt_build.c:381-382]. Read from node 0 as WatariDwc3HostDxe does. A failed read or a wrong size returns 0, which the parser
@@ -78,6 +78,52 @@ WatariUsbRealOps (
   )
 {
   return &mRealOps;
+}
+
+UINT32
+WatariUsbReadBe32 (
+  IN CONST UINT32  *P
+  )
+{
+  return SwapBytes32 (*P);
+}
+
+UINT64
+WatariUsbReadBe64 (
+  IN CONST UINT32  *P
+  )
+{
+  return LShiftU64 ((UINT64)SwapBytes32 (P[0]), 32) | SwapBytes32 (P[1]);
+}
+
+EFI_STATUS
+WatariUsbMapWindow (
+  IN UINT64  Base,
+  IN UINT64  Length
+  )
+{
+  EFI_STATUS                       Status;
+  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Gcd;
+
+  Status = gDS->GetMemorySpaceDescriptor (Base, &Gcd);
+  if (EFI_ERROR (Status)) {
+    return Status;
+  }
+
+  if (Gcd.GcdMemoryType == EfiGcdMemoryTypeNonExistent) {
+    Status = gDS->AddMemorySpace (EfiGcdMemoryTypeMemoryMappedIo, Base, Length, EFI_MEMORY_UC);
+    if (EFI_ERROR (Status)) {
+      return Status;
+    }
+  } else if (Gcd.GcdMemoryType != EfiGcdMemoryTypeMemoryMappedIo) {
+    return EFI_ACCESS_DENIED;                   /* RAM or reserved memory: never touch it */
+  }
+
+  //
+  // UC only: the GCD refuses attributes that are not in the capabilities given to AddMemorySpace (EFI_UNSUPPORTED), and the
+  // ARM MMU library maps device memory never-executable anyway.
+  //
+  return gDS->SetMemorySpaceAttributes (Base, Length, EFI_MEMORY_UC);
 }
 
 EFI_STATUS
