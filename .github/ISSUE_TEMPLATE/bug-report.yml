@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: MIT
+name: Bug report (QEMU bench, host tools, build)
+description: Something fails in the QEMU bench, the host tools or the build. For real-Mac results use the hardware report instead.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: command
+    attributes:
+      label: Command run
+      description: The exact command, from the repository root.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+      description: Output of `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host macOS and chip
+      placeholder: macOS 15.x, Apple M-series
+    validations:
+      required: true
+  - type: input
+    id: toolchain
+    attributes:
+      label: Toolchain
+      description: clang/llvm version and QEMU version (`qemu-system-aarch64 --version`).
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Relevant output or log. Remove personal data, serial numbers and `prepared-fdt.dtb` contents first.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+    validations:
+      required: true
