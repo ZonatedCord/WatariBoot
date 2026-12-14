@@ -19,6 +19,8 @@ Sources: `m3a-day5-ciani.md` (sections 0, 1, 2, 4), `m3a-usb-g1b.md`, `docs/sess
 | 4 | **G2**, controller 1, receiver plugged before boot | 50 min |
 | 6 | Collect, zip, store (section 6; abort rules are section 5) | 20 min |
 
+Photos rule (applies to every row): the photos of the previous step are listed on the host before the next step or any power-off (section 0b).
+
 Between jumps: power off (hold about 10 s), boot macOS once, boot m1n1 again. **One change per power cycle.** Plan a full day. Steps 1, 3 and 4 each need their own jump go.
 
 **Not on this day:** G3 (`--usb dma`; the loader refuses it anyway), any DART write, any PHY or PMGR write, any `USBCMD` write (Run/Stop, HCRST, INTE), no ring, no xHCI registered with the guest, no Windows install, no disk access (NVMe, ANS, USB stick), no internal-keyboard work, no RAM post-mortem (DRAM is not retained, memory `m1-dram-not-retained`), no `m1n1.setup`, no downloads or installs on any Mac.
@@ -51,6 +53,20 @@ Between jumps: power off (hold about 10 s), boot macOS once, boot m1n1 again. **
 6. **Rung E (read-only inventory), from the `day6-j293` bundle:** `python3 monday.py rung E`, read `ehw2-out.txt`, then `python3 monday.py verdict E PASS --note "<what you read>"` [verified: day 5 section 1.1]. FAIL if a coprocessor/SART buffer overlaps the RAM-disk, layer or EDK2 plan: stop, Marco decides. E is a hard gate for the W-rungs.
 7. **Camera:** a stopwatch in frame for every jump; a paper note with the clock time next to the panel for the soak.
 
+## 0b. Photos and videos: where they go
+
+Why: on day 5 the soak was first reported as arriving, but its photos never reached the host, and the M1 was restarted before they did; the soak is "NOT COMPLETED", evidence ends at 10:38:06 [verified: `docs/sessions/2026-12-11-ciani-01.md`]. One rule, no exceptions:
+
+1. **One folder on the host:** every photo and video of the day goes to `$HOSTDIR/work/photos/` on the host Mac that runs m1n1 (the folder the `ehw3.py` output of step 2 already uses) [verified: this file, step 2]. Create it before step 1 if it is missing [check]. Nothing stays only on the phone. At the end the folder is part of the zip and is stored on Marco's Mac under `$WATARI_DATA/hw-photos/2026-12-<day>-m3a-day6/` (section 6).
+2. **Name with the time:** `HHMMSS-<step>-<what>.jpg` (or `.mov`), step = `soak`, `g1`, `g1b`, `g2`, for example `103806-soak-band-20min.jpg`. The phone's original name may stay as a suffix. The time is the phone clock, the same as the clock note in frame [hypothesis: the phone clock is close enough to the host clock; note any offset in the log].
+3. **List and hash on the host** after each soak checkpoint (0, 5, 10, 15, 20 min), after each other step, and before any power-off:
+   ```sh
+   ls -l "$HOSTDIR/work/photos/"
+   shasum -a 256 "$HOSTDIR/work/photos/"* | tee -a "$HOSTDIR/work/photos-manifest.txt"
+   ```
+   The operator reads back that the new files are in the list and are not zero size, and says so in chat. **No power-off until the photos of that step are listed on the host.** Only exception: a safety abort (section 5). Then photograph first, power off, transfer immediately after, and still before the next step.
+4. **If a transfer fails:** do not touch the phone and delete nothing on it. Retry by a second route (AirDrop, then cable or Photos import; exact tool names [check] on the day). Write the failure and the time in the log. **Do not start the next step until the evidence of the current one is on the host.** If it cannot be recovered, the result of that step in the diary is **"not evidenced"**, whatever was seen on the screen.
+
 ## 1. The soak again (about 1 h 15)
 
 **Goal.** Redo what day 5 did not finish (evidence ended at 10:38 [verified: ciani-01 diary]): 8 cores, Setup page, 20 minutes. Bundle `day6-j293`.
@@ -64,7 +80,7 @@ python3 monday.py rung W2 --marco-go --force-gate "D4 passed 2026-11-24 (W2 PASS
 [verified: `monday.py` `rung("W2")` gates: backup, image-ok, E, W1a PASS, D4 PASS, W1c NONE/PASS, rate OK; the `--force-gate` text is the day-5 one adapted. `rung W1a` records `rate-ok` by itself when the rate decision is PREAPPROVED (`monday.py` about lines 1199-1200); otherwise run `python3 monday.py confirm rate-ok --by Marco` after Marco's yes. W1c NONE passes without the e1 run (the gate accepts PASS or NONE, `rung("W2")`). Gates backup, image-ok, E are hard; D4 and W1a are soft: bypass only after Marco's yes.] The loader command behind W2 is `--rung D2 --edk2 WATARI_M1_EFI.fd --ramdisk winram/winram.img --fb band --go --cpuif trap-notc --smp --args wel2.hold=1` [verified: `monday.py`].
 
 - Video with the stopwatch from the loader line `kboot_boot(0x...)` (T0). Marco's "go" in chat before the command.
-- From the moment the driver page appears start a timer. **Photos at 0, 5, 10, 15 and 20 min:** one sharp photo of the whole panel and one of the band rows, with the clock note in frame.
+- From the moment the driver page appears start a timer. **Photos at 0, 5, 10, 15 and 20 min:** one sharp photo of the whole panel and one of the band rows, with the clock note in frame. (Transfer and list them on the host after each, section 0b.)
 - **At the 20-minute mark, two photos 30 s apart** of the band rows to read `CATCH N` growing.
 - **PASS:** after 20 min the screen is alive and unchanged: `CATCH N` grows between the two photos, `GUEST EXCEPTION: NONE`, `LAST ERROR: NONE`, `CPU_ON OK 7 REF 0 UP 01234567` (or the fallback evidence of day 5 section 1.3), colours right, no reset, no stop code, `UP` list unchanged [verified: day 5 sections 1.3, 1.4].
 - **FAIL / abort:** frozen counters, a stop code (photograph all four parameters), a layer `FATAL`, a reset. Photograph first, record the minute, power off. A FAIL here does not stop step 2, which needs no jump; steps 3 and 4 only with Marco's go.
