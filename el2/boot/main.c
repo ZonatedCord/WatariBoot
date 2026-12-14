@@ -98,6 +98,12 @@ void __attribute__((noreturn)) layer_reset(bool locked)
             big_unlock();
         if (g_plat->park)
             g_plat->park();
+#ifdef WEL2_CANARY_TEST
+        /* U-22 bench only: the canary runs on guest exits, and a held layer has none; keep polling so run-canary.sh can show the band. */
+        for (;;)
+            if (g_canary_on)
+                canary_poll();
+#endif
         for (;;)
             __asm__ volatile("wfe");
     }
