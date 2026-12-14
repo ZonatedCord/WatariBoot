@@ -2,7 +2,7 @@
 # G3 prep (2026-12-14): progress
 
 ## HANDOFF
-P-1, P-2 done. P-3 and P-4a/b in flight in agents (session 2026-12-14 09:13); if this session is cut, redo them from scratch. B-4 and B-5 are done by Marco's main session on branch `ralph/g3-prep-notes` (message 09:18): skip them here; when that branch is pushed, merge `origin/ralph/g3-prep-notes`, tick B-4/B-5 pointing to its commits.
+P-1, P-2 done. P-3 and P-4a/b in flight in agents (session 2026-12-14 09:13); if this session is cut, redo them from scratch. B-4 and B-5 are done by Marco's main session on branch `ralph/g3-prep-notes` (message 09:18): skip them here; when that branch is pushed, merge `origin/ralph/g3-prep-notes`, tick B-4/B-5 pointing to its commits. (B-4/B-5 merged at 09:25.) B-1 is also taken by Marco's main session (message 09:26, host-only, no QEMU): skip it here and merge it from `origin/ralph/g3-prep-notes` when handed over.
 
 ## Log
 
