@@ -2,12 +2,13 @@
 /*
  * Register map "v1" of the SPI controller (DESIGN-IN-THE-SMALL.md section 1).
  *
- * Every row is ASM. DESIGN-STATUS.md H-1 names the registers but gives no offset and
- * no bit position, and no document of this repository does either
- * [verified: re/m3b-inherited-state.md section 5.4, "register map is not documented
- * publicly"]. So no number is invented: offsets are WSH_REG_UNKNOWN and masks are 0,
- * which wsh_ctrl_init and wsh_ctrl_peek refuse. A row gets a value, and usable
- * becomes true, only by a commit that cites the measurement or the source.
+ * Source of the offsets, bits and order of operations: Linux drivers/spi/spi-apple.c
+ * (torvalds/linux master, read 2026-12-14 as hardware facts through a summarising web
+ * fetch; no code or text copied). The "apple_spi_..." names below are symbols of that
+ * file; offsets and bits are its APPLE_SPI_* definitions.
+ *
+ * Every row is ASM: that driver shows what works for Linux, nothing has been measured
+ * by us. A row becomes HW, and usable true, only by a commit citing our measurement.
  */
 #include "wsh_ctrl.h"
 
@@ -16,42 +17,54 @@ const wsh_regmap wsh_regmap_v1 = {
     .usable = false,
     .window_len = 0x4000,       /* ASM: ARCHITECTURE.md section 4 [hypothesis] */
 
-    .ctrl = WSH_REG_UNKNOWN,      /* ASM */
-    .cfg = WSH_REG_UNKNOWN,       /* ASM */
-    .pin = WSH_REG_UNKNOWN,       /* ASM */
-    .tx = WSH_REG_UNKNOWN,        /* ASM */
-    .rx = WSH_REG_UNKNOWN,        /* ASM */
-    .clkdiv = WSH_REG_UNKNOWN,    /* ASM */
-    .rx_cnt = WSH_REG_UNKNOWN,    /* ASM */
-    .tx_cnt = WSH_REG_UNKNOWN,    /* ASM */
-    .fifo_stat = WSH_REG_UNKNOWN, /* ASM */
-    .xfer_ie = WSH_REG_UNKNOWN,   /* ASM */
-    .xfer_if = WSH_REG_UNKNOWN,   /* ASM */
-    .fifo_ie = WSH_REG_UNKNOWN,   /* ASM */
-    .fifo_if = WSH_REG_UNKNOWN,   /* ASM */
-    .shift_cfg = WSH_REG_UNKNOWN, /* ASM */
-    .pin_cfg = WSH_REG_UNKNOWN,   /* ASM */
-    .dly_pre = WSH_REG_UNKNOWN,   /* ASM */
-    .dly_post = WSH_REG_UNKNOWN,  /* ASM */
+    /* offsets: APPLE_SPI_<name>, all ASM */
+    .ctrl = 0x000,
+    .cfg = 0x004,
+    .pin = 0x00c,
+    .tx = 0x010,                /* TXDATA */
+    .rx = 0x020,                /* RXDATA */
+    .clkdiv = 0x030,
+    .rx_cnt = 0x034,
+    .tx_cnt = 0x04c,
+    .fifo_stat = 0x10c,
+    .xfer_ie = 0x130,
+    .xfer_if = 0x134,
+    .fifo_ie = 0x138,
+    .fifo_if = 0x13c,
+    .shift_cfg = 0x150,
+    .pin_cfg = 0x154,
+    .dly_pre = 0x160,
+    .dly_post = 0x168,
 
-    /* Bit positions and limits: ASM, unknown. */
-    .ctrl_run = 0,
-    .ctrl_rst_tx = 0,
-    .ctrl_rst_rx = 0,
-    .cfg_mode_mask = 0,
-    .cfg_set = 0,
-    .pin_cs = 0,
-    .cs_active_low = true,      /* ASM [hypothesis] */
-    .stat_tx_shift = 0,
-    .stat_tx_mask = 0,
-    .stat_rx_shift = 0,
-    .stat_rx_mask = 0,
-    .if_rx_overflow = 0,
-    .if_tx_underrun = 0,
-    .fifo_depth = 16,           /* ASM: DESIGN-STATUS.md H-1 [hypothesis] */
-    .clkdiv_min = 0,
-    .clkdiv_max = 0,
-    .tx_idle = 0,               /* ASM [hypothesis] */
+    .ctrl_run = 1u << 0,        /* ASM: CTRL RUN */
+    .ctrl_rst_tx = 1u << 2,     /* ASM: CTRL TX_RESET */
+    .ctrl_rst_rx = 1u << 3,     /* ASM: CTRL RX_RESET */
+    /*
+     * ASM: apple_spi_init writes CFG whole: MODE (bits 6:5) = 1, "IRQ", also for its
+     * polled transfers; 8-bit words, FIFO threshold 8, CPOL/CPHA/LSB 0, no IE bits.
+     * MODE 2 is DMA. No interrupt is enabled in CFG, IE_XFER or IE_FIFO.
+     */
+    .cfg_value = 1u << 5,
+    .cfg_mode_mask = 3u << 5,
+    /* ASM: apple_spi_init (override CS off), apple_spi_prep_transfer (8 bits/word) */
+    .shift_clear = (1u << 24) | (0x3fu << 16),
+    .shift_set = 8u << 16,
+    .pincfg_clear = 1u << 9,    /* ASM: apple_spi_init, CS idle value */
+    .pincfg_set = 1u << 1,      /* ASM: apple_spi_init, keep CS driven */
+    .pin_cs = 1u << 1,          /* ASM: PIN CS, the line level */
+    .cs_active_low = true,      /* ASM: apple_spi_set_cs; device polarity [hypothesis] */
+    .stat_tx_shift = 8,         /* ASM: FIFOSTAT LEVEL_TX, bits 15:8 */
+    .stat_tx_mask = 0xff,
+    .stat_rx_shift = 24,        /* ASM: FIFOSTAT LEVEL_RX, bits 31:24 */
+    .stat_rx_mask = 0xff,
+    .if_rx_underrun = 1u << 16, /* ASM: IF_FIFO RXUNDERRUN */
+    .if_tx_overflow = 1u << 17, /* ASM: IF_FIFO TXOVERFLOW */
+    .if_xfer_done = (1u << 0) | (1u << 1), /* ASM: IF_XFER RXCOMPLETE, TXCOMPLETE */
+    .fifo_depth = 16,           /* ASM: the driver's FIFO depth constant */
+    .clkdiv_min = 1,            /* ASM: apple_spi_prep_transfer sets no other minimum */
+    .clkdiv_max = 0x7ff,        /* ASM: CLKDIV bits 10:0 */
+    .tx_idle = 0,               /* ASM: wire idle byte [hypothesis] */
 
-    .pop_regs = { WSH_REG_UNKNOWN, WSH_REG_UNKNOWN }, /* ASM: the data ports (H-11) */
+    /* RXDATA is the only known read with a side effect (H-11); no second one */
+    .pop_regs = { 0x020, WSH_REG_UNKNOWN },
 };

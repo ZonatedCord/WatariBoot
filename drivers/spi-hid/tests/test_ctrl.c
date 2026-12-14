@@ -51,24 +51,38 @@ static void test_not_usable_writes_nothing(void)
     }
 }
 
-static void test_v1_is_all_placeholders(void)
+/* v1 as transcribed from spi-apple.c: every row ASM, so the table stays unusable. */
+static void test_v1_rows(void)
 {
     const wsh_regmap *r = &wsh_regmap_v1;
-    const uint32_t off[] = { r->ctrl, r->cfg, r->pin, r->tx, r->rx, r->clkdiv, r->rx_cnt,
-        r->tx_cnt, r->fifo_stat, r->xfer_ie, r->xfer_if, r->fifo_ie, r->fifo_if,
-        r->shift_cfg, r->pin_cfg, r->dly_pre, r->dly_post, r->pop_regs[0], r->pop_regs[1] };
     CHECK(!r->usable);
     CHECK(strcmp(r->name, "v1") == 0);
-    for (unsigned i = 0; i < sizeof off / sizeof off[0]; i++)
-        CHECK(off[i] == WSH_REG_UNKNOWN);
+    CHECK(r->ctrl == 0x000 && r->cfg == 0x004 && r->pin == 0x00c);
+    CHECK(r->tx == 0x010 && r->rx == 0x020 && r->clkdiv == 0x030);
+    CHECK(r->rx_cnt == 0x034 && r->tx_cnt == 0x04c && r->fifo_stat == 0x10c);
+    CHECK(r->xfer_ie == 0x130 && r->xfer_if == 0x134 && r->fifo_ie == 0x138);
+    CHECK(r->fifo_if == 0x13c && r->shift_cfg == 0x150 && r->pin_cfg == 0x154);
+    CHECK(r->dly_pre == 0x160 && r->dly_post == 0x168);
+    CHECK(r->ctrl_run == 0x1 && r->ctrl_rst_tx == 0x4 && r->ctrl_rst_rx == 0x8);
+    CHECK(r->cfg_value == 0x20 && r->cfg_mode_mask == 0x60);
+    CHECK(r->pin_cs == 0x2 && r->cs_active_low);
+    CHECK(r->stat_tx_shift == 8 && r->stat_tx_mask == 0xff);
+    CHECK(r->stat_rx_shift == 24 && r->stat_rx_mask == 0xff);
+    CHECK(r->if_rx_underrun == 0x10000 && r->if_tx_overflow == 0x20000);
+    CHECK(r->if_xfer_done == 0x3);
+    CHECK(r->shift_clear == 0x013f0000 && r->shift_set == 0x00080000);
+    CHECK(r->pincfg_clear == 0x200 && r->pincfg_set == 0x2);
+    CHECK(r->fifo_depth == 16 && r->clkdiv_min == 1 && r->clkdiv_max == 0x7ff);
+    CHECK(r->pop_regs[0] == r->rx && r->pop_regs[1] == WSH_REG_UNKNOWN);
 
-    /* even a copy forced to usable cannot reach the bus */
+    /* complete enough to drive the engine once a commit sets usable */
     wsh_regmap t = *r;
     t.usable = true;
     wsh_ctrl c;
     fm_reset(&m);
-    CHECK(init(&c, &t, REF, BUS, WSH_MODE_POLL) == WSH_E_REGMAP);
-    CHECK(m.nlog == 0 && m.nreads == 0);
+    wsh_io io = fm_io(&m);
+    io.wr32 = NULL;
+    CHECK(wsh_ctrl_init(&c, &io, &t, REF, BUS, WSH_MODE_POLL) == WSH_E_PARAM);
 }
 
 static void test_mode_too_low(void)
@@ -124,16 +138,34 @@ static void test_bad_table(void)
     BAD(ctrl_run, 0);
     BAD(ctrl_rst_rx, 0);
     BAD(cfg_mode_mask, 0);
-    BAD(cfg_set, FM_MODE);       /* would undo PIO */
     BAD(pin_cs, 0);
     BAD(stat_rx_mask, 0);
     BAD(stat_tx_shift, 32);
-    BAD(if_rx_overflow, 0);
-    BAD(if_tx_underrun, 0);
+    BAD(if_rx_underrun, 0);
+    BAD(if_tx_overflow, 0);
+    BAD(if_xfer_done, 0);
+    BAD(shift_cfg, WSH_REG_UNKNOWN);
+    BAD(pin_cfg, WSH_REG_UNKNOWN);
+    BAD(dly_pre, WSH_REG_UNKNOWN);
+    BAD(dly_post, WSH_REG_UNKNOWN);
+    BAD(xfer_if, WSH_REG_UNKNOWN);
+    BAD(stat_tx_mask, 0x0f);     /* cannot report a full FIFO */
+    BAD(stat_rx_mask, 0x0f);
     BAD(fifo_depth, 0);
     BAD(clkdiv_min, 0);
     BAD(clkdiv_max, 0);
 #undef BAD
+
+    /* depth limit, with level masks wide enough not to be the reason */
+    fm_reset(&m);
+    t = fm_table();
+    t.stat_tx_mask = t.stat_rx_mask = 0x1ff;
+    t.fifo_depth = 256;
+    CHECK(init(&c, &t, REF, BUS, WSH_MODE_POLL) == WSH_OK);
+    fm_reset(&m);
+    t.fifo_depth = 257;
+    CHECK(init(&c, &t, REF, BUS, WSH_MODE_POLL) == WSH_E_REGMAP);
+    CHECK(m.nlog == 0);
 }
 
 static void test_divider(void)
@@ -172,8 +204,11 @@ static void test_init_state(void)
     m.ntx = 3;
     m.nrx = 5;
     CHECK(init(&c, &t, REF, BUS, WSH_MODE_POLL) == WSH_OK);
-    CHECK((m.reg[FM_CFG / 4] & FM_MODE) == 0);
-    CHECK(m.reg[FM_CFG / 4] == (0x1000u | FM_CFG_SET));
+    CHECK(m.reg[FM_CFG / 4] == FM_CFG_VAL);              /* written whole */
+    CHECK(m.reg[FM_SHIFT / 4] == ((0x00c00005u & ~FM_SH_CLR) | FM_SH_SET));
+    CHECK(m.reg[FM_PINCFG / 4] == FM_PC_SET + 1u);
+    CHECK(m.reg[FM_DPRE / 4] == 0 && m.reg[FM_DPOST / 4] == 0);
+    CHECK(m.log[0].off == FM_PIN);                       /* CS released first */
     CHECK(m.reg[FM_XIE / 4] == 0 && m.reg[FM_FIE / 4] == 0);
     CHECK(m.ntx == 0 && m.nrx == 0);
     CHECK(m.reg[FM_PIN / 4] == (0x80u | FM_PIN_CS));   /* released (active low) */
@@ -193,7 +228,8 @@ static void test_init_mode_readback(void)
     fm_reset(&m);
     m.mode_bits_stuck = true;
     CHECK(init(&c, &t, REF, BUS, WSH_MODE_POLL) == WSH_E_REGMAP);
-    CHECK(fm_writes_to(&m, FM_PIN) == 0);
+    CHECK(m.reg[FM_PIN / 4] == (0x80u | FM_PIN_CS));   /* released all the same */
+    CHECK(fm_writes_to(&m, FM_CLKDIV) == 0);
     CHECK(wsh_ctrl_cs(&c, true) == WSH_E_NOTREADY);
 
     /* a failed re-init also invalidates a controller that was ready */
@@ -244,6 +280,8 @@ static void one_xfer(uint32_t depth, uint32_t rate, uint32_t len, bool with_tx, 
     CHECK(m.reg[FM_FIF / 4] == 0);
     CHECK(!(m.reg[FM_CTRL / 4] & FM_RUN));
     CHECK(m.reg[FM_RXCNT / 4] == len && m.reg[FM_TXCNT / 4] == len);
+    CHECK(m.done_flagged);
+    CHECK(m.reg[FM_CTRL / 4] == 0);
     for (uint32_t i = 0; i < len; i++) {
         uint8_t sent = with_tx ? tx[i] : table.tx_idle;
         CHECK(m.mosi[i] == sent);
@@ -293,8 +331,8 @@ static void failed_xfer(wsh_ctrl *c, wsh_err want, uint32_t timeout_us)
     CHECK(fm_writes_to(&m, FM_PIN) == pin_writes);
     CHECK(m.reg[FM_PIN / 4] == 0x80u);
     CHECK(m.ntx == 0 && m.nrx == 0);
-    CHECK(!(m.reg[FM_CTRL / 4] & FM_RUN));
-    CHECK(m.reg[FM_FIF / 4] == 0);
+    CHECK(m.reg[FM_CTRL / 4] == 0);
+    CHECK(m.reg[FM_FIF / 4] == 0 && m.reg[FM_XIF / 4] == 0);
     CHECK(m.violations == 0);
 }
 
@@ -323,6 +361,7 @@ static void test_fifo_errors(void)
     m.fault_after = 10;
     m.fault_flags = FM_IF_OVER;
     failed_xfer(&c, WSH_E_FIFO, 1000);
+    CHECK(m.nmosi < 64);
 
     c = ready();
     m.fault_after = 10;
@@ -381,14 +420,93 @@ static void test_peek(void)
     CHECK(wsh_ctrl_peek(&io, &t, FM_PIN, WSH_MODE_PROBE, &v) == WSH_E_REGMAP);
     CHECK(m.nreads == 1 && m.nlog == 0);
 
+    /* a listed word that is also a FIFO port stays unread */
+    t = fm_table();
+    t.pop_regs[0] = FM_PIN;
+    CHECK(wsh_ctrl_peek(&io, &t, FM_PIN, WSH_MODE_PROBE, &v) == WSH_E_REGMAP);
+    t = fm_table();
+    t.pop_regs[1] = FM_CFG;
+    CHECK(wsh_ctrl_peek(&io, &t, FM_CFG, WSH_MODE_PROBE, &v) == WSH_E_REGMAP);
+    t = fm_table();
+    t.rx = FM_CLKDIV;
+    CHECK(wsh_ctrl_peek(&io, &t, FM_CLKDIV, WSH_MODE_PROBE, &v) == WSH_E_REGMAP);
+    t = fm_table();
+    CHECK(wsh_ctrl_peek(&io, &t, FM_RXCNT, WSH_MODE_PROBE, &v) == WSH_E_REGMAP);
+    CHECK(wsh_ctrl_peek(&io, &t, FM_TXCNT, WSH_MODE_PROBE, &v) == WSH_E_REGMAP);
+    CHECK(wsh_ctrl_peek(&io, &t, FM_PIN, (enum wsh_mode)4, &v) == WSH_E_PARAM);
+    CHECK(wsh_ctrl_peek(&io, &t, FM_PIN, (enum wsh_mode)-1, &v) == WSH_E_PARAM);
+    CHECK(m.nreads == 1 && m.nlog == 0);
+
+    /* the probe words of DESIGN-IN-THE-SMALL 5, on the real v1 offsets */
+    static const uint32_t words[] = { 0x000, 0x004, 0x00c, 0x030, 0x10c, 0x130, 0x134,
+                                      0x138, 0x13c, 0x150, 0x154, 0x160, 0x168 };
+    static const uint32_t never[] = { 0x008, 0x010, 0x020, 0x034, 0x038, 0x04c };
+    for (unsigned i = 0; i < sizeof words / sizeof words[0]; i++)
+        CHECK(wsh_ctrl_peek(&io, &wsh_regmap_v1, words[i], WSH_MODE_PROBE, &v) == WSH_OK);
+    for (unsigned i = 0; i < sizeof never / sizeof never[0]; i++)
+        CHECK(wsh_ctrl_peek(&io, &wsh_regmap_v1, never[i], WSH_MODE_PROBE, &v) == WSH_E_REGMAP);
+    CHECK(wsh_ctrl_peek(&io, &wsh_regmap_v1, 0x000, WSH_MODE_POLL, &v) == WSH_E_REGMAP);
+    CHECK(m.nlog == 0);
+
     t = fm_table();
     CHECK(wsh_ctrl_peek(&io, &t, FM_CFG, WSH_MODE_POLL, &v) == WSH_OK);
+}
+
+/* Bytes keep moving but the time is up: the clock alone must end the transfer. */
+static void test_timeout_while_moving(void)
+{
+    wsh_ctrl c = ready();
+    m.rate = 1;
+    m.clock_step = 100;
+    failed_xfer(&c, WSH_E_TIMEOUT, 500);
+    CHECK(m.nmosi < 16);
+}
+
+/* Leftovers of an earlier user of the block are flushed before a transfer. */
+static void test_stale_state(void)
+{
+    uint8_t tx[8] = { 1, 2, 3, 4, 5, 6, 7, 8 }, rx[8];
+    wsh_ctrl c = ready();
+    m.nrx = 3;
+    m.ntx = 2;
+    m.reg[FM_FIF / 4] = FM_IF_UNDER;
+    m.reg[FM_XIF / 4] = FM_XDONE_RX | FM_XDONE_TX;
+    m.done_delay = 5;                          /* a stale flag would end it too early */
+    CHECK(wsh_ctrl_xfer(&c, tx, rx, sizeof rx, 1000) == WSH_OK);
+    CHECK(m.done_flagged);
+    for (unsigned i = 0; i < sizeof rx; i++)
+        CHECK(rx[i] == (uint8_t)(tx[i] ^ FM_XOR));
+}
+
+static void test_completion(void)
+{
+    wsh_ctrl c = ready();
+    m.done_delay = 20;
+    CHECK(wsh_ctrl_xfer(&c, NULL, NULL, 32, 1000) == WSH_OK);
+    CHECK(m.done_flagged && m.reg[FM_CTRL / 4] == 0);
+
+    c = ready();
+    m.no_done = true;
+    failed_xfer(&c, WSH_E_TIMEOUT, 300);
+
+    c = ready();                               /* one of the two bits is not enough */
+    table.if_xfer_done |= 0x40u;
+    CHECK(wsh_ctrl_xfer(&c, NULL, NULL, 8, 300) == WSH_E_TIMEOUT);
+}
+
+static void test_usable_cleared_after_init(void)
+{
+    wsh_ctrl c = ready();
+    table.usable = false;
+    CHECK(wsh_ctrl_cs(&c, true) == WSH_E_REGMAP);
+    CHECK(wsh_ctrl_xfer(&c, NULL, NULL, 4, 100) == WSH_E_REGMAP);
+    CHECK(m.nlog == 0 && m.nreads == 0);
 }
 
 int main(void)
 {
     test_not_usable_writes_nothing();
-    test_v1_is_all_placeholders();
+    test_v1_rows();
     test_mode_too_low();
     test_params();
     test_bad_table();
@@ -400,6 +518,10 @@ int main(void)
     test_xfer_bursty_shifter();
     test_xfer_null_buffers();
     test_timeout();
+    test_timeout_while_moving();
+    test_stale_state();
+    test_completion();
+    test_usable_cleared_after_init();
     test_fifo_errors();
     test_peek();
     if (failures) {

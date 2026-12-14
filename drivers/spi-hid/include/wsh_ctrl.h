@@ -5,7 +5,8 @@
  *
  * Nothing here is measured. The controller behaviour the engine relies on (32-bit
  * registers, byte FIFO, software chip select, PIO only) is H-1, H-7 and H-11 of
- * DESIGN-STATUS.md [hypothesis].
+ * DESIGN-STATUS.md [hypothesis on this machine]; the source of the rows is named in
+ * src/ctrl_regmap.c.
  */
 #ifndef WSH_CTRL_H
 #define WSH_CTRL_H
@@ -27,13 +28,16 @@ typedef struct wsh_regmap {
     /* Bit positions and limits. */
     uint32_t ctrl_run;                   /* ctrl: shift while set */
     uint32_t ctrl_rst_tx, ctrl_rst_rx;   /* ctrl: flush a FIFO, self-clearing */
-    uint32_t cfg_mode_mask;              /* cfg: IRQ/DMA mode bits, all zero means PIO */
-    uint32_t cfg_set;                    /* cfg: bits to set, may be 0 */
+    uint32_t cfg_value;                  /* cfg: written whole; its mode field is PIO */
+    uint32_t cfg_mode_mask;              /* cfg: mode field, read back against cfg_value */
+    uint32_t shift_clear, shift_set;     /* shift_cfg: bits changed at init */
+    uint32_t pincfg_clear, pincfg_set;   /* pin_cfg: bits changed at init */
     uint32_t pin_cs;                     /* pin: chip select level bit */
     bool     cs_active_low;
     uint32_t stat_tx_shift, stat_tx_mask; /* fifo_stat: TX fill level */
     uint32_t stat_rx_shift, stat_rx_mask; /* fifo_stat: RX fill level */
-    uint32_t if_rx_overflow, if_tx_underrun; /* fifo_if: error flags, write 1 to clear */
+    uint32_t if_rx_underrun, if_tx_overflow; /* fifo_if: error flags, write 1 to clear */
+    uint32_t if_xfer_done;               /* xfer_if: all of them end a transfer, W1C */
     uint32_t fifo_depth;                 /* entries, one byte each */
     uint32_t clkdiv_min, clkdiv_max;     /* bus = reference / divider */
     uint8_t  tx_idle;                    /* byte sent when tx is null */
@@ -54,7 +58,8 @@ typedef struct wsh_ctrl {
 #define WSH_CTRL_SIZE ((uint32_t)sizeof(wsh_ctrl))
 
 /*
- * Puts the controller in PIO mode, FIFOs reset, chip select released.
+ * Releases chip select, then puts the controller in PIO mode with FIFOs reset and its
+ * interrupt enables at zero.
  * Writes, so it needs rm->usable (WSH_E_REGMAP) and mode >= poll (WSH_E_NOTREADY).
  * The divider is rounded up: the bus never exceeds bus_hz. *rm must outlive *c.
  */

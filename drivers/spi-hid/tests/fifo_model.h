@@ -29,10 +29,16 @@ enum {
 #define FM_RST_TX   0x00000200u
 #define FM_RST_RX   0x00000400u
 #define FM_MODE     0x00000060u
-#define FM_CFG_SET  0x00000001u
+#define FM_CFG_VAL  0x00000021u  /* mode field (FM_MODE) = 0x20, one other bit */
 #define FM_PIN_CS   0x00000008u
-#define FM_IF_OVER  0x00000002u
-#define FM_IF_UNDER 0x00000004u
+#define FM_IF_UNDER 0x00000002u  /* fifo_if: RX underrun */
+#define FM_IF_OVER  0x00000004u  /* fifo_if: TX overflow */
+#define FM_XDONE_RX 0x00000010u  /* xfer_if: RXCNT words received */
+#define FM_XDONE_TX 0x00000020u  /* xfer_if: TXCNT words sent */
+#define FM_SH_CLR   0x00f00000u
+#define FM_SH_SET   0x00300000u
+#define FM_PC_CLR   0x00000100u
+#define FM_PC_SET   0x00000002u
 
 static inline wsh_regmap fm_table(void)
 {
@@ -43,12 +49,15 @@ static inline wsh_regmap fm_table(void)
         .xfer_ie = FM_XIE, .xfer_if = FM_XIF, .fifo_ie = FM_FIE, .fifo_if = FM_FIF,
         .shift_cfg = FM_SHIFT, .pin_cfg = FM_PINCFG, .dly_pre = FM_DPRE, .dly_post = FM_DPOST,
         .ctrl_run = FM_RUN, .ctrl_rst_tx = FM_RST_TX, .ctrl_rst_rx = FM_RST_RX,
-        .cfg_mode_mask = FM_MODE, .cfg_set = FM_CFG_SET,
+        .cfg_value = FM_CFG_VAL, .cfg_mode_mask = FM_MODE,
+        .shift_clear = FM_SH_CLR, .shift_set = FM_SH_SET,
+        .pincfg_clear = FM_PC_CLR, .pincfg_set = FM_PC_SET,
         .pin_cs = FM_PIN_CS, .cs_active_low = true,
         .stat_tx_shift = 0, .stat_tx_mask = 0xff, .stat_rx_shift = 8, .stat_rx_mask = 0xff,
-        .if_rx_overflow = FM_IF_OVER, .if_tx_underrun = FM_IF_UNDER,
+        .if_rx_underrun = FM_IF_UNDER, .if_tx_overflow = FM_IF_OVER,
+        .if_xfer_done = FM_XDONE_RX | FM_XDONE_TX,
         .fifo_depth = 16, .clkdiv_min = 1, .clkdiv_max = 0x7ff, .tx_idle = 0x5a,
-        .pop_regs = { FM_RX, FM_TX },
+        .pop_regs = { FM_RX, WSH_REG_UNKNOWN },
     };
     return r;
 }
@@ -78,6 +87,12 @@ typedef struct fm {
     uint8_t  held;
     bool     bursty;          /* status reads alternate: 1 byte shifted, then many */
     uint32_t polls;
+    uint32_t shifted;         /* words since the last FIFO reset */
+    bool     done_flagged;    /* completion was raised since the last FIFO reset */
+    bool     no_done;         /* completion is never raised */
+    uint32_t done_delay;      /* status reads between the last word and completion */
+    uint32_t done_wait;
+    uint32_t clock_step;      /* virtual time that passes at each status read */
 } fm;
 
 static inline void fm_reset(fm *m)
@@ -87,7 +102,10 @@ static inline void fm_reset(fm *m)
     m->rate = 3;
     m->force_rx_level = -1;
     m->force_tx_level = -1;
-    m->reg[FM_CFG / 4] = FM_MODE | 0x1000u;   /* as found: IRQ/DMA mode plus a foreign bit */
+    m->reg[FM_CFG / 4] = FM_MODE | 0x1000u;   /* as found: other mode plus a foreign bit */
+    m->reg[FM_SHIFT / 4] = 0x00c00005u;       /* junk, some of it in the cleared field */
+    m->reg[FM_PINCFG / 4] = 0x00000101u;
+    m->reg[FM_DPRE / 4] = m->reg[FM_DPOST / 4] = 0x55u;
     m->reg[FM_PIN / 4] = 0x80u;               /* foreign bit; CS low = asserted */
     m->reg[FM_XIE / 4] = 0xffu;
     m->reg[FM_FIE / 4] = 0xffu;
@@ -101,6 +119,8 @@ static inline void fm_shift(fm *m)
     if (m->bursty)
         rate = (m->polls++ & 1) ? 2 * FM_DEPTH_MAX : 1;
     for (uint32_t i = 0; i < rate && (m->ntx || m->holding); i++) {
+        if (m->shifted >= m->reg[FM_TXCNT / 4] || m->shifted >= m->reg[FM_RXCNT / 4])
+            break;
         if (!m->shifter && m->ntx) {
             m->held = m->txf[0];
             memmove(m->txf, m->txf + 1, --m->ntx);
@@ -109,9 +129,8 @@ static inline void fm_shift(fm *m)
         if (m->holding) {
             assert(m->nmosi < FM_BYTES_MAX);
             m->mosi[m->nmosi++] = m->held;
-            if (m->nrx == m->depth)
-                m->reg[FM_FIF / 4] |= FM_IF_OVER;
-            else
+            m->shifted++;
+            if (m->nrx < m->depth)     /* a full RX FIFO loses the byte, silently */
                 m->rxf[m->nrx++] = (uint8_t)(m->held ^ FM_XOR);
             m->holding = false;
         }
@@ -120,6 +139,11 @@ static inline void fm_shift(fm *m)
             memmove(m->txf, m->txf + 1, --m->ntx);
             m->holding = true;
         }
+    }
+    if (!m->no_done && !m->done_flagged && m->shifted && m->shifted >= m->reg[FM_TXCNT / 4] &&
+        m->shifted >= m->reg[FM_RXCNT / 4] && m->done_wait++ >= m->done_delay) {
+        m->reg[FM_XIF / 4] |= FM_XDONE_RX | FM_XDONE_TX;
+        m->done_flagged = true;
     }
     if (m->fault_flags && m->nmosi >= m->fault_after) {
         m->reg[FM_FIF / 4] |= m->fault_flags;
@@ -136,6 +160,7 @@ static inline uint32_t fm_rd32(void *ctx, uint64_t off)
         m->rx_reads++;
         if (!m->nrx) {
             m->violations++;
+            m->reg[FM_FIF / 4] |= FM_IF_UNDER;
             return 0;
         }
         uint8_t b = m->rxf[0];
@@ -143,6 +168,8 @@ static inline uint32_t fm_rd32(void *ctx, uint64_t off)
         return b;
     }
     if (off == FM_STAT) {
+        if (!m->stuck_clock)
+            m->now += m->clock_step;
         fm_shift(m);
         uint32_t t = m->force_tx_level >= 0 ? (uint32_t)m->force_tx_level : m->ntx;
         uint32_t r = m->force_rx_level >= 0 ? (uint32_t)m->force_rx_level : m->nrx;
@@ -161,9 +188,10 @@ static inline void fm_wr32(void *ctx, uint64_t off, uint32_t v)
     m->nlog++;
     switch (off) {
     case FM_TX:
-        if (m->ntx == m->depth)
+        if (m->ntx == m->depth) {
             m->violations++;
-        else
+            m->reg[FM_FIF / 4] |= FM_IF_OVER;
+        } else
             m->txf[m->ntx++] = (uint8_t)v;
         return;
     case FM_CTRL:
@@ -173,13 +201,18 @@ static inline void fm_wr32(void *ctx, uint64_t off, uint32_t v)
         }
         if (v & FM_RST_RX)
             m->nrx = 0;
+        if (v & (FM_RST_TX | FM_RST_RX)) {
+            m->shifted = m->done_wait = 0;
+            m->done_flagged = false;
+        }
         v &= ~(FM_RST_TX | FM_RST_RX);
         break;
     case FM_CFG:
         if (m->mode_bits_stuck)
-            v |= FM_MODE;
+            v |= 0x40u;
         break;
     case FM_FIF:
+    case FM_XIF:
         m->reg[off / 4] &= ~v;
         return;
     default:

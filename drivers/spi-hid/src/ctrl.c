@@ -1,15 +1,17 @@
 /* SPDX-License-Identifier: MIT */
 /*
  * spihid-ctrl (DESIGN-IN-THE-SMALL.md sections 2.1 and 4). No literal offset or bit
- * here: all come from the table. The assumed behaviour, to be measured at G1b/G2
- * [hypothesis: H-1]: the FIFO flush bits clear themselves, the flags are write 1 to
- * clear, the engine shifts while the run bit is set, every byte sent returns one
- * byte, bus frequency = reference / divider.
+ * here: all come from the table. Order of operations as in Linux
+ * drivers/spi/spi-apple.c (apple_spi_init, apple_spi_set_cs, apple_spi_transfer_one;
+ * facts only). Assumed, to be measured at G1b/G2 [hypothesis: H-1]: the FIFO flush
+ * bits need no explicit clear, the flags are write 1 to clear and are raised with the
+ * interrupt enables at zero, every word sent returns one, bus = reference / divider.
  */
 #include "wsh_ctrl.h"
 
 #define CTRL_MAGIC 0x57435452u
 #define FIFO_DEPTH_LIMIT 256u   /* sanity bound on a table row */
+#define W1C_ALL 0xffffffffu     /* clears every flag of a write-1-to-clear word */
 
 static uint32_t rd(const wsh_ctrl *c, uint32_t off)
 {
@@ -39,12 +41,16 @@ static bool engine_rows_ok(const wsh_regmap *rm)
            off_ok(rm, rm->rx_cnt) && off_ok(rm, rm->tx_cnt) &&
            off_ok(rm, rm->fifo_stat) && off_ok(rm, rm->xfer_ie) &&
            off_ok(rm, rm->fifo_ie) && off_ok(rm, rm->fifo_if) &&
+           off_ok(rm, rm->xfer_if) && off_ok(rm, rm->shift_cfg) &&
+           off_ok(rm, rm->pin_cfg) && off_ok(rm, rm->dly_pre) &&
+           off_ok(rm, rm->dly_post) &&
            rm->ctrl_run && rm->ctrl_rst_tx && rm->ctrl_rst_rx &&
-           rm->cfg_mode_mask && !(rm->cfg_set & rm->cfg_mode_mask) && rm->pin_cs &&
-           rm->stat_tx_mask && rm->stat_rx_mask &&
+           rm->cfg_mode_mask && rm->pin_cs &&
            rm->stat_tx_shift < 32 && rm->stat_rx_shift < 32 &&
-           rm->if_rx_overflow && rm->if_tx_underrun &&
+           rm->if_rx_underrun && rm->if_tx_overflow && rm->if_xfer_done &&
            rm->fifo_depth && rm->fifo_depth <= FIFO_DEPTH_LIMIT &&
+           /* the level fields must be able to report a full FIFO */
+           rm->stat_tx_mask >= rm->fifo_depth && rm->stat_rx_mask >= rm->fifo_depth &&
            rm->clkdiv_min && rm->clkdiv_max >= rm->clkdiv_min;
 }
 
@@ -58,13 +64,14 @@ static void cs_write(const wsh_ctrl *c, bool active)
     wr(c, rm->pin, v);
 }
 
-/* Engine stopped, both FIFOs empty, error flags clear. Chip select is not touched. */
+/* Both FIFOs empty, all flags clear, run bit off. Chip select is not touched. */
 static void flush(const wsh_ctrl *c)
 {
     const wsh_regmap *rm = c->rm;
 
     wr(c, rm->ctrl, rm->ctrl_rst_tx | rm->ctrl_rst_rx);
-    wr(c, rm->fifo_if, rm->if_rx_overflow | rm->if_tx_underrun);
+    wr(c, rm->xfer_if, W1C_ALL);
+    wr(c, rm->fifo_if, W1C_ALL);
 }
 
 static wsh_err check_ready(const wsh_ctrl *c)
@@ -108,17 +115,21 @@ wsh_err wsh_ctrl_init(wsh_ctrl *c, const wsh_io *io, const wsh_regmap *rm,
     c->io.stall_us = io->stall_us;
     c->rm = rm;
 
-    wr(c, rm->xfer_ie, 0);
-    wr(c, rm->fifo_ie, 0);
+    cs_write(c, false);         /* released before the pins are reconfigured */
+    wr(c, rm->shift_cfg, (rd(c, rm->shift_cfg) & ~rm->shift_clear) | rm->shift_set);
+    wr(c, rm->pin_cfg, (rd(c, rm->pin_cfg) & ~rm->pincfg_clear) | rm->pincfg_set);
     flush(c);
 
-    uint32_t cfg = (rd(c, rm->cfg) & ~rm->cfg_mode_mask) | rm->cfg_set;
-    wr(c, rm->cfg, cfg);
-    if (rd(c, rm->cfg) & rm->cfg_mode_mask)
+    /* interrupt enables off before the mode field says "IRQ" */
+    wr(c, rm->xfer_ie, 0);
+    wr(c, rm->fifo_ie, 0);
+    wr(c, rm->cfg, rm->cfg_value);
+    if ((rd(c, rm->cfg) & rm->cfg_mode_mask) != (rm->cfg_value & rm->cfg_mode_mask))
         return WSH_E_REGMAP;
 
+    wr(c, rm->dly_pre, 0);
+    wr(c, rm->dly_post, 0);
     wr(c, rm->clkdiv, div);
-    cs_write(c, false);
     c->magic = CTRL_MAGIC;
     return WSH_OK;
 }
@@ -141,7 +152,8 @@ static wsh_err pump(const wsh_ctrl *c, const uint8_t *tx, uint8_t *rx, uint32_t 
 {
     const wsh_regmap *rm = c->rm;
     const uint32_t depth = rm->fifo_depth;
-    const uint32_t errors = rm->if_rx_overflow | rm->if_tx_underrun;
+    const uint32_t errors = rm->if_rx_underrun | rm->if_tx_overflow;
+    const uint32_t done = rm->if_xfer_done;
     const uint64_t start = c->io.now_us(c->io.ctx);
     uint32_t sent = 0, got = 0, stalls = 0;
 
@@ -169,7 +181,7 @@ static wsh_err pump(const wsh_ctrl *c, const uint8_t *tx, uint8_t *rx, uint32_t 
                 rx[got] = b;
             got++;
         }
-        if (got == len)
+        if (got == len && (rd(c, rm->xfer_if) & done) == done)
             break;
 
         /* never more in flight than the RX FIFO can hold */
@@ -206,31 +218,31 @@ wsh_err wsh_ctrl_xfer(wsh_ctrl *c, const uint8_t *tx, uint8_t *rx, uint32_t len,
     wr(c, c->rm->rx_cnt, len);
     wr(c, c->rm->tx_cnt, len);
     e = pump(c, tx, rx, len, timeout_us);
-    if (e == WSH_OK)
-        wr(c, c->rm->ctrl, 0);
-    else
+    if (e != WSH_OK)
         flush(c);
+    wr(c, c->rm->ctrl, 0);
     return e;
 }
 
 wsh_err wsh_ctrl_peek(const wsh_io *io, const wsh_regmap *rm, uint32_t off,
                       enum wsh_mode mode, uint32_t *val)
 {
-    if (!io || !io->rd32 || !rm || !val)
+    if (!io || !io->rd32 || !rm || !val || (unsigned)mode > WSH_MODE_IRQ)
         return WSH_E_PARAM;
     if (mode == WSH_MODE_OFF)
         return WSH_E_NOTREADY;
     if (!rm->usable && mode != WSH_MODE_PROBE)
         return WSH_E_REGMAP;
-    /* without the offsets of the FIFO ports no read can be called safe */
-    if (!off_ok(rm, rm->rx) || !off_ok(rm, rm->pop_regs[0]) || !off_ok(rm, rm->pop_regs[1]))
+    /* without the offset of the popping port no read can be called safe */
+    if (!off_ok(rm, rm->rx) || !off_ok(rm, rm->pop_regs[0]))
         return WSH_E_REGMAP;
     if (!off_ok(rm, off) || off == rm->rx || off == rm->pop_regs[0] || off == rm->pop_regs[1])
         return WSH_E_REGMAP;
 
     /* no lookup array: it would make the compiler add stack-protector calls */
+    /* the probe words of DESIGN-IN-THE-SMALL.md section 5, nothing else */
     if (off != rm->ctrl && off != rm->cfg && off != rm->pin && off != rm->clkdiv &&
-        off != rm->rx_cnt && off != rm->tx_cnt && off != rm->fifo_stat &&
+        off != rm->fifo_stat &&
         off != rm->xfer_ie && off != rm->xfer_if && off != rm->fifo_ie &&
         off != rm->fifo_if && off != rm->shift_cfg && off != rm->pin_cfg &&
         off != rm->dly_pre && off != rm->dly_post)
