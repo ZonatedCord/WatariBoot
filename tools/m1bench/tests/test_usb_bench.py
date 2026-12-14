@@ -397,6 +397,13 @@ class HostOnlyJudges(unittest.TestCase):
         self.assertEqual(checks.judge_g2_invariants(self.CNT % (0, 1, 7))[0], "FAIL")
         self.assertEqual(checks.judge_g2_invariants("WM1-DWC3 USBCMD-WRITE val=0x00000001 off=0x0040 size=4 usbcmd_writes=1\n" + self.CNT % (1, 1, 7))[0], "FAIL")
         self.assertEqual(checks.judge_g2_invariants("")[0], "SKIP")
+        # vacuous PASS guard: counters of 0 on a run where USB never started
+        z = self.CNT % (0, 0, 0)
+        self.assertEqual(checks.judge_g2_invariants(z)[0], "PASS")
+        self.assertEqual(checks.judge_g2_invariants(z, uart="Watari EL2: running\n", require_ran=True)[0], "SKIP")
+        self.assertEqual(checks.judge_g2_invariants(z, require_ran=True)[0], "SKIP")
+        self.assertEqual(checks.judge_g2_invariants(z, uart="USB: dwc3 host ok\n", require_ran=True)[0], "PASS")
+        self.assertEqual(checks.judge_g2_invariants(z, uart="WM1-USB BEGIN mode=bypass\n", require_ran=True)[0], "PASS")
 
     # U5 fails early, no hang
     def fail_uart(self, why):
@@ -421,6 +428,9 @@ class HostOnlyJudges(unittest.TestCase):
         # USBCMD written on a failure path
         self.assertEqual(checks.judge_host_fail(self.fail_uart("timeout dwc3-reset"), self.CNT % (1, 0, 3), "timeout dwc3-reset")[0], "FAIL")
         self.assertEqual(checks.judge_host_fail(self.fail_uart("x"), err, "bogus")[0], "SKIP")
+        # no counter line: FAIL for the id check (no evidence of zero writes), SKIP for the others
+        self.assertEqual(checks.judge_host_fail(self.fail_uart("unsupported"), "", "unsupported")[0], "FAIL")
+        self.assertEqual(checks.judge_host_fail(self.fail_uart("timeout xhci-ready"), "", "timeout xhci-ready")[0], "SKIP")
 
     def test_host_fail_strings_exist_in_the_driver(self):
         with open(os.path.join(ROOT, "edk2-apple/WatariM1Pkg/Drivers/WatariDwc3HostDxe/WatariDwc3HostCore.c"), encoding="utf-8") as f:
@@ -454,14 +464,20 @@ class HostOnlyJudges(unittest.TestCase):
         self.assertEqual(res[0], "PASS", res)
         self.assertIn("arrived", res[1])
         self.assertEqual(checks.judge_ac64(u + "WM1-USB dma mode=bypass result=skipped reason=ac64-0-fail-early\n")[0], "FAIL")
+        # no DMA line at all: proceeding is not shown, so SKIP (never a vacuous PASS)
+        nodma = "\n".join(l for l in u.splitlines() if not l.startswith("WM1-USB dma ")) + "\n"
+        self.assertEqual(checks.judge_ac64(nodma)[0], "SKIP")
         # AC64=1 but the DMA was skipped for an unrelated reason: not an AC64 case
         v, _ = Emu({"HF-32": "fault", "HF-33": "locked-translate-empty"}, "bypass").logs()
         self.assertEqual(checks.judge_ac64(v)[0], "SKIP")
 
     def test_ac64_from_the_host_driver_line(self):
         drv = "USB: xhci hcsparams1=0x04000840 hccparams1=0x0008fc81 AC64=1\n"
-        self.assertEqual(checks.judge_ac64(drv)[0], "PASS")
-        self.assertEqual(checks.judge_ac64(drv.replace("AC64=1", "AC64=0"))[0], "FAIL")      # no fail-early line from the driver
+        self.assertEqual(checks.judge_ac64(drv)[0], "SKIP")                                  # no DMA line: proceeding not shown
+        self.assertEqual(checks.judge_ac64(drv.replace("AC64=1", "AC64=0"))[0], "SKIP")      # the driver has no fail-early path
+        res = checks.judge_ac64("USB: xhci hccparams1=0x00087000 AC64=0\n")
+        self.assertEqual(res[0], "SKIP")
+        self.assertIn("not decisive", res[1])
         self.assertEqual(checks.judge_ac64("USB: dwc3 host FAIL unsupported\n")[0], "SKIP")
 
     # U8 storm counter

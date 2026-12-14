@@ -179,7 +179,7 @@ STORM_LIMIT = 3          # rises of one DART line per probe run; the model's own
 
 def dart_storm(qemu_err, limit=STORM_LIMIT):
     """Instances whose DART interrupt line rose more than `limit` times ('WM1-DART inst=N ... irq_rises=K' of qemu.err)."""
-    return [i for i, c in sorted(dart_counters(qemu_err).items()) if c.get("irq_rises", 0) > limit]
+    return [i for i in (0, 1) if dart_counters(qemu_err).get(i, {}).get("irq_rises", 0) > limit]
 
 
 def second_verdict(var, state):
@@ -440,9 +440,14 @@ def dwc3_counters(qemu_err):
     return {k: int(v, 0) for k, v in re.findall(r"(\w+)=(0x[0-9a-fA-F]+|\d+)", last)}
 
 
-def judge_g2_invariants(qemu_err):
+def judge_g2_invariants(qemu_err, uart=None, require_ran=False):
     """G2 safety invariant: in host mode USBCMD.R/S is never set and USBCMD is never written (usbcmd_writes=0, rs_set=0, no
-    'WM1-DWC3 USBCMD-WRITE' line). A missing counter line is SKIP, never PASS (the QEMU was killed hard or has no patch 0011)."""
+    'WM1-DWC3 USBCMD-WRITE' line). A missing counter line is SKIP, never PASS (the QEMU was killed hard or has no patch 0011).
+    Without require_ran a PASS is VACUOUS on a run where USB never started (the counters are 0 then too). With require_ran=True the
+    UART text must be given and show that a driver or probe ran ('USB: dwc3', 'USB: dart verdict' or a 'WM1-USB BEGIN' line), else SKIP."""
+    if require_ran:
+        if uart is None or not re.search(r"USB: dwc3|USB: dart verdict|^WM1-USB BEGIN", uart, flags=re.M):
+            return ("SKIP", "no USB driver or probe line in the UART log: the invariant is vacuous on a run where USB never started")
     if "WM1-DWC3 USBCMD-WRITE" in qemu_err:
         first = next(l for l in qemu_err.splitlines() if "WM1-DWC3 USBCMD-WRITE" in l)
         return ("FAIL", "USBCMD was written: %s" % first.strip())
@@ -473,9 +478,13 @@ def judge_host_fail(uart, qemu_err, want, timed_out=False):
     if inv[0] == "FAIL":
         return ("FAIL", inv[1])
     c = dwc3_counters(qemu_err)
-    if want == "unsupported" and c is not None and c.get("dwc3_writes", 0) != 0:
+    if c is None or inv[0] != "PASS":
+        if want == "unsupported":
+            return ("FAIL", "no WM1-DWC3 counter line: no evidence that nothing was written before the id check")
+        return ("SKIP", "the FAIL line is right but the counters are unknown (%s): USBCMD untouched is not shown" % inv[1])
+    if want == "unsupported" and c.get("dwc3_writes", 0) != 0:
         return ("FAIL", "dwc3_writes=%d, nothing may be written before the id check" % c["dwc3_writes"])
-    return ("PASS", "failed early with %r%s" % (fails[0].strip(), "" if inv[0] == "PASS" else "; counters unknown"))
+    return ("PASS", "failed early with %r, usbcmd_writes=0 rs_set=0" % fails[0].strip())
 
 
 def judge_no_ssdt(uart):
@@ -497,21 +506,25 @@ def _ac64_of(uart):
     """AC64 as the probe ('WM1-USB xhci ... ac64=0x..') or the host driver ('xhci hccparams1=0x.. AC64=n') printed it, or None
     [verified: el2/guest/bench/usbprobe.c:224, WatariDwc3HostCore.c:392]."""
     m = re.search(r"^WM1-USB xhci .*\bac64=(0x[0-9a-fA-F]+|\d+)", uart, flags=re.M)
-    m = m or re.search(r"\bAC64=(0x[0-9a-fA-F]+|\d+)", uart)
-    return int(m.group(1), 0) & 1 if m else None
+    if m:
+        return int(m.group(1), 0) & 1, "probe"
+    m = re.search(r"\bAC64=(0x[0-9a-fA-F]+|\d+)", uart)
+    return (int(m.group(1), 0) & 1, "driver") if m else (None, None)
 
 
 def judge_ac64(uart, above4g=True):
     """U7: AC64 = 0 with RAM above 4 GiB: the log reports ac64=0 and the DMA is skipped EARLY with reason=ac64-0-fail-early (no
     'result=arrived'); AC64 = 1 proceeds (no fail-early reason, a DMA line that is not skipped for an ac64 reason, or the init
     verdict alone when the run has no DMA line). `above4g` is the declared expectation of the run (the bench RAM base is 0x800000000)."""
-    ac = _ac64_of(uart)
+    ac, src = _ac64_of(uart)
     if ac is None:
         return ("SKIP", "no ac64 value in the log (the init failed before the capability read, or no xhci line)")
     early = "reason=ac64-0-fail-early" in uart
     arrived = re.search(r"WM1-USB dma .*result=arrived", uart) is not None
     skipped_other = re.search(r"WM1-USB dma .*result=skipped reason=(?!ac64)", uart) is not None
     if ac == 0:
+        if src == "driver":
+            return ("SKIP", "host driver logs AC64 but has no fail-early path; not decisive")
         if not above4g:
             return ("SKIP", "ac64=0 but the run declares RAM below 4 GiB: not decisive")
         if arrived:
@@ -525,7 +538,9 @@ def judge_ac64(uart, above4g=True):
         return ("PASS", "ac64=1, the DMA proceeded and arrived")
     if skipped_other:
         return ("SKIP", "ac64=1, the DMA was skipped for another reason (not an AC64 case)")
-    return ("PASS", "ac64=1, no fail-early line (the run has no DMA line, nothing contradicts proceeding)")
+    if "WM1-USB dma " not in uart:
+        return ("SKIP", "ac64=1 but no WM1-USB dma line: proceeding is not shown")
+    return ("PASS", "ac64=1, a DMA line was seen and nothing says fail-early")
 
 
 def judge_irq_storm(qemu_err, limit=STORM_LIMIT):
