@@ -8,7 +8,6 @@
 
 #include "wsh_common.h"
 
-#define WSH_PIN_MAX_ALLOWED 2u  /* the two pins of the FDT node */
 #define WSH_PIN_SETTLE_MAX_US 1000u
 
 enum wsh_trig {
@@ -20,16 +19,17 @@ enum wsh_trig {
 };
 
 /*
- * One pin controller window. The two pins sit on different controllers
- * [hypothesis H-5], so a caller normally builds one map (and one wsh_io) per
- * controller, listing only the pin that lives there.
+ * One pin controller window. The two keyboard pins sit on different controllers
+ * [hypothesis H-5]: a caller builds one map (and one wsh_io) per controller and
+ * names only the pin that lives there, so the other pin number can never be
+ * used on that window.
  *
  * Start from a copy of wsh_pinmap_v1 and fill allowed_pins, n_allowed, win_len
  * and mode; the functions never modify the map. A zeroed map refuses everything.
  */
 typedef struct wsh_pinmap {
     const uint32_t *allowed_pins;
-    uint32_t n_allowed;                 /* 1..WSH_PIN_MAX_ALLOWED */
+    uint32_t n_allowed;                 /* must be 1 */
     enum wsh_mode mode;                 /* in: >= probe; out: >= poll; irq_*: irq */
     bool usable;                        /* false while the rows are ASM: writes refused */
     uint32_t win_len;                   /* mapped length in bytes; no access past it */
@@ -49,11 +49,13 @@ extern const wsh_pinmap wsh_pinmap_v1;
 
 /*
  * Every refusal happens before any access:
- *   WSH_E_PARAM    null argument or callback, pin not in the allowed set, bad trigger
+ *   WSH_E_PARAM    null argument or callback, pin not the allowed one, bad mode or trigger
  *   WSH_E_NOTREADY mode too low
  *   WSH_E_REGMAP   table not usable (writes), bad row, register outside the window
  * Writes read-modify-write the pin's own register, wait once, read back:
  *   WSH_E_TIMEOUT  the read-back does not show what was written
+ * A register that reads all ones is WSH_E_TIMEOUT: before a write nothing is
+ * written, and wsh_pin_in leaves *level untouched.
  */
 wsh_err wsh_pin_out(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin, bool level);
 wsh_err wsh_pin_in(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin, bool *level);

@@ -22,6 +22,8 @@ struct fake {
     uint64_t last_rd, last_wr;
     uint32_t last_wval;
     bool oob;
+    bool dead;             /* every read returns all ones */
+    bool die_on_wr;        /* the block goes dead at the first write */
 };
 
 static uint32_t f_rd(void *ctx, uint64_t off)
@@ -29,6 +31,7 @@ static uint32_t f_rd(void *ctx, uint64_t off)
     struct fake *f = ctx;
     f->n_rd++;
     f->last_rd = off;
+    if (f->dead) return 0xffffffffu;
     if (off % 4 || off / 4 >= NREGS) { f->oob = true; return 0xffffffffu; }
     return f->reg[off / 4];
 }
@@ -37,6 +40,7 @@ static void f_wr(void *ctx, uint64_t off, uint32_t v)
 {
     struct fake *f = ctx;
     f->n_wr++;
+    f->dead = f->dead || f->die_on_wr;
     f->last_wr = off;
     f->last_wval = v;
     f->wr_stall_seen = f->n_stall;
@@ -56,18 +60,27 @@ static void f_stall(void *ctx, uint32_t us)
 
 static struct fake fk;
 static wsh_io io;
-static const uint32_t pins[2] = { EN_PIN, RDY_PIN };
+static const uint32_t en_pins[1] = { EN_PIN };
+static const uint32_t rdy_pins[1] = { RDY_PIN };
 
 static wsh_pinmap map(void)
 {
     memset(&fk, 0, sizeof fk);
     io = (wsh_io){ &fk, f_rd, f_wr, f_now, f_stall };
     wsh_pinmap pm = {
-        .allowed_pins = pins, .n_allowed = 2, .mode = WSH_MODE_IRQ, .usable = true,
+        .allowed_pins = en_pins, .n_allowed = 1, .mode = WSH_MODE_IRQ, .usable = true,
         .win_len = NREGS * 4, .base_off = 0, .stride = 4, .out_bit = 1, .in_bit = 2,
         .irq_mode_shift = 8, .irq_mode_mask = 0x7, .irq_off_code = 0,
         .trig_code = { 1, 2, 3, 4 }, .irq_ack_mask = 1u << 20, .settle_us = 5,
     };
+    return pm;
+}
+
+/* The same fake window, mapped for the ready pin. */
+static wsh_pinmap rmap(void)
+{
+    wsh_pinmap pm = map();
+    pm.allowed_pins = rdy_pins;
     return pm;
 }
 
@@ -89,17 +102,27 @@ static void all_refuse(const wsh_pinmap *pm, uint32_t pin, wsh_err want)
 static void test_foreign_pin(void)
 {
     wsh_pinmap pm = map();
+    all_refuse(&pm, RDY_PIN, WSH_E_PARAM); /* the other keyboard pin, other window */
     all_refuse(&pm, 14, WSH_E_PARAM);
     all_refuse(&pm, 0, WSH_E_PARAM);
     all_refuse(&pm, 0xffffffffu, WSH_E_PARAM);
-    pm.n_allowed = 1;
-    all_refuse(&pm, RDY_PIN, WSH_E_PARAM);
-    pm.n_allowed = 0;
-    all_refuse(&pm, EN_PIN, WSH_E_PARAM);
-    pm.n_allowed = 3;                      /* more than the FDT node can name */
+    pm = rmap();
     all_refuse(&pm, EN_PIN, WSH_E_PARAM);
     pm = map();
+    pm.n_allowed = 0;
+    all_refuse(&pm, EN_PIN, WSH_E_PARAM);
+    static const uint32_t both[2] = { EN_PIN, RDY_PIN };
+    pm.allowed_pins = both;                /* two pins on one window */
+    pm.n_allowed = 2;
+    all_refuse(&pm, EN_PIN, WSH_E_PARAM);
+    all_refuse(&pm, RDY_PIN, WSH_E_PARAM);
+    pm = map();
     pm.allowed_pins = NULL;
+    all_refuse(&pm, EN_PIN, WSH_E_PARAM);
+    pm = map();
+    pm.mode = (enum wsh_mode)(WSH_MODE_IRQ + 1);
+    all_refuse(&pm, EN_PIN, WSH_E_PARAM);
+    pm.mode = (enum wsh_mode)-1;
     all_refuse(&pm, EN_PIN, WSH_E_PARAM);
 }
 
@@ -126,11 +149,11 @@ static void test_null(void)
 static void test_mode(void)
 {
     for (int m = WSH_MODE_OFF; m <= WSH_MODE_IRQ; m++) {
-        wsh_pinmap pm = map();
+        wsh_pinmap pm = map(), rm = rmap();
         bool lvl;
-        pm.mode = (enum wsh_mode)m;
+        pm.mode = rm.mode = (enum wsh_mode)m;
         if (m < WSH_MODE_PROBE) {
-            CHECK(wsh_pin_in(&io, &pm, RDY_PIN, &lvl) == WSH_E_NOTREADY);
+            CHECK(wsh_pin_in(&io, &rm, RDY_PIN, &lvl) == WSH_E_NOTREADY);
             CHECK(untouched());
         }
         if (m < WSH_MODE_POLL) {
@@ -138,13 +161,13 @@ static void test_mode(void)
             CHECK(untouched());
         }
         if (m < WSH_MODE_IRQ) {
-            CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, WSH_TRIG_LEVEL_LOW) == WSH_E_NOTREADY);
-            CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_E_NOTREADY);
-            CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_NOTREADY);
+            CHECK(wsh_pin_irq_enable(&io, &rm, RDY_PIN, WSH_TRIG_LEVEL_LOW) == WSH_E_NOTREADY);
+            CHECK(wsh_pin_irq_mask(&io, &rm, RDY_PIN) == WSH_E_NOTREADY);
+            CHECK(wsh_pin_irq_ack(&io, &rm, RDY_PIN) == WSH_E_NOTREADY);
             CHECK(untouched());
         }
         if (m >= WSH_MODE_PROBE)
-            CHECK(wsh_pin_in(&io, &pm, RDY_PIN, &lvl) == WSH_OK);
+            CHECK(wsh_pin_in(&io, &rm, RDY_PIN, &lvl) == WSH_OK);
         if (m >= WSH_MODE_POLL)
             CHECK(wsh_pin_out(&io, &pm, EN_PIN, true) == WSH_OK);
     }
@@ -152,15 +175,15 @@ static void test_mode(void)
 
 static void test_usable(void)
 {
-    wsh_pinmap pm = map();
+    wsh_pinmap pm = map(), rm = rmap();
     bool lvl;
-    pm.usable = false;
+    pm.usable = rm.usable = false;
     CHECK(wsh_pin_out(&io, &pm, EN_PIN, true) == WSH_E_REGMAP);
-    CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, WSH_TRIG_LEVEL_LOW) == WSH_E_REGMAP);
-    CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
-    CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
+    CHECK(wsh_pin_irq_enable(&io, &rm, RDY_PIN, WSH_TRIG_LEVEL_LOW) == WSH_E_REGMAP);
+    CHECK(wsh_pin_irq_mask(&io, &rm, RDY_PIN) == WSH_E_REGMAP);
+    CHECK(wsh_pin_irq_ack(&io, &rm, RDY_PIN) == WSH_E_REGMAP);
     CHECK(untouched());
-    CHECK(wsh_pin_in(&io, &pm, RDY_PIN, &lvl) == WSH_OK);  /* G1b reads are how rows get measured */
+    CHECK(wsh_pin_in(&io, &rm, RDY_PIN, &lvl) == WSH_OK);  /* G1b reads are how rows get measured */
     CHECK(fk.n_rd == 1 && fk.n_wr == 0);
 }
 
@@ -208,11 +231,11 @@ static void test_readback(void)
     fk.stuck = 1u << 1;
     CHECK(wsh_pin_out(&io, &pm, EN_PIN, true) == WSH_E_TIMEOUT);
     CHECK(fk.n_wr == 1 && fk.n_rd == 2 && fk.n_stall == 1);   /* one wait, no retry */
-    pm = map();
+    pm = rmap();
     fk.stuck = 0x700;
     CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, WSH_TRIG_LEVEL_HIGH) == WSH_E_TIMEOUT);
     CHECK(fk.n_wr == 1 && fk.n_stall == 1);
-    pm = map();
+    pm = rmap();
     fk.reg[RDY_PIN] = 0x300;
     fk.stuck = 0x700;
     CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_E_TIMEOUT);
@@ -220,7 +243,7 @@ static void test_readback(void)
 
 static void test_in(void)
 {
-    wsh_pinmap pm = map();
+    wsh_pinmap pm = rmap();
     bool lvl = false;
     fk.reg[RDY_PIN] = 1u << 2;
     CHECK(wsh_pin_in(&io, &pm, RDY_PIN, &lvl) == WSH_OK && lvl);
@@ -231,7 +254,7 @@ static void test_in(void)
 
 static void test_irq(void)
 {
-    wsh_pinmap pm = map();
+    wsh_pinmap pm = rmap();
     for (int t = 0; t < WSH_TRIG_COUNT; t++) {
         fk.reg[RDY_PIN] = 0xf0000706u;
         CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, (enum wsh_trig)t) == WSH_OK);
@@ -240,7 +263,7 @@ static void test_irq(void)
     CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_OK);
     CHECK(fk.reg[RDY_PIN] == 0xf0000006u);
 
-    pm = map();
+    pm = rmap();
     CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, WSH_TRIG_COUNT) == WSH_E_PARAM);
     CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, (enum wsh_trig)-1) == WSH_E_PARAM);
     pm.trig_code[WSH_TRIG_EDGE_RISING] = pm.irq_off_code;   /* no code for this trigger */
@@ -250,7 +273,7 @@ static void test_irq(void)
 
 static void test_ack(void)
 {
-    wsh_pinmap pm = map();
+    wsh_pinmap pm = rmap();
     uint32_t ack = pm.irq_ack_mask;
     fk.w1c = ack;
     /* Other writes must not clear a pending interrupt by writing the bit back. */
@@ -260,7 +283,10 @@ static void test_ack(void)
     CHECK(wsh_pin_out(&io, &pm, RDY_PIN, true) == WSH_OK);
     CHECK(fk.reg[RDY_PIN] == (ack | 2u));
 
+    uint32_t rd = fk.n_rd, wr = fk.n_wr, st = fk.n_stall;
     CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_OK);
+    CHECK(fk.n_rd == rd + 2 && fk.n_wr == wr + 1 && fk.n_stall == st + 1);
+    CHECK(fk.wr_stall_seen == st);
     CHECK(fk.reg[RDY_PIN] == 2u);
     CHECK(fk.last_wval == (ack | 2u));
 
@@ -270,29 +296,29 @@ static void test_ack(void)
 
 static void test_bad_rows(void)
 {
-    wsh_pinmap pm = map();
+    wsh_pinmap pm = rmap();
     pm.irq_mode_mask = 0;                  /* unknown field: no irq writes */
     CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, WSH_TRIG_LEVEL_LOW) == WSH_E_REGMAP);
     CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
-    pm = map();
+    pm = rmap();
     pm.irq_ack_mask = 0;
     CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
-    pm = map();
+    pm = rmap();
     pm.irq_mode_shift = 32;
     CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
-    pm = map();
+    pm = rmap();
     pm.irq_mode_shift = 30;                /* field runs past bit 31 */
     CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
-    pm = map();
+    pm = rmap();
     pm.irq_off_code = 8;                   /* does not fit the field */
     CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
-    pm = map();
+    pm = rmap();
     pm.trig_code[WSH_TRIG_LEVEL_LOW] = 8;
     CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, WSH_TRIG_LEVEL_LOW) == WSH_E_REGMAP);
     pm = map();
     pm.out_bit = 32;
     CHECK(wsh_pin_out(&io, &pm, EN_PIN, true) == WSH_E_REGMAP);
-    pm = map();
+    pm = rmap();
     pm.in_bit = 32;
     bool lvl;
     CHECK(wsh_pin_in(&io, &pm, RDY_PIN, &lvl) == WSH_E_REGMAP);
@@ -305,6 +331,19 @@ static void test_bad_rows(void)
     pm = map();
     pm.settle_us = WSH_PIN_SETTLE_MAX_US + 1;
     CHECK(wsh_pin_out(&io, &pm, EN_PIN, true) == WSH_E_REGMAP);
+    /* Ack bits on top of a driven bit: refused by every write, the ack included. */
+    pm = map();
+    pm.irq_ack_mask = 1u << pm.out_bit;    /* the set-over-ack check of a write */
+    CHECK(wsh_pin_out(&io, &pm, EN_PIN, true) == WSH_E_REGMAP);
+    CHECK(wsh_pin_irq_ack(&io, &pm, EN_PIN) == WSH_E_REGMAP);
+    pm = rmap();
+    pm.out_cfg_mask = 0x30;
+    pm.irq_ack_mask = 0x20;
+    CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
+    pm = rmap();
+    pm.irq_ack_mask = 1u << 9;             /* inside the mode field */
+    CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
+    CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
     CHECK(untouched());
 }
 
@@ -321,7 +360,7 @@ static void test_offset(void)
     pm.base_off = 0xfffffffcu;
     pm.win_len = 0xffffffffu;
     all_refuse(&pm, max[0], WSH_E_REGMAP);
-    pm = map();
+    pm = rmap();
     pm.base_off = 0xfffffff0u;             /* base + 4 * 13 wraps in 32 bits */
     all_refuse(&pm, RDY_PIN, WSH_E_REGMAP);
     pm = map();
@@ -335,12 +374,38 @@ static void test_offset(void)
     pm = map();
     pm.stride = 0;                         /* every pin would share one register */
     all_refuse(&pm, EN_PIN, WSH_E_REGMAP);
-    pm = map();
-    pm.stride = 6;
-    all_refuse(&pm, EN_PIN, WSH_E_REGMAP);
+    pm = rmap();
+    pm.stride = 6;                         /* 6 * 13 is inside the window: only alignment refuses */
+    CHECK(6u * RDY_PIN + 4u <= pm.win_len);
+    all_refuse(&pm, RDY_PIN, WSH_E_REGMAP);
     pm = map();
     pm.base_off = 2;
     all_refuse(&pm, EN_PIN, WSH_E_REGMAP);
+}
+
+static void test_dead_block(void)
+{
+    wsh_pinmap pm = map();
+    fk.dead = true;                        /* unpowered: level=true would look written */
+    CHECK(wsh_pin_out(&io, &pm, EN_PIN, true) == WSH_E_TIMEOUT);
+    CHECK(fk.n_rd == 1 && fk.n_wr == 0);
+    pm = rmap();
+    fk.dead = true;
+    bool lvl = false;
+    CHECK(wsh_pin_in(&io, &pm, RDY_PIN, &lvl) == WSH_E_TIMEOUT && !lvl);
+    CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, WSH_TRIG_LEVEL_LOW) == WSH_E_TIMEOUT);
+    CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_E_TIMEOUT);
+    CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_TIMEOUT);
+    CHECK(fk.n_wr == 0 && fk.n_stall == 0);
+
+    pm = map();                            /* dies after the write */
+    fk.die_on_wr = true;
+    CHECK(wsh_pin_out(&io, &pm, EN_PIN, true) == WSH_E_TIMEOUT);
+    CHECK(fk.n_wr == 1);
+    pm = rmap();
+    fk.die_on_wr = true;
+    CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_TIMEOUT);
+    CHECK(fk.n_wr == 1);
 }
 
 static void test_v1_table(void)
@@ -352,12 +417,12 @@ static void test_v1_table(void)
     CHECK(wsh_pinmap_v1.mode == WSH_MODE_OFF);
 
     /* As a G1b caller would use it: reads work, writes stay refused. */
-    pm.allowed_pins = pins;
-    pm.n_allowed = 2;
+    pm.allowed_pins = rdy_pins;
+    pm.n_allowed = 1;
     pm.win_len = NREGS * 4;
     pm.mode = WSH_MODE_IRQ;
     bool lvl;
-    CHECK(wsh_pin_out(&io, &pm, EN_PIN, true) == WSH_E_REGMAP);
+    CHECK(wsh_pin_out(&io, &pm, RDY_PIN, true) == WSH_E_REGMAP);
     CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
     CHECK(untouched());
     CHECK(wsh_pin_in(&io, &pm, RDY_PIN, &lvl) == WSH_OK);
@@ -377,6 +442,7 @@ int main(void)
     test_ack();
     test_bad_rows();
     test_offset();
+    test_dead_block();
     test_v1_table();
     if (failures) {
         printf("test_pin: %d failure(s)\n", failures);

@@ -2,20 +2,20 @@
 /* spihid-pin, see wsh_pin.h. Freestanding, no state: everything comes from the map. */
 #include "wsh_pin.h"
 
+/* A block without power or clock reads all ones [hypothesis]: nothing is concluded from it. */
+#define PIN_DEAD UINT32_MAX
+
 /* Checks shared by every entry point. No access happens here. */
 static wsh_err pin_reg(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin,
                        enum wsh_mode need, uint64_t *off)
 {
     if (!io || !io->rd32 || !pm || !pm->allowed_pins ||
-        pm->n_allowed == 0 || pm->n_allowed > WSH_PIN_MAX_ALLOWED)
+        pm->n_allowed != 1 || (unsigned)pm->mode > WSH_MODE_IRQ)
         return WSH_E_PARAM;
     if (need > WSH_MODE_PROBE && (!io->wr32 || !io->stall_us))
         return WSH_E_PARAM;
 
-    bool allowed = false;
-    for (uint32_t i = 0; i < pm->n_allowed; i++)
-        allowed = allowed || pm->allowed_pins[i] == pin;
-    if (!allowed)
+    if (pm->allowed_pins[0] != pin)
         return WSH_E_PARAM;
 
     if (pm->mode < need)
@@ -40,10 +40,13 @@ static wsh_err pin_update(const wsh_io *io, const wsh_pinmap *pm, uint64_t off,
     if (set & pm->irq_ack_mask)
         return WSH_E_REGMAP;
     uint32_t v = io->rd32(io->ctx, off);
+    if (v == PIN_DEAD)
+        return WSH_E_TIMEOUT;
     v &= ~(set | pm->irq_ack_mask);  /* writing a pending bit back would acknowledge it */
     io->wr32(io->ctx, off, v | value);
     io->stall_us(io->ctx, pm->settle_us);
-    return (io->rd32(io->ctx, off) & set) == value ? WSH_OK : WSH_E_TIMEOUT;
+    v = io->rd32(io->ctx, off);
+    return v != PIN_DEAD && (v & set) == value ? WSH_OK : WSH_E_TIMEOUT;
 }
 
 wsh_err wsh_pin_out(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin, bool level)
@@ -70,7 +73,10 @@ wsh_err wsh_pin_in(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin, bool *l
         return e;
     if (pm->in_bit > 31)
         return WSH_E_REGMAP;
-    *level = (io->rd32(io->ctx, off) >> pm->in_bit) & 1u;
+    uint32_t v = io->rd32(io->ctx, off);
+    if (v == PIN_DEAD)
+        return WSH_E_TIMEOUT;
+    *level = (v >> pm->in_bit) & 1u;
     return WSH_OK;
 }
 
@@ -110,10 +116,17 @@ wsh_err wsh_pin_irq_ack(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin)
     wsh_err e = pin_reg(io, pm, pin, WSH_MODE_IRQ, &off);
     if (e != WSH_OK)
         return e;
-    if (pm->irq_ack_mask == 0)
+    /* The ack bits must not be any bit that another operation drives. */
+    uint32_t s = pm->irq_mode_shift;
+    if (pm->irq_ack_mask == 0 || pm->out_bit > 31 || s > 31 ||
+        (pm->irq_ack_mask &
+         ((UINT32_C(1) << pm->out_bit) | pm->out_cfg_mask | (pm->irq_mode_mask << s))))
         return WSH_E_REGMAP;
-    io->wr32(io->ctx, off, io->rd32(io->ctx, off) | pm->irq_ack_mask);
+    uint32_t v = io->rd32(io->ctx, off);
+    if (v == PIN_DEAD)
+        return WSH_E_TIMEOUT;
+    io->wr32(io->ctx, off, v | pm->irq_ack_mask);
     io->stall_us(io->ctx, pm->settle_us);
-    (void)io->rd32(io->ctx, off);  /* completes the posted write; not judged (wsh_pin.h) */
-    return WSH_OK;
+    /* Completes the posted write. The ack bit is not judged (wsh_pin.h). */
+    return io->rd32(io->ctx, off) == PIN_DEAD ? WSH_E_TIMEOUT : WSH_OK;
 }
