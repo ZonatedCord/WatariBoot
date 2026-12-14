@@ -174,6 +174,14 @@ def dart_counters(qemu_err):
     return out
 
 
+STORM_LIMIT = 3          # rises of one DART line per probe run; the model's own table gives at most one per fault
+
+
+def dart_storm(qemu_err, limit=STORM_LIMIT):
+    """Instances whose DART interrupt line rose more than `limit` times ('WM1-DART inst=N ... irq_rises=K' of qemu.err)."""
+    return [i for i, c in sorted(dart_counters(qemu_err).items()) if c.get("irq_rises", 0) > limit]
+
+
 def second_verdict(var, state):
     """Verdict of the second DART: HF-61 stream-disabled leaves it with no enabled stream, so nothing is in bypass."""
     if var.get("HF-61") != "stream-disabled" or state in ("error-pending", "no-bypass-support"):
@@ -379,11 +387,159 @@ def judge_usb(uart, qemu_err, meta):
                 bad.append("irq777 still high after the acknowledge (%s)" % d["words"].get("mode"))
             if d["kv"].get("irq781") != want781:
                 bad.append("irq781=%s want %s (%s)" % (d["kv"].get("irq781"), want781, d["words"].get("mode")))
-        storms = [i for i in (0, 1) if cnt.get(i, {}).get("irq_rises", 0) > 3]
+        storms = dart_storm(qemu_err)
         if storms:
             bad.append("the DART line rose more than 3 times on instance(s) %s (a storm)" % storms)
         res["U8"] = ("PASS" if not bad else "FAIL", "; ".join(bad) or "AIC levels 777 and 781 as expected, no storm")
     return res
+
+
+# ---------------------------------------------------------------------------------------------------------------------------
+# Part 3b: host-only judges for the U-checks that read a log and need no new model (docs/design/watari-usb/BENCH-STATUS.md).
+# Pure functions over the UART text and qemu.err text; each returns (verdict, detail) with the same verdict words as above. They are
+# NOT wired into a run script (run-usb-g1b.sh and run-usb-g2.sh keep their own grep judges); the formats they read are
+# [verified: source] where a source line is cited and [hypothesis] otherwise, to be calibrated by the next bench run.
+
+# Boot refusals of the layer: the FATAL text of usb_windows_parse() [verified: el2/boot/usb_windows.c:133, :180], printed by
+# fatal_msg() as "Watari EL2: FATAL: <why>" then "Watari EL2: halted" [verified: el2/boot/main.c:123-131].
+REFUSALS = {
+    "dma": ("wel2.usb=dma refused", "G3"),                       # el2/boot/usb_windows.c:133
+    "host-nogate": ("wel2.usb=host refused", "wel2.usb.gate=G2"),  # el2/boot/usb_windows.c:180
+}
+# What the host driver prints when the init fails: "USB: dwc3 host FAIL <why>" [verified: WatariDwc3HostCore.c:91 and the Fail calls
+# at :314 (timeout dwc3-reset), :361 (timeout xhci-ready), :272 ("unsupported gsnpsid=0x..", the id check). The host driver has ONE xHCI wait
+# (HCH=1 and CNR=0), so HF-55 hch-never-set and cnr-stuck both read "timeout xhci-ready" here; only the probe says "timeout xhci-halt".
+HOST_FAIL_WHY = ("unsupported", "timeout dwc3-reset", "timeout xhci-ready")
+
+
+def judge_refusal(uart, which="dma"):
+    """U2 (and the G2 safety invariant 'wel2.usb=dma is refused'): the layer must stop at boot with a FATAL line naming the refusal,
+    halt, and let no USB code run afterwards (no 'USB: dwc3' driver line, no 'WM1-USB BEGIN' probe line, no 'USB-READER start')."""
+    head, token = REFUSALS[which]
+    fatal = [l for l in uart.splitlines() if "Watari EL2: FATAL: " in l]
+    if not fatal:
+        return ("FAIL", "no 'Watari EL2: FATAL: ' line: the layer did not refuse wel2.usb mode '%s'" % which)
+    if head not in fatal[0] or token not in fatal[0]:
+        return ("FAIL", "the FATAL line does not name '%s' and '%s': %s" % (head, token, fatal[0].strip()))
+    if "Watari EL2: halted" not in uart:
+        return ("FAIL", "refused but no 'Watari EL2: halted' line (the layer must stop)")
+    late = [m for m in ("USB: dwc3", "WM1-USB BEGIN", "USB-READER start") if m in uart]
+    if late:
+        return ("FAIL", "USB code ran after the FATAL: %s" % ", ".join(late))
+    return ("PASS", "refused at boot: %s" % fatal[0].split("FATAL: ", 1)[1].strip()[:90])
+
+
+def dwc3_counters(qemu_err):
+    """The last 'WM1-DWC3 xhci_reads=... usbcmd_writes=N rs_set=N dwc3_writes=N ...' exit line of qemu.err as {name: int}, or None
+    [verified: tools/qemu-watari/patches/0011-hw-arm-wm1-dwc3-g2-registers-and-write-log.patch, the fprintf at line 154]."""
+    last = None
+    for m in re.finditer(r"^WM1-DWC3 (xhci_reads=.*)$", qemu_err, flags=re.M):
+        last = m.group(1)
+    if last is None:
+        return None
+    return {k: int(v, 0) for k, v in re.findall(r"(\w+)=(0x[0-9a-fA-F]+|\d+)", last)}
+
+
+def judge_g2_invariants(qemu_err):
+    """G2 safety invariant: in host mode USBCMD.R/S is never set and USBCMD is never written (usbcmd_writes=0, rs_set=0, no
+    'WM1-DWC3 USBCMD-WRITE' line). A missing counter line is SKIP, never PASS (the QEMU was killed hard or has no patch 0011)."""
+    if "WM1-DWC3 USBCMD-WRITE" in qemu_err:
+        first = next(l for l in qemu_err.splitlines() if "WM1-DWC3 USBCMD-WRITE" in l)
+        return ("FAIL", "USBCMD was written: %s" % first.strip())
+    c = dwc3_counters(qemu_err)
+    if c is None or "usbcmd_writes" not in c or "rs_set" not in c:
+        return ("SKIP", "no 'WM1-DWC3 xhci_reads=... usbcmd_writes= rs_set=' counter line")
+    if c["usbcmd_writes"] != 0 or c["rs_set"] != 0:
+        return ("FAIL", "usbcmd_writes=%d rs_set=%d, both must be 0 in host mode" % (c["usbcmd_writes"], c["rs_set"]))
+    return ("PASS", "usbcmd_writes=0 rs_set=0, no USBCMD-WRITE line")
+
+
+def judge_host_fail(uart, qemu_err, want, timed_out=False):
+    """U5 'fails early, no hang': a host-init failure variant must print 'USB: dwc3 host FAIL <want>', never 'USB: dwc3 host ok', stay
+    out of the guest-side hang (the run was not killed by the timeout and the layer or the driver reached its end text), keep USBCMD
+    untouched, and for 'unsupported' have written nothing to the DWC3 (the id check comes first)."""
+    if want not in HOST_FAIL_WHY:
+        return ("SKIP", "unknown failure variant %r" % want)
+    if "USB: dwc3 host ok" in uart:
+        return ("FAIL", "'USB: dwc3 host ok' although the variant must fail (%s)" % want)
+    fails = re.findall(r"USB: dwc3 host FAIL (.*)", uart)
+    if not fails:
+        return ("HANG" if timed_out else "SKIP", "no 'USB: dwc3 host FAIL' line (timed_out=%s)" % int(bool(timed_out)))
+    if not fails[0].startswith(want):
+        return ("FAIL", "FAIL reason %r, want %r" % (fails[0].strip(), want))
+    if timed_out and "Watari EL2: halted" not in uart and "USB: host init done" not in uart:
+        return ("HANG", "the FAIL line is there but the run still timed out without an end text")
+    inv = judge_g2_invariants(qemu_err)
+    if inv[0] == "FAIL":
+        return ("FAIL", inv[1])
+    c = dwc3_counters(qemu_err)
+    if want == "unsupported" and c is not None and c.get("dwc3_writes", 0) != 0:
+        return ("FAIL", "dwc3_writes=%d, nothing may be written before the id check" % c["dwc3_writes"])
+    return ("PASS", "failed early with %r%s" % (fails[0].strip(), "" if inv[0] == "PASS" else "; counters unknown"))
+
+
+def judge_no_ssdt(uart):
+    """U5 'no SSDT is installed in a test build': no line of the log says a USB SSDT was installed, published or loaded. No SSDT
+    driver exists in the tree yet [verified: grep of edk2-apple/WatariM1Pkg/Drivers, only WatariM1RamDiskDxe mentions an NVDIMM SSDT, which is
+    not USB], so this judge only has to stay green until one does; its line pattern is [hypothesis]. SKIP if the USB code never ran."""
+    ran = ("USB: dwc3" in uart) or ("WM1-USB BEGIN" in uart) or ("USB: dart verdict" in uart) or ("USB-READER" in uart)
+    if not ran:
+        return ("SKIP", "no USB driver or probe line (the USB code did not run)")
+    bad = [l.strip() for l in uart.splitlines()
+           if re.search(r"ssdt", l, re.I) and re.search(r"usb|xhci|dwc3|pnp0d1[05]|WatariUsbSsdt", l, re.I)
+           and not re.search(r"\b(no|not|without|skipped)\b", l, re.I)]
+    if bad:
+        return ("FAIL", "a USB SSDT line in a test build: %s" % bad[0][:90])
+    return ("PASS", "no USB SSDT line in the log")
+
+
+def _ac64_of(uart):
+    """AC64 as the probe ('WM1-USB xhci ... ac64=0x..') or the host driver ('xhci hccparams1=0x.. AC64=n') printed it, or None
+    [verified: el2/guest/bench/usbprobe.c:224, WatariDwc3HostCore.c:392]."""
+    m = re.search(r"^WM1-USB xhci .*\bac64=(0x[0-9a-fA-F]+|\d+)", uart, flags=re.M)
+    m = m or re.search(r"\bAC64=(0x[0-9a-fA-F]+|\d+)", uart)
+    return int(m.group(1), 0) & 1 if m else None
+
+
+def judge_ac64(uart, above4g=True):
+    """U7: AC64 = 0 with RAM above 4 GiB: the log reports ac64=0 and the DMA is skipped EARLY with reason=ac64-0-fail-early (no
+    'result=arrived'); AC64 = 1 proceeds (no fail-early reason, a DMA line that is not skipped for an ac64 reason, or the init
+    verdict alone when the run has no DMA line). `above4g` is the declared expectation of the run (the bench RAM base is 0x800000000)."""
+    ac = _ac64_of(uart)
+    if ac is None:
+        return ("SKIP", "no ac64 value in the log (the init failed before the capability read, or no xhci line)")
+    early = "reason=ac64-0-fail-early" in uart
+    arrived = re.search(r"WM1-USB dma .*result=arrived", uart) is not None
+    skipped_other = re.search(r"WM1-USB dma .*result=skipped reason=(?!ac64)", uart) is not None
+    if ac == 0:
+        if not above4g:
+            return ("SKIP", "ac64=0 but the run declares RAM below 4 GiB: not decisive")
+        if arrived:
+            return ("FAIL", "ac64=0 with RAM above 4 GiB yet a DMA arrived: the driver did not fail early")
+        if not early:
+            return ("FAIL", "ac64=0 with RAM above 4 GiB and no 'reason=ac64-0-fail-early' line (fails late, or not at all)")
+        return ("PASS", "ac64=0, DMA skipped early (ac64-0-fail-early)")
+    if early:
+        return ("FAIL", "ac64=1 but the log says ac64-0-fail-early")
+    if arrived:
+        return ("PASS", "ac64=1, the DMA proceeded and arrived")
+    if skipped_other:
+        return ("SKIP", "ac64=1, the DMA was skipped for another reason (not an AC64 case)")
+    return ("PASS", "ac64=1, no fail-early line (the run has no DMA line, nothing contradicts proceeding)")
+
+
+def judge_irq_storm(qemu_err, limit=STORM_LIMIT):
+    """U8 storm counter (model side): the DART line (AIC hwirq 781) must not rise more than `limit` times per instance in one run.
+    Counter 'irq_rises' of the exit line 'WM1-DART inst=N writes=.. irq_rises=K ..' [verified: patch 0010 line 520-521]. The layer
+    side ('no storm over 10 000 injected fires', the vSPI) is not observable here and needs the layer (see BENCH-STATUS.md)."""
+    cnt = dart_counters(qemu_err)
+    if not cnt or all("irq_rises" not in c for c in cnt.values()):
+        return ("SKIP", "no 'WM1-DART inst=N ... irq_rises=' line in qemu.err")
+    storms = dart_storm(qemu_err, limit)
+    rises = {i: c.get("irq_rises", 0) for i, c in sorted(cnt.items())}
+    if storms:
+        return ("FAIL", "the DART line rose more than %d times on instance(s) %s (a storm): %s" % (limit, storms, rises))
+    return ("PASS", "irq_rises %s, none above %d" % (rises, limit))
 
 
 def judge_run(run_dir, conform_check=None):
