@@ -81,11 +81,10 @@ TMO=${TMO:-900}
 FBARG="wel2.fb=layer"; FBDTB=(); MONOPT=(-monitor none); SOCK=""
 VERDICT_RE="Watari EL2: halted|USB: dwc3 host ok|USB: dwc3 host FAIL"
 if [ "$SHOT" = 1 ]; then
-    FBARG="wel2.fb=guest"; FBDTB=(--fb 1024x768); SOCK="$RUN/mon.sock"; rm -f "$SOCK"
-    MONOPT=(-monitor "unix:$SOCK,server,nowait")
+    FBARG="wel2.fb=guest"; FBDTB=(--fb 1024x768)   # SOCK and MONOPT are set once $RUN exists (below)
     VERDICT_RE="Watari EL2: halted|USB: dwc3 host FAIL"   # host ok is not the end: wait for the hold line and the screenshot
 fi
-GUESTBIN="${FD:-$WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-usbhost-g2.fd}"
+GUESTBIN="${FD:-$WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-usbhost.fd}"
 [ -f "$GUESTBIN" ] || { echo "ERROR: $GUESTBIN missing: tools/build-edk2-m1.sh --bgr8 --usbhost (then FD=<the .fd>)" >&2; exit 2; }
 
 pgrep -f qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time)" >&2; exit 2; }
@@ -98,6 +97,7 @@ cleanup() { [ -n "$QPID" ] && kill -0 "$QPID" 2>/dev/null && kill -9 "$QPID" 2>/
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 RUN="$RUNS/$CASE-$(date -u +%Y%m%dT%H%M%SZ)"
+if [ "$SHOT" = 1 ]; then SOCK="$RUN/mon.sock"; MONOPT=(-monitor "unix:$SOCK,server,nowait"); fi
 mkdir -p "$RUN"
 RAM_BASE=0x800000000
 GUEST=$(( RAM_BASE + 0x2000000 + 0x280000 ))
