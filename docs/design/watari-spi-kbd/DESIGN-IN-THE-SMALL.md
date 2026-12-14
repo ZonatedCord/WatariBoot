@@ -74,9 +74,14 @@ wsh_err wsh_ctrl_xfer(wsh_ctrl *c, const uint8_t *tx /*may be null: idle bytes*/
 ### 2.2 `spihid-pin`
 ```c
 typedef struct wsh_pinmap {
-    const uint32_t *allowed_pins; uint32_t n_allowed;   /* the two pins of the FDT node */
+    const uint32_t *allowed_pins; uint32_t n_allowed;   /* exactly 1: this window's pin of the FDT node */
+    enum wsh_mode mode;                                 /* in >= probe, out >= poll, irq_* irq */
+    bool usable;                                        /* false while the rows are ASM: writes refused */
+    uint32_t win_len;                                   /* no access past the mapped window */
     uint32_t base_off, stride;                          /* per-pin register at base_off + stride * pin */
     uint32_t out_bit, in_bit, irq_mode_shift, irq_mode_mask;  /* ASM until measured */
+    uint32_t out_cfg_mask, out_cfg_val;                 /* forced when driving; 0/0 = none */
+    uint32_t irq_off_code, trig_code[WSH_TRIG_COUNT], irq_ack_mask, settle_us;
 } wsh_pinmap;
 
 wsh_err wsh_pin_out(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin, bool level);
@@ -85,8 +90,8 @@ wsh_err wsh_pin_irq_enable(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin,
 wsh_err wsh_pin_irq_mask  (const wsh_io *io, const wsh_pinmap *pm, uint32_t pin);
 wsh_err wsh_pin_irq_ack   (const wsh_io *io, const wsh_pinmap *pm, uint32_t pin);
 ```
-- Pre: `pin` equals one of the two pins named in the FDT node (the function takes the allowed set in `pm`; any other pin -> `WSH_E_PARAM`, no access). Writes need mode >= poll (`out`) or irq (`irq_*`).
-- Post: read-modify-write of the pin's own register only; read-back must show the new level, else `WSH_E_TIMEOUT` after one bounded wait.
+- Pre: one map per controller window; `pin` equals the single allowed pin of `pm`, taken from the FDT node (any other pin, or `n_allowed != 1` -> `WSH_E_PARAM`, no access). Writes need mode >= poll (`out`) or irq (`irq_*`).
+- Post: read-modify-write of the pin's own register only; read-back must show the new level, else `WSH_E_TIMEOUT` after one bounded wait. A register reading all ones (unpowered block) is `WSH_E_TIMEOUT`, with no write if it is seen before one.
 - The pin register layout is Linux-driver knowledge and is **unmeasured** [hypothesis H-5]; the `wsh_pinmap` is a table with `ASM` rows until G1b reads a pin whose level is known (the ready pin level against the device state).
 
 ### 2.3 `spihid-core` (protocol, sans-I/O)
