@@ -62,7 +62,7 @@ Non-goals
 | FR-12 | The AIC interrupts of the mode `irq` (the SPI3 line and the pin-controller group line of the ready pin) are forwarded only while allowed in `intr_map`; every other line stays denied | existing `intr_map` (data rows) |
 | FR-13 | Every step prints one compact result line through the hypercall console (panel); a failure names the step; nothing relies on RAM after a reset | all modules |
 | FR-14 | The bench models the SPI3 controller (at its real address), a fake SPI HID keyboard device, the pin lines and AIC 617, and runs the matrix of TEST-STRATEGY, including a Windows PE run in which a typed key reaches a program | bench part (separate subsystem) |
-| FR-15 | The loader scans the whole boot-argument string and refuses `wel2.spi=poll\|irq` without the matching `--gate`; it runs the ADT-derived power check before `kboot_boot` and passes `wel2.spi.powered=<mask>`; the layer is fatal without the matching `wel2.spi.gate=` token | `watari-load.py` (extension), `spi-windows` |
+| FR-15 | The loader scans the whole boot-argument string and refuses `wel2.spi=probe\|poll\|irq` without the matching `--gate G1b\|G2\|G5`; it runs the ADT-derived power check before `kboot_boot` and passes `wel2.spi.powered=<mask>`; the layer is fatal without the matching `wel2.spi.gate=` token | `watari-load.py` (extension), `spi-windows` |
 | FR-16 | (stage 2) A second VHF child carries the trackpad as a relative pointer; the multitouch-enable step and the record format are measured, not assumed | `WatariSpiHid.sys`, `spihid-core` |
 
 ## 6. Non-functional requirements
@@ -78,7 +78,7 @@ Non-goals
 | NFR-8 Latency | A key press appears within 50 ms in `poll` mode (polling period at most 10 ms) [hypothesis: acceptable for typing; measured at G4] | driver |
 
 ## 7. Success metrics
-- M-1 (G1) The G1 table is complete (every ADT field and PMGR state of FR-1) with zero writes, and the window table, the pin numbers and the interrupt trigger are filled with `[HW]` values.
+- M-1 (G1) The G1 table is complete (every ADT field and PMGR state of FR-1) with zero writes, and the window table, the pin numbers, the controller roles and the interrupt **line numbers** are filled with `[HW]` values. The ADT gives numbers only, not the trigger [verified: R: `el2/vgic/intr_map.c` comment on `INTR_TRIG_UNKNOWN`]: the trigger is measured at G5, or Marco accepts level as for ANS/DWC3 (Q-12).
 - M-2 (G3) A key typed on the laptop appears as a character on the panel in the EDK2 test build, 100 of 100 presses of a fixed phrase.
 - M-3 (G4) In Windows Setup on the real M1, the language page is advanced and a typed text field shows the typed characters, with the driver loaded from our own image and no cable attached.
 - M-4 (bench) Host tests all pass; the bench Windows PE run types a phrase through the fake device with zero lost or duplicated characters over 1 000 presses.

@@ -120,7 +120,7 @@ const char *spi_windows_parse(const char *cmdline, struct wel2_spi_cfg *cfg);   
 int spi_windows_map(struct wel2_pt *pt, const struct wel2_spi_cfg *cfg, unsigned *used_before, unsigned *used_after);
 int spi_windows_gfdt_fill(struct wel2_gfdt_spi *out, const struct wel2_spi_cfg *cfg);
 ```
-- Tokens: `wel2.spi=off|probe|poll|irq`, `wel2.spi.gate=G2|G5`, `wel2.spi.powered=<hex mask: bit0 spi3, bit1 sio, bit2 spi_p, bit3 pinctrl>`, `wel2.spi.layout=<hex>` (ADT value passed by the loader). Refusals follow the USB parser: duplicate token, unknown option, `poll` without `G2`, `irq` without `G5`, `powered` missing or incomplete for the mode, any token with mode `off`.
+- Tokens: `wel2.spi=off|probe|poll|irq`, `wel2.spi.gate=G1b|G2|G5`, `wel2.spi.powered=<hex mask: bit0 spi3, bit1 sio, bit2 spi_p, bit3 pinctrl>`, `wel2.spi.layout=<hex>` (ADT value passed by the loader). Refusals follow the USB parser: duplicate token, unknown option, `probe` without `G1b`, `poll` without `G2`, `irq` without `G5`, `powered` missing or incomplete for the mode, any token with mode `off`.
 - Pre (`map`): `pt` initialised; Post: each selected window Device-nGnRnE, 16 KB aligned, read-only in `probe`, read-write per the table of ARCHITECTURE 4; returns 0 or a negative `WEL2_SPI_E_*` (`E_MODE`, `E_ALIGN`, `E_POOL`, `E_MAP`).
 - Pool: the stage-2 pool has 19 of 24 tables used on the M1 map; the USB windows may take up to 2 more per controller [verified: R: `docs/design/watari-usb/TASKS.md` U-5]; three more granules for SPI can need up to 3 new level-3 tables, so the pool is checked and, if short, grown in the same change (task K-5).
 

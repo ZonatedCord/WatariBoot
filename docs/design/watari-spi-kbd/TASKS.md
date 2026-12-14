@@ -9,9 +9,9 @@
 
 | Gate | Name | Needs | Writes to hardware? | Exit criterion |
 |---|---|---|---|---|
-| **G0** | Design review | this design | no | Marco answers Q-1..Q-9 (at least Q-1..Q-4) and accepts PRD, ARCHITECTURE and the four ADR drafts |
+| **G0** | Design review | this design | no | Marco answers Q-1..Q-12 (at least Q-1..Q-4) and accepts PRD, ARCHITECTURE and the four ADR drafts |
 | **G1** | Read-only host day: ADT + PMGR | G0, backup, Marco + Ciani, m1n1 proxy | **no** (reads of the host's ADT copy and PMGR registers) | `ehw4` A0..A5 table complete; window table, pin numbers, interrupt numbers, reference clock and layout code filled with `[HW]`; the four power states known |
-| **G1b** | `wel2.spi=probe`: guest reads | G1 shows all domains on; Marco's yes (Q-5) | **no** (read-only windows; word whitelist) | register values of the whitelist and the two pin levels printed and graded against H-1; shown to Marco |
+| **G1b** | `wel2.spi=probe`: guest reads | G1 shows all domains on; Marco's yes (Q-5) | **no write, but the read-only claim rests on assumed offsets**: a wrong offset (H-1, H-11) could be a FIFO pop or a read-to-clear. First run: **pin levels plus only the words G1 confirms**; the remaining whitelist words need Marco's explicit acceptance of the residual risk (Q-5) | values printed and graded against H-1; shown to Marco |
 | **G2** | `wel2.spi=poll`: first writes, EDK2 test driver | G1b graded; Marco's yes | **yes**: the enable pin, SPI3 registers | reset pulse, handshake, accepted descriptors printed; raw packets captured; CRC variant and request order graded |
 | **G3** | Key echo in EDK2 | G2 PASS | yes (same as G2) | a typed fixed phrase appears on the panel, 100 of 100; ready-line behaviour recorded |
 | **G4** | **Windows Setup keyboard (polling)** | G3 PASS; bench S10-S12 PASS; driver built and test-signed; image with driver folder; Marco's yes | yes | Setup's language page advanced and a text field filled **from the laptop keyboard, nothing plugged in** (the goal of 2026-12-14) |
@@ -54,8 +54,8 @@ S1, S2 and S6 run side by side; S3 follows S1 and S2; the documents (ADR updates
 | K-8 | `WatariSpiKbdProbeDxe` (test build, `-D WATARI_M1_SPIKBD`): the G1b whitelist reader, then the G2 reset/discovery/echo; build-script check that production does not contain it | S2 | 6 h | no | driver, build check |
 | K-9 | Bench part 4 model: `watari-spi3`, fake HID device with options of TEST-STRATEGY 3, pin lines, AIC 617 wiring; bench checks S1-S9 as scripts. Authored by an agent that does not read K-1..K-3 | S3 | 12 h | no (bench only) | model patches, checks, report |
 | K-10 | Procedure `docs/procedures/m3a-spikbd-g1-readonly.md` (G1) and `m3a-spikbd-g1b.md` (G1b): backup rule, abort rules, photo lines | S2 | 3 h | no | procedures |
-| K-11 | **G1 day:** run `ehw4`, record `re/m3a-spikbd-measurements.md`, fill the window table and the pin/interrupt rows; update `intr_map` data rows only after the trigger is `[HW]` | S4 | day | **G1** | measurement note, table updates |
-| K-12 | Decide and set up the Windows driver build environment (WDK, signing, build VM) per Q-3; record in `docs/INSTALLED.md` and `tools/uninstall-watari.sh` | S6 | 4 h + install | **backup + Marco's consent** | environment note |
+| K-11 | **G1 day:** run `ehw4`, record `re/m3a-spikbd-measurements.md`, fill the window table and the pin/interrupt rows; G1 gives line numbers only; update `intr_map` data rows only when the trigger is measured at G5 or Marco accepts level (Q-12) | S4 | day | **G1** | measurement note, table updates |
+| K-12 | Decide and set up the Windows driver build environment (WDK, signing, build VM) per Q-3; the persistent WDK build disk is a **separate image** (the test VM is `snapshot=on`), recorded in `docs/INSTALLED.md` and removable by `tools/uninstall-watari.sh` | S6 | 4 h + install | **backup + Marco's consent** | environment note |
 | K-13 | `WatariSpiHid.sys` (KMDF + VHF): glue over the libraries, INF with `vhf` lower filter, test-signed package; static analysis and Driver Verifier on the bench VM | S6 | 12 h | no | driver package |
 | K-14 | `tools/spi-kbd/make-setup-media.sh`: driver folder and answer-file fragment (`windowsPE` pass driver path) onto the winram image; the DISM-into-`boot.wim` fallback as a second option, run in the bench VM; BCD `testsigning` helper | S6 | 6 h | no | tool, README |
 | K-15 | Bench Windows PE run S10-S12 (single QEMU slot) | S7 | 4 h | no | report |

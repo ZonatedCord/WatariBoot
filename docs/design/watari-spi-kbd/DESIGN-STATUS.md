@@ -30,21 +30,22 @@
 - Consistency: mode names (`off|probe|poll|irq`), gate names (G0-G8), module names and the window table agree across documents; the three ADR draft names match the PRD header.
 - Not run: no build, no test, no QEMU (this session writes documents only).
 
-## Blocking questions
-- (none) Nothing in the design is blocked; Q-3 and Q-4 gate the start of K-12 and the G1 outcome respectively.
+## Questions that gate the start of work
+- **Q-3** (Windows driver build environment) gates the start of K-12 and the whole Windows side. Q-4 gates the outcome of G1 only if the domains are off. No question blocks the design itself (no blocking question in the Morasca sense).
 
 ## Non-blocking questions for Marco (decisions stay his)
 - **Q-1 Order: Windows-first or firmware-first?** Proposed: Windows-first (Setup needs only the Windows driver); the EDK2 test driver exists anyway as the proving ground. (Answers kbd-note question 3.)
 - **Q-2 Does the firmware need the keyboard (ConIn)?** Proposed: defer (G8, optional); an unattended boot entry never reads a key. Microsoft requires Simple Text Input on systems with a built-in keyboard [verified: R: `docs/design/watari-edk2-m1/DESIGN.md:140`], so it stays an M3b item in RISKS R-E14 of that design. (kbd-note question 2.)
 - **Q-3 Windows driver build environment.** Options: (a) WDK inside a Windows ARM64 VM with a persistent build disk (the test VM is `snapshot=on`, so a separate persistent image is needed); (b) cross-compiling on the Mac against WDK headers (needs the WDK package downloaded onto the Mac); (c) a Windows machine of Ciani's. Each needs the **backup rule** and Marco's explicit consent before any download. Trade-offs: (a) is the project's stated tool-VM approach [verified: R: `docs/adr/draft-phase0-experimental.md`]; (b) is faster to iterate but unproven here; (c) leaves the Mac clean. This is the longest-lead item (RISKS R-8).
 - **Q-4 If the SPI3 power domains are off at hand-over** (G1 A1): may the host proxy power them before the hand-over (a PMGR write, a new gate)? Or does the keyboard stay external-only? Not needed if they are on.
-- **Q-5 G1b reads.** May a guest-side read of a whitelist of SPI3 words and the two pin levels run on a hardware day? The earlier note judged unknown reads "not justified" [verified: R: `re/m3b-inherited-state.md:174`]; this design makes them safe by a whitelist, but the call is Marco's. (kbd-note question 5.)
+- **Q-5 G1b reads.** The read-only claim rests on assumed offsets (H-1, H-11): a wrong offset could be a FIFO pop or a read-to-clear. Proposed: the first run reads pin levels plus only words G1 confirms. Does Marco accept the residual risk for the remaining whitelist words? The earlier note judged unknown reads "not justified" [verified: R: `re/m3b-inherited-state.md:174`]; this design makes them safe by a whitelist, but the call is Marco's. (kbd-note question 5.)
 - **Q-6 ACPI `_HID`.** A vendor-prefix ID is needed; ACPI IDs are assigned through a registry. Proposed: a private placeholder (`WBHI0001`) for development, a registered one only if the project is distributed. Marco decides the name.
 - **Q-7 Protocol source.** May we read **public documentation** and **permissively licensed** descriptions (if they exist) for facts about the SPI HID transport, or only our own measurements? Nothing from GPL code. Proposed: public docs yes; anything found only in another project's code stays a hypothesis until we measure it. (kbd-note question 4.)
-- **Q-8 Setup injection route.** Proposed: answer-file driver path on our own RAM-disk image (no change to Microsoft's `boot.wim`); DISM into `boot.wim` only as a fallback. See ADR setup-injection.
+- **Q-8 Setup injection route.** Proposed: answer-file driver path on our own RAM-disk image (no change to Microsoft's `boot.wim`); DISM into `boot.wim` only as a fallback. See ADR setup-injection. Note the primary route needs a **modified BCD copy** (`testsigning`), which deviates from the winram design's unchanged BCD (`docs/design/watari-winram/DESIGN.md:59`): Marco accepts or rejects that deviation here.
 - **Q-9 Scope of keys in the first release.** Proposed: letters, digits, modifiers, Tab, Return, Esc, Backspace, arrows; **no** Fn/Globe layer, function-row media keys or backlight in G4.
 - **Q-10 Trackpad in Setup.** Proposed: relative pointer with click (G6) is enough; no Precision Touchpad now.
 - **Q-11 Priority against watari-usb G2/G3.** The two share hardware days and the proxy cable; the keyboard needs no USB. Does Marco want the SPI G1 read-only day merged into the next planned hardware day (it is free: reads of the host's own ADT copy)?
+- **Q-12 Interrupt trigger.** The ADT gives only line numbers. Measure the trigger at G5, or accept level as for ANS/DWC3 for 617 and the pin-group line?
 
 ## Hypotheses to be measured (H-1..H-12)
 Each came from a secondary description of another team's working driver on a related board (j313 / M1 Air and a T6000 machine, not j293). That source may not be cited here (project rule of 2026-12-14); nothing below is a fact until measured on our machine or read in a primary source. The design treats each as a **table row or an option**, never as a literal.
