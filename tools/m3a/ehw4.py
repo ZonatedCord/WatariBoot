@@ -21,16 +21,20 @@ F-29). The connection itself (m1n1's own UartInterface / ProxyUtils, the same co
 
 Output: a text report, ending with the G1 table (field, value, tag). Tags: HW = read from this machine (its ADT copy or a PMGR word);
 hypothesis = our interpretation; MISSING = not found. Values of identifying properties are never printed (name and length only);
-/options is names and lengths only.
+/options is names and lengths only. The serial device name (it contains the target's serial number) is redacted from every message,
+exception text and traceback.
 
-Exit codes: 0 done; 1 no proxy; 2 refused (a block not ACTIVE, ADT disagreement, PMGR table untrusted, a gate that cannot be derived,
-or spi3 / its ipd child missing) or usage error; 3 a read faulted (stop the day).
+Exit codes: 0 done; 1 no connection to the proxy (no register was read), and only that; 2 refused (a block not confirmed ACTIVE, ADT
+disagreement, PMGR table untrusted, a gate or a pin controller that cannot be derived, spi3 or its ipd child missing) or usage error;
+3 a read faulted, or anything failed after the connection (timeout, lost link, bug): stop the day, registers may have been read.
 Usage: python3 ehw4.py [--step A0 ...] [--out FILE] ; python3 ehw4.py --dry-run   (no proxy at all)
 """
 import argparse
 import importlib.util
 import os
+import re
 import sys
+import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -43,7 +47,19 @@ def _load_ehw3():
     return m
 
 
-e3 = _load_ehw3()
+DEVICE_RE = re.compile(r"/dev/(cu|tty)\.\S+")
+
+
+def scrub(s):
+    """The serial device name carries the target's serial number: never print it."""
+    return DEVICE_RE.sub(r"/dev/\1.<redacted>", str(s))
+
+
+try:
+    e3 = _load_ehw3()
+except Exception as _e:                             # not a connection failure: must not look like exit 1
+    print("ehw4: cannot load ehw3.py / ehw2.py from %s: %s" % (HERE, scrub(_e)), file=sys.stderr)
+    sys.exit(2)
 e2 = e3.e2
 fmt = e3.fmt_addr
 
@@ -247,19 +263,36 @@ class Ehw4:
         return out
 
     def pin_controllers(self):
-        """The pin-controller nodes whose power matters: the AP one (by address), the nub one (by name) and every one spi3 refers to."""
-        ph = self.phandles()
-        referred = []
-        for _rel, _k, refs in self.references():
-            for h, _t, _a in refs or []:
-                if h in ph:
+        """(nodes, reasons): the pin-controller nodes whose power matters (the AP one by address, the nub one by name, every one spi3
+        or a child refers to) and why that set cannot be trusted (empty list = every reference was resolved)."""
+        ph, gpios, bad, referred = self.phandles(), self.gpio_nodes(), [], []
+        for rel, k, refs in self.references():
+            if refs is None:
+                bad.append("%s %s cannot be decoded" % (rel, k))
+                continue
+            for h, tag, _a in refs:
+                if h not in ph:
+                    bad.append("%s %s: phandle 0x%x names no node" % (rel, k, h))
+                elif any(ph[h] is g for g in gpios):
                     referred.append(ph[h])
+                elif tag == "GPIO" or "gpio" in k.lower():
+                    bad.append("%s %s: %s is not recognised as a pin controller" % (rel, k, self.path_of(ph[h])))
+        if not referred:
+            bad.append("no GPIO reference of spi3 resolves to a pin controller")
+        for rel, n in self.spi_family():
+            w = words(n._properties.get("interrupt-parent"))
+            if w and w[0] not in ph:
+                bad.append("%s interrupt-parent: phandle 0x%x names no node" % (rel, w[0]))
+            elif w and any(ph[w[0]] is g for g in gpios):
+                referred.append(ph[w[0]])
+        if not any(node_name(n) == NUB_GPIO_NAME for n in gpios):
+            bad.append("no %s node in the ADT" % NUB_GPIO_NAME)
         out = []
-        for n in self.gpio_nodes():
+        for n in gpios:
             r = regs(n)
             if (r and r[0][0] == PINCTRL_AP_ADDR) or node_name(n) == NUB_GPIO_NAME or any(n is x for x in referred):
                 out.append(n)
-        return out
+        return out, bad
 
     def path_of(self, n):
         p = getattr(n, "_path", None)
@@ -328,7 +361,7 @@ class Ehw4:
             self.say("A1 SKIPPED: hard stop (%s)" % self.hard)
             self.add("A1", "power state", "not read (hard stop)", "MISSING")
             return
-        static = {}
+        static, assumed = {}, []
         for nm in STATIC_PS:
             k, off = e2.PS[nm]
             assert k == 0
@@ -345,6 +378,7 @@ class Ehw4:
                     return False
                 self.say("  A1 %s: no clock-gates property in the ADT [hypothesis: always-on domain]" % label)
                 self.add("A1", "%s clock-gates" % label, "none in the ADT: assumed always on", "hypothesis")
+                assumed.append(label)
                 return True
             ok = True
             for gid, gname, addr in ents:
@@ -353,15 +387,20 @@ class Ehw4:
 
         spi3_ok = node_ok(find(self.adt, SPI3_PATH), "spi3", True) and static["spi3"]
         pin_ok = static["gpio"]
-        for n in self.pin_controllers():
+        nodes, unresolved = self.pin_controllers()
+        for n in nodes:
             pin_ok = node_ok(n, node_name(n), False) and pin_ok
-        bits = {BIT_SPI3: spi3_ok, BIT_SIO: static["sio"] and static["sio_cpu"], BIT_SPI_P: static["spi_p"], BIT_PINCTRL: pin_ok}
+        for why in unresolved:
+            self.problem("A1", "pin controllers: %s" % why)
+        bits = {BIT_SPI3: spi3_ok, BIT_SIO: static["sio"] and static["sio_cpu"], BIT_SPI_P: static["spi_p"],
+                BIT_PINCTRL: pin_ok and not unresolved}
         self.mask = sum(1 << b for b, ok in bits.items() if ok)
         for b, ok in bits.items():
-            self.add("A1", "block %s" % MASK_NAMES[b], "ACTIVE" if ok else "NOT-ACTIVE")
+            state = "ACTIVE" if ok else "NOT-VERIFIED" if b == BIT_PINCTRL and unresolved else "NOT-ACTIVE"
+            self.add("A1", "block %s" % MASK_NAMES[b], state, "hypothesis" if b == BIT_PINCTRL and assumed else "HW")
             if not ok:
-                self.problem("A1", "block %s is not ACTIVE (PS words above)" % MASK_NAMES[b])
-        self.add("A1", "powered mask (bit0 spi3, bit1 sio, bit2 spi_p, bit3 pinctrl)", "0x%x" % self.mask)
+                self.problem("A1", "block %s is not confirmed ACTIVE (lines above)" % MASK_NAMES[b])
+        self.add("A1", "powered mask (bit0 spi3, bit1 sio, bit2 spi_p, bit3 pinctrl)", "0x%x" % self.mask, "hypothesis" if assumed else "HW")
 
     # -- ADT dump
     def dump(self, step, label, n):
@@ -498,6 +537,7 @@ def run(p, adt, steps, guard_skip_silent, guard_off, out, trail=None):
     lines = []
 
     def say(s=""):
+        s = scrub(s)
         lines.append(s)
         if out:
             out(s)
@@ -505,25 +545,35 @@ def run(p, adt, steps, guard_skip_silent, guard_off, out, trail=None):
     steps = [s for s in STEP_ORDER if s in steps or s == "A0"]
     R = Ehw4(adt, say)
     say("== ehw4: read-only; hardware reads only in step A1, PMGR words only; steps %s ==" % " ".join(steps))
-    code, guard_set = 0, False
+    code, guard_set, step = 0, False, "A0"
     try:
-        for s in steps:
-            if s == "A1" and not R.hard:
+        for step in steps:
+            if step == "A1" and not R.hard:
+                guard_set = True                            # restore even if the call below fails half way
                 p.set_exc_guard(guard_skip_silent)          # BEFORE the first read
-                guard_set = True
                 R.rd = e3.FaultReader(p, trail)
-            getattr(R, s.lower())()
+            getattr(R, step.lower())()
         R.print_table(steps)
         code = 2 if R.problems else 0
         say("done: %d PMGR reads, %d refusal(s)%s" % (R.rd.reads if R.rd else 0, len(R.problems), "  -> exit 2" if R.problems else ""))
         for pr in R.problems:
             say("  refused: %s" % pr)
-    except e3.StopDay as e:
+    except (Exception, KeyboardInterrupt) as e:
         code = 3
-        say("STOP: %s. The day stops: do not retry; power-cycle the target; record the register read last (stderr trail)." % e)
+        if not isinstance(e, e3.StopDay):
+            say(traceback.format_exc().rstrip())
+        say("STOP in step %s: %s %s" % (step, type(e).__name__, e))
+        last = R.rd.last if R.rd else None
+        say("  register read last: %s" % ("%s %s" % (fmt(last[0]), last[1]) if last else "none"))
+        say("  The day stops: do not retry; power-cycle the target.")
+        R.print_table(steps[:steps.index(step)])
     finally:
         if guard_set:
-            p.set_exc_guard(guard_off)
+            try:
+                p.set_exc_guard(guard_off)
+            except (Exception, KeyboardInterrupt) as e:
+                code = 3
+                say("WARNING: the exception guard was not restored (%s %s): power-cycle the target." % (type(e).__name__, e))
     return code, lines, R
 
 
@@ -557,15 +607,16 @@ def main(argv=None):
     ap.add_argument("--out", help="also write the text report to this file")
     a = ap.parse_args(argv)
     steps = a.step or list(STEP_ORDER)
-    f = None
+    f, connected = None, False
 
     def out(s):
+        s = scrub(s)
         print(s, flush=True)
         if f:
             print(s, file=f, flush=True)        # host-side report file
 
     def trail(s):
-        print(s, file=sys.stderr, flush=True)
+        print(scrub(s), file=sys.stderr, flush=True)
     try:
         f = open(a.out, "w") if a.out else None
         if a.dry_run:
@@ -578,11 +629,15 @@ def main(argv=None):
             raw = M1N1Proxy(iface, debug=False)
             bootstrap_port(iface, raw)
             adt = ProxyUtils(raw).adt
-        except Exception as e:
-            print("ehw4: cannot open the m1n1 proxy: %s %s" % (type(e).__name__, e), file=sys.stderr)
+        except (Exception, KeyboardInterrupt) as e:
+            trail("ehw4: cannot open the m1n1 proxy: %s %s" % (type(e).__name__, e))
             return 1
+        connected = True
         code, _lines, _r = run(e3.ReadOnlyProxy(raw), adt, steps, GUARD.SKIP | GUARD.SILENT, GUARD.OFF, out, trail)
         return code
+    except (Exception, KeyboardInterrupt):          # never let Python print an unredacted traceback or exit 1
+        trail(traceback.format_exc().rstrip())
+        return 3 if connected else 2
     finally:
         if f:
             f.close()

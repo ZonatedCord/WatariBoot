@@ -35,11 +35,11 @@ Even a pin level rests on an assumed pin register layout [hypothesis H-5]. The l
 6. No retry on the same day after a hang, halt or unexplained reset.
 
 ## S1: power state again (runnable with the G1 files)
-On the host, set up as in the G1 procedure ("Host setup"), then:
+On the host, run the whole "Host setup" block of the G1 procedure (again after every boot of the target), then:
 ```sh
 cd "$HOSTDIR/work/spikbd-g1"
 PATH="$HOSTDIR/venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" PYTHONPATH="$HOSTDIR/work/m1n1-main/proxyclient" \
-  python3 ehw4.py --step A1 2>&1 | tee "$HOSTDIR/work/photos/ehw4-g1b-pmgr.txt"
+  python3 ehw4.py --step A1 2>&1 | tee "$HOSTDIR/work/photos/ehw4-g1b-pmgr-$(date +%H%M%S).txt"
 echo "exit=${pipestatus[1]}"
 ```
 Go on only with `exit=0` and `powered mask ... | 0xf`. Anything else: stop; powering a domain is Q-4's gate, not this day's.
@@ -75,4 +75,6 @@ Before S3: fresh m1n1 boot, stopwatch video running, Marco's "go" in chat.
 Name `HHMMSS-spikbd-g1b-<what>.jpg` in `$HOSTDIR/work/photos/`, list and hash them before any power off (as in the G1 procedure), store under `$WATARI_DATA/hw-photos/<date>-spikbd-g1b/`.
 
 ## After the day
+Before copying any `.txt`, log or photo content into the repository, read it through for identifying data (serial numbers, MAC addresses, the serial device name).
+
 Grade each value against H-1, H-2, H-5 and H-7 in `re/m3a-spikbd-measurements.md`; a register-map row becomes `HW` only when a measured value confirms it (DESIGN-IN-THE-SMALL section 1). Show the table to Marco. **G2 (the first writes) needs its own yes and its own procedure.**

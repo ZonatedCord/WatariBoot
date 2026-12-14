@@ -14,6 +14,7 @@ import os
 import struct
 import sys
 import tempfile
+import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("ehw4", os.path.join(HERE, "ehw4.py"))
@@ -122,7 +123,8 @@ NUB_ADDR = 0x23d1f0000                              # invented
 
 
 def adt(parsed=True, spi_gates=(52,), spi_addr=e4.SPI3_ADDR, ap_addr=e4.PINCTRL_AP_ADDR, ipd=True, spi=True, bad_table=False,
-        function_parsed=False, clock_ids=True):
+        function_parsed=False, clock_ids=True,
+        nub=True, nub_gated=True, kid_extra=None):
     devs = [Cont(flags=f, psidx=i, id2=did, name=nm, parents=tuple(list(par) + [0] * (2 - len(par))))
             for i, (did, nm, f, par, _off) in enumerate(PSDEV)]
     ent = [Cont(ridx=0, roff=off) for _d, _n, _f, _p, off in PSDEV]
@@ -142,6 +144,8 @@ def adt(parsed=True, spi_gates=(52,), spi_addr=e4.SPI3_ADDR, ap_addr=e4.PINCTRL_
     kid_props = {"compatible": ["ipd-synthetic"], "function-enable": en, "function-ready": u32(PH_NUB, four("GPIO"), 13, 0),
                  "interrupts": [13], "interrupt-parent": u32(PH_NUB), "AAPL,phandle": 0x40, "serial-number": SERIAL.encode(),
                  "kblang-calibration": b"\x01\x00\x00\x00", "trackpad-calibration": bytes(range(256))}
+    kid_props.update(kid_extra or {})
+    kid_props = {k: v for k, v in kid_props.items() if v is not None}
     kids = [Node("/arm-io/spi3/ipd", [], kid_props)] if ipd else []
     sp = {"compatible": ["spi-1,spimc"], "interrupts": [617], "clock-gates": list(spi_gates) if parsed else u32(*spi_gates), "AAPL,phandle": 0x41}
     if clock_ids:
@@ -153,6 +157,11 @@ def adt(parsed=True, spi_gates=(52,), spi_addr=e4.SPI3_ADDR, ap_addr=e4.PINCTRL_
              Node("/options", [], {"boot-args": b"secretvalue\0", "other": 1})]
     if spi:
         nodes += [Node("/arm-io/spi3", [(spi_addr, 0x4000)], sp, kids)] + kids
+    if not nub:
+        nodes = [n for n in nodes if n.name != "nub-gpio"]
+    for n in nodes:
+        if n.name == "nub-gpio" and not nub_gated:
+            del n._properties["clock-gates"]
     return Adt(nodes)
 
 
@@ -235,8 +244,97 @@ check(code == 0 and len(p.reads()) == 6 and "== A2" not in text, "A1 only: the s
 
 # ---- a fault stops the day
 code, text, p, R = go(fault=(A["spi_p"],))
-check(code == 3 and p.reads()[-1] == A["spi_p"] and p.log[-1] == ("guard", "OFF") and "STOP:" in text and "== A2" not in text,
+check(code == 3 and p.reads()[-1] == A["spi_p"] and p.log[-1] == ("guard", "OFF") and "STOP in step A1" in text and "== A2" not in text and "== G1 table" in text,
       "faulting read: exit 3, nothing after it, guard restored")
+
+# ---- pin controllers that cannot be resolved are never silently skipped
+for label, kw, needle in (
+        ("nub node missing", dict(nub=False), "no nub-gpio node"),
+        ("unknown phandle", dict(kid_extra={"function-ready": u32(0x99, four("GPIO"), 13, 0)}), "phandle 0x99 names no node"),
+        ("undecodable reference", dict(kid_extra={"function-ready": b"\x01\x02\x03"}), "function-ready cannot be decoded"),
+        ("GPIO reference to a node that is no pin controller", dict(kid_extra={"function-ready": u32(0x41, four("GPIO"), 1)}), "not recognised"),
+        ("no reference at all", dict(kid_extra={"function-enable": None, "function-ready": None, "interrupt-parent": None}), "no GPIO reference"),
+        ("unknown interrupt-parent", dict(kid_extra={"interrupt-parent": u32(0x98)}), "phandle 0x98 names no node")):
+    code, text, p, R = go(adt(**kw), steps=["A1"])
+    check(code == 2 and R.mask == 0x7 and needle in text and table(R, "block pin controllers") == [("NOT-VERIFIED", "HW")],
+          "%s: exit 2, pinctrl bit cleared" % label)
+code, text, p, R = go(adt(nub_gated=False))
+mrow = [t for _s, f, _v, t in R.table if f.startswith("powered mask")]
+check(code == 0 and R.mask == 0xf and mrow == ["hypothesis"] and table(R, "block pin controllers") == [("ACTIVE", "hypothesis")],
+      "a gate assumed always-on: mask and pin block tagged hypothesis")
+code, text, p, R = go()
+check([t for _s, f, _v, t in R.table if f.startswith("powered mask")] == ["HW"], "nothing assumed: mask tagged HW")
+
+# ---- golden output (TEST-STRATEGY 4.5); regenerate with EHW4_UPDATE_GOLDEN=1
+gold = os.path.join(HERE, "testdata", "ehw4-golden.txt")
+text = go()[1] + "\n"
+if os.environ.get("EHW4_UPDATE_GOLDEN"):
+    with open(gold, "w") as f:
+        f.write(text)
+check(text == open(gold).read(), "full report on the synthetic ADT equals testdata/ehw4-golden.txt")
+
+# ---- main() with a fake m1n1: device name redacted, failures after the connection are exit 3, exit 1 is connection only
+DEV = "/dev/cu.usbmodemTESTSERIAL0001"
+
+
+def fake_m1n1(open_error=None, read_error=None, off_error=None):
+    class Proxy(FakeProxy):
+        def __init__(self, _iface, debug=False):
+            super().__init__({})
+
+        def set_exc_guard(self, mode):
+            if mode == 0 and off_error:
+                raise off_error
+
+        def read32(self, a):
+            if read_error and a == A["spi_p"]:
+                raise read_error
+            return super().read32(a)
+
+    def uart():
+        if open_error:
+            raise open_error
+    mods = {"m1n1": types.ModuleType("m1n1"), "m1n1.proxy": types.ModuleType("m1n1.proxy"), "m1n1.proxyutils": types.ModuleType("m1n1.proxyutils")}
+    mods["m1n1.proxy"].__dict__.update(UartInterface=uart, M1N1Proxy=Proxy, GUARD=types.SimpleNamespace(OFF=0, SKIP=1, SILENT=2))
+    mods["m1n1.proxyutils"].__dict__.update(bootstrap_port=lambda i, p: None, ProxyUtils=lambda p: types.SimpleNamespace(adt=adt()))
+    return mods
+
+
+def run_main(mods, argv=()):
+    o, e = io.StringIO(), io.StringIO()
+    sys.modules.update(mods)
+    try:
+        with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e):
+            rc = e4.main(list(argv))
+    finally:
+        for k in mods:
+            del sys.modules[k]
+    return rc, o.getvalue() + e.getvalue()
+
+
+rc, t = run_main(fake_m1n1(open_error=OSError("could not open port %s: busy" % DEV)))
+check(rc == 1 and "TESTSERIAL" not in t and "/dev/cu.<redacted>" in t, "connection error: exit 1, device name redacted")
+rc, t = run_main(fake_m1n1(read_error=TimeoutError("timeout on %s" % DEV), off_error=TimeoutError("still dead %s" % DEV)))
+check(rc == 3 and "TESTSERIAL" not in t, "read timeout then dead link: exit 3, device name redacted (traceback included)")
+check("== G1 table" in t and "register read last: %s PS static spi_p" % e3.fmt_addr(A["spi_p"]) in t and "guard was not restored" in t
+      and "PMGR base" in t, "read timeout: table so far and last read printed, failed guard restore reported")
+rc, t = run_main(fake_m1n1(off_error=TimeoutError(DEV)))
+check(rc == 3 and "TESTSERIAL" not in t, "guard restore fails after a good run: exit 3")
+rc, t = run_main(fake_m1n1())
+check(rc == 0, "fake m1n1, all well: exit 0")
+real_run = e4.run
+
+
+def boom(*_a, **_k):
+    raise RuntimeError("bug near /dev/tty.usbmodemTESTSERIAL0001")
+
+
+e4.run = boom
+rc, t = run_main(fake_m1n1())
+e4.run = real_run
+check(rc == 3 and "Traceback" in t and "TESTSERIAL" not in t and "/dev/tty.<redacted>" in t, "unexpected exception: exit 3, redacted traceback")
+rc, t = run_main({}, ["--dry-run", "--out", "/nonexistent-dir/x"])
+check(rc == 2, "--out that cannot be opened: exit 2, not 1")
 
 # ---- the wrapper and the source
 w = e3.ReadOnlyProxy(FakeProxy({}))

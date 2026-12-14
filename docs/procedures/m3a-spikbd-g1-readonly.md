@@ -37,7 +37,8 @@ The three files must travel together: `ehw4.py` loads `ehw3.py`, which loads `eh
 | S2 | PMGR power state (the only hardware read), after a power cycle |
 | D | Files listed, hashed and stored |
 
-## Host setup (each new terminal)
+## Host setup
+**Repeat this whole block after every boot of the target into m1n1 (so before S1 and again before S2) and in every new terminal:** the device may come back under another name.
 ```sh
 source ~/WatariBoot-host/env.sh                       # on Marco's Mac as host: source tools/env.sh and set HOSTDIR
 mkdir -p "$HOSTDIR/work/photos"
@@ -51,7 +52,7 @@ export M1N1DEVICE=$(ls /dev/cu.usbmodem*1)            # only once the target is 
 ## S1: the ADT (A0, A2, A3, A4, A5)
 ```sh
 PATH="$HOSTDIR/venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" PYTHONPATH="$HOSTDIR/work/m1n1-main/proxyclient" \
-  python3 ehw4.py --step A2 --step A3 --step A4 --step A5 2>&1 | tee "$HOSTDIR/work/photos/ehw4-s1-adt.txt"
+  python3 ehw4.py --step A2 --step A3 --step A4 --step A5 2>&1 | tee "$HOSTDIR/work/photos/ehw4-s1-adt-$(date +%H%M%S).txt"
 echo "exit=${pipestatus[1]}"                          # zsh; in bash: set -o pipefail first, then echo $?
 ```
 `python3 -I` is **not** used for a real run: it ignores `PYTHONPATH`. A0 always runs.
@@ -62,9 +63,10 @@ Expected:
 - `steps not run: A1`, then `exit=0`.
 
 ## S2: power state (A0, A1), after a power cycle
+First the "Host setup" block again.
 ```sh
 PATH="$HOSTDIR/venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" PYTHONPATH="$HOSTDIR/work/m1n1-main/proxyclient" \
-  python3 ehw4.py --step A1 2>&1 | tee "$HOSTDIR/work/photos/ehw4-s2-pmgr.txt"
+  python3 ehw4.py --step A1 2>&1 | tee "$HOSTDIR/work/photos/ehw4-s2-pmgr-$(date +%H%M%S).txt"
 echo "exit=${pipestatus[1]}"
 ```
 Each read is announced on a `[read]` line **before** it is issued: after a hang the last such line is the register that was read.
@@ -75,14 +77,14 @@ Expected: `A1 PS ...` lines for `sio`, `sio_cpu`, `spi_p`, `spi3`, `gpio` and ev
 | Exit | Meaning | What to do |
 |---|---|---|
 | 0 | done | go on |
-| 1 | no proxy | check cable and `M1N1DEVICE`; nothing was read |
-| 2 | refused: a block not ACTIVE, the ADT disagrees with the expected addresses (`HARD STOP`, no register read), PMGR table not trusted, a gate not derivable, or `spi3`/`ipd` missing | keep the `.txt`, **no retry, no edit**, tell Marco. A block that is off stays off: this is Q-4's gate, not this day's |
-| 3 | a read faulted | **stop the day**, power off, do not repeat that read; the last `[read]` line is the cause |
+| 1 | no connection to the proxy | check cable and `M1N1DEVICE`; no register was read |
+| 2 | refused: a block not confirmed ACTIVE, a pin controller that cannot be resolved or found, the ADT disagrees with the expected addresses (`HARD STOP`, no register read), PMGR table not trusted, a gate not derivable, or `spi3`/`ipd` missing | keep the `.txt`, **no retry, no edit**, tell Marco. A block that is off stays off: this is Q-4's gate, not this day's |
+| 3 | a read faulted, or something failed after the connection (timeout, lost link, bug) | **stop the day**, power off, do not repeat; registers may have been read: see `register read last` and the last `[read]` line |
 
 Abort also on: a hang (power off, record the last `[read]` line), an unexplained target reboot, or anything asking for a command not in this file.
 
 ## Photo lines
-The `.txt` files are the primary record. Photograph the host screen as a second copy:
+The `.txt` files are the primary record (a time stamp in the name, so nothing is overwritten). Photograph the host screen as a second copy:
 1. S1: the `== A0` block, the `== G1 table` block (several photos if long), `done:` and `exit=`.
 2. S2: all `A1 PS` lines, `powered mask`, `done:` and `exit=`.
 
@@ -94,7 +96,7 @@ shasum -a 256 "$HOSTDIR/work/photos/"* | tee -a "$HOSTDIR/work/photos-manifest.t
 Store on Marco's Mac under `$WATARI_DATA/hw-photos/<date>-spikbd-g1/`.
 
 ## After the day (result: `re/m3a-spikbd-measurements.md`)
-Read the files for identifying data before quoting anything. Record, each with `[HW]`, hypothesis or missing:
+**Before copying anything from a `.txt` or a photo into the repository (a quote, a fixture, a whole file), read it through for identifying data** (serial numbers, MAC addresses, unique calibration or ID values, the serial device name). The tool redacts by property name only, so a value under an unexpected name can slip through. Record, each with `[HW]`, hypothesis or missing:
 
 | Value | From | Used by |
 |---|---|---|
