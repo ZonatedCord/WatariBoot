@@ -4,6 +4,8 @@
 ## HANDOFF
 Window A (2026-12-13 23:50 to 2026-12-14 ~01:45) finished every task: all are [x] except G2-8 [!] (preflight needs the host setup, see below). The end-of-night wrap-up (summary below, STATUS, diary `docs/sessions/2026-12-14-ralph-01.md`, token counter, PR 104 body) was done in window A. Window B has nothing left in the plan; if it runs, it should only re-check that the branch is pushed and QEMU is closed. No agent branch is left unmerged (all merged into ralph/g2-night); no QEMU running.
 
+Window B (2026-12-14 05:00): found `ralph/TASKS-g2.md` empty since commit f1e6ee0 (G2-9: the file was truncated by mistake). Restored it from 2e9716e with the ticks this log records (G2-1..7 and G2-9 [x], G2-8 [!]). Nothing else to do: no QEMU running, branch pushed.
+
 ## Final summary (2026-12-14, window A)
 **Passed, with evidence in the Log:** G2-1 gap list; G2-2 loader gate (tests green); G2-3 layer host mode (`run-all.sh` 47/47 both configs); G2-4 `WatariDwc3HostDxe` (2651 host checks, `--usbhost` build); G2-5 G2 on the M1-like bench (5/5, screenshot read, write log: 7 writes at 0xc110/0xc200/0xc2c0, `usbcmd_writes=0 rs_set=0`, no DMA); G2-6 canary (screenshot of `LAYER CRC BAD RODATA`, run-all 47/47 both configs); G2-7 day-6 procedure (every command checked against the scripts); G2-9 DART brief.
 **Blocked:** G2-8: bundles built and hashed, preflight PASS on every item except `HOSTDIR` (no `~/WatariBoot-host` on Marco's Mac; creating it needs installs).
