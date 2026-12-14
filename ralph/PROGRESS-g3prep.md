@@ -2,7 +2,7 @@
 # G3 prep (2026-12-14): progress
 
 ## HANDOFF
-P-1 done. P-2 and P-3 in flight in parallel agents (session 2026-12-14 09:13); if this session is cut, redo them from scratch.
+P-1, P-2 done. P-3 and P-4a/b in flight in agents (session 2026-12-14 09:13); if this session is cut, redo them from scratch. B-4 and B-5 are done by Marco's main session on branch `ralph/g3-prep-notes` (message 09:18): skip them here; when that branch is pushed, merge `origin/ralph/g3-prep-notes`, tick B-4/B-5 pointing to its commits.
 
 ## Log
 
@@ -10,3 +10,9 @@ P-1 done. P-2 and P-3 in flight in parallel agents (session 2026-12-14 09:13); i
 - Commits 62f4f60 (new section `## 0b. Photos and videos: where they go` in `docs/procedures/m3a-day6.md`: one host folder `$HOSTDIR/work/photos/` with `mkdir -p`, `HHMMSS-<step>-<what>` names, `ls`/`shasum` manifest after each soak checkpoint and before any power-off, failed-transfer rule "not evidenced"), 7690f44 (review fixes: mkdir block, power-off pointers in steps 1-3, `work/photos/` + manifest in the section 6 zip list). Checklist note line added; no script options added.
 - Verified by Opus: `python3 -I tools/m3a/test_ehw2.py` and `test_ehw3.py` PASS (0 failures). `shasum -a 256` of `tools/m3a/ehw2.py` (85326cb5...), `ehw3.py` (05e62fc7...), `usb_power.py` (cfd723e1...) equal the copies in `$WATARI_DATA/day6-j293/bundle/`, `day6-usbprobe/bundle/`, `day6-usbhost/bundle/` (all nine equal).
 - Independent reviewer (Sonnet, read-only): PASS, three low defects, all fixed in 7690f44.
+
+### 2026-12-14 09:18 · P-2 [x] STATUS follow-ups, measured IRQ cross-check
+- Commits 3b9e5eb, 137efac (review fixes). `docs/STATUS.md` "Follow-ups from M3a day 1/2": all six items marked done with file:line (stack by dense index `el2/boot/start.S:138-168`; SW_CLR at take `el2/vgic/pirq_aic.c:195-199`; AIC second range covered by range 0 `el2/vgic/maps.c:114`; new IRQ numbers present as **denied, not exposed** in `t8103_denied[]` `el2/vgic/intr_map.c:32-56`, exposing any stays open; GICv2m 16 KB page `el2/vgic/v2m.c`; EL1 vectors `el2/guest/start.S:62-90`). Lines 69-71 (#59) left for B-2.
+- New test `t_measured_irqs_vs_ehw0` (`el2/tests/test_intr_map.c`): every wired line of `re/m3a-ehw0-measurements.md` routed (590, 777, 857, 695/698/701) or denied (18 numbers), `n_allow == 6`, `n_denied == 18`, MSI pool 704..735 -> 928..959, NR_IRQ 896. The earlier tests covered only part of it.
+- Verified by Opus after merge: `make -C el2 test` ALL TESTS PASSED (`test_intr_map.c: 26 tests, 8246 checks, 0 failed`).
+- Independent reviewer (Sonnet): PASS, cosmetic cite ranges and a test comment, fixed in 137efac.
