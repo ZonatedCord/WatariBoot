@@ -22,6 +22,8 @@
 
 Parallel work (no hardware): S1 and S2 run side by side; the docs (ADR updates, bench ledger rows) follow each stage.
 
+Gate G5 (install target on a USB disk) has its own list, U-30 onward: [G5-TASKS](G5-TASKS.md).
+
 ## 2. Task list
 
 | ID | Task | Stage | Effort | Needs gate | Output |

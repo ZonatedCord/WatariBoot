@@ -1,0 +1,52 @@
+<!-- SPDX-License-Identifier: MIT -->
+# TEST STRATEGY G5 (watari-usb)
+
+- Project: Watari Boot, subsystem `watari-usb`, gate G5 · Date: 2026-12-14 · Version: 0.1 · Status: draft
+- Linked documents: [G5-PRD](G5-PRD.md) · [G5-ARCHITECTURE](G5-ARCHITECTURE.md) · [G5-RISKS](G5-RISKS.md) · [G5-TASKS](G5-TASKS.md) · base [TEST-STRATEGY](TEST-STRATEGY.md) · [BENCH-STATUS](BENCH-STATUS.md)
+- A bench PASS means "bench-consistent", never "works on the M1". One QEMU at a time; scratch disks only for write tests; the Windows base disk always `snapshot=on`.
+
+## 1. Levels
+| Level | Proves | Cannot prove |
+|---|---|---|
+| Host unit tests | classifier, refusal rules, gate parsing, image plan, loader repeat | behaviour of real disks |
+| Bench A: QEMU `virt` with HVF, stock-style EDK2, `qemu-xhci` + `usb-storage` or `usb-uas` (the Windows run script already uses `qemu-xhci` with `usb-storage` [verified: R: `tools/run-qemu-windows.sh`]; `usb-uas` is new) | the image boots from USB; which boot-start settings are needed; unattended first boot; restart | ACPI-described xHCI, DART, our DWC3 |
+| Bench B: M1-like machine (`wm1-usb`, TCG), layer + `--usbboot` firmware, a QEMU USB disk on the modelled xHCI | DART bypass set before the stack runs, guard, `bootmgfw` found on USB, xHCI halted at `ExitBootServices` | coherency, width, PHY, VBUS; Windows speed under TCG |
+| Hardware G5a to G5c | the M1 | long-term stability (soak) |
+
+Bench B needs a check first: whether a QEMU USB device can be attached to the modelled controller's bus and whether patch 0011's synthetic `PORTSC` overlay must be switched off for it [hypothesis].
+
+## 2. Per module
+| Module | First test (TDD) | Then | Edge cases |
+|---|---|---|---|
+| classifier | APFS partition plus valid tag is `DiskForeign` | all verdicts as a table | no GPT, tag of another disk GUID, truncated tag, hybrid MBR, zero partitions |
+| `write-image.py` | internal disk is refused | each rule of ARCHITECTURE 4.3 against fixture property lists | two external disks, disk smaller than image, dry run writes nothing (fake writer raises) |
+| `make-image.sh` | manifest lists ISO hash and partition GUIDs | the image boots (bench A) | wrong ISO hash stops early |
+| boot manager policy | RAM disk present wins | USB only; neither | approved and RAM disk both present; refused disk never falls back |
+| layer gate | `dma` without token is fatal | `gate=G5` accepted only with `dma` | token with `probe`/`host`, repeated token |
+| loader repeat | stops after N | payload hash equal each time | proxy never returns (timeout), gate missing |
+| write test driver | refuses an unmarked disk with an empty write log | pattern, read back, checksum | LBA range outside the scratch partition is impossible by construction |
+| SSDT | no approval, no table | build fails without `CID`/`CCA` inputs | `check-dsdt-usb.py --filled` |
+| internal disk | layer windows do not overlap fixture `ans`/`sart` ranges | | |
+
+## 3. Bench A scenarios (task U-30)
+| # | Scenario | Expected |
+|---|---|---|
+| A1 | applied image, no tweak, `usb-storage` | record the result (boot or 0x7B): this is the baseline, not a pass/fail |
+| A2 | each candidate boot-start tweak alone, then combined | the smallest set that reaches the lock screen |
+| A3 | same image on `usb-uas` | reaches the lock screen |
+| A4 | no keyboard, no pointer attached | first boot completes to the desktop by autologon |
+| A5 | restart from Windows, then boot again | reaches the desktop; `chkdsk` clean |
+| A6 | `usb-storage,removable=on` | record differences (page file) |
+
+## 4. Hardware steps
+| Gate | Step | Expected line or result | Abort |
+|---|---|---|---|
+| G5a-1 | guard only, marked stick | `USB: disk approved` | any other verdict |
+| G5a-2 | write 1 GiB seeded pattern without cache maintenance, then with | equal SHA-256 when the stick is read on a Mac | mismatch, DART `ERROR`, reset |
+| G5a-3 | repeat twice with power cycles | same | same |
+| G5b-1 | boot with `wel2.hold=1` | Windows starts; the panel holds at the first restart | bugcheck: photograph the code |
+| G5b-2 | re-push by hand, then with `--repeat` | the disk is found again; desktop | disk not found: replug once, then stop |
+| G5b-3 | 30-minute soak with a file copy in Windows (needs the unattended script to run it) | no error, `chkdsk` clean afterwards on the bench | any corruption |
+
+## 5. Reproducibility
+ISO identified by SHA-256 and already on the data disk (no download); QEMU 11.1.2 with numbered patches; EDK2 `edk2-stable202608`; fixed pattern seed `0x57415241`; partition GUIDs and sizes in the recipe; manifest with commit, firmware hashes, image hash. Images and logs live on the data disk, never in the repository.
