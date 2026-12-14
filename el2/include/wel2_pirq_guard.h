@@ -53,7 +53,23 @@ struct pirq_guard_stats {
 	uint32_t reenabled;            /* sources that came back (cool-down or guest re-enable) */
 	uint32_t unmask_swallowed;     /* pirq unmasks held back while tripped */
 	uint32_t exempt;               /* INTIDs below 32 passed through untouched */
+	uint32_t untracked;            /* events passed through because every slot held a tripped source */
 };
+
+/* Counters live in a small table, not one entry per possible source: the layer image has no spare bss
+ * (its end sits on the 2 MB QEMU carve-out limit, linker.ld), and a storming source is by definition hot,
+ * so it keeps its slot. A slot of a tripped source is never evicted; a free slot, else the idle
+ * (not tripped) slot with the oldest window, is reused for a new source. All 64 tripped: new sources are
+ * passed through unguarded (not a realistic state; counted in st.untracked). */
+#define PIRQ_GUARD_NSLOT 64u
+struct pirq_guard_slot {
+	uint32_t phys;                 /* PIRQ_GUARD_FREE = unused */
+	uint32_t win_count;
+	uint32_t seen;                 /* all events of the source since the slot was taken, denied included */
+	uint64_t win_start;
+	uint64_t tripped_at;
+};
+#define PIRQ_GUARD_FREE 0xFFFFFFFFu
 
 struct pirq_guard {
 	struct pirq_guard_cfg cfg;
@@ -64,10 +80,7 @@ struct pirq_guard {
 	uint32_t logged_storm[PIRQ_GUARD_NSRC / 32];
 	uint32_t logged_deny[PIRQ_GUARD_NSRC / 32];
 	uint32_t guest_off[PIRQ_GUARD_NSRC / 32];   /* guest disabled it while tripped */
-	uint32_t win_count[PIRQ_GUARD_NSRC];
-	uint32_t seen[PIRQ_GUARD_NSRC];             /* all events per source, denied included */
-	uint64_t win_start[PIRQ_GUARD_NSRC];
-	uint64_t tripped_at[PIRQ_GUARD_NSRC];
+	struct pirq_guard_slot slot[PIRQ_GUARD_NSLOT];   /* per-source counters of the sources seen lately */
 };
 
 void pirq_guard_init(struct pirq_guard *g, const struct pirq_ops *inner,

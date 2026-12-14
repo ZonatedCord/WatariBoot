@@ -548,7 +548,7 @@ void cpuif_irq(void)
                 put_kv("Watari EL2: TR physical SPI taken, INTID ", id);
             /* pirq: edge (v2m MSI) = a latched pulse, level = masked until the guest
              * deactivates, source not exposed = quieted. */
-            pirq_arrive(&g_pirq, me, id);
+            guard_arrive(&g_pirq, me, id);
         } else {
             c->st_unexp++;
             put_kv("Watari EL2: unexpected physical INTID ", id);
@@ -598,7 +598,7 @@ void cpuif_vgic_effect(enum vgic_effect eff, uint32_t intid, int arg)
         put_kv("Watari EL2: TR    intid ", intid);
         put_kv("Watari EL2: TR    arg   ", (uint64_t)(int64_t)arg);
     }
-    pirq_effect(&g_pirq, eff, intid, arg);
+    guard_effect(&g_pirq, eff, intid, arg);
 }
 
 /* ---- Trapped system registers ----------------------------------------------

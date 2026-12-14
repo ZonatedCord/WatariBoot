@@ -197,7 +197,7 @@ static void m1_drain_note(void *ctx, const struct aic_event *ev, uint32_t vintid
 
 static void m1_irq_post(unsigned me)
 {
-    const struct pirq_aic_drain d = { 0, 0, m1_drain_note, 0 };
+    const struct pirq_aic_drain d = { 0, 0, m1_drain_note, 0, guard_arrive };
 
     pirq_aic_drain(&g_aic, &g_pirq, me, &d);
 }

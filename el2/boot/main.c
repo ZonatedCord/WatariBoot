@@ -712,6 +712,7 @@ static void vgic_setup(uint64_t fdt)
         .idbits = g_plat->idbits(),
     };
     g_plat->pirq_init(&g_vgic, g_ncpu, fdt);    /* SPI policy first: vGIC effects reach it */
+    guard_install();                            /* P-6: wel2.guard; the guard sits between the policy and the backend */
     if (vgic_init(&g_vgic, &cfg) != 0)
         fatal_msg("vgic_init failed");
 }
@@ -854,6 +855,7 @@ void el2_exception(struct frame *f, unsigned idx)
     fbshadow_poll();
     if (__builtin_expect(g_canary_on, 0))
         canary_poll();                  /* U-22: one bounded CRC slice per second, only with wel2.canary=1 */
+    guard_poll();                       /* P-6: re-arm sources whose storm cool-down elapsed (a flag test when the guard is off) */
 }
 
 /* Identify this core among the redistributors and publish its index. */
@@ -1269,6 +1271,7 @@ static void __attribute__((noreturn)) chain_to_edk2(uint64_t fdt)
  *   wel2.tid3=1|0        HCR_EL2.TID3: emulate the ID register group, GIC forced to 1 (default: on on the M1, off on QEMU)
  *   wel2.step=N          hardware ladder rung (DESIGN 9), read by stage1.c; 1 resets after the relocation, 2 after checkpoint 5 (CPU_INIT),
  *                        3..5 select the guest's checks
+ *   wel2.guard=on|off    P-6 pirq-guard storm limiter (el2/include/wel2_guard_cfg.h); default off on the M1, on on the QEMU bench platform
  *   wel2.lpi=off         do not expose LPIs/ITS (default: exposed when the physical GIC has them)
  *   wel2.trace=SKIP      log trapped GICD/GICR accesses after the first SKIP (M2 diagnostics)
  *   wel2.canary=1|0      U-22 layer canary (default 0): CRC32 of text, rodata and the stage-2 tables, re-checked 64 KB per second; LAYER CRC BAD on the panel (el2/include/wel2_canary.h)
@@ -1297,6 +1300,7 @@ static void parse_bootargs(uint64_t fdt)
     usb_err = canary_parse(args);
     if (usb_err)
         fatal_msg(usb_err);
+    g_guard_arg = wel2_guard_parse(args);       /* P-6: wel2.guard=on|off, applied by guard_install() */
     for (const char *p = args; *p; p++) {
         if (p != args && p[-1] != ' ')
             continue;
