@@ -16,7 +16,7 @@
 | S3b | **G1b `wel2.usb=probe` on hardware** | S3, Marco's go | DART verdict and DWC3/xHCI facts after the hand-over, shown to Marco; no write |
 | S4 | Route decision (documents only) | S3 | ADR dma-route updated with the numbers: (a) confirmed or switch criterion fired |
 | S5 | **G2** register writes without DMA, EDK2 test build | S4, Marco's go | `PORTSC` connect seen, xHCI halted |
-| S6 | **G3** DMA by bypass: keyboard, then stick | S5, Marco's go | typed key, checksums, coherency probe |
+| S6 | **G3** DMA by bypass: keyboard, then read-only stick | S5, Marco's go | typed key, read checksums, read-direction coherency probe |
 | S7 | **G4** Windows with the SSDT | S6 | xHCI started, devices listed, Setup reacts |
 | S8 | Soak and cleanup | S7 | 20-30 minute run, docs and STATUS updated |
 
@@ -45,7 +45,7 @@ Gate G5 (install target on a USB disk) has its own list, U-30 onward: [G5-TASKS]
 | U-13 | **G1 day**: run `ehw3` M0..M8, photo/log, grade ledger rows | S3 | day | **G1** | `re/m3a-usb-measurements.md` |
 | U-14 | Update ADR dma-route with the measurements; Marco decides route and the G2 scope (host only? PHY windows?) | S4 | 2 h | no | ADR update |
 | U-15 | **G2 day**: EDK2 test build in mode `host`, keyboard plugged before boot; one step per power cycle | S5 | day | **G2** | log, photo |
-| U-16 | **G3 day**: mode `dma`; keyboard, then stick read-only, then the 64 MB copy, coherency probe | S6 | day | **G3** | log, photo, checksums |
+| U-16 | **G3 day**: mode `dma`; keyboard, then raw SCSI reads of block 0 and the 64 MB region by `WatariUsbRoReadDxe` (no Block I/O, no `UsbMassStorageDxe`, no write opcode), read-direction coherency probe | S6 | day | **G3** | log, photo, checksums |
 | U-17 | Decide `_CCA`, `_CID`, DMA type; fill the SSDT facts | S6 | 2 h | no | ADR update |
 | U-18 | **G4 day**: production-plus-SSDT firmware, Windows with the stick attached | S7 | day | **G4** | log, photo |
 | U-19 | Window release hypercall `WEL2_USB_RELEASE` (next free vendor id after `0xC6000005` at implementation): the layer only narrows (DWC3 to 0x8000, DART windows unmapped); the DXE calls it at ExitBootServices in the G4 configuration | S6 | 3 h | no (Marco's approval of the layer addition, Q-5) | layer + driver |

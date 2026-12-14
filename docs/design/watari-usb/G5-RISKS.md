@@ -46,8 +46,8 @@ Bypass for every G5 run; no `ERROR` watch unless U-42 is approved; tethered rest
 
 ## 5. Findings about the existing design
 - G4 says "no write by Windows to the stick in the first run (read-only media)". Nothing in the design enforces read-only: Windows writes to a mounted volume unless the medium itself is write-protected [hypothesis]. Treat the G4 stick as disposable.
-- The coherency probe tests only one direction (ARCHITECTURE 2.2); task U-44 adds the other to G3.
-- EDK2 `PartitionDxe` repairs a damaged GPT by writing to the disk (`Gpt.c` lines 146-185). Any test firmware with the stock mass-storage driver can therefore write to a disk on connect; this design forbids that driver in every flavour.
+- The base coherency probe tests only one direction (ARCHITECTURE 2.2). G3 writes nothing, so the write direction is first measured at G5a.
+- EDK2 `PartitionDxe` repairs a damaged GPT by writing to the disk (`Gpt.c` lines 146-185). Any test firmware with the stock mass-storage driver can therefore write to a disk on connect; this design forbids that driver in every flavour, and G3 exposes no Block I/O at all.
 - G4 of the base design installed the SSDT from a firmware without a USB stack; with the guard rule it needs the `--usbboot` firmware.
 - The optional release call (U-19) is not needed for G5 and must not unmap anything the boot flavour still reads at `ExitBootServices`.
 

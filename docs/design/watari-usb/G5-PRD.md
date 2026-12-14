@@ -89,10 +89,12 @@ G5 is split. Each sub-gate needs the previous one, Marco's written yes, a Time M
 
 | Gate | Entry conditions | What it does | Abort at once if | Then |
 |---|---|---|---|---|
-| G5a write proof | G3 PASS including the write-direction coherency probe verified on a Mac (task U-44) | EDK2 test driver writes and reads the scratch partition of the tagged stick; no Windows | DART `ERROR` set; checksum differs; SoC reset; guard says anything but approved | stop; record; no retry the same day; no G5b |
+| G5a write proof | G3 PASS (read-only) | EDK2 test driver writes and reads the scratch partition of the tagged stick, no Windows; this is the first write to a disk and the first measurement of the write-direction coherency | DART `ERROR` set; checksum differs; SoC reset; guard says anything but approved | stop; record; no retry the same day; no G5b |
 | G5b boot | G4 PASS, G5a PASS, bench image boots from USB (U-30), SSDT values Q-3/Q-4 decided | Windows from the prepared disk, unattended, up to 2 restarts | bugcheck (0x7B or other); `LAYER CRC BAD`; DART `ERROR`; no progress on the panel or disk LED for 15 minutes; SoC reset | hold the power button; take the disk to the bench, inspect on a copy; change one thing per attempt |
 | G5c apply on the M1 (optional) | G5b PASS | WinPE from the RAM disk applies the image onto the tagged, pre-partitioned disk | any mismatch between the disk the script selected and the tag; any G5b abort condition | as above |
 | G5d persistent use | G5b PASS, soak 30 min, Marco's decision to extend bypass beyond "the first install" | ordinary use | any unexplained corruption | back to G5a |
+
+G3 cannot measure the write direction, because it writes nothing. If G4 runs before G5a, Windows may write to its (disposable) stick with that direction unmeasured; running G5a first avoids it (question Q5-10).
 
 Standing rules, at every gate: only one USB disk attached to the M1; it is attached before boot and not unplugged while the machine runs; no disk with a Time Machine or APFS volume on the M1; no PMGR, I2C or PHY write; no command that erases a disk appears as a runnable block in a document.
 

@@ -20,7 +20,7 @@ Bench B needs a check first: whether a QEMU USB device can be attached to the mo
 |---|---|---|---|
 | classifier | APFS partition plus valid tag is `DiskForeign` | all verdicts as a table; each allowed type; one unknown type | damaged primary or backup GPT, copies differ, hybrid MBR, no tag, two tags, tag of another disk GUID, zero partitions |
 | mass storage + guard | a refused disk gets no Block I/O | approved disk refuses writes before the decision | zero disks, two disks, hub, two units, device after the decision |
-| `write-image.py` | internal disk is refused | each rule of ARCHITECTURE 4.3 against fixture property lists | untagged NTFS/exFAT/Linux disk, two external disks, disk smaller than image, dry run writes nothing (fake writer raises) |
+| `write-image.py` | internal disk is refused | each rule of ARCHITECTURE 4.3 against fixture property lists | untagged NTFS/exFAT/Linux disk, wiped-table disk (accepted, confirmation shows the recoverable-data warning), two external disks, disk smaller than image, dry run writes nothing (fake writer raises) |
 | `make-image.sh` | manifest lists ISO hash and partition GUIDs | the image boots (bench A) | wrong ISO hash stops early |
 | boot manager policy | RAM disk present wins | USB only; neither | approved and RAM disk both present; refused disk never falls back |
 | layer gate | `dma` without token is fatal | `gate=G5` accepted only with `dma` | token with `probe`/`host`, repeated token |
@@ -44,7 +44,7 @@ Guard scenarios on bench B (task U-39): APFS disk, untagged NTFS disk, damaged p
 ## 4. Hardware steps
 | Gate | Step | Expected line or result | Abort |
 |---|---|---|---|
-| G3-w | write-direction probe (U-44) on the tagged stick | checksum equal on a Mac | mismatch, DART `ERROR`, reset |
+| G3 | read-only reads by `WatariUsbRoReadDxe` (U-44), see base TEST-STRATEGY G3a-G3c | checksums equal to the Mac's | mismatch, DART `ERROR`, reset |
 | G5a-1 | guard only, tagged stick | `USB: disk approved` | any other verdict |
 | G5a-2 | write 1 GiB seeded pattern without cache maintenance, then with | equal SHA-256 when the stick is read on a Mac | mismatch, DART `ERROR`, reset |
 | G5a-3 | repeat twice with power cycles | same | same |

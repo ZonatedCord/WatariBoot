@@ -187,12 +187,14 @@ Apple types (APFS, HFS+, Core Storage, Apple boot) are therefore refused. That c
 ### 4.2 Tag partition
 One partition of the Watari tag type, 1 MiB. First sector, ASCII, then zeros: `WATARI-TARGET 1 <GPT disk GUID>`. Written by the image builders, checked by `usb-write` and by the guard. It guards against mistakes, not against an attacker.
 
-The **scratch partition** (Watari scratch type, name `WATARI-SCRATCH`) has no file system. The write test may write only inside the LBA range of its GPT entry. The G5a scratch image holds a tag partition, a small FAT32 basic-data partition with known files (for the G3 reads and copy) and a scratch partition of at least 1.5 GiB.
+The **scratch partition** (Watari scratch type, name `WATARI-SCRATCH`) has no file system. The write test may write only inside the LBA range of its GPT entry. The G3/G5a scratch image holds a tag partition, a basic-data partition filled with a seeded pattern (for the G3 raw reads) and a scratch partition of at least 1.5 GiB.
 
 ### 4.3 `usb-write` refusal rules
 The image is first copied to the **internal storage of the writing Mac**, and the data disk "Arthur Fonzarelli" is ejected before writing; otherwise the one-external-disk rule below refuses (images are built on Arthur). The copy is deleted afterwards and never enters the repository.
 
 A disk is accepted only if it is **blank** (no partition table or file system: first and last MiB all zero) or carries a valid Watari tag. **Any other non-blank disk is refused, with no override**, whatever it holds (NTFS, exFAT, Linux, APFS). Blanking a new or old disk is a separate manual act by Marco, outside this tool.
+
+"Blank" is a weak test: a disk whose partition table was wiped, or whose first and last MiB were zeroed, is accepted although its data may be recoverable. The typed confirmation must say so for a blank disk: "no partition table found; only the first and last MiB were checked; any data further on may be recoverable and will be destroyed".
 
 Also refused: an internal or synthesized disk; any Apple partition or APFS container, tag or not; a system or Time Machine volume; a disk smaller than the image; more than one external disk attached; an interactive confirmation (size and model typed back) that does not match. Default is a dry run that prints the plan. Agents never run it against a physical disk.
 

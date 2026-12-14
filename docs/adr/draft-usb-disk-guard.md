@@ -17,7 +17,7 @@ Issue #103 records the plan agreed with Marco on 2026-12-11: the install target 
 
 ## Consequences
 - With this rule Arthur cannot be used: the partition of issue #103 sits beside APFS partitions. Keeping that plan needs a weaker rule, and a weaker rule cannot confine Windows to one partition: the guard approves a whole disk. The recommendation is a dedicated disk.
-- A new disk must be blanked by hand before it can be written.
+- A new disk must be blanked by hand before it can be written. "Blank" only checks the first and last MiB, so a wiped-table disk with recoverable data is accepted; the typed confirmation says so.
 - The project maintains a copy of the EDK2 mass-storage driver.
 - The guard stops mistakes, not an attacker; a device plugged in after `ExitBootServices` is not checked.
 

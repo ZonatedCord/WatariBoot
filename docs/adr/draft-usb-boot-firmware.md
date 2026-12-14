@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # ADR (draft): A boot firmware flavour with the EDK2 USB stack
 
-- Date: 2026-12-14 · Status: **proposed**. Number assigned at merge. Design: `docs/design/watari-usb/G5-*.md`. Amends point 7 of `draft-usb-bringup-location.md` for gates G3 (mass-storage driver), G4 and G5.
+- Date: 2026-12-14 · Status: **proposed**. Number assigned at merge. Design: `docs/design/watari-usb/G5-*.md`. Amends point 7 of `draft-usb-bringup-location.md` for gates G4 and G5 (G3 keeps its own read-only driver).
 
 ## Context
 `draft-usb-bringup-location.md` keeps EDK2's stock xHCI and USB stack in test builds and forbids it in production. Booting from a USB disk needs firmware Block I/O for the EFI system partition and the Windows partition [verified: Microsoft Learn, UEFI requirements, "Local storage boot"].

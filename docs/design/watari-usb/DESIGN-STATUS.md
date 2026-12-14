@@ -63,6 +63,7 @@ Documents: [G5-PRD](G5-PRD.md), [G5-ARCHITECTURE](G5-ARCHITECTURE.md) (also desi
 
 ### Questions for Marco (G5)
 - Q5-1 Install method: build the image on the bench and only boot it on the M1 (recommended), instead of installing on the M1?
+- Q5-10 G3 is now read-only, so the 64 MB write copy that the issue #103 plan places at G3 moves to G5a. Agreed? And should G5a run before G4, so that the write-direction coherency is measured before Windows writes anything?
 - Q5-2 Target disk and Apple-partition policy. Issue #103 records Arthur's 128 GB partition as the install target (conditions: NAS Time Machine and a copy of `WatariBoot-data` checked first; Marco shrinks the APFS container; never the whole disk). The guard of this design refuses that disk. Change the plan to a dedicated disk (recommended: a BOT stick for G3/G5a, a small SSD for G5b), or weaken the guard? Until answered, the refusal applies.
 - Q5-3 Accept the EDK2 stock USB stack in a separate `--usbboot` firmware?
 - Q5-4 May the layer read (never write) the DART `ERROR` registers periodically and print on the panel (U-42)?
