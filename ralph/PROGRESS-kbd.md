@@ -8,3 +8,8 @@ Backup check: PASS 2026-12-14 18:12 (`diskutil apfs listSnapshots "/Volumes/Time
 EULA: yes. Marco, 2026-12-14, in his session: "Sì, autorizzo" to accepting the licence terms of Visual Studio Build Tools and the WDK, to install them in the build VM on Arthur (only those, only from Microsoft, after the backup check).
 
 ## Log
+
+### 2026-12-14 18:22 · B-2 [x] (and P-3 ticked in TASKS-g3prep)
+- `WEL2_ARGS="wel2.e2h=0 wel2.gran=4k" el2/boot/run-all.sh` run by Opus on ad367ea + drivers/-only commits: 47 PASS, 0 FAIL, 0 SKIP (log `$WATARI_DATA/logs/kbd-b2-runall-e2h0.log`). With the g3-prep session's own `run-t16a.sh` 6/6 and default 47/47, P-3 is ticked.
+- Also fixed: `tools/m3a/test_gfdt_dump.py` failed 7 checks since 7f3e3c2 (stale sizes, not a 64 KiB multiple): e6b1c5d, ALL PASSED.
+

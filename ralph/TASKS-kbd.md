@@ -24,7 +24,7 @@ Legend: `- [ ]` to do, `- [x]` done and verified, `- [!]` blocked (reason in PRO
 ## Backlog: carry the main goal forward (Windows on the Mac)
 
 - [ ] **B-1. P-1b on the merged tree.** Rebuild the usbhost firmware from BRANCH, `run-usb-g2.sh all --shot` ALL PASS, review of the day-6 G2 section (ed4b3f4), then rebuild the untagged day-6 usbhost bundle (the 2026-12-14 01:00 bundle has the old reset). Tick P-1b in `ralph/TASKS-g3prep.md` with a pointer here.
-- [ ] **B-2. P-3 finish:** `WEL2_ARGS="wel2.e2h=0 wel2.gran=4k" el2/boot/run-all.sh` 47/47, then tick P-3.
+- [x] **B-2. P-3 finish:** `WEL2_ARGS="wel2.e2h=0 wel2.gran=4k" el2/boot/run-all.sh` 47/47, then tick P-3.
 - [ ] **B-3. P-6 pirq-guard** (`origin/ralph/g3-prep-p6`, 3365a43): independent review, merge into BRANCH after N-0 (bss; re-check headroom), budgets stay under "Decisions for Marco", `run-all.sh` both configs with the guard on and off, a QEMU storm case, `run-m2.sh` once (Windows desktop).
 - [ ] **B-4. P-5b** `WatariUsbSsdtDxe` in a test build only (see `ralph/TASKS-g3prep.md`).
 - [ ] **B-5. B-3 of g3-prep: F-39 on the bench** (bootmgr ESR 0x02000000), dump readable on the panel or a written negative result.
