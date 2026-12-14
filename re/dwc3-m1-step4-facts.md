@@ -3,6 +3,8 @@
 
 Scope: design step 4 of `docs/design/watari-usb/DESIGN-IN-THE-SMALL.md` (frame-length adjust, bus config, early SUSPHY), skipped in G2 for "no value source", plus the core reset question of G2-4 (`ralph/PROGRESS-g2.md`). Facts only, written in our own words; no code was copied. NTASP was not read.
 
+Checked by: independent fact check 2026-12-14 against `torvalds/linux` master and `AsahiLinux/linux` branch `asahi` (raw files, no line numbers). Corrections from it are applied below.
+
 Sources (read-only, 2026-12-14): `AsahiLinux/linux` branch `asahi`: `drivers/usb/dwc3/dwc3-apple.c`, `arch/arm64/boot/dts/apple/t8103.dtsi`; `torvalds/linux` master: `drivers/usb/dwc3/core.c`, `core.h`. **Citation caveat:** the web reader returned the files without line numbers, so each fact cites file plus function/node name instead of a line. Before the driver lands, re-check against a pinned commit [hypothesis: master and the asahi branch agree on the core functions cited].
 
 ## 1. What Asahi does on t8103, in order
@@ -27,7 +29,7 @@ Consequence [verified by absence in the node; the consumer logic is in 1.2]: on 
 Probe writes no register: it takes the reset line (asserts it), maps the two windows and defers the core probe until the first cable event [verified: dwc3-apple.c, `dwc3_apple_probe`]. On the first host event (`dwc3_apple_init`):
 1. USB2 PHY set to host mode (PHY framework call), while the PHY is still powered off [verified: dwc3-apple.c, `dwc3_apple_init`].
 2. Reset line (the ATC PHY is the reset controller) deasserted [verified: same].
-3. Core init, with the core's own mode selection skipped (`skip_core_init_mode`): this includes the soft reset of 1.2 [verified: `dwc3_apple_core_probe`].
+3. Core init through the shared core (`dwc3_apple_core_probe` / `dwc3_core_init`); the soft reset of 1.2 is part of core init [verified: dwc3-apple.c flow]. Whether the glue passes a flag that skips the core's own mode selection is **[hypothesis]**: the name was not confirmed by the fact check.
 4. Vendor registers: 0xcd38 = 0x0f800f80, 0xcd3c = 0x0fc00fc0, then read-modify-write of three fields of 0xcd40 (bits 23:16 = 0x14, bits 15:8 = 0x0a, bits 7:0 = 0x10) [verified: `dwc3_apple_setup_cio`; agrees with `re/m3b-usb-display-windows.md` 2.1].
 5. **GCTL.PRTCAPDIR = host** (wrapper `dwc3_apple_set_ptrcap`, under the core lock) [verified: `dwc3_apple_init`, HOST branch].
 6. **SUSPHY enabled** on the USB2 and USB3 ports (GUSB2PHYCFG bit 6, GUSB3PIPECTL bit 17) via the core helper `dwc3_enable_susphy`, **after** PRTCAPDIR=host [verified: `dwc3_apple_init`; bit positions from `core.h`].
@@ -36,11 +38,11 @@ Probe writes no register: it takes the reset line (asserts it), maps the two win
 Order relative to our design: soft reset first, then vendor block, then PRTCAPDIR=host, then SUSPHY. Our step 3 (PRTCAPDIR) before step 4 (SUSPHY) matches; frame length and bus config have no Asahi write at all.
 
 ## 2. Core soft reset on the M1 (DWC_usb31, GSNPSID 0x33313130)
-- `dwc3_core_soft_reset` uses **DCTL.CSFTRST (DCTL offset 0xc704, bit 30)**, setting it together with a clear of DCTL.RUN_STOP (bit 31), then polls until the bit clears. For DWC_usb31 1.90a and later and for DWC_usb32 the wait is up to 10 tries of 20 ms; for older cores up to 1000 tries of 1 us. Cores up to DWC_usb31 1.80a add a 50 ms wait before touching the PHY [verified: core.c, `dwc3_core_soft_reset`; offsets/bits: core.h].
+- `dwc3_core_soft_reset` uses **DCTL.CSFTRST (DCTL offset 0xc704, bit 30)**, setting it together with a clear of DCTL.RUN_STOP (bit 31), then polls until the bit clears. For DWC_usb31 1.90a and later, or DWC_usb32, the wait is up to 10 tries of `msleep(20)`; otherwise up to 1000 tries of `udelay(1)`. A `msleep(50)` follows only for DWC_usb31 up to 1.80a [verified: core.c, `dwc3_core_soft_reset`; offsets/bits: core.h].
 - It returns immediately (no reset) when the current role is **host**, because the xHCI block resets itself [verified: core.c, same function].
-- **GCTL.CORESOFTRESET (bit 11)** appears only in `__dwc3_set_mode` (DRD role switch) for DWC3 IP and DWC_usb31 older than 1.90a, held 100 ms then cleared [verified: core.c]. For a 1.90a-or-newer usb31 core it is not used.
+- **GCTL.CORESOFTRESET (bit 11)** is used in `__dwc3_set_mode` (DRD role switch): set, `msleep(100)`, clear [verified: core.c]. The version gate around it was **not checked**; it is not in the soft-reset path.
 - **No PHY reset bit is written** by `dwc3_core_soft_reset`. The `PHYSOFTRST` bits (bit 31 of GUSB2PHYCFG at 0xc200 and of GUSB3PIPECTL at 0xc2c0) exist in `core.h` but the current core does not toggle them in the reset path [verified: core.c/core.h]. Asahi's PHY reset is the external reset line owned by the ATC PHY (section 1.3 step 2) [verified: dwc3-apple.c, dt `resets`].
-- GSNPSID 0x33313130: family usb31, revision 0x3130. Whether the revision compares as at-least 1.90a in Linux's usb31 version table is **[hypothesis]**: the table was not read. Both branches are cheap to support (see 4).
+- Linux compares the full 32-bit `dwc->revision` against constants such as `DWC31_REVISION_190A` (0x3139302a) through `DWC3_VER_IS_WITHIN` [verified: fact check of core.c/core.h]. 0x33313130 is numerically greater than 0x3139302a, but whether the M1's revision register reads that value is **[hypothesis]** until measured on hardware. Both branches are cheap to support (see 4).
 
 Effect on G2-4: the hypothesis "GCTL bit 11 + PHYSOFTRST assert/settle/release" is **not supported** for this core. Better supported: DCTL.CSFTRST (bit 30) with RUN_STOP cleared, polled to clear, no GCTL.CORESOFTRESET, no PHYSOFTRST toggling. A `timeout dwc3-reset` or no-op on the old path is consistent with that. Caveat: DCTL is a device-mode register; Linux issues the reset while the role is not host (M1 core is left in device mode, halted, soft-reset by m1n1 [verified: `re/m3b-usb-display-windows.md` section 1]), so do the reset before PRTCAPDIR=host, never after.
 
@@ -63,7 +65,7 @@ Offsets are from the DWC3 window base. USBCMD (xHCI operational, CAPLENGTH-relat
 |---|---|---|---|---|
 | 2a | GSNPSID 0xc120, read | family 0x3331 | core.h; G2 session | verified |
 | 2b | DCTL 0xc704, write | clear bit 31 (RUN_STOP), set bit 30 (CSFTRST) | core.c `dwc3_core_soft_reset` | verified as the Linux method; applicable to this core is hypothesis |
-| 2c | DCTL 0xc704, poll | bit 30 reads 0; timeout 10 x 20 ms | core.c same | verified for usb31 >= 1.90a; revision compare hypothesis (else allow 1000 x 1 us, still within our 100 ms settle) |
+| 2c | DCTL 0xc704, poll | bit 30 reads 0; timeout 10 x 20 ms | core.c same | verified for usb31 >= 1.90a; revision value on the M1 [hypothesis] until measured (else allow 1000 x 1 us, still within our 100 ms settle) |
 | 2d | wait | 50 ms, only if revision <= 1.80a | core.c same | hypothesis (cheap, harmless to always do) |
 | 2e | GCTL 0xc110 bit 11; GUSB2PHYCFG 0xc200 / GUSB3PIPECTL 0xc2c0 bit 31 | **do not toggle** | core.c (not in the reset path) | verified (absence); drops the G2-4 assumption |
 | 3a | GCTL 0xc110 | clear bits 5:4 (SCALEDOWN), then PRTCAPDIR (bits 13:12) = 1 host, read back | core.c global control; core.h; dwc3-apple.c step 5 | verified |
@@ -78,7 +80,7 @@ Proposal: first implement 2b-2d, 2e as no-ops, 3a, 4c; make 4d and 4e opt-in fla
 
 ## 5. Open points for Marco
 1. Pin the exact Asahi and mainline commits and re-read with line numbers (the reader gave none); do this before the facts leave the "verified" tier in review.
-2. Is a read-only dump of GFLADJ (0xc630), GSBUSCFG0/1, GUCTL and the GUSB*PHYCFG values on the real M1 acceptable at day-6? It would confirm that the reset defaults match what Linux relies on.
-3. Does the real core's reset revision count as at least 1.90a? A dump of GSNPSID is already known (0x33313130); the mapping needs the Linux usb31 version table, not yet read.
+2. Is a read-only dump of GFLADJ (0xc630), GSBUSCFG0/1 (0xc100/0xc104), GUCTL (0xc12c) and the GUSB*PHYCFG values on the real M1 acceptable at day-6? It would confirm that the reset defaults match what Linux relies on.
+3. Does the real core's reset revision count as at least 1.90a? GSNPSID reads 0x33313130 per G2, and Linux compares the full 32-bit value (threshold 0x3139302a), so the answer is probably yes, but the register contents that Linux sees on the M1 are [hypothesis] until measured.
 4. Do we want 4d/4e (USB3-oriented) in the first M1 run, or strictly USB2? The USB2 PHY host-mode and reset-line steps (section 3) need the PHY windows (Q-2) and are not DWC3-only.
 5. The G2-4 PHYSOFTRST assumption came from NTASP-derived precedent via earlier notes; this note does not support it from Linux. Decide whether the design table row 2 and the tests (which model GCTL bit 11) should be rewritten to DCTL.CSFTRST.
