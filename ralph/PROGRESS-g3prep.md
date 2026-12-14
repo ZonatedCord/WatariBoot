@@ -2,7 +2,20 @@
 # G3 prep (2026-12-14): progress
 
 ## HANDOFF
-P-1, P-2 done. P-3 and P-4a/b in flight in agents (session 2026-12-14 09:13); if this session is cut, redo them from scratch. B-4 and B-5 are done by Marco's main session on branch `ralph/g3-prep-notes` (message 09:18): skip them here; when that branch is pushed, merge `origin/ralph/g3-prep-notes`, tick B-4/B-5 pointing to its commits. (B-4/B-5 merged at 09:25.) B-1 is also taken by Marco's main session (message 09:26, host-only, no QEMU): skip it here and merge it from `origin/ralph/g3-prep-notes` when handed over.
+Session 2026-12-14 09:13-10:00 ended by Marco's change of plan (loop end moved from 14:15 to 10:00; the 10:07 and 12:07 restarts are disabled). What remains, in order:
+1. **P-3** is merged (8dfc94f) but not ticked: tick it after Opus's own `el2/boot/run-t16a.sh`, `el2/boot/run-all.sh` and `WEL2_ARGS="wel2.e2h=0 wel2.gran=4k" el2/boot/run-all.sh` (47/47 each) are green on this branch. See the P-3 log entries for the state of the re-run started at the end of this session.
+2. **P-1b** (G2 step 4) not started. Research collected by Haiku, **not verified**: Asahi `dwc3-apple.c` (branch asahi, about L236-273) sets SUSPHY via `dwc3_enable_susphy(true)` after core init and PRTCAPDIR=host, before the USB3 PHY switch; GUSB2PHYCFG SUSPHY bit 6, GUSB3PIPECTL SUSPHY bit 17, GSBUSCFG0 0xc100, GSBUSCFG1 0xc104, GFLADJ 0xc630 (upstream `core.h`); the glue, m1n1 `usb_dwc3.c` and the t8103 dtsi (no `snps,*` property) write neither GFLADJ nor GSBUSCFG; m1n1's reset order differs from our step 2. Next: an independent reader opens the raw files and confirms with file:line, then Sonnet adds step 4 (SUSPHY only; GFLADJ/GSBUSCFG left at reset as [hypothesis]) to `WatariDwc3HostDxe`, host tests on write order, bench `run-usb-g2.sh all` (the model patch may need to accept bit 6/17 writes: check `dwc3_writes` expectations in the host-ok judge), update `m3a-day6.md`.
+3. **P-5b** (`WatariUsbSsdtDxe` in a test build only) not started.
+4. **P-6** (pirq-guard switch) not started.
+5. **B-2**, **B-3** not started (B-1, B-4, B-5 done by Marco's main session and merged).
+Bench note: the G2 QEMU image must be attached after a reboot: `hdiutil attach "$WATARI_DATA/qemu-watari/work-g2.sparseimage" -mountpoint /private/tmp/watari-qemu-g2 -nobrowse`. It is attached now (attached by this session at 09:42).
+
+## Final summary (2026-12-14, 10:00)
+- **Passed with evidence:** P-1 (section 0b, tests, 9 equal hashes), P-2 (STATUS with file:line, new IRQ test, el2 tests), P-4 (library 105 checks, drivers on shared helpers, G2 2651, probe 112+19, three tagged builds, G2 bench ALL PASS on the new firmware), P-5a (31 tests, template passes, iasl compile of a filled copy), B-1/B-4/B-5 (Marco's main session, merged).
+- **Merged, not ticked:** P-3 (see HANDOFF 1).
+- **Failed:** nothing. One false start: the first G2 bench run printed SKIP x5 because the QEMU image was detached; re-attached and re-run.
+- **Not started:** P-1b, P-5b, P-6, B-2, B-3.
+- **Decisions for Marco:** see `docs/sessions/2026-12-14-ralph-02.md` "Decisions for Marco" (library error/panel words and ctl default, Q-3 wording vs the ADR, step-4 scope and reset order, shipping a new layer with a rebuilt `gfdt_dump`).
 
 ## Log
 
