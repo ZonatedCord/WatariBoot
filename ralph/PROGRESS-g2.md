@@ -104,3 +104,6 @@ All criterion items met: host test (CRC unchanged across ticks, flipped byte det
 - Model register write log of that run (complete): `W off=0xc110 val=0x30c12804`, `W off=0xc200 val=0x80002400`, `W off=0xc2c0 val=0x80010e02`, `W off=0xc110 val=0x30c12004`, `W off=0xc200 val=0x00002400`, `W off=0xc2c0 val=0x00010e02`, `W off=0xc110 val=0x30c11004`; exit `xhci_reads=7 xhci_writes=0 dma_ok=0 dma_fault=0 dart_mismatch=0 usbcmd_writes=0 rs_set=0 dwc3_writes=7 core_resets=1 phy_resets=2`. **No USBCMD write, no R/S, no DMA.**
 - `wel2.usb=dma` refused on the bench (`refuse-dma` PASS).
 - Limits: the bench model's register values after reset (PHY reset values, PORTSC overlay) are [hypothesis]; the real reset bits of the M1 DWC_usb31 core are not known (see G2-4).
+
+### 2026-12-14 01:50, review of run-canary.sh and the run-usb-g2.sh fix
+Independent Sonnet review of 70162ad and c88edee: no blockers (the `#ifdef WEL2_CANARY_TEST` cannot leak; `canary_poll` in the hold loop is safe with IRQs masked and big_lock released). Should-fix and nits applied by Opus: `run-canary.sh` now always refuses to start next to another QEMU/run-all (not only with `WAIT_FREE=1`), validates `SIZE=WxH`, and its cleanup falls back to `kill -9`. Re-run `el2/boot/run-canary.sh bad`: PASS.

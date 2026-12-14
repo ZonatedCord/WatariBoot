@@ -20,7 +20,7 @@ source ../../tools/env.sh || { echo "FAIL: data disk not mounted"; exit 2; }
 FD="$WATARI_DATA/build-kernel/QEMU_EFI-kernel.fd"
 [ -f "$FD" ] || { echo "FAIL: $FD missing: run tools/build-edk2-kernel.sh first"; exit 2; }
 FB2PNG="$HERE/../../tools/m1bench/fb2png.py"
-SIZE="${SIZE:-1280x800}"; W=${SIZE%x*}; H=${SIZE#*x}
+SIZE="${SIZE:-1280x800}"; [[ "$SIZE" =~ ^[0-9]+x[0-9]+$ ]] || { echo "SIZE must be WxH"; exit 2; }; W=${SIZE%x*}; H=${SIZE#*x}
 WHICH="${1:-all}"
 case "$WHICH" in bad|ok|all) ;; *) echo "usage: $0 [bad|ok|all]"; exit 2 ;; esac
 
@@ -33,9 +33,17 @@ if [ "${WAIT_FREE:-0}" = 1 ]; then
     done
     [ $quiet -ge 60 ] || { echo "FAIL: the machine never became free (another QEMU / run-all.sh); not run"; exit 2; }
 fi
+other_running && { echo "ERROR: another QEMU or run-all.sh is running (one QEMU at a time; WAIT_FREE=1 waits)"; exit 2; }
 
 QPID=""
-cleanup() { [ -n "$QPID" ] && kill "$QPID" 2>/dev/null; [ -n "$QPID" ] && wait "$QPID" 2>/dev/null; QPID=""; }
+cleanup() {
+    if [ -n "$QPID" ]; then
+        kill "$QPID" 2>/dev/null
+        for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$QPID" 2>/dev/null || break; sleep 0.5; done
+        kill -9 "$QPID" 2>/dev/null; wait "$QPID" 2>/dev/null
+    fi
+    QPID=""
+}
 trap cleanup EXIT
 trap 'cleanup; exit 130' INT TERM
 
