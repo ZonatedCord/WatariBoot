@@ -2,11 +2,17 @@
   Watari Boot, watari-usb gate G2: the pure part of WatariDwc3HostInit (DESIGN-IN-THE-SMALL 3.3).
 
   What it does: with the layer node saying mode "host" and the powered mask covering DWC3 + both DARTs, it brings the DWC3 core to
-  "xHCI halted and ready": soft reset of the core and of its two PHY interface registers, PRTCAPDIR = host, then it WAITS for
-  USBSTS.HCH = 1 and CNR = 0 and READS the xHCI capability and port registers. It prints what it saw as `USB: ...` lines.
+  "xHCI halted and ready": core soft reset through DCTL.CSFTRST (RUN_STOP cleared, bit polled clear, bounded), PRTCAPDIR = host,
+  step 4 (GFLADJ / GSBUSCFG0/1 READ only and reported; GUSB2PHYCFG.SUSPHY set after PRTCAPDIR), then it WAITS for USBSTS.HCH = 1 and
+  CNR = 0 and READS the xHCI capability and port registers. It prints what it saw as `USB: ...` lines.
   What it never does: write USBCMD (nor any xHCI register at all: Run/Stop is never set, INTE is never set, no HCRST), program a
-  ring or DCBAA, use a DMA buffer, or touch a DART. The write accessor is guarded here: only three offsets (GCTL, GUSB2PHYCFG,
-  GUSB3PIPECTL, all inside the DWC3 vendor block) are writable; any other write is refused by the core itself and counted as a bug.
+  ring or DCBAA, use a DMA buffer, or touch a DART. The write accessor is guarded here: only DCTL, GCTL, GUSB2PHYCFG are writable by
+  default (GUSB3PIPECTL and the vendor block 0xcd38/0xcd3c/0xcd40 only behind the opt-in flags of WUH_CFG, default OFF); any other
+  write is refused by the core itself and counted as a bug.
+
+  Sources: re/dwc3-m1-step4-facts.md (section 4 step table; Linux dwc3 core.c / dwc3-apple.c as public facts, no code copied).
+  Note for the bench: the QEMU model (tools/qemu-watari/patches/0011) still models the old GCTL bit 11 / PHYSOFTRST resets, so
+  tools/run-usb-g2.sh needs a model update to DCTL.CSFTRST before it passes again.
 
   No libc, no EDK2 library: plain C, built (a) into the DXE driver WatariDwc3HostDxe, (b) into the host tests with a fake register file.
 
@@ -14,8 +20,13 @@
     xHCI 1.2 [verified: xHCI spec 1.2, public]: CAPLENGTH byte 0, HCIVERSION 16 bits at +2, HCSPARAMS1 +4 (MaxPorts 31:24),
       HCCPARAMS1 +0x10 (AC64 bit 0); operational base = CAPLENGTH: USBCMD +0 (R/S bit 0, HCRST bit 1, INTE bit 2), USBSTS +4
       (HCH bit 0, CNR bit 11), PORTSC(n) at op + 0x400 + 0x10 * n (CCS bit 0, PED bit 1, port speed 13:10).
-    The reset recipe (GCTL bit 11 CORESOFTRESET, PHYSOFTRST bit 31 of GUSB2PHYCFG and GUSB3PIPECTL, the assert / 100 ms / release order) is
-      [hypothesis]: newer DWC3 cores use DCTL.CSFTRST instead, so on the M1 a `timeout dwc3-reset` or a reset that does nothing is possible.
+    The reset is DCTL (0xc704) RUN_STOP bit 31 cleared + CSFTRST bit 30 set in one write, polled until bit 30 reads 0, 10 x 20 ms
+      [verified: Linux core.c dwc3_core_soft_reset as the method; that it applies to this core and that its revision counts as >= 1.90a is
+      [hypothesis] until measured on the M1]. GCTL bit 11 and the PHYSOFTRST bits are NOT toggled [verified by absence: facts note 2].
+      Done before PRTCAPDIR = host (the M1 core is left halted in device mode). The 50 ms wait for revisions <= 1.80a is not done.
+    Step 4 [verified: facts note 1.1/1.2/4]: GFLADJ 0xc630 and GSBUSCFG0/1 0xc100/0xc104 are never written (the device tree gives no value),
+      only read once for the evidence line. GUSB2PHYCFG SUSPHY bit 6 is set after PRTCAPDIR. Opt-in, default OFF, [hypothesis] (Marco decides):
+      GUSB3PIPECTL SUSPHY bit 17 (Usb3Susphy) and the vendor block (VendorCio), placed before PRTCAPDIR as in dwc3-apple.c.
     DWC3 global block [verified: re/usb-route.md 2.1 and m3b-usb 2.4 for the offsets GCTL 0xc110, GSNPSID 0xc120]:
       GCTL CORESOFTRESET bit 11, PRTCAPDIR 13:12 (1 host); GUSB2PHYCFG +0xc200 and GUSB3PIPECTL +0xc2c0 PHYSOFTRST bit 31, and
       GSNPSID top 16 bits 0x5533 / 0x3331 / 0x3332 (usb3 / usb31 / usb32) [hypothesis: Synopsys id convention; the M1's own value
@@ -40,15 +51,30 @@ typedef UINT64  WUH_U64;
 #endif
 
 /* DWC3 global block */
+#define WUH_DWC3_GSBUSCFG0    0xc100u
+#define WUH_DWC3_GSBUSCFG1    0xc104u
 #define WUH_DWC3_GCTL         0xc110u
 #define WUH_DWC3_GSNPSID      0xc120u
 #define WUH_DWC3_GUSB2PHYCFG  0xc200u
 #define WUH_DWC3_GUSB3PIPECTL 0xc2c0u
-#define WUH_GCTL_CORESOFTRESET (1u << 11)
+#define WUH_DWC3_GFLADJ       0xc630u
+#define WUH_DWC3_DCTL         0xc704u
+#define WUH_DCTL_RUN_STOP     (1u << 31)
+#define WUH_DCTL_CSFTRST      (1u << 30)
+#define WUH_SUSPHY_U2         (1u << 6)     /* GUSB2PHYCFG.SUSPHY */
+#define WUH_SUSPHY_U3         (1u << 17)    /* GUSB3PIPECTL.SUSPHY */
+/* Apple vendor block inside the DWC3 window (dwc3_apple_setup_cio), opt-in only [hypothesis: needed for USB3, not USB2] */
+#define WUH_VND_CD38          0xcd38u
+#define WUH_VND_CD3C          0xcd3cu
+#define WUH_VND_CD40          0xcd40u
+#define WUH_VND_CD38_VAL      0x0f800f80u
+#define WUH_VND_CD3C_VAL      0x0fc00fc0u
+#define WUH_VND_CD40_MASK     0x00ffffffu   /* bits 23:16 = 0x14, 15:8 = 0x0a, 7:0 = 0x10 */
+#define WUH_VND_CD40_VAL      0x00140a10u
+#define WUH_VND_MIN_LEN       0xcd44u       /* the window must cover 0xcd40 + 4 when VendorCio is on */
 #define WUH_GCTL_PRTCAPDIR_SHIFT 12
 #define WUH_GCTL_PRTCAPDIR_MASK  (3u << WUH_GCTL_PRTCAPDIR_SHIFT)
 #define WUH_PRTCAPDIR_HOST    1u
-#define WUH_PHYSOFTRST        (1u << 31)
 /* GSNPSID top 16 bits accepted: 0x5533 DWC_usb3, 0x3331 DWC_usb31, 0x3332 DWC_usb32 [hypothesis: Synopsys IP id convention]. The M1
  * reads 0x33313130, family 0x3331 [verified: docs/sessions/2026-12-11-ciani-01.md]. */
 #define WUH_GSNPSID_USB3      0x5533u
@@ -70,12 +96,12 @@ typedef UINT64  WUH_U64;
 #define WUH_MAX_PORTS_READ     16u
 
 /* The bounded waits (all times in microseconds; every loop counts iterations, so a stuck register costs at most these). */
-#define WUH_RESET_SETTLE_US    100000u     /* "100 ms settle" with the reset asserted [DESIGN-IN-THE-SMALL 3.3 step 2] */
 #define WUH_POLL_STEP_US       1000u
-#define WUH_RESET_POLLS        100u        /* up to 100 ms for the reset bits to read back clear */
+#define WUH_RESET_STEP_US      20000u      /* DCTL.CSFTRST poll: 10 x 20 ms [verified: Linux dwc3_core_soft_reset, usb31 >= 1.90a] */
+#define WUH_RESET_POLLS        10u
 #define WUH_READY_POLLS        1000u       /* up to 1 s for HCH = 1, CNR = 0 */
 
-#define WUH_MAX_LINES          24u         /* 5 fixed lines + 16 ports + the verdict, with room */
+#define WUH_MAX_LINES          26u         /* 6 fixed lines + 16 ports + the verdict, with room */
 #define WUH_LINE_SIZE          80u
 
 /* The three accessors. Delay waits at least Us microseconds (the host tests just count them). */
@@ -96,6 +122,8 @@ typedef struct {
   WUH_U32  Powered;           /* watari,powered: bit 0 DWC3, bit 1 DART stream 0, bit 2 DART stream 1 */
   int      HaveDwc3, HaveDart0, HaveDart1;   /* the three windows are in reg / reg-names and mapped (the DARTs are never read here) */
   WUH_U64  Dwc3Base, Dwc3Len;
+  int      Usb3Susphy;        /* opt-in, default 0 [hypothesis]: also set GUSB3PIPECTL.SUSPHY (bit 17) after PRTCAPDIR */
+  int      VendorCio;         /* opt-in, default 0 [hypothesis]: write the Apple vendor block 0xcd38/0xcd3c/0xcd40 before PRTCAPDIR */
   const char *ParseError;     /* NULL, or a full refusal text ("refused ...") from WuhParseNode or the glue (cells): nothing is touched */
 } WUH_CFG;
 
@@ -120,6 +148,7 @@ const char *WuhCheck (const WUH_CFG *Cfg);
 typedef struct {
   int       Ok;                                     /* 1 only after the last step */
   int       Refused;                                /* the preconditions failed: no register was touched */
+  WUH_U32   Dctl, Gfladj, Gsbuscfg0, Gsbuscfg1, Gusb2, Gusb3;
   WUH_U32   Gsnpsid, Gctl, CapLength, HciVersion, Hcsparams1, Hccparams1, Usbsts, Usbcmd;
   unsigned  MaxPorts, PortsRead;
   WUH_U32   PortSc[WUH_MAX_PORTS_READ];
