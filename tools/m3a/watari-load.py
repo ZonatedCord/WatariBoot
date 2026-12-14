@@ -1061,9 +1061,12 @@ def run(args, target):
     usb = None
     if args.usb == "dma":
         raise LoadError("--usb dma: gate G3 is not implemented (wel2.usb=dma is always refused)", 2)
+    if args.gate == "G5":
+        raise LoadError("--gate G5 is not yet usable: the interrupt route (AIC) is not in this build, so --spi irq and the "
+                        "G5 gate are refused for now", 2)
     if args.spi == "irq":
-        raise LoadError("--spi irq: gate G5 is not in this build (no interrupt route: AIC 617 stays denied, the nub pin "
-                        "controller's address is unknown)", 2)
+        raise LoadError("--spi irq: gate G5 is not yet usable in this build (no interrupt route: AIC 617 stays denied, the nub "
+                        "window stays read-only)", 2)
     spi_gate = SPI_GATES.get(args.spi)
     if spi_gate and args.usb != "off":
         raise LoadError("--spi and --usb together are refused: one hardware experiment per run (and --gate would be ambiguous)", 2)
@@ -1392,7 +1395,7 @@ def parse_args(argv):
                     "(watari-spi-kbd); refused otherwise. The loader then also passes wel2.usb.gate= or wel2.spi.gate=")
     ap.add_argument("--spi", choices=("off", "probe", "poll", "irq"), default="off",
                     help="internal keyboard: probe (--gate G1b) = read-only SPI3 and pin-controller windows; poll (--gate G2) = SPI3 and "
-                    "pinctrl_ap writable. Both after a read-only PMGR power check (spi3, sio, sio_cpu, spi_p, gpio all ACTIVE, else exit "
+                    "pinctrl_ap writable; the nub window (ready pin, pin 13) is read-only in probe and poll. Both after a read-only PMGR power check (spi3, sio, sio_cpu, spi_p, gpio all ACTIVE, else exit "
                     "2 before anything is sent); the loader adds wel2.spi.gate, .powered and, if the ADT gives it, .layout. Needs --edk2, "
                     "not together with --usb. irq is refused (no interrupt route in this build). wel2.spi* in --args is refused")
     ap.add_argument("--usb", choices=("off", "probe", "host", "dma"), default="off",
