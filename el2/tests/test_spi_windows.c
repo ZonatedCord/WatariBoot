@@ -272,6 +272,7 @@ static void t_probe_read_only(void)
 	CHECK(ua - ub <= 2);
 	check_win(&pt, SPI3_PA, 1);
 	check_win(&pt, AP_PA, 1);
+	check_win(&pt, NUB_PA, 1);
 	CHECK(leaf(&pt, 0x235004000ULL) == ~0ULL);                     /* the SIO DART */
 	CHECK(leaf(&pt, 0x23b700000ULL) == ~0ULL);                     /* PMGR */
 	{
