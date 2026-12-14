@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MIT
+# Source: synthetic. Made from the ASM tables (H-3, H-4), not captured from any device.
+WAIT_READY boot 0 1000000
+READ_PACKET boot 0
+SEND_PACKET cs-timing 0
+WAIT_READY write-status 0 100000
+READ_PACKET write-status 0
+SEND_PACKET device-info 0
+WAIT_READY device-info 0 100000
+READ_PACKET device-info 0
+SEND_PACKET iface-info 0
+WAIT_READY iface-info 0 100000
+READ_PACKET iface-info 0
+SEND_PACKET iface-info 1
+WAIT_READY iface-info 1 100000
+READ_PACKET iface-info 1
+SEND_PACKET report-desc 0
+WAIT_READY report-desc 0 100000
+READ_PACKET report-desc 0
+SEND_PACKET report-desc 1
+WAIT_READY report-desc 1 100000
+READ_PACKET report-desc 1
+WAIT_READY report-desc 1 100000
+READ_PACKET report-desc 1
+DONE 2 63 290
