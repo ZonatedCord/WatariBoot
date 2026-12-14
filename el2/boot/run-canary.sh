@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # U-22 layer canary on the QEMU bench: EDK2 (ArmVirtQemuKernel) at EL1 on top of Watari EL2, QEMU TCG, -smp 4, -m 2G,
 # fake panel (wel2.fakefb8) with the layer's band (wel2.fb=band).
-#   bad : build `make chain-canary` (test hook), wel2.canary=1 wel2.canary.test=flip. The hook flips one rodata byte ~3 s after
+#   bad : (EL1 test guest, wel2.hold=1; the bench build polls the canary in the hold loop) build `make chain-canary` (test hook), wel2.canary=1 wel2.canary.test=flip. The hook flips one rodata byte ~3 s after
 #         the canary starts; the canary must show "LAYER CRC BAD RODATA" on the band (and on UART). The script then captures
 #         the panel through the QEMU monitor (pmemsave, tools/m1bench/fb2png.py) to screen-canary.png (+ screen-canary-band.png,
 #         the band rows only). Checks: "canary TEST: flipped", "LAYER CRC BAD RODATA", the layer did not halt.
@@ -49,19 +49,21 @@ run_case() {
     if [ "$name" = bad ]; then
         make -s chain-canary || { echo "FAIL: build chain-canary"; total_rc=1; return; }
         bin="$HERE/build-canary-chain/wel2.bin"
-        args="wel2.canary=1 wel2.canary.test=flip wel2.fakefb8=${W}x${H} wel2.fb=band"
+        make -s -C ../guest || { echo "FAIL: guest build"; total_rc=1; return; }
+        GUEST="$HERE/../guest/build/m1guest.bin"   # the EL1 test guest ends fast; the bench build keeps polling the canary in the HOLD loop
+        args="wel2.canary=1 wel2.canary.test=flip wel2.fakefb8=${W}x${H} wel2.fb=band wel2.guest=0x40280000 wel2.hold=1"
         wait_for="LAYER CRC BAD"; tmo=900          # 90 s
     else
         make -s chain || { echo "FAIL: build chain"; total_rc=1; return; }
         bin="$HERE/build-chain/wel2.bin"
-        args="wel2.canary=1 wel2.fakefb8=${W}x${H} wel2.fb=band"
+        args="wel2.canary=1"; GUEST="$FD"          # EDK2 keeps the layer busy (guest exits) long enough for a full pass
         wait_for="@@never@@"; tmo=300             # 30 s
     fi
     echo "---- $name: $args  (output $RUN)"
     : > "$LOG"
     "${QEMU:-qemu-system-aarch64}" -M virt,virtualization=on,gic-version=3 -cpu max -accel tcg \
         -nographic -m 2G -smp 4 -nic none -no-reboot -kernel "$bin" -append "$args" \
-        -device loader,file="$FD",addr=0x40280000,force-raw=on \
+        -device loader,file="$GUEST",addr=0x40280000,force-raw=on \
         -serial "file:$LOG" -monitor "unix:$SOCK,server,nowait" >"$RUN/qemu.out" 2>&1 &
     QPID=$!
     local seen=0
@@ -99,7 +101,7 @@ print("%s: %dx%d" % (dst, w, rows))
 PYEOF
         fi
     else
-        echo "WARN: no panel capture (framebuffer line missing or QEMU gone)"
+        [ "$name" = bad ] && echo "WARN: no panel capture (framebuffer line missing or QEMU gone)"
         [ "$name" = bad ] && rc=1
     fi
     cleanup
