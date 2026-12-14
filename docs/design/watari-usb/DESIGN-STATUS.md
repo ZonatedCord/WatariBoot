@@ -50,3 +50,25 @@ Gate table is now G0, G1, G1b, G2, G3, G4, G5. G1b is `wel2.usb=probe` on hardwa
 Scope moved to `WatariUsbPlatformLib` (behaviour unchanged): the big-endian cell readers (`WatariUsbReadBe32/Be64`), the device-memory window mapping (`WatariUsbMapWindow`, the identical GCD sequence both drivers had), the MMIO access (both drivers' read/write/delay adapters now call `WatariUsbRealOps ()`), and the compatible string (`WATARI_USB_COMPATIBLE`; the drivers' old `WATARI_USB_NODE` macro clashed with the lib's struct of that name). One deliberate micro-difference: `WatariDwc3HostDxe` writes now go through the lib's `Write32`, which adds a DSB after each store (order and values of the register accesses are unchanged; the probe never writes).
 Deliberately NOT moved: `WuplParseNode` / `WatariUsbGetNode`. The drivers keep their own FDT lookups because the three parsers differ on purpose: the probe does not check the root cells and does not refuse duplicate or unterminated names (it stops at `NameOff >= NamesSize`), maps a failed window and continues; the G2 driver refuses with the core's strings (`refused node-bad-cells|node-bad-reg|node-bad-names|node-dup-name`, `mode-not-host`, `powered-incomplete`, `window-missing|window-bad`), defaults a missing `watari,ctl` to 0 and aborts on a failed DWC3 mapping; the lib's parser is stricter (errors on missing ctl, unterminated names). Routing them through it would change accepted inputs and panel text. This is for G3 (new driver code), not for the frozen G2/G1b drivers.
 Build: `tools/build-edk2-m1.sh` check 2 scans every built module and library directory, so in `--usbprobe` / `--usbhost` builds the library (name contains `Usb`) is filtered out of the list; a production build links no USB module, so the library is not built there (verified: not in `built-modules.txt`).
+
+## Gate G5 design session (2026-12-14)
+Documents: [G5-PRD](G5-PRD.md), [G5-ARCHITECTURE](G5-ARCHITECTURE.md) (also design patterns and interfaces), [G5-RISKS](G5-RISKS.md) (also analysis), [G5-TEST-STRATEGY](G5-TEST-STRATEGY.md), [G5-TASKS](G5-TASKS.md); ADR drafts `draft-usb-install-method.md`, `draft-usb-boot-firmware.md`, `draft-usb-disk-guard.md`. Stack unchanged (imposed; no new ADR-0001).
+
+- [x] 1. Discovery · [x] 2. Analysis · [x] 3. Stack (imposed) · [x] 4. Architecture · [x] 5. Patterns · [x] 6. Design-in-the-small · [x] 7. Test strategy · [x] 8. PRD · [x] 9. Self-review · [x] 10. Report
+- Quality gates: maintainability pass, reproducibility pass (Windows first boot is tested by behaviour, not byte equality), modularity pass, extensibility pass.
+- One independent review on 2026-12-14 (commit 5054ede): FAIL on data-loss holes; 14 findings fixed in the following commit, **not re-reviewed**. Web facts from third parties are tagged [hypothesis]. Nothing was built or run.
+
+### Blocking questions (for the design)
+- (none; the questions below block hardware steps, not the no-hardware tasks)
+
+### Questions for Marco (G5)
+- Q5-1 Install method: build the image on the bench and only boot it on the M1 (recommended), instead of installing on the M1?
+- Q5-10 G3 is now read-only, so the 64 MB write copy that the issue #103 plan places at G3 moves to G5a. Agreed? And should G5a run before G4, so that the write-direction coherency is measured before Windows writes anything?
+- Q5-2 Target disk and Apple-partition policy. Issue #103 records Arthur's 128 GB partition as the install target (conditions: NAS Time Machine and a copy of `WatariBoot-data` checked first; Marco shrinks the APFS container; never the whole disk). The guard of this design refuses that disk. Change the plan to a dedicated disk (recommended: a BOT stick for G3/G5a, a small SSD for G5b), or weaken the guard? Until answered, the refusal applies.
+- Q5-3 Accept the EDK2 stock USB stack in a separate `--usbboot` firmware?
+- Q5-4 May the layer read (never write) the DART `ERROR` registers periodically and print on the panel (U-42)?
+- Q5-5 Is a host re-push at every Windows restart acceptable, or should standalone boot (a persistent change to the boot chain) get its own design?
+- Q5-6 Which Mac writes the image to the disk, and which disks can be bought or erased?
+- Q5-7 The approval of bypass reads "gate days G3 and the first install". Does it cover G5a (write test), G5b (boot and first boot) and G5c, as this design infers? G5d needs a new decision in any case.
+- Q5-8 Is editing documented registry settings in an offline Windows image on the bench acceptable under F-01 (configuration only, no binary analysis)?
+- Q5-9 Should the G4 text "read-only media" be corrected to "disposable stick", since nothing enforces read-only?
