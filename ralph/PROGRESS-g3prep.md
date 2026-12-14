@@ -16,3 +16,6 @@ P-1, P-2 done. P-3 and P-4a/b in flight in agents (session 2026-12-14 09:13); if
 - New test `t_measured_irqs_vs_ehw0` (`el2/tests/test_intr_map.c`): every wired line of `re/m3a-ehw0-measurements.md` routed (590, 777, 857, 695/698/701) or denied (18 numbers), `n_allow == 6`, `n_denied == 18`, MSI pool 704..735 -> 928..959, NR_IRQ 896. The earlier tests covered only part of it.
 - Verified by Opus after merge: `make -C el2 test` ALL TESTS PASSED (`test_intr_map.c: 26 tests, 8246 checks, 0 failed`).
 - Independent reviewer (Sonnet): PASS, cosmetic cite ranges and a test comment, fixed in 137efac.
+
+### 2026-12-14 09:25 · B-4 [x], B-5 [x] (done on `ralph/g3-prep-notes`, merged)
+- Done by Marco's main session in parallel, docs only: B-5 `docs/design/install-target/OPTIONS.md` (b46f928, fixes 1319d73), B-4 `re/j293-internal-keyboard.md` (60dc557, fixes cb2d423), merged as a0d8421 into this branch. Verified by Marco's main session (author Sonnet, reviewer Haiku, fixes re-checked). This loop checked only that the merge touches those two files and nothing else.
