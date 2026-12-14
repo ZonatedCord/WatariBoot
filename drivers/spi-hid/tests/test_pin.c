@@ -8,15 +8,15 @@
 static int failures;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
 
-#define NREGS 256u
+#define NREGS 1024u   /* 4 KB: pin registers and the status words at 0x800 */
 #define EN_PIN 195u   /* a number from the design notes; the value is irrelevant here */
 #define RDY_PIN 13u
 
 struct fake {
     uint32_t reg[NREGS];
     uint32_t stuck;        /* bits that ignore writes */
-    uint32_t w1c;          /* write-1-to-clear bits */
-    uint32_t reassert;     /* bits that pend again right after a write */
+    bool stat_w1c;         /* offsets from 0x800 are write-1-to-clear */
+    uint32_t reassert;     /* status bits that pend again right after an ack */
     uint32_t n_rd, n_wr, n_stall, stall_total;
     uint32_t wr_stall_seen;/* stalls seen at the time of the last write */
     uint64_t last_rd, last_wr;
@@ -46,8 +46,10 @@ static void f_wr(void *ctx, uint64_t off, uint32_t v)
     f->wr_stall_seen = f->n_stall;
     if (off % 4 || off / 4 >= NREGS) { f->oob = true; return; }
     uint32_t old = f->reg[off / 4];
-    uint32_t nv = (v & ~f->stuck & ~f->w1c) | (old & f->stuck) | (old & f->w1c & ~v);
-    f->reg[off / 4] = nv | f->reassert;
+    if (f->stat_w1c && off >= 0x800)
+        f->reg[off / 4] = (old & ~v) | f->reassert;
+    else
+        f->reg[off / 4] = (v & ~f->stuck) | (old & f->stuck);
 }
 
 static uint64_t f_now(void *ctx) { return ((struct fake *)ctx)->stall_total; }
@@ -71,7 +73,8 @@ static wsh_pinmap map(void)
         .allowed_pins = en_pins, .n_allowed = 1, .mode = WSH_MODE_IRQ, .usable = true,
         .win_len = NREGS * 4, .base_off = 0, .stride = 4, .out_bit = 1, .in_bit = 2,
         .irq_mode_shift = 8, .irq_mode_mask = 0x7, .irq_off_code = 0,
-        .trig_code = { 1, 2, 3, 4 }, .irq_ack_mask = 1u << 20, .settle_us = 5,
+        .trig_code = { 1, 2, 3, 4 }, .irq_stat_base = 0x800, .irq_group_stride = 0x40,
+        .irq_group_shift = 16, .irq_group_mask = 0x7, .settle_us = 5,
     };
     return pm;
 }
@@ -191,7 +194,6 @@ static void test_out_rmw(void)
 {
     wsh_pinmap pm = map();
     pm.base_off = 0x20;
-    pm.irq_ack_mask = 0;
     uint32_t idx = (0x20 + 4 * EN_PIN) / 4;
     pm.win_len = NREGS * 4;
     for (uint32_t i = 0; i < NREGS; i++)
@@ -274,23 +276,61 @@ static void test_irq(void)
 static void test_ack(void)
 {
     wsh_pinmap pm = rmap();
-    uint32_t ack = pm.irq_ack_mask;
-    fk.w1c = ack;
-    /* Other writes must not clear a pending interrupt by writing the bit back. */
-    fk.reg[RDY_PIN] = ack;
-    CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, WSH_TRIG_LEVEL_LOW) == WSH_OK);
-    CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_OK);
-    CHECK(wsh_pin_out(&io, &pm, RDY_PIN, true) == WSH_OK);
-    CHECK(fk.reg[RDY_PIN] == (ack | 2u));
-
-    uint32_t rd = fk.n_rd, wr = fk.n_wr, st = fk.n_stall;
+    for (uint32_t g = 0; g < 8; g++) {
+        memset(fk.reg, 0, sizeof fk.reg);
+        fk.stat_w1c = true;
+        uint32_t pinreg = 0x5a000203u | (g << 16);
+        uint32_t stat = (0x800u + 0x40u * g + 4u * (RDY_PIN / 32u)) / 4u;
+        fk.reg[RDY_PIN] = pinreg;
+        fk.reg[stat] = 0xffffffffu;
+        uint32_t rd = fk.n_rd, wr = fk.n_wr, st = fk.n_stall;
+        CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_OK);
+        CHECK(fk.n_rd == rd + 2 && fk.n_wr == wr + 1 && fk.n_stall == st + 1);
+        CHECK(fk.wr_stall_seen == st);
+        CHECK(fk.last_wr == 4u * stat && fk.last_wval == 1u << (RDY_PIN % 32u));
+        CHECK(fk.reg[stat] == ~(1u << (RDY_PIN % 32u)));  /* other pins still pending */
+        CHECK(fk.reg[RDY_PIN] == pinreg);                 /* pin register not written */
+    }
+    fk.reassert = 1u << (RDY_PIN % 32u);   /* level still asserted */
     CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_OK);
-    CHECK(fk.n_rd == rd + 2 && fk.n_wr == wr + 1 && fk.n_stall == st + 1);
-    CHECK(fk.wr_stall_seen == st);
-    CHECK(fk.reg[RDY_PIN] == 2u);
-    CHECK(fk.last_wval == (ack | 2u));
 
-    fk.reassert = ack;                     /* level still asserted */
+    pm = map();                            /* pin 195: word 6, bit 3 */
+    fk.reg[EN_PIN] = 2u << 16;
+    CHECK(wsh_pin_irq_ack(&io, &pm, EN_PIN) == WSH_OK);
+    CHECK(fk.last_wr == 0x800u + 0x80u + 24u && fk.last_wval == 1u << 3);
+    CHECK(!fk.oob);
+}
+
+static void test_ack_bounds(void)
+{
+    wsh_pinmap pm = rmap();
+    pm.win_len = 0x800 + 0x40 * 7 + 4 - 1; /* the last group's word does not fit */
+    CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
+    pm = rmap();
+    pm.irq_stat_base = 0;
+    CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
+    pm = rmap();
+    pm.irq_stat_base = 0x802;
+    CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
+    pm = rmap();
+    pm.irq_group_stride = 0;
+    CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
+    pm = rmap();
+    pm.irq_group_stride = 6;
+    CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
+    pm = rmap();
+    pm.irq_group_shift = 32;
+    CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
+    pm = rmap();
+    pm.irq_group_mask = 0xffffffffu;
+    CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
+    pm = map();
+    pm.irq_group_stride = 24;              /* pin 195 would spill into the next group */
+    CHECK(wsh_pin_irq_ack(&io, &pm, EN_PIN) == WSH_E_REGMAP);
+    CHECK(untouched());
+
+    pm = rmap();
+    pm.win_len = 0x800 + 0x40 * 7 + 4;
     CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_OK);
 }
 
@@ -300,9 +340,6 @@ static void test_bad_rows(void)
     pm.irq_mode_mask = 0;                  /* unknown field: no irq writes */
     CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, WSH_TRIG_LEVEL_LOW) == WSH_E_REGMAP);
     CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
-    pm = rmap();
-    pm.irq_ack_mask = 0;
-    CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
     pm = rmap();
     pm.irq_mode_shift = 32;
     CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
@@ -331,19 +368,6 @@ static void test_bad_rows(void)
     pm = map();
     pm.settle_us = WSH_PIN_SETTLE_MAX_US + 1;
     CHECK(wsh_pin_out(&io, &pm, EN_PIN, true) == WSH_E_REGMAP);
-    /* Ack bits on top of a driven bit: refused by every write, the ack included. */
-    pm = map();
-    pm.irq_ack_mask = 1u << pm.out_bit;    /* the set-over-ack check of a write */
-    CHECK(wsh_pin_out(&io, &pm, EN_PIN, true) == WSH_E_REGMAP);
-    CHECK(wsh_pin_irq_ack(&io, &pm, EN_PIN) == WSH_E_REGMAP);
-    pm = rmap();
-    pm.out_cfg_mask = 0x30;
-    pm.irq_ack_mask = 0x20;
-    CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
-    pm = rmap();
-    pm.irq_ack_mask = 1u << 9;             /* inside the mode field */
-    CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
-    CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
     CHECK(untouched());
 }
 
@@ -428,6 +452,35 @@ static void test_v1_table(void)
     CHECK(wsh_pin_in(&io, &pm, RDY_PIN, &lvl) == WSH_OK);
 }
 
+/* The v1 rows as register values. `usable` is forced here, on the fake only. */
+static void test_v1_layout(void)
+{
+    (void)map();
+    wsh_pinmap pm = wsh_pinmap_v1;
+    pm.allowed_pins = rdy_pins;
+    pm.n_allowed = 1;
+    pm.win_len = NREGS * 4;
+    pm.mode = WSH_MODE_IRQ;
+    pm.usable = true;
+    const uint32_t other = 0x00a58f80u;    /* pull, input enable, drive, group 5, lock */
+    fk.reg[RDY_PIN] = other | 0x6e;        /* mode 7, peripheral 3 */
+    CHECK(wsh_pin_out(&io, &pm, RDY_PIN, true) == WSH_OK);
+    CHECK(fk.reg[RDY_PIN] == (other | 0x03));
+    CHECK(wsh_pin_out(&io, &pm, RDY_PIN, false) == WSH_OK);
+    CHECK(fk.reg[RDY_PIN] == (other | 0x02));
+
+    static const uint32_t code[WSH_TRIG_COUNT] = { 2, 3, 4, 5 };
+    for (int tr = 0; tr < WSH_TRIG_COUNT; tr++) {
+        fk.reg[RDY_PIN] = other | 0x61;    /* only the mode field may change */
+        CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, (enum wsh_trig)tr) == WSH_OK);
+        CHECK(fk.reg[RDY_PIN] == (other | 0x61 | (code[tr] << 1)));
+    }
+    CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_OK);
+    CHECK(fk.reg[RDY_PIN] == (other | 0x61 | (7u << 1)));
+    CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_OK);
+    CHECK(fk.last_wr == 0x800u + 0x40u * 5u && fk.last_wval == 1u << 13);
+}
+
 int main(void)
 {
     test_foreign_pin();
@@ -440,10 +493,12 @@ int main(void)
     test_in();
     test_irq();
     test_ack();
+    test_ack_bounds();
     test_bad_rows();
     test_offset();
     test_dead_block();
     test_v1_table();
+    test_v1_layout();
     if (failures) {
         printf("test_pin: %d failure(s)\n", failures);
         return 1;

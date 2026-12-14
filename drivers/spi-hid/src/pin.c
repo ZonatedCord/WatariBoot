@@ -37,12 +37,10 @@ static wsh_err pin_reg(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin,
 static wsh_err pin_update(const wsh_io *io, const wsh_pinmap *pm, uint64_t off,
                           uint32_t set, uint32_t value)
 {
-    if (set & pm->irq_ack_mask)
-        return WSH_E_REGMAP;
     uint32_t v = io->rd32(io->ctx, off);
     if (v == PIN_DEAD)
         return WSH_E_TIMEOUT;
-    v &= ~(set | pm->irq_ack_mask);  /* writing a pending bit back would acknowledge it */
+    v &= ~set;
     io->wr32(io->ctx, off, v | value);
     io->stall_us(io->ctx, pm->settle_us);
     v = io->rd32(io->ctx, off);
@@ -116,17 +114,23 @@ wsh_err wsh_pin_irq_ack(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin)
     wsh_err e = pin_reg(io, pm, pin, WSH_MODE_IRQ, &off);
     if (e != WSH_OK)
         return e;
-    /* The ack bits must not be any bit that another operation drives. */
-    uint32_t s = pm->irq_mode_shift;
-    if (pm->irq_ack_mask == 0 || pm->out_bit > 31 || s > 31 ||
-        (pm->irq_ack_mask &
-         ((UINT32_C(1) << pm->out_bit) | pm->out_cfg_mask | (pm->irq_mode_mask << s))))
+    uint32_t s = pm->irq_group_shift, m = pm->irq_group_mask;
+    if (pm->irq_stat_base == 0 || pm->irq_stat_base % 4 || pm->irq_group_stride == 0 ||
+        pm->irq_group_stride % 4 || s > 31 || 4u * (uint64_t)(pin / 32u) >= pm->irq_group_stride)
         return WSH_E_REGMAP;
+    /* The highest group the field can name must be inside the window: no access otherwise. */
+    uint64_t last = (uint64_t)pm->irq_stat_base + (uint64_t)pm->irq_group_stride * m +
+                    4u * (uint64_t)(pin / 32u);
+    if (m > 0xffu || last > pm->win_len - 4u)
+        return WSH_E_REGMAP;
+
     uint32_t v = io->rd32(io->ctx, off);
     if (v == PIN_DEAD)
         return WSH_E_TIMEOUT;
-    io->wr32(io->ctx, off, v | pm->irq_ack_mask);
+    uint64_t stat = (uint64_t)pm->irq_stat_base +
+                    (uint64_t)pm->irq_group_stride * ((v >> s) & m) + 4u * (uint64_t)(pin / 32u);
+    io->wr32(io->ctx, stat, UINT32_C(1) << (pin % 32u));
     io->stall_us(io->ctx, pm->settle_us);
-    /* Completes the posted write. The ack bit is not judged (wsh_pin.h). */
+    /* The pin register again: completes the posted write and shows the block is alive. */
     return io->rd32(io->ctx, off) == PIN_DEAD ? WSH_E_TIMEOUT : WSH_OK;
 }
