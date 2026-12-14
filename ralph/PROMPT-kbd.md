@@ -14,7 +14,7 @@ Branch: `ralph/kbd-night` (call it BRANCH; the session finds and checks it out b
 - **If PROGRESS already holds `## Final summary`, end at once** (a late restart must not redo the wrap-up).
 - **Small steps, saved at once:** sub-steps of at most about 30 minutes; after each, `WIP K-n: <step>` commit, push, and the task's line in PROGRESS (`in progress: step k of n, next: ...`). Every WIP commit keeps the existing tests green.
 - **Picking the next task:** the first `[ ]` task whose line has no `waiting:` or `blocked by:` note; re-check waiting tasks after every task. Dependencies: if N-6 becomes `[!]`, mark N-7 and N-8 `blocked by N-6` (N-7 may still be written as source + INF + review, marked "build not verified").
-- **A problem in one task never ends the night:** mark it `[!]` with the reason and go on. Only a problem that blocks every task (wrong branch, unresolvable merge conflict) is a `## BLOCKER`.
+- **A problem in one task never ends the night:** mark it `[!]` with the reason and go on. Only a problem that blocks every task (an unresolvable merge conflict, the repository unusable) is a `## BLOCKER`.
 - **Data disk:** a task that needs Arthur and finds it unmounted gets the note `waiting: data disk` (left `[ ]`), not failed; re-check every task.
 - **Lock heartbeat:** right after taking the lock start `( while kill -0 $$ 2>/dev/null; do touch /tmp/watari-ralph-kbd.lock; sleep 300; done ) &` so long installs or builds never let a second session start.
 - Never rewrite `ralph/TASKS-kbd.md` wholesale: change only the mark of the task you tick (check `git diff --stat` before every commit).
