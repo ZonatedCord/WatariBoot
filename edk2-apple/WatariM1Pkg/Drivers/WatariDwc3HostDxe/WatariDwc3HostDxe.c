@@ -29,10 +29,11 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 
+#include <Library/WatariUsbPlatformLib.h>
+
 #include "WatariDwc3HostCore.h"
 #include "../WatariUsbProbeDxe/WatariUsbProbeBlock.h"
 
-#define WATARI_USB_NODE   "watari,usb-host"
 #define HOLD_SECONDS      20
 #define TICKS_PER_SECOND  10
 #define BLOCK_MAX_SCALE   3
@@ -42,22 +43,13 @@ STATIC WUH_RESULT mResult;                    /* ~2 KB, static: lives until Read
 STATIC EFI_EVENT  mReadyToBootEvent;
 
 STATIC
-UINT32
-ReadBe32 (
-  IN CONST UINT32  *P
-  )
-{
-  return SwapBytes32 (*P);
-}
-
-STATIC
 WUH_U32
 MmioRd (
   IN VOID      *Ctx,
   IN WUH_U64   Address
   )
 {
-  return MmioRead32 ((UINTN)Address);
+  return WatariUsbRealOps ()->Read32 ((UINTN)Address);
 }
 
 STATIC
@@ -68,7 +60,7 @@ MmioWr (
   IN WUH_U32   Value
   )
 {
-  MmioWrite32 ((UINTN)Address, Value);
+  WatariUsbRealOps ()->Write32 ((UINTN)Address, Value);
 }
 
 STATIC
@@ -78,35 +70,7 @@ DelayUs (
   IN UINT32    Us
   )
 {
-  gBS->Stall (Us);
-}
-
-/** Make [Base, Base+Length) device memory for the firmware's own page tables (as the probe does). */
-STATIC
-EFI_STATUS
-MapWindow (
-  IN UINT64  Base,
-  IN UINT64  Length
-  )
-{
-  EFI_STATUS                       Status;
-  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Gcd;
-
-  Status = gDS->GetMemorySpaceDescriptor (Base, &Gcd);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-
-  if (Gcd.GcdMemoryType == EfiGcdMemoryTypeNonExistent) {
-    Status = gDS->AddMemorySpace (EfiGcdMemoryTypeMemoryMappedIo, Base, Length, EFI_MEMORY_UC);
-    if (EFI_ERROR (Status)) {
-      return Status;
-    }
-  } else if (Gcd.GcdMemoryType != EfiGcdMemoryTypeMemoryMappedIo) {
-    return EFI_ACCESS_DENIED;
-  }
-
-  return gDS->SetMemorySpaceAttributes (Base, Length, EFI_MEMORY_UC);
+  WatariUsbRealOps ()->DelayUs (Us);
 }
 
 STATIC
@@ -208,7 +172,7 @@ WatariDwc3HostEntry (
     return EFI_SUCCESS;
   }
 
-  Status = FdtClient->FindCompatibleNode (FdtClient, WATARI_USB_NODE, &Node);
+  Status = FdtClient->FindCompatibleNode (FdtClient, WATARI_USB_COMPATIBLE, &Node);
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "USB: no-node (wel2.usb is off)\n"));
     return EFI_SUCCESS;
@@ -221,7 +185,7 @@ WatariDwc3HostEntry (
 
   Status = FdtClient->GetNodeProperty (FdtClient, Node, "watari,powered", &Prop, &Size);
   if (!EFI_ERROR (Status) && (Size == 4)) {
-    Cfg.Powered = ReadBe32 (Prop);
+    Cfg.Powered = WatariUsbReadBe32 (Prop);
   }
 
   //
@@ -235,9 +199,9 @@ WatariDwc3HostEntry (
 
     CellsOk = FALSE;
     if (!EFI_ERROR (FdtClient->GetNodeProperty (FdtClient, 0, "#address-cells", &Cells, &CellsSize)) && (CellsSize == 4) &&
-        (ReadBe32 (Cells) == 2) &&
+        (WatariUsbReadBe32 (Cells) == 2) &&
         !EFI_ERROR (FdtClient->GetNodeProperty (FdtClient, 0, "#size-cells", &Cells, &CellsSize)) && (CellsSize == 4) &&
-        (ReadBe32 (Cells) == 2))
+        (WatariUsbReadBe32 (Cells) == 2))
     {
       CellsOk = TRUE;
     }
@@ -264,7 +228,7 @@ WatariDwc3HostEntry (
   // Map the DWC3 window only when every precondition holds (WuhCheck, the same one WuhRun applies); a failed map means "no window".
   //
   if (WuhCheck (&Cfg) == NULL) {
-    Status = MapWindow (Cfg.Dwc3Base, Cfg.Dwc3Len);
+    Status = WatariUsbMapWindow (Cfg.Dwc3Base, Cfg.Dwc3Len);
     if (EFI_ERROR (Status)) {
       DEBUG ((DEBUG_ERROR, "USB: dwc3 FAIL map %r base=%lx len=%lx\n", Status, Cfg.Dwc3Base, Cfg.Dwc3Len));
       Cfg.HaveDwc3 = 0;
