@@ -3,8 +3,8 @@
  * Register map "v1" of the SPI controller (DESIGN-IN-THE-SMALL.md section 1).
  *
  * Source of the offsets, bits and order of operations: Linux drivers/spi/spi-apple.c
- * (torvalds/linux master, read 2026-12-14 as hardware facts through a summarising web
- * fetch; no code or text copied). The "apple_spi_..." names below are symbols of that
+ * (torvalds/linux master, verified against the raw Linux spi-apple.c, 2026-12-14, as
+ * hardware facts; no code or text copied). The "apple_spi_..." names below are symbols of that
  * file; offsets and bits are its APPLE_SPI_* definitions.
  *
  * Every row is ASM: that driver shows what works for Linux, nothing has been measured
