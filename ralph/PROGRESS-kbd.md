@@ -18,3 +18,9 @@ EULA: yes. Marco, 2026-12-14, in his session: "Sì, autorizzo" to accepting the 
 - Verified by Opus: `python3 -I tools/m3a/test_ehw4.py` and every `tools/m3a/test_*.py` pass after merge. Independent reviewer: FAIL (3 medium), re-review PASS.
 - Open: the real m1n1 ADT parser was never exercised; `nub-gpio` naming is a hypothesis (G1 fails closed, exit 2). G1b has no jump command until N-4. The design lacks a loader option for probe and a way to select the first-run word list.
 
+### 2026-12-14 18:30 · U-2 [x]
+- Commits 5054ede, 25700d8, 80b81cb (design G5 under `docs/design/watari-usb/G5-*.md`, ADR drafts `draft-usb-{install-method,boot-firmware,disk-guard}.md`).
+- Independent review: FAIL (3 data-loss holes), re-review PASS after fixes.
+- **Constraint for U-1 (FR-7, U-44):** G3 is read-only, raw SCSI reads over UsbIo from our own `WatariUsbRoReadDxe`; no Block I/O, no `UsbMassStorageDxe`, no write opcode in the G3 build. This overrides the older wording of U-1 in TASKS-kbd.
+- **Questions for Marco** (DESIGN-STATUS Q5-1..10): build the Windows image on the bench and only boot it on the M1? Target disk (stick then SSD, or the #103 Arthur partition, which needs a weaker guard)? EDK2 USB stack in a separate `--usbboot` firmware? Layer may read DART ERROR registers? Host re-push at every restart acceptable? Which Mac writes, which disks? Ordinary use under DART bypass needs a new decision? Registry edits in an offline image under F-01? G4 "read-only media" -> disposable stick? Move the first disk write from G3 to G5a, and run G5a before G4?
+
