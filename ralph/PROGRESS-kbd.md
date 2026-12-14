@@ -2,6 +2,8 @@
 # Keyboard night (2026-12-14/15): progress
 
 ## HANDOFF
+**Evening finish (Opus, 2026-12-14 ~22:15), only the half-done items:** merged and pushed on ralph/kbd-night: spihid-ctrl (re-review PASS, 3 comment fixes), N-2 nub row 0x23d1f0000 (review PASS; probe test asserts it read-only), B-1 day-6 procedure on the p1b bundle (review PASS; old bundle marked do-not-use). Ticks for N-2, B-1, N-0b, P-1b still to write. **N-1 core with real wire facts: branch `ralph/kbd-night-n1-core` (0ff246a), tests pass, CRC vectors checked by Opus, independent review NOT done (stopped to save usage): review, then merge.** Facts note was in the scratchpad (may be gone); the facts are summarised in that commit's tables. N-5 and N-6 had saved nothing: not started.
+
 Matrix on 6cdce53 finished after the handoff was written: default rc=0 PASS=47 FAIL=0 SKIP=0 / e2h0 rc=0 PASS=47 FAIL=0 SKIP=0.
 Session: end 22:55, last: no
 EULA line below is still valid. Session A started 18:09 and was **cut by the usage limit at about 18:30**.
