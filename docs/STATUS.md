@@ -57,7 +57,7 @@ Open work anyone can pick up; see `docs/CONTRIBUTING.md` for branches and PRs. P
 2. **Hardware and bench work** in the current phase: DWC3 host mode (G2), DART/IOMMU for USB DMA (G3), EL2 layer. Start from `docs/design/watari-usb/` and the open PRs.
 
 ## To decide (non-blocking)
-- **GitHub organization:** optional and postponable. The name is to be chosen (`watari` is taken, `watariboot` is free). It must be created from the browser, then the repo is transferred (history is preserved and the old address is redirected). **Reserve the name before the public announcement** (planned after M3b).
+- **GitHub organization:** the name is **reserved**: the organization [`watariboot`](https://github.com/watariboot) was created on 2026-12-14 (owner: the project owner; Ciani invited). The repository stays under `ZonatedCord` for now; a transfer is optional and can be decided later (history is preserved and the old address is redirected). **Before the public announcement** (planned after M3b) everything has to be put in order and made publishable: repository location and links, README, STATUS, FAQ, and the organization's own profile page.
 
 ## Detailed log (M2 to M3a)
 Per-session notes kept as written; newest items are in the diaries.
