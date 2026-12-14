@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: MIT
+name: Hardware report (real Mac)
+description: Results from a run on a real Apple Silicon Mac, following a documented procedure.
+labels: ["hardware", "help-wanted-hw"]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Mac model and board id
+      placeholder: 13-inch MacBook Pro M1, j293
+    validations:
+      required: true
+  - type: input
+    id: chip
+    attributes:
+      label: Chip
+      placeholder: t8103
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+    validations:
+      required: true
+  - type: input
+    id: m1n1
+    attributes:
+      label: m1n1 version or hash
+    validations:
+      required: true
+  - type: input
+    id: watari
+    attributes:
+      label: Watari commit or bundle hash
+    validations:
+      required: true
+  - type: input
+    id: step
+    attributes:
+      label: Procedure, step or gate
+      description: For example the file under docs/procedures/ and the step or gate (G1, G1b, G2, ...).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: Include exact log lines. Remove serial numbers and personal data.
+    validations:
+      required: true
+  - type: textarea
+    id: photos
+    attributes:
+      label: Photos of the screen
+      description: Drag images here. Make sure no serial number is visible.
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Confirmations
+      options:
+        - label: I removed serial numbers and personal data from everything attached.
+          required: true
+        - label: Nothing was written to the Mac's internal disk, NVRAM or boot policy outside the documented procedure.
+          required: true
