@@ -73,6 +73,7 @@ static wsh_pinmap map(void)
         .allowed_pins = en_pins, .n_allowed = 1, .mode = WSH_MODE_IRQ, .usable = true,
         .win_len = NREGS * 4, .base_off = 0, .stride = 4, .out_bit = 1, .in_bit = 2,
         .irq_mode_shift = 8, .irq_mode_mask = 0x7, .irq_off_code = 0,
+        .irq_cfg_mask = 0x00073000, .irq_cfg_val = 0x1000,
         .trig_code = { 1, 2, 3, 4 }, .irq_stat_base = 0x800, .irq_group_stride = 0x40,
         .irq_group_shift = 16, .irq_group_mask = 0x7, .settle_us = 5,
     };
@@ -238,6 +239,9 @@ static void test_readback(void)
     CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, WSH_TRIG_LEVEL_HIGH) == WSH_E_TIMEOUT);
     CHECK(fk.n_wr == 1 && fk.n_stall == 1);
     pm = rmap();
+    fk.stuck = 0x1000;                     /* a forced bit does not take */
+    CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, WSH_TRIG_LEVEL_HIGH) == WSH_E_TIMEOUT);
+    pm = rmap();
     fk.reg[RDY_PIN] = 0x300;
     fk.stuck = 0x700;
     CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_E_TIMEOUT);
@@ -258,12 +262,15 @@ static void test_irq(void)
 {
     wsh_pinmap pm = rmap();
     for (int t = 0; t < WSH_TRIG_COUNT; t++) {
-        fk.reg[RDY_PIN] = 0xf0000706u;
+        fk.reg[RDY_PIN] = 0xf0052706u;
         CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, (enum wsh_trig)t) == WSH_OK);
-        CHECK(fk.reg[RDY_PIN] == (0xf0000006u | (pm.trig_code[t] << 8)));
+        CHECK(fk.reg[RDY_PIN] == (0xf0001006u | (pm.trig_code[t] << 8)));
     }
     CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_OK);
-    CHECK(fk.reg[RDY_PIN] == 0xf0000006u);
+    CHECK(fk.reg[RDY_PIN] == 0xf0001006u);
+    fk.reg[RDY_PIN] = 0x00052406u;
+    CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_OK);
+    CHECK(fk.reg[RDY_PIN] == 0x00052006u);
 
     pm = rmap();
     CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, WSH_TRIG_COUNT) == WSH_E_PARAM);
@@ -313,6 +320,12 @@ static void test_ack_bounds(void)
     pm.irq_stat_base = 0x802;
     CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
     pm = rmap();
+    pm.irq_stat_base = 4 * 512 - 4;        /* the last pin register */
+    CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
+    pm = rmap();
+    pm.base_off = 4;                       /* the pin range moves up over the status base */
+    CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
+    pm = rmap();
     pm.irq_group_stride = 0;
     CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
     pm = rmap();
@@ -351,6 +364,13 @@ static void test_bad_rows(void)
     CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
     pm = rmap();
     pm.trig_code[WSH_TRIG_LEVEL_LOW] = 8;
+    CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, WSH_TRIG_LEVEL_LOW) == WSH_E_REGMAP);
+    pm = rmap();
+    pm.irq_cfg_val = 0x4000;               /* value outside its mask */
+    CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, WSH_TRIG_LEVEL_LOW) == WSH_E_REGMAP);
+    pm = rmap();
+    pm.irq_cfg_mask = 0x100;               /* inside the mode field */
+    pm.irq_cfg_val = 0;
     CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, WSH_TRIG_LEVEL_LOW) == WSH_E_REGMAP);
     pm = map();
     pm.out_bit = 32;
@@ -471,14 +491,14 @@ static void test_v1_layout(void)
 
     static const uint32_t code[WSH_TRIG_COUNT] = { 2, 3, 4, 5 };
     for (int tr = 0; tr < WSH_TRIG_COUNT; tr++) {
-        fk.reg[RDY_PIN] = other | 0x61;    /* only the mode field may change */
+        fk.reg[RDY_PIN] = (other & ~0x200u) | 0x61;  /* group 5, mux 3, input off */
         CHECK(wsh_pin_irq_enable(&io, &pm, RDY_PIN, (enum wsh_trig)tr) == WSH_OK);
-        CHECK(fk.reg[RDY_PIN] == (other | 0x61 | (code[tr] << 1)));
+        CHECK(fk.reg[RDY_PIN] == ((other & ~0x70000u) | 0x201 | (code[tr] << 1)));
     }
     CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_OK);
-    CHECK(fk.reg[RDY_PIN] == (other | 0x61 | (7u << 1)));
+    CHECK(fk.reg[RDY_PIN] == ((other & ~0x70000u) | 0x201 | (7u << 1)));
     CHECK(wsh_pin_irq_ack(&io, &pm, RDY_PIN) == WSH_OK);
-    CHECK(fk.last_wr == 0x800u + 0x40u * 5u && fk.last_wval == 1u << 13);
+    CHECK(fk.last_wr == 0x800u && fk.last_wval == 1u << 13);   /* group 0 after enable */
 }
 
 int main(void)

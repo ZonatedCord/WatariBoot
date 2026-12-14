@@ -4,6 +4,8 @@
 
 /* A block without power or clock reads all ones [hypothesis]: nothing is concluded from it. */
 #define PIN_DEAD UINT32_MAX
+/* Room a controller keeps for pin registers before anything else [hypothesis]. */
+#define PIN_COUNT_MAX 512u
 
 /* Checks shared by every entry point. No access happens here. */
 static wsh_err pin_reg(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin,
@@ -78,12 +80,15 @@ wsh_err wsh_pin_in(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin, bool *l
     return WSH_OK;
 }
 
-static wsh_err irq_mode_write(const wsh_io *io, const wsh_pinmap *pm, uint64_t off, uint32_t code)
+/* The mode field gets `code`; the `cfg_mask` bits get `cfg_val` in the same write. */
+static wsh_err irq_mode_write(const wsh_io *io, const wsh_pinmap *pm, uint64_t off, uint32_t code,
+                              uint32_t cfg_mask, uint32_t cfg_val)
 {
     uint32_t s = pm->irq_mode_shift, m = pm->irq_mode_mask;
-    if (m == 0 || s > 31 || m > (UINT32_MAX >> s) || (code & ~m))
+    if (m == 0 || s > 31 || m > (UINT32_MAX >> s) || (code & ~m) ||
+        (cfg_val & ~cfg_mask) || (cfg_mask & (m << s)))
         return WSH_E_REGMAP;
-    return pin_update(io, pm, off, m << s, code << s);
+    return pin_update(io, pm, off, (m << s) | cfg_mask, (code << s) | cfg_val);
 }
 
 wsh_err wsh_pin_irq_enable(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin, enum wsh_trig t)
@@ -96,7 +101,7 @@ wsh_err wsh_pin_irq_enable(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin,
         return e;
     if (pm->trig_code[t] == pm->irq_off_code)
         return WSH_E_REGMAP;
-    return irq_mode_write(io, pm, off, pm->trig_code[t]);
+    return irq_mode_write(io, pm, off, pm->trig_code[t], pm->irq_cfg_mask, pm->irq_cfg_val);
 }
 
 wsh_err wsh_pin_irq_mask(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin)
@@ -105,7 +110,7 @@ wsh_err wsh_pin_irq_mask(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin)
     wsh_err e = pin_reg(io, pm, pin, WSH_MODE_IRQ, &off);
     if (e != WSH_OK)
         return e;
-    return irq_mode_write(io, pm, off, pm->irq_off_code);
+    return irq_mode_write(io, pm, off, pm->irq_off_code, 0, 0);
 }
 
 wsh_err wsh_pin_irq_ack(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin)
@@ -116,7 +121,9 @@ wsh_err wsh_pin_irq_ack(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin)
         return e;
     uint32_t s = pm->irq_group_shift, m = pm->irq_group_mask;
     if (pm->irq_stat_base == 0 || pm->irq_stat_base % 4 || pm->irq_group_stride == 0 ||
-        pm->irq_group_stride % 4 || s > 31 || 4u * (uint64_t)(pin / 32u) >= pm->irq_group_stride)
+        pm->irq_group_stride % 4 || s > 31 ||
+        /* A status word among the pin registers would turn the ack into a pin write. */
+        pm->irq_stat_base < (uint64_t)pm->base_off + (uint64_t)pm->stride * PIN_COUNT_MAX || 4u * (uint64_t)(pin / 32u) >= pm->irq_group_stride)
         return WSH_E_REGMAP;
     /* The highest group the field can name must be inside the window: no access otherwise. */
     uint64_t last = (uint64_t)pm->irq_stat_base + (uint64_t)pm->irq_group_stride * m +

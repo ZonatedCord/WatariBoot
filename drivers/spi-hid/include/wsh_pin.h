@@ -40,6 +40,7 @@ typedef struct wsh_pinmap {
     uint32_t irq_mode_shift;
     uint32_t irq_mode_mask;             /* field mask before the shift; 0 = unknown */
     uint32_t irq_off_code;              /* field value that masks the line */
+    uint32_t irq_cfg_mask, irq_cfg_val; /* bits irq_enable also forces (group, mux, input enable) */
     uint32_t trig_code[WSH_TRIG_COUNT]; /* equal to irq_off_code = no code for it */
     /* IRQ status is per group, apart from the pin registers: the word at
      * irq_stat_base + irq_group_stride * group + 4 * (pin / 32), bit pin % 32.
