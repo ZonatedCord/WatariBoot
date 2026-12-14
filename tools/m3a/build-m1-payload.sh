@@ -25,6 +25,7 @@
 #   ehw2.py              optional read-only inherited-state inventory (docs/procedures/m3a-ehw2-rung.md)
 #   ehw3.py              optional read-only USB/DART measurement for gate G1 (tools/m3a/README.md; imports ehw2.py)
 #   usb_power.py         read-only PMGR power check of the USB blocks, imported by watari-load.py --usb probe (needs ehw2.py)
+#   spi_power.py         read-only PMGR power check of the keyboard blocks, watari-load.py --spi probe|poll (needs usb_power.py, ehw2.py)
 #   idregs.py            read-only ID/feature register dump + decode, rung ID0 (docs/procedures/m3a-monday-runbook.md)
 #   hacr_probe.py        HACR_EL2[56] readback probe (writes only HACR_EL2 and restores it), rung HACR0 (docs/procedures/m3a-monday-runbook.md)
 #   monday.py            Monday runner (T16i): rung commands, automatic checks, results, gates (docs/procedures/m3a-monday-runbook.md)
@@ -281,6 +282,7 @@ cp "$HERE/watari-load.py" "$OUT/"
 cp "$HERE/ehw2.py" "$OUT/"
 cp "$HERE/ehw3.py" "$OUT/"
 cp "$HERE/usb_power.py" "$OUT/"
+cp "$HERE/spi_power.py" "$OUT/"
 cp "$HERE/idregs.py" "$OUT/"
 cp "$HERE/hacr_probe.py" "$OUT/"
 cp "$HERE/monday.py" "$OUT/"
