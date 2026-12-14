@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: MIT
 # SPI HID libraries: host build and tests. Every tests/test_*.c is linked with every src/*.c.
 
-CC     ?= clang
+# Apple's cc with ASan hangs before main on macOS 26 [verified: measured 2026-12-14]; use the Homebrew clang when present.
+# make predefines CC=cc, so "?=" would not work.
+ifeq ($(origin CC),default)
+CC := $(firstword $(wildcard /opt/homebrew/opt/llvm/bin/clang) clang)
+endif
 CFLAGS := -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -Iinclude
 BUILD  := build
 SRC    := $(wildcard src/*.c)
