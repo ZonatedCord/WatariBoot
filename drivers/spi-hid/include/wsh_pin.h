@@ -41,7 +41,11 @@ typedef struct wsh_pinmap {
     uint32_t irq_mode_mask;             /* field mask before the shift; 0 = unknown */
     uint32_t irq_off_code;              /* field value that masks the line */
     uint32_t trig_code[WSH_TRIG_COUNT]; /* equal to irq_off_code = no code for it */
-    uint32_t irq_ack_mask;              /* write-1-to-clear bits, in place; 0 = unknown */
+    /* IRQ status is per group, apart from the pin registers: the word at
+     * irq_stat_base + irq_group_stride * group + 4 * (pin / 32), bit pin % 32.
+     * The group is read from the pin register. 0 base or stride = unknown. */
+    uint32_t irq_stat_base, irq_group_stride;
+    uint32_t irq_group_shift, irq_group_mask; /* mask before the shift */
     uint32_t settle_us;                 /* the one wait before read-back */
 } wsh_pinmap;
 
@@ -52,7 +56,8 @@ extern const wsh_pinmap wsh_pinmap_v1;
  *   WSH_E_PARAM    null argument or callback, pin not the allowed one, bad mode or trigger
  *   WSH_E_NOTREADY mode too low
  *   WSH_E_REGMAP   table not usable (writes), bad row, register outside the window
- * Writes read-modify-write the pin's own register, wait once, read back:
+ * wsh_pin_out and wsh_pin_irq_enable/mask read-modify-write the pin's own
+ * register, wait once, read back:
  *   WSH_E_TIMEOUT  the read-back does not show what was written
  * A register that reads all ones is WSH_E_TIMEOUT: before a write nothing is
  * written, and wsh_pin_in leaves *level untouched.
@@ -61,7 +66,11 @@ wsh_err wsh_pin_out(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin, bool l
 wsh_err wsh_pin_in(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin, bool *level);
 wsh_err wsh_pin_irq_enable(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin, enum wsh_trig t);
 wsh_err wsh_pin_irq_mask(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin);
-/* The read-back is not judged: a line that is still asserted may pend again at once. */
+/*
+ * Writes only this pin's bit (write-1-to-clear) to its group's status word, no
+ * read-modify-write. The status is not judged afterwards: a line that is still
+ * asserted may pend again at once.
+ */
 wsh_err wsh_pin_irq_ack(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin);
 
 #endif

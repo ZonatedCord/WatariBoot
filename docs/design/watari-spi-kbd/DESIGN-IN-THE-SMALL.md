@@ -81,7 +81,8 @@ typedef struct wsh_pinmap {
     uint32_t base_off, stride;                          /* per-pin register at base_off + stride * pin */
     uint32_t out_bit, in_bit, irq_mode_shift, irq_mode_mask;  /* ASM until measured */
     uint32_t out_cfg_mask, out_cfg_val;                 /* forced when driving; 0/0 = none */
-    uint32_t irq_off_code, trig_code[WSH_TRIG_COUNT], irq_ack_mask, settle_us;
+    uint32_t irq_off_code, trig_code[WSH_TRIG_COUNT], settle_us;
+    uint32_t irq_stat_base, irq_group_stride, irq_group_shift, irq_group_mask;
 } wsh_pinmap;
 
 wsh_err wsh_pin_out(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin, bool level);
@@ -91,8 +92,8 @@ wsh_err wsh_pin_irq_mask  (const wsh_io *io, const wsh_pinmap *pm, uint32_t pin)
 wsh_err wsh_pin_irq_ack   (const wsh_io *io, const wsh_pinmap *pm, uint32_t pin);
 ```
 - Pre: one map per controller window; `pin` equals the single allowed pin of `pm`, taken from the FDT node (any other pin, or `n_allowed != 1` -> `WSH_E_PARAM`, no access). Writes need mode >= poll (`out`) or irq (`irq_*`).
-- Post: read-modify-write of the pin's own register only; read-back must show the new level, else `WSH_E_TIMEOUT` after one bounded wait. A register reading all ones (unpowered block) is `WSH_E_TIMEOUT`, with no write if it is seen before one.
-- The pin register layout is Linux-driver knowledge and is **unmeasured** [hypothesis H-5]; the `wsh_pinmap` is a table with `ASM` rows until G1b reads a pin whose level is known (the ready pin level against the device state).
+- Post: `out` and `irq_enable`/`irq_mask` read-modify-write the pin's own register only; read-back must show the new level, else `WSH_E_TIMEOUT` after one bounded wait. A register reading all ones (unpowered block) is `WSH_E_TIMEOUT`, with no write if it is seen before one. `irq_ack` writes one bit (`pin % 32`) to the status word `irq_stat_base + irq_group_stride * group + 4 * (pin / 32)`, group read from the pin register; the word of the highest group must fit in `win_len`.
+- The `v1` layout (4 bytes per pin, data b0, mode b3:1, mux b6:5, input enable b9, group b18:16, status words from 0x800) is taken as hardware facts from Linux `drivers/pinctrl/pinctrl-apple-gpio.c` (`REG_GPIO`, `REG_GPIOx_*`, `REG_IRQ`); it is **unmeasured** on the machine: every row stays `ASM` and `usable` false until a measurement (G1b reads a pin whose level is known).
 
 ### 2.3 `spihid-core` (protocol, sans-I/O)
 ```c

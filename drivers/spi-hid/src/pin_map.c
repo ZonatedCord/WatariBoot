@@ -1,11 +1,13 @@
 /* SPDX-License-Identifier: MIT */
 /*
- * Pin map v1. EVERY ROW IS ASM: placeholders written for this project so that
- * the code and its tests have a table to read. No row comes from a
- * specification, a measurement or another project's source
- * [hypothesis H-5, DESIGN-STATUS.md]. `usable` stays false, so no write can
- * use these values. A row turns HW when a measurement confirms it, and `usable`
- * becomes true only in a commit that cites that measurement.
+ * Pin map v1. EVERY ROW IS ASM: not measured on the machine, so `usable` stays
+ * false and no write can use these values. A row turns HW when a measurement
+ * confirms it, and `usable` becomes true only in a commit that cites it.
+ *
+ * Source of the layout, read as hardware facts, nothing copied: Linux
+ * drivers/pinctrl/pinctrl-apple-gpio.c [verified as to what that driver does;
+ * hypothesis that the M1 controllers of the keyboard pins behave so]. The symbol
+ * is named on each row. Which controller owns a pin is not in it (H-5).
  */
 #include "wsh_pin.h"
 
@@ -18,21 +20,30 @@ const wsh_pinmap wsh_pinmap_v1 = {
 
     .usable = false,
 
-    .base_off = 0x0,          /* ASM: per-pin registers start at the window base */
-    .stride = 4,              /* ASM: one 32-bit register per pin (R-6) */
-    .out_bit = 0,             /* ASM, unsettled */
-    .in_bit = 0,              /* ASM, unsettled: graded at G1b against a known level */
-    .out_cfg_mask = 0,        /* ASM, unsettled: whether driving needs a direction field */
-    .out_cfg_val = 0,
-    .irq_mode_shift = 4,      /* ASM, unsettled */
-    .irq_mode_mask = 0xf,     /* ASM, unsettled */
-    .irq_off_code = 0,        /* ASM, unsettled */
-    .trig_code = {            /* ASM, unsettled */
-        [WSH_TRIG_LEVEL_HIGH] = 1,
-        [WSH_TRIG_LEVEL_LOW] = 2,
-        [WSH_TRIG_EDGE_RISING] = 3,
-        [WSH_TRIG_EDGE_FALLING] = 4,
+    .base_off = 0x0,          /* ASM: REG_GPIO(x) = 4 * pin */
+    .stride = 4,              /* ASM: REG_GPIO */
+    .out_bit = 0,             /* ASM: REG_GPIOx_DATA */
+    /* ASM: REG_GPIOx_DATA. apple_gpio_get reads it without changing the pin;
+     * apple_gpio_direction_input also sets input enable, b9
+     * (REG_GPIOx_INPUT_ENABLE). Whether the level is valid with b9 clear is
+     * [hypothesis]: nothing here writes it. */
+    .in_bit = 0,
+    /* ASM: apple_gpio_direction_output drives with REG_GPIOx_MODE (b3:1) =
+     * REG_GPIOx_OUT (1) and REG_GPIOx_PERIPH (b6:5) = 0, the GPIO function. */
+    .out_cfg_mask = 0x6e,
+    .out_cfg_val = 0x02,
+    .irq_mode_shift = 1,      /* ASM: REG_GPIOx_MODE */
+    .irq_mode_mask = 0x7,     /* ASM: REG_GPIOx_MODE */
+    .irq_off_code = 7,        /* ASM: REG_GPIOx_IN_IRQ_OFF, apple_gpio_irq_mask */
+    .trig_code = {
+        [WSH_TRIG_LEVEL_HIGH] = 2,    /* ASM: REG_GPIOx_IN_IRQ_HI */
+        [WSH_TRIG_LEVEL_LOW] = 3,     /* ASM: REG_GPIOx_IN_IRQ_LO */
+        [WSH_TRIG_EDGE_RISING] = 4,   /* ASM: REG_GPIOx_IN_IRQ_UP */
+        [WSH_TRIG_EDGE_FALLING] = 5,  /* ASM: REG_GPIOx_IN_IRQ_DN */
     },
-    .irq_ack_mask = 0,        /* unknown, possibly not in this register: ack refused */
-    .settle_us = 10,          /* ASM */
+    .irq_stat_base = 0x800,   /* ASM: REG_IRQ(g, x) */
+    .irq_group_stride = 0x40, /* ASM: REG_IRQ */
+    .irq_group_shift = 16,    /* ASM: REG_GPIOx_GRP, b18:16; apple_gpio_irq_ack */
+    .irq_group_mask = 0x7,    /* ASM: REG_GPIOx_GRP */
+    .settle_us = 10,          /* ASM: our choice */
 };
