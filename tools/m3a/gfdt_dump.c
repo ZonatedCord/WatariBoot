@@ -265,7 +265,7 @@ int main(int argc, char **argv)
 					prc, rc == WEL2_RD_PLACE ? ", after cutting out the RAM disk" : "");
 			else
 				fprintf(stderr, "wel2.ramdisk refused by the layer's rule (wel2_gfdt_place_ramdisk code %d: 1 zero/wrap, 2 alignment, "
-					"3 not inside one guest RAM range, 4 overlaps the image or the FDT, 5 too many pieces): the layer would stop with a FATAL line\n", rc);
+					"3 not inside one guest RAM range, 4 overlaps the image or the FDT, 5 too many pieces, 8 size not a multiple of 64 KiB (F-38)): the layer would stop with a FATAL line\n", rc);
 			return 1;
 		}
 		if (have_rd)
