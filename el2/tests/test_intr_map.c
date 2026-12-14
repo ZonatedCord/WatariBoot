@@ -185,12 +185,13 @@ static void t_measured_denied_list(void)
 	CHECK_EQ(intr_map_validate(&m), INTR_OK);
 }
 
-/* Cross-check against the measurements: EVERY interrupt number the ADT of the real j293 lists in
+/* Cross-check against the measurements: every wired interrupt line the ADT of the real j293 lists in
  * re/m3a-ehw0-measurements.md (sections "ANS / NVMe", "USB", "PCIe", "UART", row 10-13 and the AIC INFO
  * register) is either routed to the guest (allow-list, default level 1) or deliberately denied. The routed set
  * of the design (docs/design/watari-el2-devirq/ARCHITECTURE.md: ANS NVMe, DWC3, PCIe root ports, MSI pool
  * kept masked at level 1) is asserted here as exposed; the extra lines are asserted as denied (their
- * trigger type was not measured). A number measured but in neither set would fail this test. */
+ * trigger type was not measured). A wired line measured but in neither set would fail this test. The
+ * Thunderbolt MSI offsets 738/818 and msi-parent 112 are not wired lines: they stay default-denied. */
 static void t_measured_irqs_vs_ehw0(void)
 {
 	static const struct { uint32_t h; uint32_t vintid; const char *name; } routed[] = {
