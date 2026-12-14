@@ -28,7 +28,7 @@ typedef struct wsh_regmap {
     /* Bit positions and limits. */
     uint32_t ctrl_run;                   /* ctrl: shift while set */
     uint32_t ctrl_rst_tx, ctrl_rst_rx;   /* ctrl: flush a FIFO, self-clearing */
-    uint32_t cfg_value;                  /* cfg: written whole; its mode field is PIO */
+    uint32_t cfg_value;                  /* cfg: written whole; its mode field is non-DMA (v1: 1 'IRQ', every interrupt enable 0) */
     uint32_t cfg_mode_mask;              /* cfg: mode field, read back against cfg_value */
     uint32_t shift_clear, shift_set;     /* shift_cfg: bits changed at init */
     uint32_t pincfg_clear, pincfg_set;   /* pin_cfg: bits changed at init */
