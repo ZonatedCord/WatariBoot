@@ -18,6 +18,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "wel2_usb.h"
+#include "wel2_spi.h"
 #include "wel2_maps.h"            /* struct wel2_range */
 
 /* ---- the writer ------------------------------------------------------------------------------------------------ */
@@ -98,6 +99,9 @@ struct wel2_gfdt_in {
 							* (compatible watari,pmlog, no-map); cut out of `ranges` by the caller as well */
 	struct wel2_gfdt_usb usb;                      /* watari-usb G1b: nwin 0 (zeroed) = no /watari-usb node, blob byte-identical; else the node
 							* (compatible watari,usb-host, reg + reg-names per window, watari,mode/ctl/gsiv/powered) */
+	struct wel2_gfdt_spi spi;                      /* watari-spi-kbd K-5: nwin 0 (zeroed) = no /watari-spi-kbd node, blob byte-identical; else
+							* the node (compatible watari,spi-kbd, reg + reg-names, watari,mode/pins/pin-ctrls/gsiv/
+							* powered/layout/regmap) */
 };
 
 /* Builds the guest FDT into buf (cap bytes). 0 and *size, or -1: bad input, buffer too small, or the result would

@@ -63,6 +63,12 @@ try:                      # watari-usb G1b: the read-only power check lives next
     _spec.loader.exec_module(usb_power)
 except (OSError, ImportError, AttributeError):
     usb_power = None
+try:                      # watari-spi-kbd K-6: the SPI power check, same place (tools/m3a/spi_power.py)
+    _spec = importlib.util.spec_from_file_location("spi_power", os.path.join(os.path.dirname(os.path.abspath(__file__)), "spi_power.py"))
+    spi_power = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(spi_power)
+except (OSError, ImportError, AttributeError):
+    spi_power = None
 
 BLOCK = 32 * 1024 * 1024          # DESIGN D-2: one stage-2 block of the 16 KB granule
 MIB = 1024 * 1024
@@ -169,7 +175,7 @@ def check_dtb(data):
 # Boot arguments
 # ----------------------------------------------------------------------------------------------------------------------
 
-def build_bootargs(step, cpuif, guest_addr, extra, edk2=False, fb="layer", ramdisk=None, pmlog=None, usb=None):
+def build_bootargs(step, cpuif, guest_addr, extra, edk2=False, fb="layer", ramdisk=None, pmlog=None, usb=None, spi=None):
     """wel2.* arguments (el2/boot/README.md). Built only after the guest block exists (its address is in them).
     edk2: the guest is EDK2: wel2.abi=fdt wel2.gfdt=build (the layer builds the guest FDT) and always wel2.fb=<mode>.
     The mode is passed through as given; nothing here depends on which modes the layer knows. Without edk2, wel2.fb is
@@ -197,6 +203,8 @@ def build_bootargs(step, cpuif, guest_addr, extra, edk2=False, fb="layer", ramdi
             parts.append("wel2.usb.gate=%s" % usb[3])
         parts.append("wel2.usb.ctl=%d" % usb[0])
         parts.append("wel2.usb.powered=0x%x" % usb[1])
+    if spi is not None:
+        parts.extend(spi_tokens(spi))
     if extra:
         parts.extend(extra.split())
     return " ".join(parts)
@@ -231,6 +239,36 @@ def check_usb_args(args, bootargs, expect):
     if expect and len(bootargs) > BOOTARGS_MAX:
         raise LoadError("the boot arguments are %d characters: the layer reads at most 255 and would cut a wel2.usb token; shorten --args "
                         "(limit %d)" % (len(bootargs), BOOTARGS_MAX), 2)
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# watari-spi-kbd K-6: the guards on the `wel2.spi` boot arguments
+# ----------------------------------------------------------------------------------------------------------------------
+
+SPI_GATES = {"probe": "G1b", "poll": "G2"}          # --spi <mode> needs exactly this --gate (irq: not in this build)
+
+
+def spi_tokens(spi):
+    """spi = (mode, gate, powered mask from the PMGR power check, layout code or None) -> the wel2.spi* tokens."""
+    mode, gate, powered, layout = spi
+    out = ["wel2.spi=%s" % mode, "wel2.spi.gate=%s" % gate, "wel2.spi.powered=0x%x" % powered]
+    if layout is not None:
+        out.append("wel2.spi.layout=0x%x" % layout)
+    return out
+
+
+def check_spi_args(bootargs, expect):
+    """Scan the WHOLE boot-argument string (the generated part and the raw --args) before anything is sent: the wel2.spi* tokens
+    must be exactly `expect`, the ones this loader generated (empty without --spi probe|poll). A hand-written one would skip the
+    power check or the gate. With SPI tokens the string must also fit the layer's buffer."""
+    toks = [t for t in bootargs.split() if t.startswith("wel2.spi")]
+    if sorted(toks) != sorted(expect):
+        extra = [t for t in toks if t not in expect]
+        raise LoadError("boot argument(s) %s: wel2.spi* is set only by --spi probe|poll with --gate (it runs the PMGR power check "
+                        "first); remove them from --args" % " ".join(extra or toks), 2)
+    if expect and len(bootargs) > BOOTARGS_MAX:
+        raise LoadError("the boot arguments are %d characters: the layer reads at most 255 and would cut a wel2.spi token; shorten "
+                        "--args (limit %d)" % (len(bootargs), BOOTARGS_MAX), 2)
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -1023,16 +1061,32 @@ def run(args, target):
     usb = None
     if args.usb == "dma":
         raise LoadError("--usb dma: gate G3 is not implemented (wel2.usb=dma is always refused)", 2)
+    if args.spi == "irq":
+        raise LoadError("--spi irq: gate G5 is not in this build (no interrupt route: AIC 617 stays denied, the nub pin "
+                        "controller's address is unknown)", 2)
+    spi_gate = SPI_GATES.get(args.spi)
+    if spi_gate and args.usb != "off":
+        raise LoadError("--spi and --usb together are refused: one hardware experiment per run (and --gate would be ambiguous)", 2)
+    if spi_gate and args.gate != spi_gate:
+        raise LoadError("--spi %s needs --gate %s (the deliberate gate token; the loader adds wel2.spi.gate=%s itself)" %
+                        (args.spi, spi_gate, spi_gate), 2)
     if args.usb == "host" and args.gate != "G2":
         raise LoadError("--usb host needs --gate G2 (the deliberate gate token; the loader adds wel2.usb.gate=G2 itself)", 2)
-    if args.gate and args.usb != "host":
-        raise LoadError("--gate %s is only for --usb host (got --usb %s)" % (args.gate, args.usb), 2)
+    if args.gate and args.usb != "host" and not spi_gate:
+        raise LoadError("--gate %s is only for --usb host or --spi probe|poll (got --usb %s --spi %s)" %
+                        (args.gate, args.usb, args.spi), 2)
     if args.usb in ("probe", "host"):
         if usb_power is None:
             raise LoadError("--usb %s needs tools/m3a/usb_power.py next to this script (and ehw2.py)" % args.usb, 2)
         if not edk2_name:
             raise LoadError("--usb %s needs --edk2 (rung D0 preview or D2): its reader is an EDK2 driver and /watari-usb is in the layer-built guest FDT" % args.usb, 2)
+    if spi_gate:
+        if spi_power is None:
+            raise LoadError("--spi %s needs tools/m3a/spi_power.py next to this script (and usb_power.py, ehw2.py)" % args.spi, 2)
+        if not edk2_name:
+            raise LoadError("--spi %s needs --edk2 (rung D0 preview or D2): /watari-spi-kbd is in the layer-built guest FDT" % args.spi, 2)
     check_usb_args(args, args.args, [])                  # the raw --args alone: no wel2.usb* in it, whatever --usb says
+    check_spi_args(args.args, [])                        # the same for wel2.spi*
     if args.usb in ("probe", "host"):
         say("== USB power check (read-only): controller %d, the blocks the layer would map ==" % args.usb_ctl)
         if target.dry_run:
@@ -1042,6 +1096,17 @@ def run(args, target):
         except usb_power.PowerError as e:
             raise LoadError(str(e), 2)
         say("USB power check: PASS, wel2.usb.powered=0x%x" % usb[1])
+    spi = None
+    if spi_gate:
+        say("== SPI power check (read-only): the blocks behind the keyboard windows ==")
+        if target.dry_run:
+            say("(dry run: no PMGR is read; every gate is reported ACTIVE, the mask is only an example)")
+        try:
+            powered = spi_power.require_all(target, say)
+        except spi_power.PowerError as e:
+            raise LoadError(str(e), 2)
+        spi = (args.spi, spi_gate, powered, spi_power.read_layout(target, say))
+        say("SPI power check: PASS, wel2.spi.powered=0x%x" % powered)
 
     # --- 2. allocate and write ---------------------------------------------------------------------------------------
     dtb_addr = target.malloc(len(dtb))
@@ -1124,9 +1189,11 @@ def run(args, target):
                               edk2=edk2_addr is not None, fb="layer" if preview else args.fb,
                               ramdisk=(rd_addr, rd.range_size) if rd is not None and not preview else None,
                               pmlog=(pm_addr, pm_size) if pm_size and not preview else None,
-                              usb=usb if not preview else None)           # D0/L0 preview: the check ran, no wel2 argument is sent
+                              usb=usb if not preview else None,           # D0/L0 preview: the check ran, no wel2 argument is sent
+                              spi=spi if not preview else None)
     check_usb_args(args, bootargs, ["wel2.usb=%s" % usb[2], "wel2.usb.ctl=%d" % usb[0], "wel2.usb.powered=0x%x" % usb[1]]
                    + (["wel2.usb.gate=%s" % usb[3]] if usb[3] else []) if usb and not preview else [])
+    check_spi_args(bootargs, spi_tokens(spi) if spi and not preview else [])
     if bootargs:
         say('boot arguments: "%s"' % bootargs)
         target.set_chosen("bootargs", bootargs)
@@ -1320,8 +1387,14 @@ def parse_args(argv):
     ap.add_argument("--pmlog-size", type=int, default=None, metavar="KIB", help="ring size in KiB (default 2048: EDK2's range stays 2 MB aligned; a multiple of 16)")
     ap.add_argument("--pmlog-base", type=lambda s: int(s, 0), default=None, metavar="ADDR",
                     help="fixed 16 KB aligned base instead of an allocated block (with --pmlog)")
-    ap.add_argument("--gate", choices=("G2",), default=None,
-                    help="watari-usb gate G2: required with --usb host and refused with any other --usb; the loader then also passes wel2.usb.gate=G2")
+    ap.add_argument("--gate", choices=("G1b", "G2", "G5"), default=None,
+                    help="the deliberate gate token: G2 with --usb host (watari-usb); G1b with --spi probe, G2 with --spi poll "
+                    "(watari-spi-kbd); refused otherwise. The loader then also passes wel2.usb.gate= or wel2.spi.gate=")
+    ap.add_argument("--spi", choices=("off", "probe", "poll", "irq"), default="off",
+                    help="internal keyboard: probe (--gate G1b) = read-only SPI3 and pin-controller windows; poll (--gate G2) = SPI3 and "
+                    "pinctrl_ap writable. Both after a read-only PMGR power check (spi3, sio, sio_cpu, spi_p, gpio all ACTIVE, else exit "
+                    "2 before anything is sent); the loader adds wel2.spi.gate, .powered and, if the ADT gives it, .layout. Needs --edk2, "
+                    "not together with --usb. irq is refused (no interrupt route in this build). wel2.spi* in --args is refused")
     ap.add_argument("--usb", choices=("off", "probe", "host", "dma"), default="off",
                     help="watari-usb gate G1b: probe = pass wel2.usb=probe wel2.usb.ctl=<--usb-ctl> wel2.usb.powered=<mask> after a read-only ADT/PMGR "
                     "power check of the blocks (every one must be ACTIVE, else exit 2 before anything is sent); the layer then maps the "

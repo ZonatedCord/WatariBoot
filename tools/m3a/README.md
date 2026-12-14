@@ -80,3 +80,10 @@ Run `--ctl 1` **first**, then `--ctl 0` (the same block with `ctl0` in the file 
 
 ## `ehw4.py`: internal-keyboard read-only measurement (watari-spi-kbd gate G1)
 Steps A0..A5: PMGR power state of the SPI3 chain and pin controllers (A1, the only hardware reads: PMGR words), then the ADT facts of `/arm-io/spi3`, the `gpio` nodes, `dockchannel-mtp`, `/options` (names only) and the reference-clock candidate. No write primitive; it loads `ehw3.py` and `ehw2.py` from its own folder. `--step`, `--dry-run`, `--out`; exit 0 ok, 1 no proxy, 2 refused, 3 fault. Procedure: `docs/procedures/m3a-spikbd-g1-readonly.md`. Host test: `python3 -I tools/m3a/test_ehw4.py` (synthetic ADT).
+
+## `watari-load.py --spi probe|poll`: the internal keyboard windows (watari-spi-kbd K-5, K-6)
+
+- `--spi probe --gate G1b` (guest reads only) or `--spi poll --gate G2` (SPI3 and `pinctrl_ap` writable). Needs `--edk2`; not together with `--usb`; `irq` is refused (no interrupt route yet).
+- Before anything is sent the loader reads (never writes) the PMGR state of `spi3`, `sio`, `sio_cpu`, `spi_p`, `gpio` (`spi_power.py`); all must be ACTIVE. If one is not, it exits 2: powering it is a separate gate (design Q-4).
+- It then appends `wel2.spi=`, `wel2.spi.gate=`, `wel2.spi.powered=0xf` and, when the ADT property is known (after G1; today it is not), `wel2.spi.layout=`. A hand-written `wel2.spi*` token in `--args` is refused.
+- The layer logs one `SPI win <name> <pa> <len> RO|RW` line per window. `pinctrl_nub` is `NOT MAPPED` until G1 gives its address. These commands do not approve a hardware step: each gate needs Marco's yes on the day.
