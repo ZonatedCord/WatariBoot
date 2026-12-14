@@ -1,11 +1,11 @@
-Subject: [PATCH 11/11] hw/arm: wm1-dwc3 for G2: GSNPSID 0x33313130 default, PHYSOFTRST registers, 2 root ports, PORTSC connect overlay, per-write log and USBCMD-write watch (HF-51, HF-62, HF-63)
+Subject: [PATCH 11/11] hw/arm: wm1-dwc3 for G2: GSNPSID 0x33313130 default, PHYSOFTRST registers, DCTL.CSFTRST core reset, GFLADJ/GSBUSCFG reads, 2 root ports, PORTSC connect overlay, per-write log and USBCMD-write watch (HF-51, HF-62, HF-63)
 
 SPDX-License-Identifier: GPL-2.0-or-later
 ---
 diff -urN a/hw/arm/watari_m1_dwc3.c b/hw/arm/watari_m1_dwc3.c
 --- a/hw/arm/watari_m1_dwc3.c
 +++ b/hw/arm/watari_m1_dwc3.c
-@@ -26,12 +26,22 @@
+@@ -26,12 +26,27 @@
  
  #define DWC3_SIZE        0xcd00
  #define XHCI_LEN         0x4000        /* QEMU's xHCI register block */
@@ -19,26 +19,31 @@ diff -urN a/hw/arm/watari_m1_dwc3.c b/hw/arm/watari_m1_dwc3.c
 +#define PORTSC_SPEED_MASK  (0xfu << PORTSC_SPEED_SHIFT)
  #define USBSTS_HCH       (1u << 0)
  #define USBSTS_CNR       (1u << 11)
++#define DWC3_GSBUSCFG0   0xc100
++#define DWC3_GSBUSCFG1   0xc104
  #define DWC3_GCTL        0xc110
  #define DWC3_GSNPSID     0xc120
  #define DWC3_GHWPARAMS0  0xc140
 +#define DWC3_GUSB2PHYCFG 0xc200
 +#define DWC3_GUSB3PIPECTL 0xc2c0
++#define DWC3_GFLADJ      0xc630
++#define DWC3_DCTL        0xc704
++#define DCTL_CSFTRST     (1u << 30)
 +#define PHYSOFTRST       (1u << 31)
  #define GCTL_CORESOFTRESET (1u << 11)
  #define GCTL_PRTCAPDIR_SHIFT 12
  #define GCTL_PRTCAPDIR_MASK  (3u << GCTL_PRTCAPDIR_SHIFT)
-@@ -49,7 +59,9 @@
+@@ -49,7 +64,9 @@
      WM1DartState *dart[2];
  
      uint32_t gctl;
-+    uint32_t gusb2phycfg, gusb3pipectl;
++    uint32_t gusb2phycfg, gusb3pipectl, dctl;
      uint64_t n_xhci_read, n_xhci_write, n_dma_ok, n_dma_fault, n_mismatch;
-+    uint64_t n_usbcmd_writes, n_rs_set, n_gctl_resets, n_phy_resets, n_dwc3_writes;
++    uint64_t n_usbcmd_writes, n_rs_set, n_gctl_resets, n_phy_resets, n_dwc3_writes, n_dctl_resets;
  };
  
  static WM1Dwc3State *wm1_dwc3_exit_dev;
-@@ -100,19 +112,39 @@
+@@ -100,19 +117,54 @@
                  break;
              }
          }
@@ -59,6 +64,21 @@ diff -urN a/hw/arm/watari_m1_dwc3.c b/hw/arm/watari_m1_dwc3.c
      switch (off) {
      case DWC3_GCTL:
          return s->gctl;
++    case DWC3_DCTL:
++        WM1_FACT("HF-55");
++        return s->dctl;
++    case DWC3_GFLADJ:
++        WM1_FACT("HF-62");
++        wm1_hyp("HF-62");
++        return 0x00008020u;                        /* reset values of the public DWC3 map, not measured: read only here (the driver never writes them) */
++    case DWC3_GSBUSCFG0:
++        WM1_FACT("HF-62");
++        wm1_hyp("HF-62");
++        return 0x0000000eu;
++    case DWC3_GSBUSCFG1:
++        WM1_FACT("HF-62");
++        wm1_hyp("HF-62");
++        return 0x00000300u;
 +    case DWC3_GUSB2PHYCFG:
 +        WM1_FACT("HF-62");
 +        return s->gusb2phycfg;
@@ -79,7 +99,7 @@ diff -urN a/hw/arm/watari_m1_dwc3.c b/hw/arm/watari_m1_dwc3.c
          default:
              return 0x12345678;                     /* unsupported-id */
          }
-@@ -133,6 +165,19 @@
+@@ -133,6 +185,19 @@
      uint8_t b[8];
  
      WM1_FACT("HF-48");
@@ -99,27 +119,41 @@ diff -urN a/hw/arm/watari_m1_dwc3.c b/hw/arm/watari_m1_dwc3.c
      if (off < XHCI_LEN) {
          if (!wm1_dwc3_xhci_visible(s)) {
              return;
-@@ -147,13 +192,42 @@
+@@ -147,13 +212,55 @@
  
          WM1_FACT("HF-50");
          wm1_hyp("HF-50");
 -        if ((v & GCTL_CORESOFTRESET) && wm1_var("HF-55") != 1) {
 -            v &= ~GCTL_CORESOFTRESET;              /* the soft reset completes at once and clears itself */
+-        } else if (v & GCTL_CORESOFTRESET) {
+-            wm1_hyp("HF-55");                      /* core-reset-stuck: the bit never clears */
 +        if (v & GCTL_CORESOFTRESET) {
 +            s->n_gctl_resets++;
-+        }
-+        if (wm1_var("HF-55") == 1) {
-+            wm1_hyp("HF-55");                      /* core-reset-stuck: once set the bit never clears, a write of 0 is ignored */
-+            if (s->gctl & GCTL_CORESOFTRESET) {
-+                v |= GCTL_CORESOFTRESET;
-+            }
-         } else if (v & GCTL_CORESOFTRESET) {
--            wm1_hyp("HF-55");                      /* core-reset-stuck: the bit never clears */
-+            v &= ~GCTL_CORESOFTRESET;              /* the soft reset completes at once and clears itself */
          }
++        if (v & GCTL_CORESOFTRESET) {
++            v &= ~GCTL_CORESOFTRESET;              /* harmless: the DWC_usb31 core is reset through DCTL.CSFTRST; this bit just clears itself */
++        }
          s->gctl = v;
 +        return;
      }
++    if (off == DWC3_DCTL) {
++        uint32_t v = val;
++
++        WM1_FACT("HF-55");
++        wm1_hyp("HF-55");
++        if (v & DCTL_CSFTRST) {
++            s->n_dctl_resets++;                    /* counted before the bit clears */
++        }
++        if (wm1_var("HF-55") == 1) {               /* core-reset-stuck: once set CSFTRST never clears, a write of 0 is ignored */
++            if (s->dctl & DCTL_CSFTRST) {
++                v |= DCTL_CSFTRST;
++            }
++        } else {
++            v &= ~DCTL_CSFTRST;                    /* the core reset completes at once and the bit clears itself */
++        }
++        s->dctl = v;
++        return;
++    }
 +    if (off == DWC3_GUSB2PHYCFG || off == DWC3_GUSB3PIPECTL) {
 +        uint32_t v = val;
 +
@@ -133,7 +167,7 @@ diff -urN a/hw/arm/watari_m1_dwc3.c b/hw/arm/watari_m1_dwc3.c
 +                v |= PHYSOFTRST;
 +            }
 +        } else {
-+            v &= ~PHYSOFTRST;                      /* self-clears at once, like CORESOFTRESET */
++            v &= ~PHYSOFTRST;                      /* self-clears at once */
 +        }
 +        if (off == DWC3_GUSB2PHYCFG) {
 +            s->gusb2phycfg = v;
@@ -145,7 +179,7 @@ diff -urN a/hw/arm/watari_m1_dwc3.c b/hw/arm/watari_m1_dwc3.c
      /* GSNPSID, GHWPARAMS0 and the rest of the window: read only or not modelled */
  }
  
-@@ -211,10 +285,12 @@
+@@ -211,10 +318,12 @@
  {
      WM1Dwc3State *s = wm1_dwc3_exit_dev;
  
@@ -155,13 +189,13 @@ diff -urN a/hw/arm/watari_m1_dwc3.c b/hw/arm/watari_m1_dwc3.c
 -                " dma_fault=%" PRIu64 " dart_mismatch=%" PRIu64 " gctl=0x%x\n",
 -                s->n_xhci_read, s->n_xhci_write, s->n_dma_ok, s->n_dma_fault, s->n_mismatch, s->gctl);
 +                " dma_fault=%" PRIu64 " dart_mismatch=%" PRIu64 " gctl=0x%x usbcmd_writes=%" PRIu64 " rs_set=%" PRIu64
-+                " dwc3_writes=%" PRIu64 " core_resets=%" PRIu64 " phy_resets=%" PRIu64 "\n",
++                " dwc3_writes=%" PRIu64 " core_resets=%" PRIu64 " phy_resets=%" PRIu64 " gctl_resets=%" PRIu64 "\n",
 +                s->n_xhci_read, s->n_xhci_write, s->n_dma_ok, s->n_dma_fault, s->n_mismatch, s->gctl,
-+                s->n_usbcmd_writes, s->n_rs_set, s->n_dwc3_writes, s->n_gctl_resets, s->n_phy_resets);
++                s->n_usbcmd_writes, s->n_rs_set, s->n_dwc3_writes, s->n_dctl_resets, s->n_phy_resets, s->n_gctl_resets);
      }
  }
  
-@@ -225,8 +301,14 @@
+@@ -225,8 +334,15 @@
      WM1_FACT("HF-50");
      wm1_hyp("HF-50");
      /* after m1n1 the core is halted in device mode (HF-50) */
@@ -172,12 +206,13 @@ diff -urN a/hw/arm/watari_m1_dwc3.c b/hw/arm/watari_m1_dwc3.c
 +    wm1_hyp("HF-62");
 +    s->gusb2phycfg = 0x00002400u;                  /* reset values recalled from the public DWC3 map, not measured */
 +    s->gusb3pipectl = 0x00010e02u;
++    s->dctl = 0x00f00000u;                         /* [hypothesis] RUN_STOP clear (halted), CSFTRST clear */
      s->n_xhci_read = s->n_xhci_write = s->n_dma_ok = s->n_dma_fault = s->n_mismatch = 0;
-+    s->n_usbcmd_writes = s->n_rs_set = s->n_gctl_resets = s->n_phy_resets = s->n_dwc3_writes = 0;
++    s->n_usbcmd_writes = s->n_rs_set = s->n_gctl_resets = s->n_phy_resets = s->n_dwc3_writes = s->n_dctl_resets = 0;
  }
  
  static void wm1_dwc3_realize(DeviceState *dev, Error **errp)
-@@ -245,6 +327,8 @@
+@@ -245,6 +361,8 @@
      object_property_add_child(OBJECT(dev), "xhci", OBJECT(s->xhci));
      object_unref(OBJECT(s->xhci));
      qdev_prop_set_uint32(s->xhci, "intrs", 1);
