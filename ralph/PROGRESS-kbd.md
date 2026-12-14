@@ -13,3 +13,8 @@ EULA: yes. Marco, 2026-12-14, in his session: "Sì, autorizzo" to accepting the 
 - `WEL2_ARGS="wel2.e2h=0 wel2.gran=4k" el2/boot/run-all.sh` run by Opus on ad367ea + drivers/-only commits: 47 PASS, 0 FAIL, 0 SKIP (log `$WATARI_DATA/logs/kbd-b2-runall-e2h0.log`). With the g3-prep session's own `run-t16a.sh` 6/6 and default 47/47, P-3 is ticked.
 - Also fixed: `tools/m3a/test_gfdt_dump.py` failed 7 checks since 7f3e3c2 (stale sizes, not a 64 KiB multiple): e6b1c5d, ALL PASSED.
 
+### 2026-12-14 18:30 · N-3 [x]
+- Commits 7240d50, 99abda6, merged 48c4d76. `tools/m3a/ehw4.py` (read-only), tests, golden file, procedures `m3a-spikbd-g1-readonly.md` and `-g1b.md`.
+- Verified by Opus: `python3 -I tools/m3a/test_ehw4.py` and every `tools/m3a/test_*.py` pass after merge. Independent reviewer: FAIL (3 medium), re-review PASS.
+- Open: the real m1n1 ADT parser was never exercised; `nub-gpio` naming is a hypothesis (G1 fails closed, exit 2). G1b has no jump command until N-4. The design lacks a loader option for probe and a way to select the first-run word list.
+
