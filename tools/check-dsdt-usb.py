@@ -15,9 +15,11 @@ TEST-STRATEGY 4.5; the 16 KB / window facts]:
   - _HID: "WTRI0001" (ADR) or PNP0D10/PNP0D15 (the DESIGN-STATUS Q-3 wording) or @@HID_Q3@@; _CID: PNP0D10/PNP0D15 or @@CID_Q3@@
   - _UID present (integer or @@CTL@@); _CCA present as 0, 1 or @@CCA_Q4@@
   - _CRS: exactly one memory window (QWordMemory or Memory32Fixed) and exactly one Interrupt
-  - window: base 16 KB aligned, inside a DWC3 window (ATC0 0x3_8228_0000 or ATC1 0x5_0228_0000, 0x1_0000 long),
+  - window: base exactly a controller window start (ATC0 0x3_8228_0000 or ATC1 0x5_0228_0000), 16 KB aligned,
     length <= 0x8000 (Windows must not see the globals at +0xc100), End = Base + Len - 1, base above 4 GB => QWord
-  - Interrupt: Level, ActiveHigh, exactly one number
+  - Interrupt: Level, ActiveHigh, Exclusive, exactly one number
+  - controller map (no --base/--gsiv needed): ATC0 -> GSIV 809, _UID 0; ATC1 -> GSIV 889, _UID 1
+  - exactly one _CRS (Name or Method)
   - forbidden: _DMA, _PRW, _PS0.._PS3, _PSC, _PR0.._PR3, _DSM
 """
 import argparse
@@ -27,8 +29,12 @@ import sys
 KNOWN_TOKENS = {"CTL", "BASE", "END", "LEN", "GSIV", "CID_Q3", "CCA_Q4", "HID_Q3"}
 OPEN_DECISIONS = {"CID_Q3", "CCA_Q4", "HID_Q3"}   # Q-3, Q-4: allowed in template mode only
 DWC3_WINDOWS = [(0x382280000, 0x10000), (0x502280000, 0x10000)]   # ATC0, ATC1 [verified: ARCHITECTURE 4]
+# Controller map: window start -> (GSIV, _UID). GSIV = AIC hwirq + 32: ATC0 777 -> 809, ATC1 857 -> 889
+# [verified: el2/vgic/intr_map.c rows dwc3_0/dwc3_1; ARCHITECTURE 4 for 809; 889 = 857 + 32, same rule].
+CONTROLLERS = {0x382280000: (809, 0), 0x502280000: (889, 1)}
 MAX_LEN = 0x8000
 FORBIDDEN = ["_DMA", "_PRW", "_PS0", "_PS1", "_PS2", "_PS3", "_PSC", "_PR0", "_PR1", "_PR2", "_PR3", "_DSM"]
+# "WTRI0001": ADR draft-usb-acpi-xhci-node decision 2, status proposed (not a registered vendor ID).
 HID_OK = {"WTRI0001", "PNP0D10", "PNP0D15"}
 CID_OK = {"PNP0D10", "PNP0D15"}
 TOKEN_RE = re.compile(r"@@([A-Za-z0-9_]*)@@")
@@ -148,6 +154,7 @@ def check(text, filled, base, length, gsiv, uid):
         f.append("_UID %s is not an integer" % u)
     elif uid is not None and to_int(u) is not None and to_int(u) != uid:
         f.append("_UID %s differs from --uid %d" % (u, uid))
+    uid_i = to_int(u) if u is not None else None
     cca = name_value(body, "_CCA")
     if cca is None:
         f.append("_CCA missing (Q-4: 0, 1 or the placeholder)")
@@ -155,6 +162,9 @@ def check(text, filled, base, length, gsiv, uid):
         f.append("_CCA %s is not 0 or 1 (or the Q-4 placeholder in template mode)" % cca)
 
     # _CRS
+    n_crs = len(re.findall(r"(?<![A-Za-z0-9_])_CRS(?![A-Za-z0-9_])", body))
+    if n_crs > 1:
+        f.append("_CRS declared %d times (Name or Method): exactly one allowed" % n_crs)
     mc = re.search(r"\bName\s*\(\s*_CRS\s*,\s*ResourceTemplate\s*\(\s*\)\s*\{(.*?)\}\s*\)", body, flags=re.S)
     if not mc:
         f.append("_CRS missing or not a ResourceTemplate")
@@ -176,6 +186,7 @@ def check(text, filled, base, length, gsiv, uid):
     if len(ints) != 1:
         f.append("_CRS must hold exactly one Interrupt, found %d" % len(ints))
 
+    win_base = None
     if len(mems) == 1:
         kind, a = mems[0]
         if kind == "QWordMemory":
@@ -191,6 +202,7 @@ def check(text, filled, base, length, gsiv, uid):
         if cache and cache[0] != "NonCacheable":
             f.append("window must be NonCacheable (device memory), found %s" % cache[0])
         bi, li, ei = (to_int(mn) if mn else None), (to_int(ln) if ln else None), (to_int(mx) if mx else None)
+        win_base = bi
         for label, val, tok in (("base", mn, "@@BASE@@"), ("length", ln, "@@LEN@@"), ("end", mx, "@@END@@")):
             if val is None:
                 f.append("window %s missing" % label)
@@ -199,8 +211,11 @@ def check(text, filled, base, length, gsiv, uid):
         if bi is not None:
             if bi % 0x4000:
                 f.append("window base 0x%x is not 16 KB aligned" % bi)
-            if not any(w <= bi < w + s for w, s in DWC3_WINDOWS):
-                f.append("window base 0x%x is outside the DWC3 windows %s" % (bi, ["0x%x" % w for w, _ in DWC3_WINDOWS]))
+            if bi not in CONTROLLERS:
+                f.append("window base 0x%x is not a controller window start %s (the window must start exactly there, never at +0xc100)"
+                         % (bi, ["0x%x" % w for w in CONTROLLERS]))
+            elif uid_i is not None and uid_i != CONTROLLERS[bi][1]:
+                f.append("_UID %d does not match base 0x%x (controller map says _UID %d)" % (uid_i, bi, CONTROLLERS[bi][1]))
             if kind == "Memory32Fixed" and bi >= 1 << 32:
                 f.append("Memory32Fixed cannot hold base 0x%x above 4 GB: use QWordMemory" % bi)
             if base is not None and bi != base:
@@ -212,15 +227,15 @@ def check(text, filled, base, length, gsiv, uid):
                 f.append("window length 0x%x differs from --len 0x%x" % (li, length))
         if bi is not None and li is not None and ei is not None and ei != bi + li - 1:
             f.append("window end 0x%x != base + length - 1 (0x%x)" % (ei, bi + li - 1))
-        if bi is not None and li is not None and bi is not None:
-            if any(w <= bi < w + s for w, s in DWC3_WINDOWS) and not any(w <= bi and bi + li <= w + s for w, s in DWC3_WINDOWS):
-                f.append("window 0x%x+0x%x leaves the DWC3 window" % (bi, li))
 
     if len(ints) == 1:
         a, vals = ints[0]
         mode, pol = (a[1] if len(a) > 1 else ""), (a[2] if len(a) > 2 else "")
         if mode != "Level":
             f.append("Interrupt must be Level, found %r" % mode)
+        sharing = a[3] if len(a) > 3 else ""
+        if sharing != "Exclusive":
+            f.append("Interrupt must be Exclusive, found %r" % sharing)
         if pol != "ActiveHigh":
             f.append("Interrupt must be ActiveHigh, found %r" % pol)
         if vals is None:
@@ -232,8 +247,12 @@ def check(text, filled, base, length, gsiv, uid):
             elif to_int(nums[0]) is None:
                 if not (not filled and nums[0] == "@@GSIV@@"):
                     f.append("Interrupt number %s is not an integer (or @@GSIV@@ in template mode)" % nums[0])
-            elif gsiv is not None and to_int(nums[0]) != gsiv:
-                f.append("Interrupt %s differs from --gsiv %d" % (nums[0], gsiv))
+            else:
+                g = to_int(nums[0])
+                if gsiv is not None and g != gsiv:
+                    f.append("Interrupt %s differs from --gsiv %d" % (nums[0], gsiv))
+                if win_base in CONTROLLERS and g != CONTROLLERS[win_base][0]:
+                    f.append("Interrupt %d does not match base 0x%x (controller map says GSIV %d)" % (g, win_base, CONTROLLERS[win_base][0]))
     return f
 
 

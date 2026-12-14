@@ -14,7 +14,8 @@ TEMPLATE = os.path.join(HERE, "..", "edk2-apple", "WatariM1Pkg", "AcpiTables", "
 
 
 def template():
-    return open(TEMPLATE, encoding="utf-8").read()
+    with open(TEMPLATE, encoding="utf-8") as fh:
+        return fh.read()
 
 
 def fill(text, cid='EISAID ("PNP0D10")', cca="1"):
@@ -104,7 +105,7 @@ class TestCheckDsdtUsb(unittest.TestCase):
 
     def test_base_outside_dwc3(self):
         t = fill(template()).replace("0x382280000", "0x382300000").replace("0x382287FFF", "0x382307FFF")
-        self.has(run(t, True), "outside the DWC3 windows")
+        self.has(run(t, True), "not a controller window start")
 
     def test_length_too_big_exposes_globals(self):
         t = fill(template()).replace("0x8000,", "0x10000,").replace("0x382287FFF", "0x38228FFFF")
@@ -127,6 +128,29 @@ class TestCheckDsdtUsb(unittest.TestCase):
 
     def test_uid_mismatch(self):
         self.has(run(fill(template()), True, uid=1), "differs from --uid 1")
+
+    def test_window_not_at_start_covers_globals(self):
+        # a window 0x8000 long starting at +0x8000 is aligned and inside the DWC3 mapping but is not the xHCI start
+        t = fill(template()).replace("0x382280000", "0x382288000").replace("0x382287FFF", "0x38228FFFF")
+        self.has(run(t, True), "not a controller window start")
+
+    def test_atc1_map_passes_and_atc0_gsiv_on_atc1_fails(self):
+        t = fill(template()).replace("0x382280000", "0x502280000").replace("0x382287FFF", "0x502287FFF")
+        t1 = t.replace("Name (_UID, 0)", "Name (_UID, 1)").replace("{ 809 }", "{ 889 }")
+        self.assertEqual(run(t1, True), [])
+        f = run(t.replace("Name (_UID, 0)", "Name (_UID, 1)"), True)   # GSIV 809 with ATC1
+        self.has(f, "controller map says GSIV 889")
+        self.has(run(t.replace("{ 809 }", "{ 889 }"), True), "controller map says _UID 1")
+
+    def test_atc0_with_gsiv_889_fails_without_args(self):
+        self.has(run(fill(template()).replace("{ 809 }", "{ 889 }"), True), "controller map says GSIV 809")
+
+    def test_second_crs_method(self):
+        t = fill(template()).replace("Method (_STA", "Method (_CRS, 0) { Return (0) }\n      Method (_STA")
+        self.has(run(t, True), "_CRS declared 2 times")
+
+    def test_shared_interrupt_fails(self):
+        self.has(run(fill(template()).replace("Exclusive", "Shared"), True), "Interrupt must be Exclusive")
 
 
 class TestCli(unittest.TestCase):
