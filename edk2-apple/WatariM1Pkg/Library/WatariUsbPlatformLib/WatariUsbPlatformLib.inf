@@ -1,0 +1,37 @@
+## @file
+#  Watari Boot, watari-usb U-1: WatariUsbPlatformLib. Reads the layer's /watari-usb node (compatible "watari,usb-host") into a
+#  WATARI_USB_NODE, gives the USB DXE drivers a WATARI_MMIO_OPS table (volatile MMIO + DSB) and the panel-line helpers
+#  (`USB: <module> <step> <ok|FAIL reason>`). Pure parser and formatter are in WatariUsbPlatformCore.c, tested on the host
+#  (Library/WatariUsbPlatformLib/tests). Design: docs/design/watari-usb/DESIGN-IN-THE-SMALL.md 1 and 3.1.
+#  NOT linked by any production module yet (P-4c wires the test-build drivers to it).
+#
+#  Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x0001001A
+  BASE_NAME                      = WatariUsbPlatformLib
+  FILE_GUID                      = a41f6c07-2e9b-4d53-8c70-5b13e9d2f684
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = WatariUsbPlatformLib|DXE_DRIVER UEFI_DRIVER UEFI_APPLICATION
+
+[Sources]
+  WatariUsbPlatformCore.c
+  WatariUsbPlatformLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  ArmPkg/ArmPkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  WatariM1Pkg/WatariM1Pkg.dec
+
+[LibraryClasses]
+  ArmLib
+  DebugLib
+  IoLib
+  UefiBootServicesTableLib
+
+[Protocols]
+  gFdtClientProtocolGuid                        ## CONSUMES
