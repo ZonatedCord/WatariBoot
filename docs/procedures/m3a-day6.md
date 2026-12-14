@@ -132,7 +132,9 @@ Then: power off (hold about 10 s; only after the 0b listing, safety aborts excep
 
 ## 4. G2: DWC3 host init on controller 1, device plugged before boot (about 50 min)
 
-**What it is.** The layer maps the DWC3 window of controller 1 read-write and the two DART windows read-only; the EDK2 test driver `WatariDwc3HostInit` resets the core, sets host mode and reads back, checks `USBSTS.HCH = 1`, reads `HCSPARAMS1`, `HCCPARAMS1` and every `PORTSC`. **`USBCMD` is never written** (no Run/Stop, no ring, no xHCI registered). No PHY windows (decision Q-2: G2 starts without them), no FLADJ/GSBUSCFG step [verified: `ralph/PROGRESS-g2.md` G2-1 choices 1-3]. Needs steps 2 and 3 done and read, and **Marco's separate go for G2**. Bundle `day6-usbhost`.
+**GATE (read first).** G2 runs on the M1 only with a usbhost bundle built from a commit that contains P-1b (`ralph/g3-prep-p1b` 13e2792 or later) and after the bench G2 run passes with the DCTL model; the day-6 bundle built on 2026-12-14 01:00 (usbhost sha256 a5e075d6...) is the OLD reset and must not be used for G2. The bundle table and the expected lines in the earlier text of this file that describe the old reset (`gctl=`/`u2=`/`u3=` on the timeout line, a reset through GCTL bit 11 and PHYSOFTRST) are superseded by this section. [verified: `re/dwc3-m1-step4-facts.md` section 2; `WatariDwc3HostCore.c` step 2]
+
+**What it is.** The layer maps the DWC3 window of controller 1 read-write and the two DART windows read-only; the EDK2 test driver `WatariDwc3HostInit` resets the core through **`DCTL` (offset 0xc704) `CSFTRST`**, one write that sets CSFTRST and clears RUN_STOP, polled until CSFTRST reads 0 (no `GCTL` bit 11, no `PHYSOFTRST`), then sets host mode (`PRTCAPDIR`) and reads back, sets **`GUSB2PHYCFG` SUSPHY (bit 6) after `PRTCAPDIR`**, checks `USBSTS.HCH = 1`, reads `HCSPARAMS1`, `HCCPARAMS1` and every `PORTSC`. **`FLADJ` (`GFLADJ`) and `GSBUSCFG0/1` are only read and printed, never written** (the Asahi device tree supplies no value). Default writes to the DWC3 core: three (`DCTL`, `GCTL`, `GUSB2PHYCFG`). Two opt-ins are off by default and need Marco's decision: `GUSB3PIPECTL` SUSPHY (USB3) and the Apple vendor block 0xcd38/0xcd3c/0xcd40. **`USBCMD` is never written** (no Run/Stop, no ring, no xHCI registered). No PHY windows (decision Q-2: G2 starts without them) [verified: `WatariDwc3HostCore.c` steps 2-4; `re/dwc3-m1-step4-facts.md` sections 1.1, 1.3, 2, 4]. Needs steps 2 and 3 done and read, and **Marco's separate go for G2**. Bundle `day6-usbhost`.
 
 **The device.** Marco's **wireless mouse receiver (not Logitech)** in a **USB-C to USB-A adapter** (Marco has no USB keyboard) [verified: Marco's instruction in `ralph/TASKS-g2.md` G2-7]. Plug it **before the boot of this power cycle** and keep it plugged through macOS and m1n1, in the port of **controller 1, not the port with the host cable**. Which physical port is controller 1 is **[hypothesis]**: use the port that is not the cable's, as day 5's G1b did, and note which one. Whether the port supplies VBUS without the PD controller is exactly what TEST-STRATEGY USB-J asks [hypothesis]: if the receiver shows no power (no light, if it has one), that is the result.
 
@@ -151,6 +153,8 @@ python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb host --
 USB: dwc3 gsnpsid=0x33313130 usb31
 USB: dwc3 reset ok
 USB: dwc3 gctl=30c11004 prtcapdir=host
+USB: dwc3 gfladj=<hex> sbus0=<hex> sbus1=<hex>
+USB: dwc3 u2=<hex> u3=<hex>
 USB: xhci caplength=40 hciversion=0100 HCH=1 CNR=0
 USB: xhci usbcmd=00000000 usbsts=00000001 ports=2
 USB: xhci hcsparams1=02000101 hccparams1=00087001 AC64=1
@@ -159,16 +163,21 @@ USB: port1 portsc=00020ea1 CCS=1 PED=0 speed=hs
 USB: dwc3 host ok
 USB: host init done, holding 20 s
 ```
-On the M1 read: GSNPSID `0x33313130` (day-5 value), `HCH=1 CNR=0`, `usbcmd=00000000` (R/S and INTE zero), `AC64=1` [hypothesis], one `portN` line per port, and ideally one port with `CCS=1` (the receiver) [hypothesis until seen]. The code reads CAPLENGTH (0x40 is only the model's layout).
+The `gfladj`/`sbus0`/`sbus1` line is the read-only evidence of the reset defaults (nothing was written there); the `u2`/`u3` line shows `GUSB2PHYCFG` with SUSPHY (bit 6) set by the driver and `GUSB3PIPECTL` as read (untouched unless the USB3 opt-in is on). The values of these two lines are not in the bench log above: copy them from the photos [verified: `WatariDwc3HostCore.c` step 4; the placeholders are mine, the bench values were not re-read]. On the M1 read: GSNPSID `0x33313130` (day-5 value), `HCH=1 CNR=0`, `usbcmd=00000000` (R/S and INTE zero), `AC64=1` [hypothesis], one `portN` line per port, and ideally one port with `CCS=1` (the receiver) [hypothesis until seen]. The code reads CAPLENGTH (0x40 is only the model's layout).
 
 **Failure lines** (`USB: dwc3 host FAIL <reason>`) [verified: `WatariDwc3HostCore.c`]:
 - `FAIL unsupported gsnpsid=<hex>` (nothing was written);
-- `FAIL timeout dwc3-reset gctl=<hex> u2=<hex> u3=<hex>` (values of the last poll);
+- `FAIL timeout dwc3-reset dctl=<hex>` (`DCTL` value of the last poll; CSFTRST never cleared);
 - `FAIL devfault gctl=<hex>`, `FAIL devfault caplength=<hex>`, `FAIL timeout xhci-ready=<usbsts hex>`, `FAIL devfault usbcmd=<hex>` (USBCMD not 0 after the reset);
 - `refused <reason>` (`mode-not-host`, `powered-incomplete`, `window-missing`, `window-bad`, `node-bad-reg`, `node-bad-names`, `node-dup-name`): the driver refused the layer's description before touching anything; photograph it, it is a layer/FDT mismatch;
 - suffix ` prtcapdir=host-left` on a FAIL: the core was already switched to host mode before the failure; note it, a later gate must not assume device mode.
 
-**The reset bits are [hypothesis]:** the `GCTL` core soft reset and the `GUSB2PHYCFG`/`GUSB3PIPECTL` PHY reset bits come from the public Synopsys register map and the bench model, not from a measurement on the M1 [verified: PROGRESS G2-1 choice 1]. A `timeout dwc3-reset` on the Mac is **a result to record** (with `gctl`, `u2`, `u3`), **not a fault of the day**; do not retry.
+**The reset model is [hypothesis] on the M1:** `DCTL.CSFTRST` with RUN_STOP cleared is the Linux method (`dwc3_core_soft_reset`) [verified: `re/dwc3-m1-step4-facts.md` section 2], but that it completes on the M1 core without PHY work, and the revision threshold it relies on (10 x 20 ms poll), are not measured. A `timeout dwc3-reset dctl=` on the Mac is **a result to record** (with the `dctl` value), **not a fault of the day**; do not retry.
+
+**What a failure now points to** (record, photograph, no retry; Marco decides the next step):
+- `timeout dwc3-reset dctl=<v>`: the reset path (CSFTRST never cleared; read `dctl` for bit 30 and bit 31; possible causes: the core not accessible, a clock or PHY reset line still asserted, or the poll too short) [hypothesis].
+- `host ok` but `CCS=0` on every port with the receiver plugged: the PHY windows (decision Q-2, PHY not set up) or the opt-in USB3 SUSPHY / Apple vendor block; **Marco decides** whether either is tried on a later gate [hypothesis].
+- `FAIL devfault gctl=` or any ` prtcapdir=host-left` suffix: the core was already switched to host mode; note it.
 
 - **No enumeration happens in G2:** USBCMD is never written, so the receiver can only show as connected in `PORTSC`; it will not enumerate and the mouse will not move [hypothesis until seen]. `CCS=0` on every port is a valid result (VBUS or PHY not up without tipd or PHY work, USB-J) and goes to Marco; it is **not** a failure of the step.
 - **PASS:** `USB: dwc3 host ok`, `HCH=1`, the `hcsparams1`/`hccparams1` line readable, at least one `portN portsc=` line, no `FATAL`, no reset; read on **several photos** during the hold. `CCS=1` is the good outcome, not the criterion.
@@ -198,7 +207,7 @@ On the M1 read: GSNPSID `0x33313130` (day-5 value), `HCH=1 CNR=0`, `usbcmd=00000
 | Soak PASS (20 min) | closes the open point of day 5; 8-core Setup is the baseline |
 | G1 again, no F-45 errors | F-45 validated on the real ADT; the bundled tools replace the host patch |
 | G1b verdict steady `can-set-bypass` | G2 may go on; the day-5 verdict was one frame |
-| G2 `host ok`, `HCH=1`, `PORTSC` | writes to the DWC3 core are safe; `CCS` answers USB-J; a failure reason points to the missing step (PHY, FLADJ) |
+| G2 `host ok`, `HCH=1`, `PORTSC` | writes to the DWC3 core are safe; `CCS` answers USB-J; the `gfladj`/`sbus` and `u2`/`u3` lines record the reset defaults; a `timeout dwc3-reset dctl=` points to the reset path, `CCS=0` with the receiver plugged points to the PHY windows (Q-2) or the opt-in USB3 SUSPHY/vendor block, Marco decides |
 | G3 | **not decided here**; needs Marco's separate yes |
 
 **End of session (project rule):** diary `docs/sessions/2026-12-<day>-<author>-NN.md` (per-step PASS/FAIL with photo names), `docs/STATUS.md`, new failures in `docs/FAILURES.md` (F-NN), token counter `python3 -I tools/token-usage.py --autore <marco|ciani>`, branch and PR to `main` (never push to `main`).
