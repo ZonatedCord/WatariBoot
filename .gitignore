@@ -9,6 +9,11 @@
 *.vhdx
 *.cab
 *.msi
+*.cat
+*.pfx
+*.cer
+*.p12
+*.qcow2
 
 # Ghidra
 *.gpr

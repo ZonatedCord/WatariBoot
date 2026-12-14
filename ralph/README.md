@@ -46,5 +46,8 @@ Prompt `ralph/PROMPT-g3prep.md`, tasks `ralph/TASKS-g3prep.md` (Main P-1..P-6: d
 /ralph-loop:ralph-loop "Run the instructions in ralph/PROMPT-g3prep.md" --completion-promise "RALPH STOP" --max-iterations 40
 ```
 
-## Keyboard night (2026-12-14/15: window A 00:00-05:00, window B 05:00-10:00)
-Prompt `ralph/PROMPT-kbd.md`, tasks `ralph/TASKS-kbd.md` (Main N-0..N-9: layer room, keyboard libraries, layer and loader, ehw4 and procedures, EDK2 test driver, bench part 4, WDK build VM on Arthur, `WatariSpiHid.sys`, setup media and bench PE run, hardware-day kit; Backlog B-1..B-7 toward Windows on the Mac; then the loop plans more), log and handoff `ralph/PROGRESS-kbd.md`. Branch `ralph/kbd-night` (stacks on `ralph/g3-prep` and `marco/spi-keyboard-design`). Downloads allowed after the Time Machine check in the prompt. Started by scheduled tasks (no plugin loop); a lock in `/tmp/watari-ralph-kbd.lock` keeps one instance. Data disk and power connected, lid open, app open.
+## Keyboard night (2026-12-14/15; Marco sets the session times)
+Prompt `ralph/PROMPT-kbd.md`, tasks `ralph/TASKS-kbd.md` (Main N-0..N-9: layer room, keyboard libraries, layer and loader, ehw4 and procedures, EDK2 test driver, bench part 4, WDK build VM on Arthur, `WatariSpiHid.sys`, setup media and bench PE run, hardware-day kit; Backlog B-1..B-7 toward Windows on the Mac; then the loop plans more), log and handoff `ralph/PROGRESS-kbd.md`. Branch `ralph/kbd-night` (stacks on `ralph/g3-prep` and `marco/spi-keyboard-design`). Downloads allowed after the Time Machine check in the prompt. Start it in the worktree that has `ralph/kbd-night` checked out (on 2026-12-14: `.claude/worktrees/ralph-loop-execution-90c096`). Marco starts each session and states its end time and whether it is the last (see the prompt); a lock in `/tmp/watari-ralph-kbd.lock` keeps one instance. Start command:
+```
+/ralph-loop:ralph-loop "Run the instructions in ralph/PROMPT-kbd.md. Session: end HH:MM, last: yes|no" --completion-promise "RALPH STOP" --max-iterations 60
+``` Data disk and power connected, lid open, app open.
