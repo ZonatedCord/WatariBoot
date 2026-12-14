@@ -1,0 +1,111 @@
+== ehw4: read-only; hardware reads only in step A1, PMGR words only; steps A0 A1 A2 A3 A4 A5 ==
+== A0 trust guard (host side, no hardware access) ==
+  PMGR device table: 6 real devices (ANS2 cross-check passed)
+  spi3 @0x2_3510_c000 adt=match
+  AP pin controller @0x2_3c10_0000 = /arm-io/gpio adt=match
+== A1 PMGR power state (the only hardware reads of this tool: 32-bit PMGR words) ==
+  A1 PS static sio                   0x2_3b70_01c8 = 0x000000ff  actual=0xf(ACTIVE) target=0xf  ACTIVE
+  A1 PS static sio_cpu               0x2_3b70_01d0 = 0x000000ff  actual=0xf(ACTIVE) target=0xf  ACTIVE
+  A1 PS static spi_p                 0x2_3b70_0218 = 0x000000ff  actual=0xf(ACTIVE) target=0xf  ACTIVE
+  A1 PS static spi3                  0x2_3b70_0258 = 0x000000ff  actual=0xf(ACTIVE) target=0xf  ACTIVE
+  A1 PS static gpio                  0x2_3b70_0130 = 0x000000ff  actual=0xf(ACTIVE) target=0xf  ACTIVE
+  A1 PS ADT spi3 SPI3 (id 52)        0x2_3b70_0258 = 0x000000ff  actual=0xf(ACTIVE) target=0xf  ACTIVE
+  A1 PS ADT spi3 SPI_P (id 40)       0x2_3b70_0218 = 0x000000ff  actual=0xf(ACTIVE) target=0xf  ACTIVE
+  A1 PS ADT gpio GPIO (id 30)        0x2_3b70_0130 = 0x000000ff  actual=0xf(ACTIVE) target=0xf  ACTIVE
+  A1 PS ADT nub-gpio NUB_GPIO (id 61) 0x2_3b70_0308 = 0x000000ff  actual=0xf(ACTIVE) target=0xf  ACTIVE
+== A2 ADT /arm-io/spi3 and children: every property (host side) ==
+  spi3  (/arm-io/spi3)
+    compatible                   = ['spi-1,spimc']
+    interrupts                   = [0x269]
+    clock-gates                  = [0x34]
+    AAPL,phandle                 = 0x41
+    clock-ids                    = 02010000 (u32 0x102)
+    reg                          = [0x0]
+    reg[0] translated           = 0x2_3510_c000 + 0x4000
+  spi3/ipd  (/arm-io/spi3/ipd)
+    compatible                   = ['ipd-synthetic']
+    function-enable              = 110000004f495047c300000001000000 (u32 0x11, 0x4750494f, 0xc3, 0x1)
+    function-ready               = 120000004f4950470d00000000000000 (u32 0x12, 0x4750494f, 0xd, 0x0)
+    interrupts                   = [0xd]
+    interrupt-parent             = 12000000 (u32 0x12)
+    AAPL,phandle                 = 0x40
+    serial-number                = <redacted, length 27>
+    kblang-calibration           = 01000000 (u32 0x1)
+    trackpad-calibration         = <256 bytes, not printed>
+== A3 pin controllers and the GPIO / interrupt references of spi3 (host side) ==
+  gpio  (/arm-io/gpio)
+    compatible                   = ['gpio,synthetic']
+    clock-gates                  = [0x1e]
+    interrupts                   = [0xbe, 0xbf]
+    AAPL,phandle                 = 0x11
+    reg                          = [0x0]
+    reg[0] translated           = 0x2_3c10_0000 + 0x100000
+  nub-gpio  (/arm-io/nub-gpio)
+    compatible                   = ['gpio,synthetic']
+    clock-gates                  = [0x3d]
+    interrupts                   = [0x14a, 0x14b]
+    AAPL,phandle                 = 0x12
+    reg                          = [0x0]
+    reg[0] translated           = 0x2_3d1f_0000 + 0x4000
+  aop-gpio  (/arm-io/aop-gpio)
+    compatible                   = ['gpio,synthetic']
+    clock-gates                  = [0x63]
+    AAPL,phandle                 = 0x13
+    reg                          = [0x0]
+    reg[0] translated           = 0x2_4a82_0000 + 0x4000
+  spi3/ipd function-enable -> controller /arm-io/gpio (phandle 0x11), tag GPIO, args [0xc3, 0x1]  [hypothesis: property layout]
+  spi3/ipd function-ready -> controller /arm-io/nub-gpio (phandle 0x12), tag GPIO, args [0xd, 0x0]  [hypothesis: property layout]
+  spi3/ipd interrupt-parent -> /arm-io/nub-gpio
+== A4 MTP transport and /options (host side) ==
+  no dockchannel-mtp node
+  /options property names and lengths (values NOT printed): boot-args[12], other[int]
+== A5 reference clock of spi3 (host side, from the ADT) ==
+  spi3 clock-gates          = [0x34]
+  spi3 clock-ids            = 02010000 (u32 0x102)
+  /arm-io clock-frequencies (4 entries, index: Hz): 0: 24000000, 1: 100000000, 2: 120000000, 3: 48000000
+  candidate: clock id 0x102 -> entry 2 = 120000000 Hz [hypothesis: entry = id - 0x100]
+== G1 table (field | value | tag) ==
+  A0 | PMGR base | 0x2_3b70_0000 | [HW]
+  A1 | PS static sio @0x2_3b70_01c8 | 0x000000ff ACTIVE | [HW]
+  A1 | PS static sio_cpu @0x2_3b70_01d0 | 0x000000ff ACTIVE | [HW]
+  A1 | PS static spi_p @0x2_3b70_0218 | 0x000000ff ACTIVE | [HW]
+  A1 | PS static spi3 @0x2_3b70_0258 | 0x000000ff ACTIVE | [HW]
+  A1 | PS static gpio @0x2_3b70_0130 | 0x000000ff ACTIVE | [HW]
+  A1 | PS ADT spi3 SPI3 (id 52) @0x2_3b70_0258 | 0x000000ff ACTIVE | [HW]
+  A1 | PS ADT spi3 SPI_P (id 40) @0x2_3b70_0218 | 0x000000ff ACTIVE | [HW]
+  A1 | PS ADT gpio GPIO (id 30) @0x2_3b70_0130 | 0x000000ff ACTIVE | [HW]
+  A1 | PS ADT nub-gpio NUB_GPIO (id 61) @0x2_3b70_0308 | 0x000000ff ACTIVE | [HW]
+  A1 | block spi3 | ACTIVE | [HW]
+  A1 | block sio (sio and sio_cpu) | ACTIVE | [HW]
+  A1 | block spi_p | ACTIVE | [HW]
+  A1 | block pin controllers | ACTIVE | [HW]
+  A1 | powered mask (bit0 spi3, bit1 sio, bit2 spi_p, bit3 pinctrl) | 0xf | [HW]
+  A2 | spi3 reg | 0x2_3510_c000+0x4000 | [HW]
+  A2 | spi3 compatible | spi-1,spimc | [HW]
+  A2 | spi3 interrupts (in order) | 617 | [HW]
+  A2 | spi3 clock-gates | [0x34] | [HW]
+  A2 | spi3/ipd compatible | ipd-synthetic | [HW]
+  A2 | spi3/ipd kblang-calibration | 01000000 (u32 0x1) | [HW]
+  A2 | spi3/ipd interrupts (in order) | 13 | [HW]
+  A3 | gpio reg | 0x2_3c10_0000+0x100000 | [HW]
+  A3 | gpio compatible | gpio,synthetic | [HW]
+  A3 | gpio interrupts (in order) | 190, 191 | [HW]
+  A3 | gpio clock-gates | [0x1e] | [HW]
+  A3 | nub-gpio reg | 0x2_3d1f_0000+0x4000 | [HW]
+  A3 | nub-gpio compatible | gpio,synthetic | [HW]
+  A3 | nub-gpio interrupts (in order) | 330, 331 | [HW]
+  A3 | nub-gpio clock-gates | [0x3d] | [HW]
+  A3 | aop-gpio reg | 0x2_4a82_0000+0x4000 | [HW]
+  A3 | aop-gpio compatible | gpio,synthetic | [HW]
+  A3 | aop-gpio interrupts | not present | [MISSING]
+  A3 | aop-gpio clock-gates | [0x63] | [HW]
+  A3 | spi3/ipd function-enable | controller /arm-io/gpio (phandle 0x11), tag GPIO, args [0xc3, 0x1] | [hypothesis]
+  A3 | spi3/ipd function-ready | controller /arm-io/nub-gpio (phandle 0x12), tag GPIO, args [0xd, 0x0] | [hypothesis]
+  A3 | spi3/ipd interrupt-parent | /arm-io/nub-gpio | [HW]
+  A4 | dockchannel-mtp | no dockchannel-mtp node | [HW]
+  A4 | /options | present, 2 properties (values not printed) | [HW]
+  A5 | spi3 clock-gates | [0x34] | [HW]
+  A5 | spi3 clock-ids | 02010000 (u32 0x102) | [HW]
+  A5 | /arm-io clock-frequencies | 4 entries (listed in the A5 section) | [HW]
+  A5 | reference clock candidate (clock id 0x102) | 120000000 Hz | [hypothesis]
+done: 6 PMGR reads, 0 refusal(s)
