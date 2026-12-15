@@ -2,7 +2,7 @@
 # Keyboard night (2026-12-14/15): progress
 
 ## HANDOFF
-**USB stick "BARTO" (Marco, 2026-12-15 evening):** he leaves it plugged into the Mac for tests. The keyboard tasks do not need it. Reading it is fine; never write to it, format it or repartition it: he has not said its contents can be lost. If a USB task needs a write, use a virtual stick on the bench and list the question for Marco.
+**USB stick "BARTO" (Marco, 2026-12-15 evening):** plugged into the Mac for tests. Marco: it is empty, "puoi scriverci e fare quello che vuoi su BARTO", so writing, formatting and repartitioning it are allowed. Only BARTO: right before every write to a raw device, resolve the disk again from the volume name (`diskutil info /Volumes/BARTO`, external, USB, size as expected) and never reuse an old disk number, because Arthur and the Time Machine disk are plugged in too. If the name is gone after a format, stop unless the disk is identified beyond doubt. The keyboard tasks do not need it; track order is unchanged.
 
 **Plan for 2026-12-16 (Marco, 2026-12-15 evening):** session A 03:30 to 08:50 (not last), session B 08:55 to 13:40 (last). The weekly limit (80% used at 22:51, resets 14:00) may cut either one. One track at a time: keyboard first, USB after (see PROMPT, "One track at a time"). First step: the bookkeeping ticks, then review and merge N-1 core. The downloads permission and the EULA line still hold for N-6, only with the Time Machine check.
 
