@@ -2,6 +2,8 @@
 # Keyboard night (2026-12-14/15): progress
 
 ## HANDOFF
+**USB stick "BARTO" (Marco, 2026-12-15 evening):** he leaves it plugged into the Mac for tests. The keyboard tasks do not need it. Reading it is fine; never write to it, format it or repartition it: he has not said its contents can be lost. If a USB task needs a write, use a virtual stick on the bench and list the question for Marco.
+
 **Plan for 2026-12-16 (Marco, 2026-12-15 evening):** session A 03:30 to 08:50 (not last), session B 08:55 to 13:40 (last). The weekly limit (80% used at 22:51, resets 14:00) may cut either one. One track at a time: keyboard first, USB after (see PROMPT, "One track at a time"). First step: the bookkeeping ticks, then review and merge N-1 core. The downloads permission and the EULA line still hold for N-6, only with the Time Machine check.
 
 **Evening finish (Opus, 2026-12-14 ~22:15), only the half-done items:** merged and pushed on ralph/kbd-night: spihid-ctrl (re-review PASS, 3 comment fixes), N-2 nub row 0x23d1f0000 (review PASS; probe test asserts it read-only), B-1 day-6 procedure on the p1b bundle (review PASS; old bundle marked do-not-use). Ticks for N-2, B-1, N-0b, P-1b still to write. **N-1 core with real wire facts: branch `ralph/kbd-night-n1-core` (0ff246a), tests pass, CRC vectors checked by Opus, independent review NOT done (stopped to save usage): review, then merge.** Facts note was in the scratchpad (may be gone); the facts are summarised in that commit's tables. N-5 and N-6 had saved nothing: not started.
