@@ -192,7 +192,7 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +
 +/* HF-76 variants (the order of the table in watari_m1_var.c) */
 +enum { D_NORMAL, D_SILENT_BOOT, D_SILENT_INFO, D_SILENT_DESC, D_SILENT_ALL, D_UNRELATED, D_TYPE_MISMATCH, D_BAD_CRC_ONCE,
-+       D_TRUNC_DESC, D_OVERSIZE_DESC };
++       D_BAD_CRC_BOOT, D_TRUNC_DESC, D_OVERSIZE_DESC };
 +
 +static WM1PinState *wm1_pin_exit_dev[2];
 +static WM1SpiState *wm1_spi_exit_dev;
@@ -779,7 +779,7 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +        ev("boot packet withheld (silent-boot)");
 +        return;
 +    }
-+    dev_put_packet(s, 0x20, 0, 0, 0, boot, 4, false);
++    dev_put_packet(s, 0x20, 0, 0, 0, boot, 4, d == D_BAD_CRC_BOOT);   /* bad-crc-boot: the packet crc is wrong, once per power-on */
 +    s->hold_until = vnow();
 +    ev("boot packet queued");
 +    dev_update_ready(s);
@@ -1485,7 +1485,7 @@ diff -urN a/hw/arm/watari_m1_var.c b/hw/arm/watari_m1_var.c
 +    { "HF-71", true,  { "follows-level", "latched", NULL } },
 +    { "HF-73", false, { "active-low", "active-high", NULL } },
 +    { "HF-75", false, { "arc", "xmodem", "modbus", NULL } },
-+    { "HF-76", false, { "normal", "silent-boot", "silent-info", "silent-desc", "silent-all", "unrelated-first", "type-mismatch", "bad-crc-once", "truncated-desc", "oversize-desc", NULL } },
++    { "HF-76", false, { "normal", "silent-boot", "silent-info", "silent-desc", "silent-all", "unrelated-first", "type-mismatch", "bad-crc-once", "bad-crc-boot", "truncated-desc", "oversize-desc", NULL } },
 +    { "HF-77", true,  { "fast", "slow", NULL } },
  };
  
