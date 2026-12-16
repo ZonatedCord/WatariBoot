@@ -576,10 +576,21 @@ for cand in (os.environ.get("MONDAY_TEST_BUNDLE"),):
     if cand and os.path.isdir(cand):
         code, txt = mon(cand, out, "preflight", "--quick", "--no-record")
         check(code == 0 and "PREFLIGHT PASS" in txt, "preflight on %s passes" % cand)
+kb = tempfile.mkdtemp()
+open(os.path.join(kb, "WATARI_M1_EFI.fd.build.txt"), "w").write("model=j293\nbench=0\nramdisk_standin=0\nspikbd=1\n")
+code, txt = mon(kb, out, "preflight", "--quick", "--no-record")
+check("keyboard test bundle files: missing: ehw3.py, ehw4.py, usb_power.py, spi_power.py" in txt, "preflight on a --spikbd manifest asks for ehw3/ehw4/usb_power/spi_power")
+for n in ("ehw3.py", "ehw4.py", "usb_power.py", "spi_power.py"):
+    open(os.path.join(kb, n), "w").write("x")
+code, txt = mon(kb, out, "preflight", "--quick", "--no-record")
+check("PASS keyboard test bundle files" in txt, "preflight on a --spikbd bundle with the four files passes that item")
 bld = open(os.path.join(HERE, "build-m1-payload.sh")).read()
 check('cp "$HERE/monday.py" "$OUT/"' in bld, "build-m1-payload.sh copies monday.py into the bundle (so it is in SHA256SUMS)")
 check('monday.py' in open(os.path.join(HERE, "README-m1-payload.md")).read(), "README-m1-payload.md lists monday.py")
 check('cp "$HERE/idregs.py" "$OUT/"' in bld and "idregs.py" in open(os.path.join(HERE, "README-m1-payload.md")).read(), "the bundle build copies idregs.py and the README lists it")
+check('cp "$HERE/ehw4.py" "$OUT/"' in bld and "ehw4.py" in open(os.path.join(HERE, "README-m1-payload.md")).read(), "the bundle build copies ehw4.py (keyboard G1) and the README lists it")
+check("ehw4.py" in open(os.path.join(HERE, "build-m1-payload.sh")).read().split("set -euo pipefail")[0], "the bundle script header lists ehw4.py")
+check('cp "$HERE/spi_power.py" "$OUT/"' in bld and 'cp "$HERE/usb_power.py" "$OUT/"' in bld, "the bundle build copies spi_power.py and usb_power.py (--spi needs them)")
 check('cp "$HERE/hacr_probe.py" "$OUT/"' in bld and "hacr_probe.py" in open(os.path.join(HERE, "README-m1-payload.md")).read(), "the bundle build copies hacr_probe.py and the README lists it")
 
 print("== the module itself ==")

@@ -26,6 +26,8 @@
 #   ehw3.py              optional read-only USB/DART measurement for gate G1 (tools/m3a/README.md; imports ehw2.py)
 #   usb_power.py         read-only PMGR power check of the USB blocks, imported by watari-load.py --usb probe (needs ehw2.py)
 #   spi_power.py         read-only PMGR power check of the keyboard blocks, watari-load.py --spi probe|poll (needs usb_power.py, ehw2.py)
+#   ehw4.py              read-only internal-keyboard measurement for gate G1 and the S1 power check of G1b (docs/procedures/m3a-spikbd-g1-readonly.md;
+#                        imports ehw3.py, which imports ehw2.py: all three travel together)
 #   idregs.py            read-only ID/feature register dump + decode, rung ID0 (docs/procedures/m3a-monday-runbook.md)
 #   hacr_probe.py        HACR_EL2[56] readback probe (writes only HACR_EL2 and restores it), rung HACR0 (docs/procedures/m3a-monday-runbook.md)
 #   monday.py            Monday runner (T16i): rung commands, automatic checks, results, gates (docs/procedures/m3a-monday-runbook.md)
@@ -293,6 +295,7 @@ sed -n '1,3p' "$WORK/gfdt-dump.txt" | sed 's/^/  /'
 cp "$HERE/watari-load.py" "$OUT/"
 cp "$HERE/ehw2.py" "$OUT/"
 cp "$HERE/ehw3.py" "$OUT/"
+cp "$HERE/ehw4.py" "$OUT/"
 cp "$HERE/usb_power.py" "$OUT/"
 cp "$HERE/spi_power.py" "$OUT/"
 cp "$HERE/idregs.py" "$OUT/"

@@ -973,6 +973,10 @@ def cmd_preflight(a, bundle, outdir):
         add(not bad and len(sums) > 0, "SHA256SUMS", "%d files OK" % len(sums) if not bad else "MISMATCH: %s (re-copy the bundle)" % ", ".join(bad))
         add("monday.py" in [f for _, f in sums], "monday.py is covered by SHA256SUMS", "listed" if "monday.py" in [f for _, f in sums] else "not listed")
     man = read_manifest(bundle)
+    if man.get("spikbd") == "1" or man.get("spikbd_g2") == "1":
+        # a keyboard test bundle (watari-spi-kbd): the loader's --spi power check and the G1/S1 reader must travel with it
+        kmiss = [n for n in ("ehw3.py", "ehw4.py", "usb_power.py", "spi_power.py") if not os.path.exists(os.path.join(bundle, n))]
+        add(not kmiss, "keyboard test bundle files", "ehw3/ehw4/usb_power/spi_power present" if not kmiss else "missing: %s" % ", ".join(kmiss))
     if man:
         ok = man.get("model") == "j293" and man.get("bench") == "0" and man.get("ramdisk_standin") == "0" and not man.get("build_tag") and not man.get("build_pcd")
         add(ok, "firmware manifest", "model=%s bench=%s ramdisk_standin=%s bgr8=%s tag=%r pcd=%r commit=%s" % (
