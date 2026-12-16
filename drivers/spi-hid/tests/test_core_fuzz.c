@@ -89,19 +89,42 @@ static void fuzz_msg(void)
     free(data);
 }
 
-/* Mostly the expected event and a plausible answer, sometimes anything. */
+/* Queue of packets the fake device still has to send. */
+typedef struct { uint8_t p[4][WSH_PKT_SIZE]; unsigned n, at; } pktq;
+
+static void q_add_msg(pktq *q, uint8_t flags, uint8_t dev, const uint8_t *m, uint32_t total,
+                      uint32_t s0)
+{
+    uint32_t s = s0, off = 0, parts = 1 + rnd(&s) % 3, per = (total + parts - 1) / parts;
+    wsh_pkt_hdr h;
+
+    if (per > W->data_size)
+        per = W->data_size;
+    while (off < total && q->n < 4) {
+        uint32_t n = total - off > per ? per : total - off;
+        h = (wsh_pkt_hdr){ .flags = flags, .device = dev, .offset = (uint16_t)off,
+                           .remaining = (uint16_t)(total - off - n), .length = (uint16_t)n };
+        CHECK(wsh_pkt_encode(W, &h, m + off, q->p[q->n++]) == WSH_OK);
+        off += n;
+    }
+}
+
+/* The discovery machine against a hostile device: valid replies, noise, wrong types and flags,
+ * random bytes, damaged packets. Fixed seed; the number of steps between two restarts is
+ * bounded, so a hang shows as a failed CHECK. */
 static void fuzz_disc(void)
 {
     static wsh_disc disc;
     static const uint8_t desc[] = { 0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0xC0 };
-    uint32_t s = TEST_SEED, done = 0, failed = 0;
+    uint32_t s = TEST_SEED, done = 0, failed = 0, since = 0, worst = 0;
     uint8_t *pkt = malloc(WSH_PKT_SIZE);
     enum wsh_ev_type ev = WSH_EV_START;
     wsh_action a;
+    pktq q = { .n = 0, .at = 0 };
 
     CHECK(pkt && wsh_disc_init(&disc, W, &wsh_disc_script_m1) == WSH_OK);
     memset(&a, 0, sizeof a);
-    for (int i = 0; i < 300000; i++) {
+    for (int i = 0; i < 400000; i++) {
         uint32_t roll = rnd(&s) % 100;
         if (roll < 3)
             ev = (enum wsh_ev_type)(rnd(&s) % 5);
@@ -109,44 +132,112 @@ static void fuzz_disc(void)
         wsh_err r = wsh_disc_step(&disc, &e, &a);
         CHECK(a.type <= WSH_ACT_FAIL && a.step && r == (a.type == WSH_ACT_FAIL ? a.err : WSH_OK));
         CHECK(disc.res.n_iface <= WSH_IFACE_MAX && a.iface < WSH_IFACE_MAX);
+        CHECK(disc.skips <= WSH_DISC_SKIP_MAX);
+        if (++since > worst)
+            worst = since;
+        CHECK(since < 3000);                         /* no hang between two restarts */
 
         switch (a.type) {
         case WSH_ACT_SEND_PACKET: ev = WSH_EV_SENT; break;
         case WSH_ACT_WAIT_READY:  ev = WSH_EV_READY_SEEN; break;
         case WSH_ACT_READ_PACKET: {
-            const wsh_disc_row *row = &wsh_disc_script_m1.rows[disc.row];
-            uint8_t body[64] = { 0 }, cnt = (uint8_t)(1 + rnd(&s) % 3);
-            uint32_t len;
-            wsh_msg_hdr mh = { .type0 = 0x20, .type1 = 0x01 };
-            mh.length = row->take == WSH_TAKE_IFACE_COUNT ? 1
-                      : row->take == WSH_TAKE_DESCRIPTOR ? (uint16_t)sizeof desc : 1;
-            CHECK(wsh_msg_build(W, &mh, row->take == WSH_TAKE_DESCRIPTOR ? desc : &cnt, body,
-                                sizeof body, &len) == WSH_OK);
-            if (row->opts & WSH_ROW_BOOT) {
-                memset(pkt, 0, WSH_PKT_SIZE);
-                memcpy(pkt, W->boot, sizeof W->boot);
-                len = sizeof W->boot;
-                if (rnd(&s) % 8 == 0)
-                    pkt[rnd(&s) % 4] ^= (uint8_t)(1u << (rnd(&s) % 8));
-            } else {
-                wsh_pkt_hdr h = { .flags = W->flag[row->rx_flag], .device = W->dev[row->dev],
-                                  .remaining = 0, .length = (uint16_t)len };
-                CHECK(wsh_pkt_encode(W, &h, body, pkt) == WSH_OK);
-                if (rnd(&s) % 8 == 0) { /* damage it, with or without repairing the CRC */
-                    pkt[rnd(&s) % (W->data_off + len)] ^= (uint8_t)(1u << (rnd(&s) % 8));
+            if (q.at == q.n) {                       /* the device has nothing queued: make it */
+                const wsh_disc_row *row = &wsh_disc_script_m1.rows[disc.row];
+                uint8_t body[WSH_MSG_MAX], pl[64];
+                uint32_t len, kind = rnd(&s) % 100, cnt = rnd(&s) % 6;
+                wsh_msg_hdr mh = { .type0 = 0x20, .type1 = row->msg[1],
+                                   .type2 = (row->opts & WSH_ROW_IFACE_T2) ? (uint8_t)disc.iface
+                                                                           : row->msg[2] };
+                q.n = q.at = 0;
+                memset(pl, 0x22, sizeof pl);
+                pl[4] = (uint8_t)cnt;
+                pl[5] = (uint8_t)(rnd(&s) % 8 == 0);
+                mh.length = row->take == WSH_TAKE_DESCRIPTOR ? (uint16_t)sizeof desc
+                          : row->take == WSH_TAKE_IFACE_COUNT ? 24 : 16;
+                if (kind % 10 == 0)         /* any length up to the descriptor's / the buffer's */
+                    mh.length = (uint16_t)(rnd(&s) % (row->take == WSH_TAKE_DESCRIPTOR
+                                                      ? sizeof desc + 1 : sizeof pl + 1));
+                if (kind >= 65 && kind < 75)         /* wrong message types */
+                    mh.type1 ^= (uint8_t)(1 + rnd(&s) % 255);
+                CHECK(wsh_msg_build(W, &mh, row->take == WSH_TAKE_DESCRIPTOR ? desc : pl, body,
+                                    sizeof body, &len) == WSH_OK);
+                if (row->opts & WSH_ROW_BOOT) {
+                    q_add_msg(&q, W->flag[WSH_FLAG_READ], 0, W->boot, 4, s);
+                    if (kind % 8 == 0)
+                        q.p[0][8 + rnd(&s) % 4] ^= (uint8_t)(1u << (rnd(&s) % 8));
+                } else if (kind < 50 || kind >= 93) {
+                    q_add_msg(&q, W->flag[WSH_FLAG_WRITE], W->dev[WSH_DEV_INFO], body, len, s);
+                } else if (kind < 65) {
+                    static const uint8_t rep[8] = { 0, 0, 4, 0, 0, 0, 0, 0 };
+                    mh = (wsh_msg_hdr){ .type0 = 0x10, .type1 = (uint8_t)(kind % 2 ? 0xE0 : 1),
+                                        .length = sizeof rep };
+                    CHECK(wsh_msg_build(W, &mh, rep, body, sizeof body, &len) == WSH_OK);
+                    q_add_msg(&q, W->flag[WSH_FLAG_READ], (uint8_t)(kind % 3), body, len, s);
+                } else if (kind < 85) {              /* right or wrong flag/device, any types */
+                    q_add_msg(&q, W->flag[rnd(&s) % 2], (uint8_t)rnd(&s), body, len, s);
+                } else {                             /* garbage, sealed or not */
+                    for (unsigned k = 0; k < WSH_PKT_SIZE; k++)
+                        q.p[0][k] = (uint8_t)rnd(&s);
+                    if (rnd(&s) % 2)
+                        seal(q.p[0]);
+                    q.n = 1;
+                }
+                if (kind >= 93 && q.n) {             /* damage one packet, maybe repair its CRC */
+                    uint8_t *p = q.p[rnd(&s) % q.n];
+                    p[rnd(&s) % (W->data_off + 40)] ^= (uint8_t)(1u << (rnd(&s) % 8));
                     if (rnd(&s) % 4)
-                        seal(pkt);
+                        seal(p);
                 }
             }
+            memcpy(pkt, q.p[q.at++], WSH_PKT_SIZE);
             ev = WSH_EV_PACKET_RX;
             break;
         }
-        case WSH_ACT_DONE: done++; ev = WSH_EV_START; break;
-        default:           failed++; ev = WSH_EV_START; break;
+        case WSH_ACT_DONE: done++; since = 0; q.n = q.at = 0; ev = WSH_EV_START; break;
+        default:           failed++; since = 0; q.n = q.at = 0; ev = WSH_EV_START; break;
+        }
+        if (ev == WSH_EV_START)
+            q.n = q.at = 0;
+    }
+    CHECK(done > 50 && failed > 100);
+    free(pkt);
+}
+
+/* Only hostile packets: the machine must give up within a bounded number of reads. */
+static void fuzz_disc_hostile(void)
+{
+    static wsh_disc disc;
+    uint32_t s = TEST_SEED;
+    uint8_t pkt[WSH_PKT_SIZE];
+    wsh_action a;
+
+    for (int round = 0; round < 2000; round++) {
+        CHECK(wsh_disc_init(&disc, W, &wsh_disc_script_m1) == WSH_OK);
+        wsh_event st = { .type = WSH_EV_START };
+        CHECK(wsh_disc_step(&disc, &st, &a) == WSH_OK);
+        for (unsigned reads = 0; a.type != WSH_ACT_FAIL && a.type != WSH_ACT_DONE; reads++) {
+            CHECK(reads < 200);                      /* far above what one row may use */
+            wsh_event e = { .type = WSH_EV_PACKET_RX, .pkt = pkt };
+            switch (a.type) {
+            case WSH_ACT_SEND_PACKET: e.type = WSH_EV_SENT; break;
+            case WSH_ACT_WAIT_READY:  e.type = WSH_EV_READY_SEEN; break;
+            default:
+                for (unsigned k = 0; k < WSH_PKT_SIZE; k++)
+                    pkt[k] = (uint8_t)(rnd(&s) % 3 ? rnd(&s) : 0);
+                if (rnd(&s) % 4)
+                    seal(pkt);
+                if (rnd(&s) % 2) {                   /* a plausible header, unrelated content */
+                    pkt[W->flags_off] = W->flag[rnd(&s) % 2];
+                    pkt[W->offset_off] = pkt[W->offset_off + 1] = 0;
+                    pkt[W->remaining_off] = pkt[W->remaining_off + 1] = 0;
+                    pkt[W->length_off] = (uint8_t)(10 + rnd(&s) % 40);
+                    pkt[W->length_off + 1] = 0;
+                    seal(pkt);
+                }
+            }
+            (void)wsh_disc_step(&disc, &e, &a);
         }
     }
-    CHECK(done > 100 && failed > 100);
-    free(pkt);
 }
 
 int main(void)
@@ -154,6 +245,7 @@ int main(void)
     fuzz_decode();
     fuzz_msg();
     fuzz_disc();
+    fuzz_disc_hostile();
     printf("test_core_fuzz: ok\n");
     return 0;
 }

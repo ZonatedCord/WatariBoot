@@ -152,8 +152,12 @@ wsh_err wsh_msg_feed(wsh_msg *m, const wsh_pkt_hdr *h, const uint8_t *data, bool
 #define WSH_ROW_SEND      0x01u   /* send the request */
 #define WSH_ROW_RECV      0x02u   /* wait for the ready line and read one message */
 #define WSH_ROW_PER_IFACE 0x04u   /* run the row once per interface */
-#define WSH_ROW_BOOT      0x08u   /* the read is the 4-byte boot word, RECV only */
+#define WSH_ROW_BOOT      0x08u   /* the read is the boot packet (length 4, the boot word), RECV only */
+#define WSH_ROW_IFACE_T2  0x10u   /* the interface number goes into the request's type2 byte */
 #define WSH_IFACE_NONE    0xffu   /* iface_off: the request carries no interface number */
+/* Valid packets that are not the awaited reply (input reports, status messages, replies to
+ * something else) a row skips before it gives up. A design bound, not a wire fact. */
+#define WSH_DISC_SKIP_MAX 16u
 
 enum wsh_take { WSH_TAKE_NONE = 0, WSH_TAKE_IFACE_COUNT, WSH_TAKE_DESCRIPTOR };
 
@@ -163,7 +167,10 @@ typedef struct wsh_disc_row {
     uint8_t     dev;             /* enum wsh_dev_kind */
     uint8_t     tx_flag, rx_flag;/* enum wsh_flag_kind */
     uint8_t     take;            /* enum wsh_take */
-    uint8_t     take_off;        /* IFACE_COUNT: byte offset in the message payload */
+    uint8_t     take_off;        /* IFACE_COUNT: offset of the LE16 device count in the payload */
+    uint8_t     take_len;        /* IFACE_COUNT: shortest payload that is read at all */
+    uint8_t     take_min;        /* IFACE_COUNT: fewest devices accepted (more are clamped) */
+    uint8_t     iface_first;     /* PER_IFACE: the first interface the row runs for */
     uint8_t     iface_off;       /* byte of req that receives the interface number */
     uint8_t     msg[3];          /* header type0..type2 of the request message */
     uint16_t    rsplen;          /* header rsplen of the request message */
@@ -233,6 +240,9 @@ typedef struct wsh_disc {
     uint32_t               phase, row, iface;
     wsh_msg                msg;
     uint8_t                id;           /* message counter of the next request */
+    uint8_t                exp[3];       /* type bytes the awaited reply must carry */
+    bool                   match;        /* exp is valid (the row sent a request) */
+    uint32_t               skips;        /* packets skipped in this row, at most WSH_DISC_SKIP_MAX */
     wsh_disc_result        res;
     uint8_t                buf[WSH_MSG_MAX];
 } wsh_disc;

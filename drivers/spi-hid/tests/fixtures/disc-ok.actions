@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: MIT
-# Source: synthetic. Built by an independent script (own encoder and CRC) from the sourced layout [verified: Asahi spi-hid-apple-core.c,
-# facts note 2026-12-14]; the step order and request bytes are [hypothesis]. Not captured from any device.
+# Source: synthetic, written by gen-disc-ok.py (own encoder and CRC) from the wire facts of Asahi
+# spi-hid-apple-core.c (facts only); the reply packet device 0xD0 is [hypothesis]. Not captured from a device.
 WAIT_READY boot 0 1000000
 READ_PACKET boot 0
 SEND_PACKET device-info 0
+WAIT_READY device-info 0 1000000
+READ_PACKET device-info 0
 WAIT_READY device-info 0 1000000
 READ_PACKET device-info 0
 SEND_PACKET iface-info 0
@@ -12,12 +14,17 @@ READ_PACKET iface-info 0
 SEND_PACKET iface-info 1
 WAIT_READY iface-info 1 1000000
 READ_PACKET iface-info 1
-SEND_PACKET report-desc 0
-WAIT_READY report-desc 0 1000000
-READ_PACKET report-desc 0
+WAIT_READY iface-info 1 1000000
+READ_PACKET iface-info 1
+SEND_PACKET iface-info 2
+WAIT_READY iface-info 2 1000000
+READ_PACKET iface-info 2
 SEND_PACKET report-desc 1
 WAIT_READY report-desc 1 1000000
 READ_PACKET report-desc 1
-WAIT_READY report-desc 1 1000000
-READ_PACKET report-desc 1
-DONE 2 63 290 1
+SEND_PACKET report-desc 2
+WAIT_READY report-desc 2 1000000
+READ_PACKET report-desc 2
+WAIT_READY report-desc 2 1000000
+READ_PACKET report-desc 2
+DONE 3 0 63 290 1

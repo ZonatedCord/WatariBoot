@@ -150,12 +150,32 @@ static void test_message(void)
     CHECK(wsh_msg_parse(w, want, 10, &got, &p) == WSH_E_FRAME);
     CHECK(wsh_msg_parse(w, want, 0, &got, &p) == WSH_E_FRAME);
 
+    /* A message may be longer than length + 10 (the source accepts payload_len + 10 <= total):
+     * the message CRC is then the LAST two bytes of the whole message and covers everything
+     * before them, the padding included [verified: Asahi spihid_verify_msg]. */
+    {
+        uint8_t pad[15];
+        uint16_t c;
+        memcpy(pad, want, 11);
+        pad[11] = 0xAA; pad[12] = 0x55;
+        c = wsh_crc16_calc(&w->crc, pad, 13);
+        pad[13] = (uint8_t)c; pad[14] = (uint8_t)(c >> 8);
+        CHECK(wsh_msg_parse(w, pad, sizeof pad, &got, &p) == WSH_OK);
+        CHECK(got.length == 3 && p == pad + 8 && memcmp(p, pl, 3) == 0);
+        pad[12] ^= 1;                                    /* a padding bit: the CRC catches it */
+        CHECK(wsh_msg_parse(w, pad, sizeof pad, &got, &p) == WSH_E_CRC);
+        /* the CRC of the exact-length message does not sit at the end of the longer one */
+        memcpy(pad, want, 13); pad[13] = 0; pad[14] = 0;
+        CHECK(wsh_msg_parse(w, pad, sizeof pad, &got, &p) == WSH_E_CRC);
+    }
+
     /* an empty payload: a 10-byte message */
     h.length = 0; h.id = 255; h.rsplen = 0x0200;
     CHECK(wsh_msg_build(w, &h, NULL, out, sizeof out, &total) == WSH_OK && total == 10);
     CHECK(out[4] == 0x00 && out[5] == 0x02);                           /* rsplen LE */
     CHECK(wsh_msg_parse(w, out, total, &got, &p) == WSH_OK
           && got.id == 255 && got.rsplen == 0x0200 && got.length == 0);
+    /* length 0 parses (the caller decides it is nothing to process) */
 
     /* params */
     CHECK(wsh_msg_build(w, &h, NULL, out, 9, &total) == WSH_E_PARAM);  /* cap too small */
