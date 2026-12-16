@@ -21,6 +21,7 @@
 
 #include "wsh_common.h"
 #include "wsh_core.h"
+#include "wsh_hid.h"
 #include "wsh_ctrl.h"
 #include "wsh_pin.h"
 
@@ -31,6 +32,7 @@
 #define SPK_ECHO_IDLE_US     1000u        /* pause between ready checks in the echo loop */
 #define SPK_DISC_ITER_MAX    4096u        /* bound on discovery events */
 #define SPK_ECHO_ITER_MAX    2000000u     /* bound on echo loop passes, whatever the clock does */
+#define SPK_KEYS_MAX         6u           /* key array entries the echo follows (the boot report has 6) */
 #define SPK_RAW_PKT_MAX      16u          /* packets printed raw */
 #define SPK_RAW_BYTES        12u          /* bytes of each */
 #define SPK_KEY_LINES_MAX    200u
@@ -108,7 +110,8 @@ typedef struct spk_run {
     bool        idle;                   /* quiesce done */
     uint64_t    cs_off_at;              /* time of the last chip-select release (for the inactive time) */
     bool        cs_off_valid;
-    bool        kbd_layout;             /* the keyboard descriptor confirmed the 8-byte boot layout */
+    bool        kbd_layout;             /* the keyboard descriptor gave a usable layout (kl), at most SPK_KEYS_MAX keys */
+    wsh_hid_kbd_layout kl;
     wsh_disc    disc;
     wsh_input   in;
 } spk_run;
@@ -141,5 +144,10 @@ wsh_err spk_real_open(spk_real *real, const spk_hw *hw, bool usable);
 char spk_usage_char(uint8_t usage, bool shift);   /* Enter '\n', Tab '\t', Backspace '\b', shifted comma '<' is a plain '<' */
 /* New keys of an 8-byte boot report against the previous one: writes up to 6 usages to out, returns how many. prev is updated. */
 unsigned spk_new_keys(uint8_t prev[6], const uint8_t *rep, uint32_t len, uint8_t out[6]);
+
+/* Modifier byte and key array of a report with the layout of wsh_hid_kbd_layout_find. Returns false (and writes nothing) when the report
+ * is not a keyboard input report of that layout: wrong length, or a Report ID other than the layout's. keys[] is zero filled to
+ * SPK_KEYS_MAX. Needs kl->key_count <= SPK_KEYS_MAX. */
+bool spk_split_report(const wsh_hid_kbd_layout *kl, const uint8_t *rep, uint32_t len, uint8_t *mods, uint8_t keys[6]);
 
 #endif
