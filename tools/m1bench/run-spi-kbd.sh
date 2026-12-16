@@ -36,7 +36,20 @@
 #   s8-masked         poll   -                              as s5-normal, the SPI3 line was never raised (irq_rises=0): the poll firmware enables no interrupt. AIC 617 mask state of the layer is NOT observable from outside
 #   s9-echo           poll   -                              as s5-normal, with the key echo equal to the phrase `watari boot` and a panel screenshot
 #   s9-id1            poll   (HF-78 default id1-9byte)       FINDING, reproduced here: the firmware prints `key echo: layout not confirmed, raw bytes only` and the raw reports `report 01 00 00 xx ...`, `keys=0`, no `key 0x..` line, for a keyboard with report id 1 and a 9-byte report (a valid descriptor); PASS = the finding reproduces
-#   all                                                     every case above, one QEMU after the other; exit 0 only if every case PASSES
+#   Model self-check (no layer, no project firmware: el2/guest/bench/spiprobe.c, a bare EL2 program that drives the model like a minimal driver; it prints `SPIPROBE: OBS name=value` and
+#   `SPIPROBE: CHECK name ok|FAIL`; each case also proves that a ledger row is LIVE: switching it changes an observation):
+#   self-default      -                                       no CHECK FAIL, depth=10 (16), typed=watari boot, status=ac2768d5, aic617-on=1 / aic617-off=0, aic330=1 (pin group line), viol-byte0=00 (lenient), cs_viol_setup, cs_viol_hold and cs_viol_inactive >= 1 and viol_rwchg = 0 (the probe's deliberate violations)
+#   self-depth8/32    HF-65=depth8 / depth32                  depth=08 / depth=20
+#   self-nopop        HF-67=no-pop                            rxpop=0 and boot-crc=bad
+#   self-stuck        HF-66=stuck                             CHECK boot-xfer FAIL (the transfer times out)
+#   self-xmodem/modbus HF-75=xmodem / modbus                  boot-crc=bad (the probe uses the Linux crc16)
+#   self-ready-high   HF-73=active-high                       ready-idle=0
+#   self-silent-boot  HF-76=silent-boot                       boot-ready=0
+#   self-strict       HF-69=strict                            viol-byte0=ff (the transfer without CS setup time is corrupted) and cs_viol_setup >= 1
+#   self-slow         HF-77=slow                              boot-ready=1 and an empty `typed=` (the typing starts after 300 ms, the probe waits 150 ms)
+#   self-boot8        HF-78=boot-8byte                        typed=watari boot, kbd-desc-len=003f
+#   all                                                     every case above, one QEMU after the other; exit 0 only if every case PASSES (the self cases too)
+#   all-firmware / all-self                                 only the firmware cases / only the self cases
 # Not run here (they need the libraries or the guest FDT dump, which the black-box firmware does not give): S3 (FDT node), the 256-byte loopback of S4,
 # the retry logic and the error codes of S5, the library CRC rows of S6, the re-init check, the hold/quiesce check of S9 (see the report of the night).
 #
@@ -45,7 +58,7 @@
 # QEMU=<binary with patch 0012> (default /private/tmp/watari-qemu-n5/build/qemu-system-aarch64), FD=<firmware file> overrides the default of the case.
 # Nothing is downloaded or installed; one QEMU at a time (a lock directory and a refusal while any qemu-system runs).
 #
-# Honest limits: the model is written from public Asahi Linux sources and the DTS (ledger rows HF-64 to HF-77): a PASS is "bench-consistent", not a statement about
+# Honest limits: the model is written from public Asahi Linux sources and the DTS (ledger rows HF-64 to HF-78): a PASS is "bench-consistent", not a statement about
 # the real M1 or about the real keyboard device.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -61,6 +74,7 @@ if [ -z "${WM1_CLEAN:-}" ]; then
 fi
 
 ALL="s1-off s2-probe s2-fw-mode s2-nogate s4-stuck s4-depth8 s5-normal s5-silent-boot s5-silent-info s5-silent-desc s5-silent-all s5-unrelated s5-mismatch s5-badcrc-boot s5-badcrc-once s5-trunc s5-oversize s5-strict s6-xmodem s6-modbus s7-ready-high s7-ready-ro s8-masked s9-echo s9-id1"
+SELF="self-default self-depth8 self-depth32 self-nopop self-stuck self-xmodem self-modbus self-ready-high self-silent-boot self-strict self-slow self-boot8"
 CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,6p "$0"; exit 2; }
 shift
 LAYER_BIN=""; TMO=""; SHOT=""
@@ -74,9 +88,10 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-if [ "$CASE" = all ]; then
+if [ "$CASE" = all ] || [ "$CASE" = all-firmware ] || [ "$CASE" = all-self ]; then
     RC=0
-    for c in $ALL; do
+    LIST="$ALL $SELF"; [ "$CASE" = all-firmware ] && LIST="$ALL"; [ "$CASE" = all-self ] && LIST="$SELF"
+    for c in $LIST; do
         bash "$0" "$c" ${LAYER_BIN:+--layer "$LAYER_BIN"} ${TMO:+--timeout "$TMO"} ${SHOT:+--$([ "$SHOT" = 1 ] && echo shot || echo noshot)} || RC=1
     done
     [ "$RC" = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
@@ -91,7 +106,7 @@ PROBE_ARGS="wel2.spi=probe wel2.spi.gate=G1b wel2.spi.powered=0xf"
 POLL_ARGS="wel2.spi=poll wel2.spi.gate=G2 wel2.spi.powered=0xf"
 FW_PROBE="$WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-spikbd-n4m.fd"
 FW_POLL="$WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-spikbd-g2-n4m.fd"
-VAR=""; ARGS="$POLL_ARGS"; FWDEF="$FW_POLL"; JUDGE=""
+VAR=""; ARGS="$POLL_ARGS"; FWDEF="$FW_POLL"; JUDGE=""; SELF_CASE=0
 case "$CASE" in
     s1-off)         ARGS=""; JUDGE=off ;;
     s2-probe)       ARGS="$PROBE_ARGS"; FWDEF="$FW_PROBE"; JUDGE=probe ;;
@@ -118,16 +133,30 @@ case "$CASE" in
     s8-masked)      JUDGE=normal_irq0 ;;
     s9-echo)        JUDGE=echo ;;
     s9-id1)         JUDGE=finding_id1 ;;
-    *) echo "unknown case $CASE (cases: $ALL)" >&2; exit 2 ;;
+    self-default)     SELF_CASE=1; JUDGE=self ;;
+    self-depth8)      SELF_CASE=1; VAR="HF-65=depth8"; JUDGE=self ;;
+    self-depth32)     SELF_CASE=1; VAR="HF-65=depth32"; JUDGE=self ;;
+    self-nopop)       SELF_CASE=1; VAR="HF-67=no-pop"; JUDGE=self ;;
+    self-stuck)       SELF_CASE=1; VAR="HF-66=stuck"; JUDGE=self ;;
+    self-xmodem)      SELF_CASE=1; VAR="HF-75=xmodem"; JUDGE=self ;;
+    self-modbus)      SELF_CASE=1; VAR="HF-75=modbus"; JUDGE=self ;;
+    self-ready-high)  SELF_CASE=1; VAR="HF-73=active-high"; JUDGE=self ;;
+    self-silent-boot) SELF_CASE=1; VAR="HF-76=silent-boot"; JUDGE=self ;;
+    self-strict)      SELF_CASE=1; VAR="HF-69=strict"; JUDGE=self ;;
+    self-slow)        SELF_CASE=1; VAR="HF-77=slow"; JUDGE=self ;;
+    self-boot8)       SELF_CASE=1; VAR="HF-78=boot-8byte"; JUDGE=self ;;
+    *) echo "unknown case $CASE (cases: $ALL $SELF)" >&2; exit 2 ;;
 esac
-[ "$CASE" = s9-id1 ] || VAR="HF-78=boot-8byte${VAR:++$VAR}"
+[ "$CASE" = s9-id1 ] || [ "$SELF_CASE" = 1 ] || VAR="HF-78=boot-8byte${VAR:++$VAR}"
 TMO=${TMO:-300}
 [ -z "$SHOT" ] && { [ "$CASE" = s9-echo ] && SHOT=1 || SHOT=0; }
 FBARG="wel2.fb=layer"; FBDTB=(); MONOPT=(-monitor none); SOCK=""
 if [ "$SHOT" = 1 ]; then FBARG="wel2.fb=guest"; FBDTB=(--fb 1024x768); fi
 GUESTBIN="${FD:-$FWDEF}"
-[ -f "$GUESTBIN" ] || { echo "ERROR: $GUESTBIN missing (the --spikbd test firmware is built by tools/build-edk2-m1.sh, not by this script)" >&2; exit 2; }
+[ "$SELF_CASE" = 1 ] && GUESTBIN=/dev/null
+[ "$SELF_CASE" = 1 ] || [ -f "$GUESTBIN" ] || { echo "ERROR: $GUESTBIN missing (the --spikbd test firmware is built by tools/build-edk2-m1.sh, not by this script)" >&2; exit 2; }
 VERDICT_RE="Watari EL2: halted|Watari EL2: FATAL|SPIKBD:.*(poll done|probe done|timeout|crc |FAIL)"
+[ "$SELF_CASE" = 1 ] && VERDICT_RE="SPIPROBE: (done|ABORT)"
 
 pgrep -f qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time): $(pgrep -fl qemu-system | cut -c1-100 | head -3 | tr '\n' '|')" >&2; exit 2; }
 RUNS="${WM1_RUNS:-$WATARI_DATA/run/spi-kbd}"
@@ -144,24 +173,35 @@ if [ "$SHOT" = 1 ]; then SOCK="$RUN/mon.sock"; MONOPT=(-monitor "unix:$SOCK,serv
 RAM_BASE=0x800000000
 GUEST=$(( RAM_BASE + 0x2000000 + 0x280000 ))
 
-if [ -n "$LAYER_BIN" ]; then
-    KERNEL="$LAYER_BIN"
+if [ "$SELF_CASE" = 1 ]; then
+    # the model self-check: a bare EL2 program, no layer, no firmware
+    "$ROOT/el2/guest/bench/build-spiprobe.sh" "$RUN" >"$RUN/build.log" 2>&1 || { echo "ERROR: spiprobe build failed, see $RUN/build.log" >&2; exit 2; }
+    KERNEL="$RUN/spiprobe.bin"
+    "$HERE/dtb-fixup.sh" --out "$RUN" --ram-base "$RAM_BASE" --ram-size 0x40000000 >"$RUN/dtb.path" 2>"$RUN/dtb.log" || { echo "ERROR: dtb-fixup failed, see $RUN/dtb.log" >&2; exit 2; }
 else
-    make -s -C "$ROOT/el2/boot" chain >"$RUN/build.log" 2>&1 || { echo "ERROR: layer build failed, see $RUN/build.log" >&2; exit 2; }
-    KERNEL="$ROOT/el2/boot/build-chain/wel2.bin"
+    if [ -n "$LAYER_BIN" ]; then
+        KERNEL="$LAYER_BIN"
+    else
+        make -s -C "$ROOT/el2/boot" chain >"$RUN/build.log" 2>&1 || { echo "ERROR: layer build failed, see $RUN/build.log" >&2; exit 2; }
+        KERNEL="$ROOT/el2/boot/build-chain/wel2.bin"
+    fi
+    "$HERE/dtb-fixup.sh" --out "$RUN" --ram-base "$RAM_BASE" --ram-size 0x40000000 --layer "$KERNEL" ${FBDTB[@]+"${FBDTB[@]}"} >"$RUN/dtb.path" 2>"$RUN/dtb.log" || { echo "ERROR: dtb-fixup failed, see $RUN/dtb.log" >&2; exit 2; }
 fi
-"$HERE/dtb-fixup.sh" --out "$RUN" --ram-base "$RAM_BASE" --ram-size 0x40000000 --layer "$KERNEL" ${FBDTB[@]+"${FBDTB[@]}"} >"$RUN/dtb.path" 2>"$RUN/dtb.log" || { echo "ERROR: dtb-fixup failed, see $RUN/dtb.log" >&2; exit 2; }
 DTB="$(cat "$RUN/dtb.path")"
 
 CMD=("$QEMU" -M "virt,virtualization=on,gic-version=3,m1-like=on,wm1-spi=on${VAR:+,wm1-var=$VAR},wm1-trace=on" -cpu watari-m1
-     -accel "tcg,thread=single" -smp 1 -m 1G -nographic -no-reboot -nic none -dtb "$DTB" -kernel "$KERNEL"
-     -append "wel2.guest=$(printf '0x%x' "$GUEST") wel2.cpuif=trap wel2.abi=fdt wel2.gfdt=build ${FBARG} ${ARGS}"
-     -device "loader,file=$GUESTBIN,addr=$(printf '0x%x' "$GUEST"),force-raw=on"
-     -serial "file:$RUN/uart.txt" "${MONOPT[@]}")
+     -accel "tcg,thread=single" -smp 1 -m 1G -nographic -no-reboot -nic none -dtb "$DTB" -kernel "$KERNEL")
+if [ "$SELF_CASE" = 1 ]; then
+    CMD+=(-serial "file:$RUN/uart.txt" -monitor none)
+else
+    CMD+=(-append "wel2.guest=$(printf '0x%x' "$GUEST") wel2.cpuif=trap wel2.abi=fdt wel2.gfdt=build ${FBARG} ${ARGS}"
+          -device "loader,file=$GUESTBIN,addr=$(printf '0x%x' "$GUEST"),force-raw=on"
+          -serial "file:$RUN/uart.txt" "${MONOPT[@]}")
+fi
 {
     echo "case=$CASE"; echo "var=$VAR"; echo "layer_args=$ARGS"; echo "layer=$KERNEL"; echo "firmware=$GUESTBIN"
     echo "layer_sha256=$(shasum -a 256 "$KERNEL" | cut -d' ' -f1)"
-    echo "firmware_sha256=$(shasum -a 256 "$GUESTBIN" | cut -d' ' -f1)"
+    [ "$SELF_CASE" = 1 ] || echo "firmware_sha256=$(shasum -a 256 "$GUESTBIN" | cut -d' ' -f1)"
     echo "commit=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     echo "command=${CMD[*]}"
 } >"$RUN/meta.txt"
@@ -253,6 +293,31 @@ case "$JUDGE" in
         [ "$(spi writes)" = 0 ] && [ "$(pinap)" = 0 ] && [ "$(pinnub)" = 0 ] || verdict FAIL "a guest write reached SPI3 or a pin controller: $SUMMARY"
         hasre "SPIKBD:.*(reset ok|disc boot ok)" && verdict FAIL "the firmware ran the keyboard with the layer mode off"
         verdict PASS "layer mode off: no SPI window line, no SPI3/pin write, no FATAL ($SUMMARY)" ;;
+    self)
+        has "SPIPROBE: ABORT" && verdict FAIL "the probe took an abort (the model is missing or an address is wrong): $(grep -aF 'SPIPROBE: ABORT' "$LOG" | head -1)"
+        has "SPIPROBE: done" || verdict FAIL "no 'SPIPROBE: done' line within ${TMO}s"
+        [ -n "$(spi writes)" ] || verdict FAIL "no model counter line in qemu.err"
+        O() { sed -n "s/^SPIPROBE: OBS $1=\(.*\)\$/\1/p" "$LOG" | tail -1; }
+        F="$(grep -a 'SPIPROBE: CHECK .* FAIL' "$LOG" | sed 's/SPIPROBE: CHECK //; s/ FAIL//' | tr '\n' ' ')"
+        OBSALL="depth=$(O depth) rxpop=$(O rxpop) boot-crc=$(O boot-crc) ready-idle=$(O ready-idle) boot-ready=$(O boot-ready) status=$(O status) typed='$(O typed)' aic617=$(O aic617-on)/$(O aic617-off) aic330=$(O aic330) viol-byte0=$(O viol-byte0)"
+        case "$CASE" in
+            self-default)
+                [ -z "$F" ] || verdict FAIL "checks failed: $F ($OBSALL)"
+                [ "$(O depth)" = 10 ] && [ "$(O typed)" = "watari boot" ] && [ "$(O status)" = ac2768d5 ] && [ "$(O viol-byte0)" = 00 ] || verdict FAIL "observations: $OBSALL"
+                [ "$(spi cs_viol_setup)" -ge 1 ] && [ "$(spi cs_viol_inactive)" -ge 1 ] || verdict FAIL "the probe's deliberate violations were not counted: $SUMMARY"
+                [ "$(spi cs_viol_hold)" -ge 1 ] && [ "$(spi viol_rwchg)" = 0 ] || verdict FAIL "hold violation missing or an rw-gap violation the probe did not make: $SUMMARY" ;;
+            self-depth8)      [ "$(O depth)" = 08 ] || verdict FAIL "depth=$(O depth), expected 08" ;;
+            self-depth32)     [ "$(O depth)" = 20 ] || verdict FAIL "depth=$(O depth), expected 20" ;;
+            self-nopop)       [ "$(O rxpop)" = 0 ] && [ "$(O boot-crc)" = bad ] || verdict FAIL "rxpop=$(O rxpop) boot-crc=$(O boot-crc), expected 0 and bad" ;;
+            self-stuck)       case " $F " in *" boot-xfer "*) ;; *) verdict FAIL "boot-xfer did not fail ($OBSALL)" ;; esac ;;
+            self-xmodem|self-modbus) [ "$(O boot-crc)" = bad ] || verdict FAIL "boot-crc=$(O boot-crc), expected bad" ;;
+            self-ready-high)  [ "$(O ready-idle)" = 0 ] || verdict FAIL "ready-idle=$(O ready-idle), expected 0" ;;
+            self-silent-boot) [ "$(O boot-ready)" = 0 ] || verdict FAIL "boot-ready=$(O boot-ready), expected 0" ;;
+            self-strict)      [ "$(O viol-byte0)" = ff ] && [ "$(spi cs_viol_setup)" -ge 1 ] || verdict FAIL "viol-byte0=$(O viol-byte0), cs_viol_setup=$(spi cs_viol_setup), expected ff and >= 1" ;;
+            self-slow)        [ "$(O boot-ready)" = 1 ] && [ -z "$(O typed)" ] || verdict FAIL "boot-ready=$(O boot-ready) typed='$(O typed)', expected 1 and empty" ;;
+            self-boot8)       [ "$(O typed)" = "watari boot" ] && [ "$(O kbd-desc-len)" = 003f ] || verdict FAIL "typed='$(O typed)' kbd-desc-len=$(O kbd-desc-len), expected 'watari boot' and 003f" ;;
+        esac
+        verdict PASS "model self-check: $OBSALL; failed checks: ${F:-none}" ;;
     probe)
         common; reached
         hasre "SPIKBD: probe pin enable 195 pinctrl_ap level=" || verdict FAIL "no 'probe pin enable 195 pinctrl_ap level=' line"
