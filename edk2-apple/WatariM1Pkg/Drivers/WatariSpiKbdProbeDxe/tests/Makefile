@@ -8,7 +8,7 @@ SPIHID = ../../../../../drivers/spi-hid
 CFLAGS = -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined -I$(SPIHID)/include -I..
 SRC = ../WatariSpiKbdProbeCore.c $(wildcard $(SPIHID)/src/*.c)
 
-test_core: test_core.c $(SRC) ../WatariSpiKbdProbeCore.h
+test_core: test_core.c $(SRC) ../WatariSpiKbdProbeCore.h $(wildcard $(SPIHID)/include/*.h)
 	$(CC) $(CFLAGS) test_core.c $(SRC) -o $@
 
 .PHONY: test clean
