@@ -28,13 +28,16 @@ static bool script_ok(const wsh_wire *w, const wsh_disc_script *s)
             || (send && (uint32_t)w->msg_hdr_size + r->req_len + w->msg_crc_size > w->data_size)
             || (boot && (!recv || send || r->take != WSH_TAKE_NONE || per))
             || (r->iface_off != WSH_IFACE_NONE && (!per || r->iface_off >= r->req_len))
-            || (per && !have_count))
+            || ((r->opts & WSH_ROW_IFACE_T2) && (!per || !send))
+            || (per && (!have_count || r->iface_first >= WSH_IFACE_MAX))
+            || (!per && r->iface_first != 0))
             return false;
         switch (r->take) {
         case WSH_TAKE_NONE:
             break;
         case WSH_TAKE_IFACE_COUNT:
-            if (!recv || per)
+            if (!recv || per || r->take_min == 0 || r->take_min > WSH_IFACE_MAX
+                || (uint32_t)r->take_off + 2u > r->take_len)
                 return false;
             have_count = true;
             break;
@@ -113,7 +116,7 @@ static wsh_err wait_ready(wsh_disc *d, wsh_action *out)
     act(d, out, WSH_ACT_WAIT_READY);
     out->timeout_us = d->s->rows[d->row].timeout_us ? d->s->rows[d->row].timeout_us
                                                     : d->w->timing.cmd_timeout_us;
-    out->rx_len = (d->s->rows[d->row].opts & WSH_ROW_BOOT) ? sizeof d->w->boot : d->w->pkt_size;
+    out->rx_len = d->w->pkt_size;
     return WSH_OK;
 }
 
@@ -124,6 +127,8 @@ static wsh_err enter_row(wsh_disc *d, wsh_action *out)
     wsh_err e = wsh_msg_init(&d->msg, d->buf, sizeof d->buf);
     if (e != WSH_OK)
         return fail(d, out, e);
+    d->skips = 0;
+    d->match = false;
     if (!(r->opts & WSH_ROW_SEND))
         return wait_ready(d, out);
 
@@ -135,6 +140,13 @@ static wsh_err enter_row(wsh_disc *d, wsh_action *out)
         req[r->iface_off] = (uint8_t)d->iface;
     wsh_msg_hdr mh = { .type0 = r->msg[0], .type1 = r->msg[1], .type2 = r->msg[2],
                        .id = d->id++, .rsplen = r->rsplen, .length = r->req_len };
+    if (r->opts & WSH_ROW_IFACE_T2)
+        mh.type2 = (uint8_t)d->iface;
+    /* the reply echoes the type bytes [verified: S1 spihid_process_response dispatch] */
+    d->exp[0] = mh.type0;
+    d->exp[1] = mh.type1;
+    d->exp[2] = mh.type2;
+    d->match = true;
     e = wsh_msg_build(d->w, &mh, req, m, sizeof m, &mlen);
     if (e != WSH_OK)
         return fail(d, out, e);
@@ -159,6 +171,14 @@ static wsh_err advance(wsh_disc *d, wsh_action *out)
     } else {
         d->iface = 0;
         d->row++;
+        /* a per-interface row starts at its own first interface; none left: skip the row */
+        while (d->row < d->s->n && (d->s->rows[d->row].opts & WSH_ROW_PER_IFACE)) {
+            if (d->s->rows[d->row].iface_first < d->res.n_iface) {
+                d->iface = d->s->rows[d->row].iface_first;
+                break;
+            }
+            d->row++;
+        }
     }
     if (d->row < d->s->n)
         return enter_row(d, out);
@@ -168,24 +188,22 @@ static wsh_err advance(wsh_disc *d, wsh_action *out)
     return WSH_OK;
 }
 
-/* Use a complete message as the row says. */
-static wsh_err take(wsh_disc *d, const wsh_disc_row *r)
+/* Use the payload of the awaited reply as the row says. */
+static wsh_err take(wsh_disc *d, const wsh_disc_row *r, const wsh_msg_hdr *mh, const uint8_t *p)
 {
+    uint32_t len = mh->length;
+
     if (r->take == WSH_TAKE_NONE)
         return WSH_OK;
-    wsh_msg_hdr mh;
-    const uint8_t *p;
-    wsh_err pe = wsh_msg_parse(d->w, d->msg.buf, d->msg.total, &mh, &p);
-    if (pe != WSH_OK)
-        return pe;
-    uint32_t len = mh.length;
-
     if (r->take == WSH_TAKE_IFACE_COUNT) {
-        if (len <= r->take_off)
+        /* the device count is a LE16; fewer than the minimum is refused, more is clamped
+         * [verified: S1 spihid_process_device_info] */
+        if (len < r->take_len || len < (uint32_t)r->take_off + 2u)
             return WSH_E_FRAME;
-        if (p[r->take_off] == 0 || p[r->take_off] > WSH_IFACE_MAX)
+        uint32_t n = wsh_get16(d->w, p + r->take_off);
+        if (n < r->take_min || n == 0)
             return WSH_E_UNSUPPORTED;
-        d->res.n_iface = p[r->take_off];
+        d->res.n_iface = n > WSH_IFACE_MAX ? WSH_IFACE_MAX : n;
         return WSH_OK;
     }
     wsh_disc_iface *f = &d->res.iface[d->iface];
@@ -197,26 +215,81 @@ static wsh_err take(wsh_disc *d, const wsh_disc_row *r)
     return WSH_OK;
 }
 
+/* A valid packet that is not the awaited reply: ask for the next one, within the budget. */
+static wsh_err skip(wsh_disc *d, wsh_action *out)
+{
+    if (d->skips >= WSH_DISC_SKIP_MAX)
+        return fail(d, out, WSH_E_PROTO);
+    d->skips++;
+    return wait_ready(d, out);
+}
+
+/*
+ * A complete message that arrived with the awaited packet flag. It is the reply when its type
+ * bytes are those of the request; otherwise it is somebody else's and is skipped. A message
+ * without payload is "nothing to process" in the source and is skipped as well.
+ */
+static wsh_err reply(wsh_disc *d, const wsh_disc_row *r, const uint8_t *m, uint32_t total,
+                     wsh_action *out)
+{
+    wsh_msg_hdr mh;
+    const uint8_t *p;
+
+    if (total < (uint32_t)d->w->msg_hdr_size + d->w->msg_crc_size)
+        return skip(d, out);                  /* a short packet is ignored [verified: S1] */
+    if (d->match && (m[0] != d->exp[0] || m[1] != d->exp[1] || m[2] != d->exp[2]))
+        return skip(d, out);
+    wsh_err e = wsh_msg_parse(d->w, m, total, &mh, &p);
+    if (e != WSH_OK)
+        return fail(d, out, e);
+    if (mh.length == 0)
+        return skip(d, out);
+    e = take(d, r, &mh, p);
+    if (e != WSH_OK)
+        return fail(d, out, e);
+    return advance(d, out);
+}
+
+/* The boot packet: a whole packet, CRC valid, length 4, data = boot word. The flags and the
+ * device of it are not looked at [verified: S1 spihid_process_read]. */
+static wsh_err boot_packet(wsh_disc *d, const uint8_t *pkt, wsh_action *out)
+{
+    const wsh_wire *w = d->w;
+
+    if (wsh_crc16_calc(&w->crc, pkt, w->crc_off) != wsh_get16(w, pkt + w->crc_off))
+        return fail(d, out, WSH_E_CRC);
+    if (wsh_get16(w, pkt + w->length_off) != sizeof w->boot)
+        return fail(d, out, WSH_E_PROTO);
+    for (unsigned i = 0; i < sizeof w->boot; i++)
+        if (pkt[w->data_off + i] != w->boot[i])
+            return fail(d, out, WSH_E_PROTO);
+    return advance(d, out);
+}
+
 static wsh_err packet(wsh_disc *d, const uint8_t *pkt, wsh_action *out)
 {
     const wsh_disc_row *r = &d->s->rows[d->row];
     const uint8_t *data;
     wsh_pkt_hdr h;
     bool complete;
-
     wsh_err e;
 
-    if (r->opts & WSH_ROW_BOOT) {      /* a 4-byte short read, not a packet */
-        for (unsigned i = 0; i < sizeof d->w->boot; i++)
-            if (pkt[i] != d->w->boot[i])
-                return fail(d, out, WSH_E_PROTO);
-        return advance(d, out);
-    }
+    if (r->opts & WSH_ROW_BOOT)
+        return boot_packet(d, pkt, out);
     e = wsh_pkt_decode(d->w, pkt, &h, &data);
-    if (e != WSH_OK)
+    if (e == WSH_E_CRC || e == WSH_E_PARAM)
         return fail(d, out, e);
-    if (h.device != d->w->dev[r->dev] || h.flags != d->w->flag[r->rx_flag])
-        return fail(d, out, WSH_E_PROTO);
+    if (e != WSH_OK || h.flags != d->w->flag[r->rx_flag])
+        return skip(d, out);      /* a valid CRC with a header we cannot use, or an input report */
+
+    /* A packet that carries a whole message does not touch the reassembly of the awaited
+     * reply, as in the source (spihid_process_read: offset 0 and remain 0 go straight to
+     * spihid_process_message). */
+    if (h.offset == 0 && h.remaining == 0)
+        return reply(d, r, data, h.length, out);
+
+    if (d->msg.active && h.device != d->msg.device)
+        return skip(d, out);      /* a fragment of another device must not break ours */
     /* an oversize descriptor is a descriptor error, known from its first fragment */
     if (r->take == WSH_TAKE_DESCRIPTOR
         && (uint32_t)h.offset + h.length + h.remaining
@@ -227,10 +300,7 @@ static wsh_err packet(wsh_disc *d, const uint8_t *pkt, wsh_action *out)
         return fail(d, out, e);
     if (!complete)
         return wait_ready(d, out);
-    e = take(d, r);
-    if (e != WSH_OK)
-        return fail(d, out, e);
-    return advance(d, out);
+    return reply(d, r, d->msg.buf, d->msg.total, out);
 }
 
 wsh_err wsh_disc_step(wsh_disc *d, const wsh_event *ev, wsh_action *out)
@@ -263,8 +333,7 @@ wsh_err wsh_disc_step(wsh_disc *d, const wsh_event *ev, wsh_action *out)
             break;
         d->phase = P_PACKET;
         act(d, out, WSH_ACT_READ_PACKET);
-        out->rx_len = (d->s->rows[d->row].opts & WSH_ROW_BOOT) ? sizeof d->w->boot
-                                                               : d->w->pkt_size;
+        out->rx_len = d->w->pkt_size;
         return WSH_OK;
     case WSH_EV_PACKET_RX:
         if (d->phase != P_PACKET)

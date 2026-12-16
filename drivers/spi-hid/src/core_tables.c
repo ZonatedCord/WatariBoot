@@ -27,13 +27,15 @@ const wsh_wire wsh_wire_apple = {
     .flags_off = 0, .dev_off = 1,
     .offset_off = 2, .remaining_off = 4, .length_off = 6,
     .big_endian = false,                                  /* [verified: S1 little-endian] */
-    .flag = { [WSH_FLAG_READ] = 0x20, [WSH_FLAG_WRITE] = 0x40 },   /* [verified: S1, S3] */
-    .dev = { [WSH_DEV_MGMT] = 0x00,                       /* [verified: S1 only] */
-             [WSH_DEV_KEYBOARD] = 0x01, [WSH_DEV_TRACKPAD] = 0x02,   /* [verified: S1, S3] */
-             [WSH_DEV_INFO] = 0xD0 },                     /* [verified: S1, S3] */
+    /* order of enum wsh_flag_kind: READ (device to host, input reports), WRITE (host to device
+     * and the replies to it) [verified: S1 spihid_process_message: a reply to a write keeps 0x40] */
+    .flag = { 0x20, 0x40 },
+    /* order of enum wsh_dev_kind: MGMT, KEYBOARD, TRACKPAD, INFO [verified: S1 SPIHID_DEVICE_ID_*] */
+    .dev = { 0x00, 0x01, 0x02, 0xD0 },
     /* [verified: S1, S3: 8-byte header, length at byte 6, 2-byte CRC over header + payload] */
     .msg_hdr_size = 8, .msg_len_off = 6, .msg_crc_size = 2,
-    .boot = { 0xA0, 0x80, 0x00, 0x00 },                   /* [verified: S1] */
+    .msg_input = 0x10,                                    /* [verified: S1 process_input_report] */
+    .boot = { 0xA0, 0x80, 0x00, 0x00 },                   /* [verified: S1 spihid_process_read] */
     .status_ok = { 0xAC, 0x27, 0x68, 0xD5 },              /* [verified: S1, S3] */
     .crc = { .poly = 0x8005, .init = 0x0000, .xorout = 0x0000,
              .refin = true, .refout = true },             /* CRC-16/ARC, see wsh_crc_arc */
@@ -47,38 +49,42 @@ const wsh_wire wsh_wire_apple = {
 };
 
 /*
- * Discovery script. [hypothesis] The ORDER of the steps and the REQUEST BYTES (message type
- * bytes, payload, device byte of each request, send timing of the boot word) are unconfirmed:
- * the note read only the response side of S1. What the note does give, and the rows use:
- *   - the boot word is a 4-byte short read (A0 80 00 00)                       [verified: S1]
- *   - responses have type (0x20,0x01) device info, (0x20,0x02) interface info,
- *     (0x20,0x10) HID report descriptor                                        [verified: S1]
- *   - the status word follows every write inside the same transaction, so there is no
- *     separate "write status" step                                              [verified: S1]
- * The request type bytes below copy the response types as a [hypothesis]; payload bytes are
- * zero except the interface number, also [hypothesis]. The count byte offset of the device-info
- * response (take_off) is [hypothesis] too (the note lists the fields, not their offsets).
+ * Discovery script, in the order of spihid_apple_core_probe [verified: S1]:
+ *   1. wait for the boot packet: a full 256-byte packet, packet CRC valid, length 4, data
+ *      A0 80 00 00; the flags and device of that packet are not looked at (spihid_process_read)
+ *   2. device info: request to packet device 0xD0, flag 0x40, message type bytes
+ *      (0x20, 0x01, 0xD0), empty payload, rsplen 0; the reply has the same type bytes and
+ *      carries the device count as LE16 at payload offset 4, at least 3, more is clamped to 3
+ *      (spihid_process_device_info; the structure is 24 bytes, a shorter payload is ignored)
+ *   3. interface info for interfaces 0 .. count-1: (0x20, 0x02, <iface>), empty payload,
+ *      rsplen 512 (SPIHID_DESC_MAX)
+ *   4. HID report descriptor for interfaces 1 .. count-1 (interface 0 is management, it gets
+ *      none): (0x20, 0x10, <iface>), empty payload, rsplen 512
+ * Replies to a write have packet flag 0x40; input reports have 0x20. The packet device of a
+ * reply is NOT checked by the source for these types; the engine does not check it either.
+ * Still [hypothesis]: that the real device keeps this order of replies without a different
+ * handshake; what the packet device of a reply is (not needed); the 512 cap is a design choice.
  */
 static const wsh_disc_row m1_rows[] = {
-    /* [hypothesis: order] wait for the boot word first */
     { .name = "boot", .opts = WSH_ROW_RECV | WSH_ROW_BOOT,
       .dev = WSH_DEV_MGMT, .rx_flag = WSH_FLAG_READ, .iface_off = WSH_IFACE_NONE },
-    /* [hypothesis: device, request bytes, count offset] */
     { .name = "device-info", .opts = WSH_ROW_SEND | WSH_ROW_RECV,
-      .dev = WSH_DEV_INFO, .tx_flag = WSH_FLAG_WRITE, .rx_flag = WSH_FLAG_READ,
-      .take = WSH_TAKE_IFACE_COUNT, .take_off = 0, .iface_off = WSH_IFACE_NONE,
-      .msg = { 0x20, 0x01, 0x00 }, .req_len = 1 },
-    /* [hypothesis: device, request bytes, interface byte] */
-    { .name = "iface-info", .opts = WSH_ROW_SEND | WSH_ROW_RECV | WSH_ROW_PER_IFACE,
-      .dev = WSH_DEV_INFO, .tx_flag = WSH_FLAG_WRITE, .rx_flag = WSH_FLAG_READ,
-      .iface_off = 0, .msg = { 0x20, 0x02, 0x00 }, .req_len = 1 },
-    /* [hypothesis: device, request bytes, interface byte] */
-    { .name = "report-desc", .opts = WSH_ROW_SEND | WSH_ROW_RECV | WSH_ROW_PER_IFACE,
-      .dev = WSH_DEV_INFO, .tx_flag = WSH_FLAG_WRITE, .rx_flag = WSH_FLAG_READ,
+      .dev = WSH_DEV_INFO, .tx_flag = WSH_FLAG_WRITE, .rx_flag = WSH_FLAG_WRITE,
+      .take = WSH_TAKE_IFACE_COUNT, .take_off = 4, .take_len = 24, .take_min = 3,
+      .iface_off = WSH_IFACE_NONE, .msg = { 0x20, 0x01, 0xD0 }, .rsplen = 0, .req_len = 0 },
+    { .name = "iface-info", .opts = WSH_ROW_SEND | WSH_ROW_RECV | WSH_ROW_PER_IFACE
+                                    | WSH_ROW_IFACE_T2,
+      .dev = WSH_DEV_INFO, .tx_flag = WSH_FLAG_WRITE, .rx_flag = WSH_FLAG_WRITE,
+      .iface_first = 0, .iface_off = WSH_IFACE_NONE,
+      .msg = { 0x20, 0x02, 0x00 }, .rsplen = 512, .req_len = 0 },
+    { .name = "report-desc", .opts = WSH_ROW_SEND | WSH_ROW_RECV | WSH_ROW_PER_IFACE
+                                     | WSH_ROW_IFACE_T2,
+      .dev = WSH_DEV_INFO, .tx_flag = WSH_FLAG_WRITE, .rx_flag = WSH_FLAG_WRITE,
       .take = WSH_TAKE_DESCRIPTOR,
-      .iface_off = 0, .msg = { 0x20, 0x10, 0x00 }, .req_len = 1 },
+      .iface_first = 1, .iface_off = WSH_IFACE_NONE,
+      .msg = { 0x20, 0x10, 0x00 }, .rsplen = 512, .req_len = 0 },
 };
 
 const wsh_disc_script wsh_disc_script_m1 = {
-    .name = "m1-hypothesis-v1", .n = sizeof m1_rows / sizeof m1_rows[0], .rows = m1_rows,
+    .name = "m1-probe-order-v1", .n = sizeof m1_rows / sizeof m1_rows[0], .rows = m1_rows,
 };

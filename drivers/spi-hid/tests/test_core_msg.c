@@ -164,8 +164,9 @@ static void test_message(void)
         CHECK(got.length == 3 && p == pad + 8 && memcmp(p, pl, 3) == 0);
         pad[12] ^= 1;                                    /* a padding bit: the CRC catches it */
         CHECK(wsh_msg_parse(w, pad, sizeof pad, &got, &p) == WSH_E_CRC);
-        /* the CRC of the exact-length message does not sit at the end of the longer one */
-        memcpy(pad, want, 13); pad[13] = 0; pad[14] = 0;
+        /* the CRC of the exact-length message does not sit at the end of the longer one
+         * (the CRC of "message + its own CRC" is 0, so the last two bytes must not be 0) */
+        memcpy(pad, want, 13); pad[13] = 0x01; pad[14] = 0;
         CHECK(wsh_msg_parse(w, pad, sizeof pad, &got, &p) == WSH_E_CRC);
     }
 

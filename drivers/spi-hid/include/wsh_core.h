@@ -59,7 +59,8 @@ typedef struct wsh_wire {
     uint16_t    msg_hdr_size;            /* header at the start of every message */
     uint16_t    msg_len_off;             /* two-byte payload length inside the header */
     uint16_t    msg_crc_size;            /* message CRC after the payload: 0 or 2 */
-    uint8_t     boot[4];                 /* boot (hello) word, a short read */
+    uint8_t     msg_input;               /* type0 of an input report (device to host) */
+    uint8_t     boot[4];                 /* boot word: the data of a 4-byte boot packet */
     uint8_t     status_ok[4];            /* status clocked in after every write */
     wsh_crc16   crc;                     /* packet CRC and message CRC */
     wsh_timing  timing;
@@ -112,7 +113,7 @@ typedef struct wsh_msg_hdr {
     uint8_t  type0, type1, type2; /* unknown0, unknown1, unknown2 */
     uint8_t  id;                  /* message counter, wraps at 255 */
     uint16_t rsplen;              /* response length hint */
-    uint16_t length;              /* payload length; the message is length + 10 bytes */
+    uint16_t length;              /* payload length; the message is at least length + 10 bytes */
 } wsh_msg_hdr;
 
 /*
@@ -122,8 +123,12 @@ typedef struct wsh_msg_hdr {
 wsh_err wsh_msg_build(const wsh_wire *w, const wsh_msg_hdr *h, const uint8_t *payload,
                       uint8_t *out, uint32_t cap, uint32_t *total);
 /*
- * Checks a reassembled message: WSH_E_FRAME when total != length + header + CRC size,
- * WSH_E_CRC when the message CRC fails. On WSH_OK `*payload` points inside `msg`.
+ * Checks a reassembled message of `total` bytes: WSH_E_FRAME when header + length + CRC size
+ * is over `total` (a longer message is accepted, as in the source), WSH_E_CRC when the message
+ * CRC fails. The CRC is the last two bytes of the message and covers every byte before them,
+ * so a message longer than length + 10 carries its CRC after the padding. Length 0 parses; it
+ * is the caller's rule that a message without payload is nothing to process. On WSH_OK
+ * `*payload` points inside `msg` and the payload is h->length bytes.
  */
 wsh_err wsh_msg_parse(const wsh_wire *w, const uint8_t *msg, uint32_t total, wsh_msg_hdr *h,
                       const uint8_t **payload);
@@ -228,7 +233,7 @@ typedef struct wsh_action {
     uint32_t               iface;
     uint32_t               timeout_us; /* WAIT_READY */
     uint32_t               status_len; /* SEND_PACKET: status bytes clocked in after the write */
-    uint32_t               rx_len;     /* READ_PACKET: bytes to clock in (4 for the boot word) */
+    uint32_t               rx_len;     /* READ_PACKET: bytes to clock in (a whole packet) */
     const wsh_disc_result *result;     /* DONE */
     uint8_t                pkt[WSH_PKT_SIZE]; /* SEND_PACKET */
 } wsh_action;

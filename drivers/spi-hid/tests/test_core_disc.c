@@ -194,6 +194,7 @@ static void boot_pkt(uint8_t pkt[WSH_PKT_SIZE])
 /* Drive up to the READ_PACKET of the row `name` for interface `iface`; valid replies before. */
 static void run_to(const char *name, unsigned iface, wsh_action *a)
 {
+    static const uint8_t desc[] = { 0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0xC0 };
     uint8_t pkt[WSH_PKT_SIZE], one[1] = { 1 }, info[24];
     enum wsh_ev_type ev = WSH_EV_START;
     const uint8_t *in = NULL;
@@ -220,6 +221,8 @@ static void run_to(const char *name, unsigned iface, wsh_action *a)
                 boot_pkt(pkt);
             else if (r->take == WSH_TAKE_IFACE_COUNT)
                 mk_reply(pkt, r, 0, info, sizeof info);
+            else if (r->take == WSH_TAKE_DESCRIPTOR)
+                mk_reply(pkt, r, a->iface, desc, sizeof desc);
             else
                 mk_reply(pkt, r, a->iface, one, 1);
             ev = WSH_EV_PACKET_RX;

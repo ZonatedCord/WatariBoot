@@ -42,7 +42,11 @@ wsh_err wsh_msg_parse(const wsh_wire *w, const uint8_t *msg, uint32_t total, wsh
     if (total < (uint32_t)w->msg_hdr_size + w->msg_crc_size)
         return WSH_E_FRAME;
     uint16_t len = wsh_get16(w, msg + w->msg_len_off);
-    if (total != (uint32_t)w->msg_hdr_size + len + w->msg_crc_size)
+    /* [verified: Asahi spihid_process_message] the message may be longer than header + length
+     * + CRC; it is rejected only when the declared payload does not fit. The CRC is then the
+     * last two bytes of the whole message and covers all bytes before them
+     * [verified: Asahi spihid_verify_msg], so the payload pointer and length stay inside it. */
+    if ((uint32_t)w->msg_hdr_size + len + w->msg_crc_size > total)
         return WSH_E_FRAME;
     if (w->msg_crc_size
         && wsh_crc16_calc(&w->crc, msg, total - w->msg_crc_size)
