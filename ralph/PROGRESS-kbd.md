@@ -3,7 +3,7 @@
 
 ## HANDOFF
 Session: end 13:40, last: yes (session B of 2026-12-16, started 08:55; session A was cut at 06:44, its stale lock was removed).
-**Now:** N-0, N-0b, B-1, N-1, N-2, N-4 done and merged. **N-5** merged (judges tightened after the review), `run-spi-kbd.sh all` 48 PASS, 2 FAIL per its author: the enable pin is held low 4950 us instead of 5000 (s7-enable-pulse, and s5-strict as its consequence). Cause: the bench clock runs 1.6 % fast (QEMU integer 41 ns period at 24 MHz, patch 0005), so it is not a fault of the real timing, but the driver had no margin. **Firmware follow-up** on `ralph/kbd-night-n5-fw` (0082477): 10 % margin on every minimum delay, key echo for Report-ID keyboards (layout read from the descriptor); s5-strict, s7-enable-pulse, s9-id1 pass; reviewed, no safety defect; the cut lost the last step, session B redoes it: unit tests for `wsh_wait_min_us` and `spk_split_report`, usage page resolved at the Main item, key codes 0x01-0x03 ignored, `wsh_wait_min_us(0)`=0 (firmware tag `n5g`). Then rerun all cases on the merged tree, tick N-5. QEMU image `/private/tmp/work-n5.sparseimage` (internal disk, lost at reboot; rebuild 4 min). Then N-9 keyboard part, N-6, N-7, N-8.
+**Now:** N-0 to N-5, B-1, N-0b done and merged. **Open: N-9, keyboard part** (bundles for G1b and G2 from a clean tree, G2/G3 procedure, keyboard block of the day plan), branch `n9-kbd`, pushed as `ralph/kbd-night-n9` if cut. Then N-6, N-7, N-8. QEMU with the keyboard model: `$WATARI_DATA/qemu-watari/work-n5.sparseimage`, after a reboot attach it at `/private/tmp/watari-qemu-n5`.
 
 **USB stick "BARTO" (Marco, 2026-12-15 evening):** plugged into the Mac for tests. Marco: it is empty, "puoi scriverci e fare quello che vuoi su BARTO", so writing, formatting and repartitioning it are allowed. Only BARTO: right before every write to a raw device, resolve the disk again from the volume name (`diskutil info /Volumes/BARTO`, external, USB, size as expected) and never reuse an old disk number, because Arthur and the Time Machine disk are plugged in too. If the name is gone after a format, stop unless the disk is identified beyond doubt. The keyboard tasks do not need it; track order is unchanged.
 
@@ -29,6 +29,12 @@ Note: `drivers/spi-hid` tests need the Homebrew clang (Apple cc + ASan hangs; th
 EULA: yes. Marco, 2026-12-14, in his session: "Sì, autorizzo" to accepting the licence terms of Visual Studio Build Tools and the WDK, to install them in the build VM on Arthur (only those, only from Microsoft, after the backup check).
 
 ## Log
+
+### 2026-12-16 09:45 · N-5 [x]
+- Firmware follow-up merged (4ce240f, 2f42cc1, d6fa8eb, on top of the reviewed 0082477): the missing tests and the small review fixes; diff read by Opus, 16 mutants killed per its author.
+- Run by Opus on the merged tree: `make -C drivers/spi-hid test`, probe tests 177, platform library 109, SSDT tests; `WM1_FW_TAG=n5g run-spi-kbd.sh all`: 50 cases, ALL PASS (`$WATARI_DATA/logs/kbd-n5g-all.log`), panel screenshot read: key codes, `typed watari boot`, `idle ok`, hold.
+- `run-usb-g2.sh all` ALL PASS with the G2 QEMU and with the N-5 QEMU (`kbd-n5g-usbg2*.log`). One earlier run stopped with "SOME FAILED" and no case: not explained for certain, probably its "one QEMU at a time" `pgrep -f` matching the shell that launched it with the QEMU path in the command line; the same run started from a plain shell passed.
+- Open: s4-depth8 and s7-ready-high are "NOT CLAIMED" (the run only ends without a hang). Everything is bench-consistent, the model and the driver rest on the same public sources.
 
 ### 2026-12-16 05:06 · N-4 [x]
 - K-7: `WatariSpiKbdPlatformLib` (node parser, tested against the blob the layer itself builds), `WatariSpiKbdSsdtDxe` (our own AML, byte-identical to the iasl-compiled template), `tools/check-dsdt-spikbd.py`. K-8: `WatariSpiKbdProbeDxe`: `probe` reads only; `poll` does pin reset, discovery, key echo, only in a `--spikbd-g2` build that names the clock values. Bundler guards `WATARI_M1_SPIKBD_OK=1` and `WATARI_M1_SPIKBD_G2_OK=1`.
