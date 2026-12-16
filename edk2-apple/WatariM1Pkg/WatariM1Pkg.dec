@@ -19,6 +19,9 @@
   ## watari-usb U-1 (docs/design/watari-usb/DESIGN-IN-THE-SMALL.md 3.1): node parser, MMIO ops, panel strings.
   WatariUsbPlatformLib|Include/Library/WatariUsbPlatformLib.h
 
+  ## watari-spi-kbd K-7 (docs/design/watari-spi-kbd/ARCHITECTURE.md 3): node parser, MMIO ops, window mapper.
+  WatariSpiKbdPlatformLib|Include/Library/WatariSpiKbdPlatformLib.h
+
 [Guids]
   gWatariM1TokenSpaceGuid = { 0xc61e90b3, 0x5d27, 0x4a08, { 0x9b, 0x4e, 0x71, 0xa3, 0x0f, 0xd8, 0x26, 0xc5 } }
 

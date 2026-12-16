@@ -1,0 +1,67 @@
+/*
+ * SSDT template: the internal keyboard's SPI HID transport of the Apple M1 (SPI3 + two pin controllers), for Windows.
+ * This is the READABLE form of what WatariSpiKbdSsdtDxe builds (Drivers/WatariSpiKbdSsdtDxe/WatariSpiKbdSsdtCore.c builds the same AML bytes
+ * directly: the number of interrupt descriptors and the optional layout property change every enclosing length, so the driver does not patch
+ * this text). tools/check-dsdt-spikbd.py checks both this template once filled and the decompiled output of the builder, and
+ * edk2-apple/WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe/tests/test_aml.py compares the two.
+ * This file is NOT compilable as is; a filled copy is.
+ *
+ * Tokens (all from the /watari-spi-kbd node of the guest FDT, never typed by hand):
+ *   @@SPI3_BASE@@ @@SPI3_END@@ @@SPI3_LEN@@   window "spi3"        (END = BASE + LEN - 1; ASL takes no expression here)
+ *   @@AP_BASE@@   @@AP_END@@   @@AP_LEN@@     window "pinctrl_ap"
+ *   @@NUB_BASE@@  @@NUB_END@@  @@NUB_LEN@@    window "pinctrl_nub"
+ *   @@INTERRUPTS@@   zero, one or two lines  Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, , , ) { <vINTID> }   (watari,gsiv)
+ *   @@REGMAP@@       watari,regmap, "v1"
+ *   @@ENABLE_PIN@@, @@READY_PIN@@   watari,pins
+ *   @@LAYOUT_PROP@@  empty, or the line  Package () { "wsh,layout", <watari,layout> },  (the property is left out when the loader passed no layout)
+ *
+ * The device exists only when the node's mode lets the OS write the windows (poll, irq); WatariSpiKbdSsdtDxe installs nothing for probe.
+ * Deliberately absent (no DMA, no power management in this design: ADR spi-kbd-pio-no-dma): _DMA, _CCA, _PRW, _PS0.._PS3, _PSC, _PR0.._PR3, _DSM.
+ * _HID is the development placeholder WBHI0001 (DESIGN-STATUS Q-6: a registered ID only if the project is distributed). The resources are in
+ * the fixed order spi3, pinctrl_ap, pinctrl_nub, so the resource index in the Windows driver is the window role. The pin controller of each pin
+ * is NOT in _DSD (the design lists four properties only); the driver relies on the order above and the layer's role table [hypothesis H-5: if G1
+ * swaps the roles, a property naming the window of each pin becomes necessary].
+ *
+ * SPDX-License-Identifier: BSD-2-Clause-Patent
+ */
+DefinitionBlock ("WatariSpiKbd.aml", "SSDT", 2, "WATARI", "WTRISKBD", 1)
+{
+  Scope (\_SB)
+  {
+    Device (SKBD)
+    {
+      Name (_HID, "WBHI0001")
+      Name (_UID, 0)
+
+      Method (_STA, 0, NotSerialized)
+      {
+        Return (0x0F)
+      }
+
+      // The windows are above 4 GB: QWordMemory (Memory32Fixed cannot express them), device (non-cacheable) memory, read/write.
+      Name (_CRS, ResourceTemplate ()
+      {
+        QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite,
+          0x0, @@SPI3_BASE@@, @@SPI3_END@@, 0x0, @@SPI3_LEN@@, , , , )
+        QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite,
+          0x0, @@AP_BASE@@, @@AP_END@@, 0x0, @@AP_LEN@@, , , , )
+        QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite,
+          0x0, @@NUB_BASE@@, @@NUB_END@@, 0x0, @@NUB_LEN@@, , , , )
+@@INTERRUPTS@@
+      })
+
+      // _DSD: the Device Properties UUID of the UEFI Forum "_DSD Device Properties UUID and Data Structure".
+      Name (_DSD, Package ()
+      {
+        ToUUID ("daffd814-6eba-4d8c-8a91-bc9bbf4aa301"),
+        Package ()
+        {
+          Package () { "wsh,regmap", "@@REGMAP@@" },
+          Package () { "wsh,enable-pin", @@ENABLE_PIN@@ },
+          Package () { "wsh,ready-pin", @@READY_PIN@@ },
+@@LAYOUT_PROP@@
+        }
+      })
+    }
+  }
+}
