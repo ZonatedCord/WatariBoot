@@ -1,0 +1,37 @@
+/** @file
+  Watari Boot, watari-spi-kbd K-7: the pure AML builder of WatariSpiKbdSsdtDxe. It builds the whole SSDT (header, one device, _HID, _UID, _STA, _CRS,
+  _DSD) from a WATARI_SPIKBD_NODE into a caller buffer. No libc, no EDK2 library: built into the driver and into the host tests (-DWSKP_HOST).
+
+  Why a builder and not a patched template: the number of interrupt descriptors (0..2) and the optional `wsh,layout` property change the table's
+  length and every enclosing PkgLength, so patching fixed-size placeholders would need the same length arithmetic anyway. The builder keeps it in
+  one tested function; the readable form of what it emits is AcpiTables/WatariSpiKbdSsdt.asl.template, and the host tests decompile the builder's
+  output with iasl (when installed) and compare it with the template.
+
+  AML encodings used [verified: ACPI specification, chapter 19 (AML grammar) and 20: PkgLength 20.2.4, NameOp, ScopeOp, DeviceOp 0x5B 0x82, MethodOp,
+  BufferOp, PackageOp, String/Byte/Word/DWord data; resource descriptors 6.4.3.5.1x QWord Address Space (0x8A) and 6.4.3.6 Extended Interrupt (0x89);
+  _DSD Device Properties UUID daffd814-6eba-4d8c-8a91-bc9bbf4aa301 from the UEFI Forum "_DSD Device Properties UUID and Data Structure" document].
+
+  Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
+  SPDX-License-Identifier: BSD-2-Clause-Patent
+**/
+#ifndef WATARI_SPIKBD_SSDT_CORE_H_
+#define WATARI_SPIKBD_SSDT_CORE_H_
+
+#include <Library/WatariSpiKbdPlatformLib.h>
+
+/* Largest table the builder may produce (the real one is about 0x190 bytes; the cap is a bound, not a size). */
+#define WSSK_SSDT_MAX  1024u
+
+/* Placeholder ACPI ID (DESIGN-STATUS Q-6: a registered ID only if the project is distributed). */
+#define WSSK_HID  "WBHI0001"
+
+/* Build the SSDT for Node into Buf (Cap bytes); *Len receives the table length. The windows are emitted in the fixed role order spi3,
+ * pinctrl_ap, pinctrl_nub (so the resource index of the Windows driver is the role number), then one Interrupt descriptor per vINTID of the
+ * node (level, active high, exclusive, consumer). _DSD carries wsh,regmap, wsh,enable-pin, wsh,ready-pin and, only when the node has one,
+ * wsh,layout. Fails closed: Node that WskpNodeOsUsable refuses (probe mode, missing window, read-only window, ...), a regmap name that is
+ * empty, too long or not printable, pins or interrupt counts out of the parser's bounds -> WSKP_UNSUPPORTED; NULL argument ->
+ * WSKP_INVALID_PARAMETER; Cap too small -> WSKP_BUFFER_TOO_SMALL (*Len untouched on any failure; Buf may hold a partial table, and while writing the builder reserves
+ * 3 bytes per open package, so Cap should be WSSK_SSDT_MAX: a Cap less than 16 bytes above the final size may fail). The ACPI checksum byte is set so that all bytes sum to zero. */
+WSKP_STATUS WsskBuildSsdt (WSKP_CONST WATARI_SPIKBD_NODE *Node, WSKP_U8 *Buf, WSKP_UINTN Cap, WSKP_UINTN *Len);
+
+#endif
