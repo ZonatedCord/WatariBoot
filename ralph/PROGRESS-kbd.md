@@ -3,7 +3,7 @@
 
 ## HANDOFF
 Session: end 08:50, last: no (session A of 2026-12-16, started 03:30; no lock was left by the previous one).
-**Now:** N-2 fixes merged and checked, full matrix running (`$WATARI_DATA/logs/kbd-n2b-runall.log` and `-e2h0.log`; 47/47 each, then tick N-2). N-1 core (`origin/ralph/kbd-night-n1-core`, 0ff246a) reviewed against the Asahi source: **FAIL**: framing, CRC and memory safety are right, but the discovery script is not: (1) the boot word arrives in a full 256-byte CRC packet with length 4, (2) replies to a write carry flag 0x40, not 0x20, (3) request types are {20,01,D0}, {20,02,iface}, {20,10,iface} with empty payloads, device count at payload offset 4, replies must be matched by type, interface 0 has no descriptor request, (4) unrelated valid packets must be skipped (bounded), not abort; (5) an input-report parser (type 0x10) is missing. Fix in progress on branch `n1-core-fix` (based on n1-core), then re-review, merge, tick N-1. Next: N-4, N-5, N-9 keyboard part, N-6, N-7, N-8.
+**Now:** N-2 done. N-1 core: discovery fix on `n1-core-fix` (pushed as `ralph/kbd-night-n1-core-fix`), re-review PASS; its author adds the tests for three surviving mutants, then merge and tick N-1. Next: N-4, N-5, N-9 keyboard part, N-6, N-7, N-8.
 
 **USB stick "BARTO" (Marco, 2026-12-15 evening):** plugged into the Mac for tests. Marco: it is empty, "puoi scriverci e fare quello che vuoi su BARTO", so writing, formatting and repartitioning it are allowed. Only BARTO: right before every write to a raw device, resolve the disk again from the volume name (`diskutil info /Volumes/BARTO`, external, USB, size as expected) and never reuse an old disk number, because Arthur and the Time Machine disk are plugged in too. If the name is gone after a format, stop unless the disk is identified beyond doubt. The keyboard tasks do not need it; track order is unchanged.
 
@@ -29,6 +29,11 @@ Note: `drivers/spi-hid` tests need the Homebrew clang (Apple cc + ASan hangs; th
 EULA: yes. Marco, 2026-12-14, in his session: "Sì, autorizzo" to accepting the licence terms of Visual Studio Build Tools and the WDK, to install them in the build VM on Arthur (only those, only from Microsoft, after the backup check).
 
 ## Log
+
+### 2026-12-16 04:05 · N-2 [x]
+- d33cf12, b15cfef, f36aee7, 25a6568: independent review PASS, 4 low findings. Fixed (07dd43e, 4f7e988): the power check refuses when the ADT gives no SPI3 address; `--spi irq` and `--gate G5` refusals tested; host test that no SPI window shares a 16 KB page with a USB window. Left open: R-6, `poll` gives the guest every AP pin in the page (already a documented risk).
+- `el2/boot/run-spi-off.sh` (908945e), run again by Opus: the whole stage-2 pool and the guest FDT are byte-equal with no token and with `wel2.spi=off`; the negative control (`wel2.split=2`) differs. `wel2.spi=probe` cannot run on plain QEMU virt (the layer refuses it), so the mapped modes are only host-tested until N-5.
+- Run by Opus on the merged tree: `make -C el2 test`, both loader tests, `run-all.sh` 47/47 in both configs (`$WATARI_DATA/logs/kbd-n2b-runall*.log`).
 
 ### 2026-12-16 03:32 · N-0, B-1, N-0b [x] (P-1b ticked in TASKS-g3prep)
 - N-0 (10dfcb4, review PASS on 2026-12-14): measured by Opus on 2bf056a, `build-chain` `__layer_end` = 0x15c000, limit 0x180000, **headroom 144 KB** with N-2 in the tree. A scratch copy with a 192 KB extra array fails to link with the headroom message. `make -C el2 test` green, `run-all.sh` 47/47 in both configs on 6cdce53. Two low review notes stay open: `stage1.c:635-641` (framebuffer map failure continues) and a stale count in `wel2_maps.h:27`. Re-check the headroom after B-3.
