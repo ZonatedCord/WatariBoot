@@ -148,7 +148,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
 diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 --- a/hw/arm/watari_m1_spi.c
 +++ b/hw/arm/watari_m1_spi.c
-@@ -0,0 +1,1399 @@
+@@ -0,0 +1,1478 @@
 +/*
 + * Watari m1-like bench: wm1-spi (patch 0012). Three devices of the t8103 (j293):
 + *  - watari-spi3: the Apple SPI controller at 0x2_3510_c000 (window 0x4000, AIC line 617, level high) (HF-64 to HF-69), and
@@ -336,6 +336,9 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +    WM1_FACT("HF-70");
 +    if (idx < s->npins) {
 +        v = s->regs[idx];
++        if (s->instance == 1 && idx == PIN_READY && !(v & (1u << 9)) && pin_mode(v) != 1) {
++            s->n_read_noinen++;                    /* HF-79: the ready pin is read with INPUT_ENABLE clear (report only) */
++        }
 +        if (pin_mode(v) != 1) {
 +            v = (v & ~1u) | s->ext[idx];           /* an input pin shows the line, an output pin its stored data */
 +        }
@@ -417,8 +420,8 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +{
 +    for (int i = 0; i < 2; i++) {
 +        if (wm1_pin_exit_dev[i]) {
-+            fprintf(stderr, "WM1-PIN%s writes=%" PRIu64 " npins=%u\n", i ? "NUB" : "AP", wm1_pin_exit_dev[i]->n_write,
-+                    wm1_pin_exit_dev[i]->npins);
++            fprintf(stderr, "WM1-PIN%s writes=%" PRIu64 " npins=%u reads_without_input_enable=%" PRIu64 "\n", i ? "NUB" : "AP",
++                    wm1_pin_exit_dev[i]->n_write, wm1_pin_exit_dev[i]->npins, wm1_pin_exit_dev[i]->n_read_noinen);
 +        }
 +    }
 +}
@@ -433,7 +436,7 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +    if (s->idle_high >= 0 && (unsigned)s->idle_high < s->npins) {
 +        s->ext[s->idle_high] = 1;                  /* the ready line idles high when it is active low: the board's pull-up */
 +    }
-+    s->n_write = 0;
++    s->n_write = s->n_read_noinen = 0;
 +    pin_update_irq(s);
 +}
 +
@@ -742,6 +745,23 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +        return;
 +    }
 +    u0 = m[0]; u1 = m[1]; u2 = m[2]; id = m[3]; rsplen = get16(m + 4);
++    WM1_FACT("HF-79");
++    {
++        bool bad = get16(p + 2) != 0 || get16(p + 4) != 0;
++
++        if (u0 == 0x20) {
++            bad = bad || p[1] != 0xd0;             /* info and descriptor requests go to device 0xd0 */
++        } else {
++            bad = bad || (p[1] != 1 && p[1] != 2); /* set/get report and output reports go to the interface */
++        }
++        if (bad) {
++            s->n_viol_req++;
++            ev("violation: request packet device=0x%02x offset=%u remain=%u", p[1], get16(p + 2), get16(p + 4));
++            if (wm1_var("HF-69") == 1) {
++                return;                            /* strict: not answered */
++            }
++        }
++    }
 +    s->n_req++;
 +    s->last_req = vnow();
 +    ev("request dev=0x%02x type=%02x/%02x/%02x id=%u len=%u", p[1], u0, u1, u2, id, plen);
@@ -873,8 +893,19 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +        return;
 +    }
 +    WM1_FACT("HF-72");
++    WM1_FACT("HF-79");
++    if (on && s->t_off && vnow() - s->t_off < 5 * MS) {
++        s->n_viol_enable++;                        /* the driver holds the enable pin low 5 ms before the last rise */
++        ev("violation: enable low for %lld us < 5000", (long long)((vnow() - s->t_off) / 1000));
++        if (wm1_var("HF-69") == 1) {
++            return;                                /* strict: the device does not restart */
++        }
++    }
 +    dev_reset_script(s);
 +    s->powered = on;
++    if (!on) {
++        s->t_off = vnow();
++    }
 +    if (on) {
 +        s->n_power_on++;
 +        timer_mod(s->boot_timer, vnow() + 20 * MS * t_mult());
@@ -963,6 +994,17 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +
 +static void dev_begin_read(WM1SpiState *s)
 +{
++    bool asserted = s->powered && s->q_len > 0 && vnow() >= s->hold_until;
++
++    WM1_FACT("HF-79");
++    if (!asserted) {
++        s->n_viol_notready++;
++        ev("violation: packet read while the ready line is not asserted");
++        if (wm1_var("HF-69") == 1) {
++            s->xmode = WX_IDLE;                    /* strict: the device shows nothing */
++            return;
++        }
++    }
 +    if (s->powered && s->q_len > 0) {
 +        s->cur = s->q[s->q_head];
 +        s->q_head = (s->q_head + 1) % WM1_SPI_Q_MAX;
@@ -987,6 +1029,29 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +        s->n_nocs_xfer++;
 +        s->xmode = WX_IDLE;
 +        return;
++    }
++    WM1_FACT("HF-79");
++    {
++        unsigned bits = (s->shiftcfg >> 16) & 0x3f, div = s->clkdiv;
++        bool bad_cfg = (s->cfg & (1u << 1)) || (s->cfg & (1u << 2)) || (s->cfg & (1u << 13)) || ((s->cfg >> 15) & 3) != 0 ||
++                       bits != 8;                  /* CPHA, CPOL, LSB first, word size: the DTS node asks for mode 0, MSB first, 8 bit */
++        bool bad_clk = div < 15 || div > 0x7ff;    /* 120 MHz / CLKDIV above the 8 MHz spi-max-frequency, or past the register maximum */
++
++        if (bad_cfg) {
++            s->n_viol_cfg++;
++            ev("violation: cfg=0x%08x shiftcfg=0x%08x (mode 0, MSB first, 8 bit expected)", s->cfg, s->shiftcfg);
++        }
++        if (bad_clk) {
++            s->n_viol_clk++;
++            ev("violation: clkdiv=%u (15..2047 expected)", div);
++        }
++        if ((bad_cfg || bad_clk) && wm1_var("HF-69") == 1) {
++            s->xmode = WX_IDLE;
++            if (txw && !rxw) {
++                s->status_pending = true;
++            }
++            return;
++        }
 +    }
 +    if (s->first_clock < 0) {
 +        s->first_clock = now;
@@ -1147,6 +1212,14 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +    if (!s->run || !s->xfer_active) {
 +        return;
 +    }
++    if (wm1_var("HF-66") == 2 && s->rxw && s->idx == s->total - 1 && !s->early_done) {
++        /* early-rxcomplete: the completion flags rise before the last word is in the RX FIFO (the source notes the last word can come late) */
++        s->early_done = true;
++        s->if_xfer |= (s->txw ? 2u : 0) | 1u;
++        spi_update_irq(s);
++        timer_mod(s->shift_timer, vnow() + 4 * spi_word_ns(s));
++        return;
++    }
 +    if (s->idx < s->txw && s->tx_len == 0) {
 +        s->stalled = true;
 +        s->n_tx_stall++;
@@ -1194,6 +1267,7 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +    wm1_hyp("HF-66");
 +    s->txw = s->txcnt;
 +    s->rxw = s->rxcnt;
++    s->early_done = false;
 +    s->total = MAX(s->txw, s->rxw);
 +    s->idx = 0;
 +    s->stalled = false;
@@ -1452,6 +1526,8 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +    }
 +    fprintf(stderr, "WM1-SPI3 cs_viol_setup=%" PRIu64 " cs_viol_hold=%" PRIu64 " cs_viol_inactive=%" PRIu64 " viol_rwchg=%" PRIu64
 +            " strict=%d\n", s->n_viol_setup, s->n_viol_hold, s->n_viol_inactive, s->n_viol_rwchg, wm1_var("HF-69") == 1);
++    fprintf(stderr, "WM1-SPI3 viol_cfg=%" PRIu64 " viol_clk=%" PRIu64 " viol_notready=%" PRIu64 " viol_req=%" PRIu64 " viol_enable=%" PRIu64 "\n",
++            s->n_viol_cfg, s->n_viol_clk, s->n_viol_notready, s->n_viol_req, s->n_viol_enable);
 +    fprintf(stderr, "WM1-SPIDEV power_on=%" PRIu64 " power_off=%" PRIu64 " boot=%" PRIu64 " requests=%" PRIu64 " replies=%" PRIu64
 +            " bad_crc_rx=%" PRIu64 " unhandled=%" PRIu64 " keys_sent=%" PRIu64 " reads=%" PRIu64 " empty_reads=%" PRIu64
 +            " short_reads=%" PRIu64 " status_reads=%" PRIu64 " short_writes=%" PRIu64 " dropped=%" PRIu64 " leds=%" PRIu64
@@ -1490,6 +1566,9 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +    s->n_power_on = s->n_power_off = s->n_boot = s->n_req = s->n_reply = s->n_bad_crc_rx = s->n_unhandled = s->n_keys = 0;
 +    s->n_led = s->n_mtmode = s->n_reads = s->n_empty_reads = s->n_short_reads = s->n_status_reads = s->n_short_writes = 0;
 +    s->n_dropped = s->n_wide_words = s->n_q_full = 0;
++    s->n_viol_cfg = s->n_viol_clk = s->n_viol_notready = s->n_viol_req = s->n_viol_enable = 0;
++    s->t_off = 0;
++    s->early_done = false;
 +    dev_update_ready(s);
 +}
 +
@@ -1565,7 +1644,7 @@ diff -urN a/hw/arm/watari_m1_var.c b/hw/arm/watari_m1_var.c
      { "HF-62", true,  { "self-clears", "stuck", NULL } },
      { "HF-63", true,  { "none", "usb2-hs", "usb3-ss", NULL } },
 +    { "HF-65", false, { "depth16", "depth8", "depth32", NULL } },
-+    { "HF-66", true,  { "runs", "stuck", NULL } },
++    { "HF-66", true,  { "runs", "stuck", "early-rxcomplete", NULL } },
 +    { "HF-67", false, { "pops", "no-pop", NULL } },
 +    { "HF-69", true,  { "lenient", "strict", NULL } },
 +    { "HF-71", true,  { "follows-level", "latched", NULL } },
@@ -1592,7 +1671,7 @@ diff -urN a/include/hw/arm/virt.h b/include/hw/arm/virt.h
 diff -urN a/include/hw/arm/watari_m1_spi.h b/include/hw/arm/watari_m1_spi.h
 --- a/include/hw/arm/watari_m1_spi.h
 +++ b/include/hw/arm/watari_m1_spi.h
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,115 @@
 +/*
 + * Watari m1-like bench: the SPI3 controller, the two GPIO pin controllers and the fake SPI HID keyboard behind SPI3 CS 0
 + * of the t8103 (j293) (patch 0012). Written for the Watari Boot project from the fact ledger
@@ -1642,7 +1721,7 @@ diff -urN a/include/hw/arm/watari_m1_spi.h b/include/hw/arm/watari_m1_spi.h
 +    void (*notify)(void *opaque, unsigned pin);
 +    void *notify_opaque;
 +
-+    uint64_t n_write;
++    uint64_t n_write, n_read_noinen;
 +};
 +
 +bool wm1_pin_get_level(WM1PinState *s, unsigned pin);
@@ -1701,6 +1780,9 @@ diff -urN a/include/hw/arm/watari_m1_spi.h b/include/hw/arm/watari_m1_spi.h
 +    uint64_t n_write, n_xfer, n_tx_words, n_rx_words, n_tx_overflow, n_rx_underrun, n_tx_stall;
 +    uint64_t n_viol_setup, n_viol_hold, n_viol_inactive, n_viol_rwchg, n_irq_rise, n_nocs_xfer;
 +    uint64_t n_power_on, n_power_off, n_boot, n_req, n_reply, n_bad_crc_rx, n_unhandled, n_keys, n_led, n_mtmode;
++    uint64_t n_viol_cfg, n_viol_clk, n_viol_notready, n_viol_req, n_viol_enable;
++    int64_t t_off;
++    bool early_done;
 +    uint64_t n_reads, n_empty_reads, n_short_reads, n_status_reads, n_short_writes, n_dropped, n_wide_words, n_q_full;
 +};
 +
