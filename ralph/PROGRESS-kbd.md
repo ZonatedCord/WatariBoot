@@ -3,7 +3,7 @@
 
 ## HANDOFF
 Session: end 08:50, last: no (session A of 2026-12-16, started 03:30; no lock was left by the previous one).
-**Now:** N-0, N-0b, B-1, N-1, N-2 done. **N-4** on `ralph/kbd-night-n4` (6fb1c97): independent review: safe, pins and polarity match the public DTS, but two fixes are needed: chip-select timing is missing (DTS: setup 65 us, hold 65 us, inactive 250 us), and `poll` must refuse a node whose enable pin is in a read-only window. The author is fixing them; then check, merge, tick. Then N-5, N-9 keyboard part, N-6, N-7, N-8.
+**Now:** N-0, N-0b, B-1, N-1, N-2, N-4 done and merged. **N-5 started** (bench model of the SPI3 controller and a fake keyboard; its author must not read `drivers/spi-hid` or the probe driver), branch `n5-bench` (pushed as `ralph/kbd-night-n5`). Then N-9 keyboard part, N-6, N-7, N-8.
 
 **USB stick "BARTO" (Marco, 2026-12-15 evening):** plugged into the Mac for tests. Marco: it is empty, "puoi scriverci e fare quello che vuoi su BARTO", so writing, formatting and repartitioning it are allowed. Only BARTO: right before every write to a raw device, resolve the disk again from the volume name (`diskutil info /Volumes/BARTO`, external, USB, size as expected) and never reuse an old disk number, because Arthur and the Time Machine disk are plugged in too. If the name is gone after a format, stop unless the disk is identified beyond doubt. The keyboard tasks do not need it; track order is unchanged.
 
@@ -29,6 +29,12 @@ Note: `drivers/spi-hid` tests need the Homebrew clang (Apple cc + ASan hangs; th
 EULA: yes. Marco, 2026-12-14, in his session: "Sì, autorizzo" to accepting the licence terms of Visual Studio Build Tools and the WDK, to install them in the build VM on Arthur (only those, only from Microsoft, after the backup check).
 
 ## Log
+
+### 2026-12-16 05:06 · N-4 [x]
+- K-7: `WatariSpiKbdPlatformLib` (node parser, tested against the blob the layer itself builds), `WatariSpiKbdSsdtDxe` (our own AML, byte-identical to the iasl-compiled template), `tools/check-dsdt-spikbd.py`. K-8: `WatariSpiKbdProbeDxe`: `probe` reads only; `poll` does pin reset, discovery, key echo, only in a `--spikbd-g2` build that names the clock values. Bundler guards `WATARI_M1_SPIKBD_OK=1` and `WATARI_M1_SPIKBD_G2_OK=1`.
+- Independent review: no write path in `probe`; enable pin 195, ready pin 13, polarity and reset timing match the public Asahi DTS. Fixed after it: chip-select setup/hold/inactive 65/65/250 us were missing; `poll` is refused when a window it writes is read-only.
+- Opus on the merged tree: all host tests, both checkers, three builds tagged `n4m` (`--spikbd`, `--spikbd-g2` with 120 MHz / 8 MHz, plain) rc=0; the plain build contains no keyboard module (build-script check).
+- Open: never run in QEMU yet (N-5); the ready line is taken as active low (DTS); `_DSD` does not say which window holds which pin (only needed if G1 swaps the roles). The G2 firmware is unmeasured rows by choice: using it on the M1 is **Marco's G2 scope decision**.
 
 ### 2026-12-16 04:10 · N-1 [x]
 - `spihid-core`: the review of 0ff246a against the Asahi source FAILED (the discovery script would have stopped at the first step on a real keyboard: boot word framing, reply flag, request type bytes, interface list). Fixed in 27388c9..0a9f330, re-review PASS; new `wsh_input_report`/`wsh_input_feed` for key reports after discovery. The last commit (tests for three surviving mutants, restart on a new first fragment) was checked by Opus.
