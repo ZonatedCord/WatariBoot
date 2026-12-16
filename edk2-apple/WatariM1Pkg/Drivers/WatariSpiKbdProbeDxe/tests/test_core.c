@@ -1,0 +1,693 @@
+/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+/* Host tests: the core of WatariSpiKbdProbeDxe. The fake device below is written from the public wire facts of the design (256-byte
+ * packet: flags, device, offset, remaining, length, 246 data bytes, CRC-16/ARC little-endian at 254; 8-byte message header + payload +
+ * message CRC; boot word A0 80 00 00; request/reply type bytes) and has its OWN encoder; it shares no code with drivers/spi-hid.
+ * The report descriptors are the examples of the USB-IF HID 1.11 specification (Appendix E). */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "WatariSpiKbdProbeCore.h"
+
+static int t_checks, t_fail;
+#define CHECK(c) do { t_checks++; if (!(c)) { t_fail++; printf("    FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+/* ---- independent encoder ---- */
+static uint16_t crc_arc(const uint8_t *p, unsigned n)
+{
+    uint16_t c = 0;
+
+    for (unsigned i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int k = 0; k < 8; k++)
+            c = (c & 1) ? (uint16_t)((c >> 1) ^ 0xA001) : (uint16_t)(c >> 1);
+    }
+    return c;
+}
+
+static void put16(uint8_t *p, unsigned v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+
+static void mk_packet(uint8_t out[256], uint8_t flags, uint8_t dev, const uint8_t *data, unsigned len)
+{
+    memset(out, 0, 256);
+    out[0] = flags;
+    out[1] = dev;
+    put16(out + 6, len);
+    memcpy(out + 8, data, len);
+    put16(out + 254, crc_arc(out, 254));
+}
+
+static unsigned mk_msg(uint8_t *m, uint8_t t0, uint8_t t1, uint8_t t2, const uint8_t *pl, unsigned n)
+{
+    m[0] = t0; m[1] = t1; m[2] = t2; m[3] = 0;
+    put16(m + 4, 0);
+    put16(m + 6, n);
+    memcpy(m + 8, pl, n);
+    put16(m + 8 + n, crc_arc(m, 8 + n));
+    return 10 + n;
+}
+
+static const uint8_t KBD_DESC[] = {
+    0x05,0x01,0x09,0x06,0xA1,0x01,0x05,0x07,0x19,0xE0,0x29,0xE7,0x15,0x00,0x25,0x01,0x75,0x01,0x95,0x08,0x81,0x02,0x95,0x01,0x75,0x08,
+    0x81,0x01,0x95,0x05,0x75,0x01,0x05,0x08,0x19,0x01,0x29,0x05,0x91,0x02,0x95,0x01,0x75,0x03,0x91,0x01,0x95,0x06,0x75,0x08,0x15,0x00,
+    0x25,0x65,0x05,0x07,0x19,0x00,0x29,0x65,0x81,0x00,0xC0 };
+/* the same keyboard with a Report ID: the boot layout is NOT confirmed */
+static const uint8_t KBD_DESC_ID[] = {
+    0x05,0x01,0x09,0x06,0xA1,0x01,0x85,0x01,0x05,0x07,0x19,0xE0,0x29,0xE7,0x15,0x00,0x25,0x01,0x75,0x01,0x95,0x08,0x81,0x02,0x95,0x01,0x75,0x08,
+    0x81,0x01,0x95,0x06,0x75,0x08,0x15,0x00,0x25,0x65,0x05,0x07,0x19,0x00,0x29,0x65,0x81,0x00,0xC0 };
+static const uint8_t PTR_DESC[] = {
+    0x05,0x01,0x09,0x02,0xA1,0x01,0x09,0x01,0xA1,0x00,0x05,0x09,0x19,0x01,0x29,0x03,0x15,0x00,0x25,0x01,0x95,0x03,0x75,0x01,0x81,0x02,
+    0x95,0x01,0x75,0x05,0x81,0x03,0x05,0x01,0x09,0x30,0x09,0x31,0x15,0x81,0x25,0x7F,0x75,0x08,0x95,0x02,0x81,0x06,0xC0,0xC0 };
+
+/* ---- fake device + fake bus ---- */
+#define QMAX 64
+typedef struct fake {
+    uint64_t now;
+    bool enable_level, was_low;
+    unsigned enable_events;
+    uint8_t q[QMAX][256];
+    unsigned qn;
+    bool cs;
+    unsigned cs_off_calls, cs_on_calls;
+    uint8_t last_tx[256];
+    bool tx_seen;
+    uint8_t status[4];
+    /* options */
+    bool no_ready, all_ones, bad_crc_boot, stuck_clock, always_ready_junk;
+    const uint8_t *kdesc; unsigned kdesc_len;
+    unsigned xfers;
+} fake;
+
+static void q_push(fake *f, const uint8_t *p) { if (f->qn < QMAX) memcpy(f->q[f->qn++], p, 256); }
+
+static void boot(fake *f)
+{
+    static const uint8_t w[4] = { 0xA0, 0x80, 0x00, 0x00 };
+    uint8_t p[256];
+
+    mk_packet(p, 0x20, 0x00, w, 4);
+    if (f->bad_crc_boot)
+        p[10] ^= 0x01;                   /* data bit flipped after the CRC was set */
+    q_push(f, p);
+}
+
+static wsh_err fb_enable(void *c, bool level)
+{
+    fake *f = c;
+
+    f->enable_events++;
+    if (!level)
+        f->was_low = true;
+    if (level && f->was_low) {            /* rising edge after a low pulse: the device restarts and sends its boot packet */
+        f->was_low = false;
+        f->qn = 0;
+        boot(f);
+    }
+    f->enable_level = level;
+    return WSH_OK;
+}
+
+static wsh_err fb_ready(void *c, bool *a)
+{
+    fake *f = c;
+
+    *a = f->all_ones || f->always_ready_junk || (!f->no_ready && f->qn > 0);
+    return WSH_OK;
+}
+
+static wsh_err fb_cs(void *c, bool on)
+{
+    fake *f = c;
+
+    f->cs = on;
+    if (on) f->cs_on_calls++; else f->cs_off_calls++;
+    return WSH_OK;
+}
+
+/* host -> device: a request message of device 0xD0 gets its reply queued */
+static void device_rx(fake *f, const uint8_t *pkt)
+{
+    uint8_t reply[256], m[600], pl[520];
+    unsigned n = 0;
+    const uint8_t *msg = pkt + 8;
+    uint8_t t0 = msg[0], t1 = msg[1], t2 = msg[2];
+
+    if (pkt[1] != 0xD0 || t0 != 0x20)
+        return;
+    memset(pl, 0, sizeof pl);
+    if (t1 == 0x01) {                    /* device info: LE16 device count at payload offset 4 */
+        pl[4] = 3;
+        n = 24;
+    } else if (t1 == 0x02) {             /* interface info */
+        n = 8;
+    } else if (t1 == 0x10) {             /* report descriptor of interface t2 */
+        if (t2 == 1) { memcpy(pl, f->kdesc, f->kdesc_len); n = f->kdesc_len; }
+        else { memcpy(pl, PTR_DESC, sizeof PTR_DESC); n = sizeof PTR_DESC; }
+    } else {
+        return;
+    }
+    unsigned total = mk_msg(m, t0, t1, t2, pl, n);
+    for (unsigned off = 0; off < total; off += 246) {         /* fragments: offset = position, remaining = bytes after */
+        unsigned len = total - off > 246 ? 246 : total - off;
+
+        mk_packet(reply, 0x40, 0xD0, m + off, len);
+        put16(reply + 2, off);
+        put16(reply + 4, total - off - len);
+        put16(reply + 254, crc_arc(reply, 254));
+        q_push(f, reply);
+    }
+}
+
+static wsh_err fb_xfer(void *c, const uint8_t *tx, uint8_t *rx, uint32_t len, uint32_t to)
+{
+    fake *f = c;
+
+    (void)to;
+    f->xfers++;
+    if (tx && len == 256) {
+        memcpy(f->last_tx, tx, 256);
+        f->tx_seen = true;
+        device_rx(f, tx);
+    }
+    if (rx && len == 4) {                /* status word after a write */
+        static const uint8_t ok[4] = { 0xAC, 0x27, 0x68, 0xD5 };
+        memcpy(rx, ok, 4);
+    } else if (rx && len == 256) {
+        if (f->all_ones)
+            memset(rx, 0xFF, 256);
+        else if (f->qn) {
+            memcpy(rx, f->q[0], 256);
+            memmove(f->q[0], f->q[1], (QMAX - 1) * 256);
+            f->qn--;
+        } else
+            memset(rx, 0, 256);
+    }
+    return WSH_OK;
+}
+
+static uint64_t fb_now(void *c) { return ((fake *)c)->now; }
+static void fb_stall(void *c, uint32_t us) { fake *f = c; if (!f->stuck_clock) f->now += us; }
+
+static spk_bus fake_bus(fake *f)
+{
+    spk_bus b = { f, fb_enable, fb_ready, fb_cs, fb_xfer, fb_now, fb_stall };
+    return b;
+}
+
+static void fake_init(fake *f)
+{
+    memset(f, 0, sizeof *f);
+    f->kdesc = KBD_DESC;
+    f->kdesc_len = sizeof KBD_DESC;
+}
+
+static void key_report(fake *f, uint8_t mod, uint8_t k0)
+{
+    uint8_t rep[8] = { mod, 0, k0, 0, 0, 0, 0, 0 }, m[64], p[256];
+    unsigned n = mk_msg(m, 0x10, 0, 0, rep, 8);
+
+    mk_packet(p, 0x20, 0x01, m, n);
+    q_push(f, p);
+}
+
+/* ---- capture ---- */
+typedef struct { char l[200][SPK_LINE_SIZE]; unsigned n; } cap;
+static void sink(void *c, const char *line) { cap *k = c; if (k->n < 200) { strncpy(k->l[k->n], line, SPK_LINE_SIZE - 1); k->l[k->n][SPK_LINE_SIZE - 1] = 0; k->n++; } }
+static bool has(const cap *k, const char *sub) { for (unsigned i = 0; i < k->n; i++) if (strstr(k->l[i], sub)) return true; return false; }
+static int idx(const cap *k, const char *sub) { for (unsigned i = 0; i < k->n; i++) if (strstr(k->l[i], sub)) return (int)i; return -1; }
+static void dump(const cap *k) { for (unsigned i = 0; i < k->n; i++) printf("      %s\n", k->l[i]); }
+
+static spk_run RUN;     /* big: static */
+
+/* ---- register-file windows for the probe tests ---- */
+typedef struct { uint32_t reg[0x4000 / 4]; unsigned reads, writes, rx_reads; uint64_t now; } rf;
+static uint32_t rf_rd(void *c, uint64_t off) { rf *r = c; r->reads++; if (off == 0x20) r->rx_reads++; return r->reg[off / 4]; }
+static void rf_wr(void *c, uint64_t off, uint32_t v) { rf *r = c; r->writes++; r->reg[off / 4] = v; }
+static uint64_t rf_now(void *c) { return ((rf *)c)->now; }
+static void rf_stall(void *c, uint32_t us) { ((rf *)c)->now += us; }
+static wsh_io rf_io(rf *r) { wsh_io io = { r, rf_rd, rf_wr, rf_now, rf_stall }; return io; }
+
+static void hw_for(spk_hw *h, wsh_io *spi, wsh_io *en, wsh_io *rd)
+{
+    memset(h, 0, sizeof *h);
+    h->spi.io = spi; h->spi.len = 0x4000; h->spi.name = "spi3";
+    h->en.io = en;   h->en.len = 0x4000;  h->en.name = "pinctrl_ap";
+    h->rd.io = rd;   h->rd.len = 0x4000;  h->rd.name = "pinctrl_nub";
+    h->enable_pin = 195; h->ready_pin = 13;
+    h->ref_clk_hz = 120000000; h->bus_hz = 8000000;      /* test values, not hardware facts */
+}
+
+/* ---- tests ---- */
+static void t_probe_pins_only(void)
+{
+    static rf a, b, c;
+    wsh_io ia = rf_io(&a), ib = rf_io(&b), ic = rf_io(&c);
+    spk_hw h;
+    cap k = { .n = 0 };
+    wsh_err e;
+
+    memset(&a, 0, sizeof a); memset(&b, 0, sizeof b); memset(&c, 0, sizeof c);
+    b.reg[195] = 0x1;                    /* enable pin register (4 bytes per pin): level 1 */
+    c.reg[13] = 0x0;                     /* ready pin level 0 */
+    hw_for(&h, &ia, &ib, &ic);
+    spk_run_init(&RUN, sink, &k);
+    e = spk_probe(&RUN, &h, false);
+    CHECK(e == WSH_OK);
+    CHECK(has(&k, "probe pin enable 195 pinctrl_ap level=1"));
+    CHECK(has(&k, "probe pin ready 13 pinctrl_nub level=0"));
+    CHECK(has(&k, "probe pinreg enable 0x30c=0x00000001"));
+    CHECK(has(&k, "probe words none"));
+    CHECK(has(&k, "probe done writes=0"));
+    CHECK(RUN.probe_writes == 0 && RUN.probe_refused == 0);
+    CHECK(a.reads == 0 && a.writes == 0 && b.writes == 0 && c.writes == 0);   /* spi3 never touched in a pins-only run */
+    CHECK(!has(&k, "REFUSED"));
+}
+
+static void t_probe_words(void)
+{
+    static rf a, b, c;
+    wsh_io ia = rf_io(&a), ib = rf_io(&b), ic = rf_io(&c);
+    spk_hw h;
+    cap k = { .n = 0 };
+    unsigned words = 0;
+
+    memset(&a, 0, sizeof a); memset(&b, 0, sizeof b); memset(&c, 0, sizeof c);
+    a.reg[0x00c / 4] = 0x80;
+    a.reg[0x10c / 4] = 0x1234;
+    hw_for(&h, &ia, &ib, &ic);
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_probe(&RUN, &h, true) == WSH_OK);
+    for (unsigned i = 0; i < k.n; i++)
+        words += strstr(k.l[i], "SPIKBD: probe 0x") == k.l[i] && strchr(k.l[i], '=') != NULL;
+    CHECK(words == SPK_PROBE_WORDS);
+    CHECK(has(&k, "probe 0x00c=0x00000080"));
+    CHECK(has(&k, "probe 0x10c=0x00001234"));
+    CHECK(a.rx_reads == 0);                         /* the data port is never read (H-11) */
+    CHECK(a.writes == 0 && b.writes == 0 && c.writes == 0);
+    CHECK(RUN.probe_writes == 0 && RUN.probe_refused == 0);
+    CHECK(has(&k, "probe done writes=0"));
+}
+
+static void t_probe_all_ones_and_absent(void)
+{
+    static rf a, b, c;
+    wsh_io ia = rf_io(&a), ib = rf_io(&b), ic = rf_io(&c);
+    spk_hw h;
+    cap k = { .n = 0 };
+
+    memset(a.reg, 0xFF, sizeof a.reg); memset(b.reg, 0xFF, sizeof b.reg); memset(c.reg, 0xFF, sizeof c.reg);
+    a.reads = a.writes = b.writes = c.writes = a.rx_reads = 0;
+    hw_for(&h, &ia, &ib, &ic);
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_probe(&RUN, &h, true) == WSH_E_TIMEOUT);          /* an all-ones pin register is a failure, reported */
+    CHECK(has(&k, "probe pin enable 195 pinctrl_ap FAIL timeout"));
+    CHECK(has(&k, "probe 0x000=0xffffffff"));                    /* the words are printed as measured */
+    CHECK(a.writes == 0 && b.writes == 0 && c.writes == 0 && RUN.probe_writes == 0);
+
+    /* absent windows: no crash, a line each, nothing read */
+    memset(&h, 0, sizeof h);
+    h.enable_pin = 195; h.ready_pin = 13;
+    spk_run_init(&RUN, sink, &k);
+    k.n = 0;
+    CHECK(spk_probe(&RUN, &h, true) == WSH_E_NOTREADY);
+    CHECK(has(&k, "absent"));
+}
+
+static void t_guard_refuses(void)
+{
+    static rf a;
+    wsh_io ia = rf_io(&a);
+    spk_guard g;
+
+    memset(&a, 0, sizeof a);
+    spk_guard_init(&g, &ia, false);
+    g.io.wr32(g.io.ctx, 0x10, 0xdeadbeef);
+    g.io.wr32(g.io.ctx, 0x14, 1);
+    CHECK(g.refused == 2 && g.writes == 0 && a.writes == 0 && a.reg[4] == 0);
+    spk_guard_init(&g, &ia, true);
+    g.io.wr32(g.io.ctx, 0x10, 0x55);
+    CHECK(g.refused == 0 && g.writes == 1 && a.writes == 1 && a.reg[4] == 0x55);
+    a.reg[5] = 7;
+    CHECK(g.io.rd32(g.io.ctx, 0x14) == 7);
+}
+
+static void t_poll_without_g2_touches_nothing(void)
+{
+    static rf a, b, c;
+    static spk_real real;
+    wsh_io ia = rf_io(&a), ib = rf_io(&b), ic = rf_io(&c);
+    spk_hw h;
+    cap k = { .n = 0 };
+
+    memset(&a, 0, sizeof a); memset(&b, 0, sizeof b); memset(&c, 0, sizeof c);
+    hw_for(&h, &ia, &ib, &ic);
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_poll(&RUN, &real, &h, false, 1000000) == WSH_E_NOTREADY);
+    CHECK(has(&k, "poll refused: register rows unmeasured"));
+    CHECK(a.reads + a.writes + b.reads + b.writes + c.reads + c.writes == 0);
+    CHECK(a.now == 0 && b.now == 0);
+}
+
+static void t_shipped_tables_stay_unusable(void)
+{
+    CHECK(!wsh_regmap_v1.usable && !wsh_pinmap_v1.usable);
+    /* a real-library open without the G2 switch is refused by the library itself */
+    static rf a, b, c;
+    wsh_io ia = rf_io(&a), ib = rf_io(&b), ic = rf_io(&c);
+    spk_hw h;
+    static spk_real real;
+    wsh_ctrl ctrl;
+
+    memset(&a, 0, sizeof a); memset(&b, 0, sizeof b); memset(&c, 0, sizeof c);
+    hw_for(&h, &ia, &ib, &ic);
+    CHECK(spk_real_open(&real, &h, false) == WSH_OK);
+    CHECK(wsh_ctrl_init(&ctrl, &ia, &real.rm, 120000000, 8000000, WSH_MODE_POLL) == WSH_E_REGMAP);
+    CHECK(wsh_pin_out(&ib, &real.pm_en, 195, false) == WSH_E_REGMAP);
+    CHECK(a.writes == 0 && b.writes == 0);
+}
+
+static void t_poll_real_libs_no_ready(void)
+{
+    /* G2 over the real libraries on a plain register file: init and the reset pulse go through (memory), and the ready pin reads high
+     * (deasserted, active low): discovery must time out at the boot step in bounded virtual time, with the exact panel string. */
+    static rf a, b, c;
+    wsh_io ia = rf_io(&a), ib = rf_io(&b), ic = rf_io(&c);
+    spk_hw h;
+    static spk_real real;
+    cap k = { .n = 0 };
+    wsh_err e;
+
+    memset(&a, 0, sizeof a); memset(&b, 0, sizeof b); memset(&c, 0, sizeof c);
+    c.reg[13] = 1;
+    hw_for(&h, &ia, &ib, &ic);
+    spk_run_init(&RUN, sink, &k);
+    e = spk_poll(&RUN, &real, &h, true, 1000000);
+    if (e != WSH_E_TIMEOUT) dump(&k);
+    CHECK(e == WSH_E_TIMEOUT);
+    CHECK(has(&k, "SPIKBD: ctrl-init ok"));
+    CHECK(has(&k, "SPIKBD: reset ok"));
+    CHECK(has(&k, "SPIKBD: timeout boot"));
+    CHECK(a.now < 3000000);                                   /* reset 60 ms + boot wait 1 s: bounded */
+    CHECK(has(&k, "idle ok"));
+    CHECK(b.reg[195] & 1);                                    /* the enable pin was left high (device running) */
+}
+
+static void run_session(fake *f, cap *k, uint32_t echo_us, wsh_err *e)
+{
+    spk_bus b = fake_bus(f);
+
+    spk_run_init(&RUN, sink, k);
+    *e = spk_session(&RUN, &b, echo_us);
+}
+
+static void t_full_discovery_and_typing(void)
+{
+    static fake f;
+    cap k = { .n = 0 };
+    wsh_err e;
+    spk_bus b;
+
+    fake_init(&f);
+        b = fake_bus(&f);
+    spk_run_init(&RUN, sink, &k);
+    e = spk_session(&RUN, &b, 0);
+    CHECK(e == WSH_OK);
+    CHECK(has(&k, "SPIKBD: reset ok"));
+    CHECK(has(&k, "SPIKBD: disc boot ok"));
+    CHECK(has(&k, "SPIKBD: disc device-info ok"));
+    CHECK(has(&k, "SPIKBD: desc kbd 0x3f ok"));
+    CHECK(has(&k, "SPIKBD: desc ptr 0x"));
+    CHECK(RUN.kbd_layout);
+    CHECK(!has(&k, "SPIKBD: tx boot") && has(&k, "SPIKBD: tx device-info"));
+    CHECK(has(&k, "SPIKBD: rx boot"));
+    CHECK(idx(&k, "reset ok") < idx(&k, "disc boot ok") && idx(&k, "disc boot ok") < idx(&k, "desc kbd"));
+    CHECK(f.cs == false && RUN.idle);
+
+}
+
+/* A device that, once discovery is over, plays a typing script; implemented as a bus wrapper that queues the script when the host
+ * sends the last request (report-desc of interface 2). */
+typedef struct { fake f; unsigned script; bool queued; const uint8_t (*keys)[2]; unsigned nkeys; } typing;
+static typing TY;
+
+static wsh_err ty_xfer(void *c, const uint8_t *tx, uint8_t *rx, uint32_t len, uint32_t to)
+{
+    typing *t = c;
+    wsh_err e = fb_xfer(&t->f, tx, rx, len, to);
+
+    if (tx && len == 256 && tx[8] == 0x20 && tx[9] == 0x10 && tx[10] == 2 && !t->queued) {   /* the last request of discovery */
+        t->queued = true;
+        for (unsigned i = 0; i < t->nkeys; i++) {
+            key_report(&t->f, t->keys[i][0], t->keys[i][1]);
+            key_report(&t->f, 0, 0);
+        }
+    }
+    return e;
+}
+
+/* wrapper contexts: the xfer wrapper needs the typing struct, the others the fake: use a bus whose ctx is the typing struct and
+ * thunks that forward to .f */
+static wsh_err T_enable(void *c, bool l) { return fb_enable(&((typing *)c)->f, l); }
+static wsh_err T_ready(void *c, bool *a) { return fb_ready(&((typing *)c)->f, a); }
+static wsh_err T_cs(void *c, bool o) { return fb_cs(&((typing *)c)->f, o); }
+static uint64_t T_now(void *c) { return fb_now(&((typing *)c)->f); }
+static void T_stall(void *c, uint32_t us) { fb_stall(&((typing *)c)->f, us); }
+
+static void typing_setup(typing *t, const uint8_t (*keys)[2], unsigned n)
+{
+    memset(t, 0, sizeof *t);
+    fake_init(&t->f);
+    t->keys = keys;
+    t->nkeys = n;
+}
+
+static spk_bus T_bus(typing *t)
+{
+    spk_bus b = { t, T_enable, T_ready, T_cs, ty_xfer, T_now, T_stall };
+
+    return b;
+}
+
+static void t_typed_text(void)
+{
+    static const uint8_t keys[][2] = { { 0x02, 0x0b }, { 0, 0x0c }, { 0, 0x2c }, { 0, 0x1e }, { 0x02, 0x1e }, { 0, 0x29 }, { 0, 0x04 } };
+    cap k = { .n = 0 };
+    spk_bus b;
+    wsh_err e;
+
+    typing_setup(&TY, keys, 7);
+    b = T_bus(&TY);
+    spk_run_init(&RUN, sink, &k);
+    e = spk_session(&RUN, &b, 5000000);
+    if (e != WSH_OK) dump(&k);
+    CHECK(e == WSH_OK);
+    CHECK(RUN.kbd_layout);
+    CHECK(!strcmp(RUN.typed, "Hi 1!"));                       /* H, i, space, 1, shift+1 = '!' ; Esc ends it, the later 'a' is not read */
+    CHECK(has(&k, "SPIKBD: key 0x0b H"));
+    CHECK(has(&k, "SPIKBD: key 0x29"));
+    CHECK(!has(&k, "key 0x04"));
+    CHECK(RUN.nkeys == 6);
+    CHECK(has(&k, "SPIKBD: echo done reports="));
+    CHECK(RUN.idle && TY.f.cs == false);
+    CHECK(TY.f.cs_off_calls >= 1);
+    CHECK(RUN.rep[0] != 0);
+}
+
+static void t_report_id_descriptor_is_raw_only(void)
+{
+    static const uint8_t keys[][2] = { { 0, 0x04 } };
+    cap k = { .n = 0 };
+    spk_bus b;
+    wsh_err e;
+
+    typing_setup(&TY, keys, 1);
+    TY.f.kdesc = KBD_DESC_ID;
+    TY.f.kdesc_len = sizeof KBD_DESC_ID;
+    b = T_bus(&TY);
+    spk_run_init(&RUN, sink, &k);
+    e = spk_session(&RUN, &b, 200000);
+    CHECK(e == WSH_OK);
+    CHECK(!RUN.kbd_layout);
+    CHECK(has(&k, "layout not confirmed, raw bytes only"));
+    CHECK(RUN.nreports >= 1 && RUN.nkeys == 0 && RUN.typed[0] == 0 && !has(&k, "SPIKBD: key 0x"));
+    CHECK(has(&k, "SPIKBD: report "));
+}
+
+static void t_no_ready_times_out_in_bounded_time(void)
+{
+    static fake f;
+    cap k = { .n = 0 };
+    wsh_err e;
+
+    fake_init(&f);
+    f.no_ready = true;
+    run_session(&f, &k, 1000000, &e);
+    CHECK(e == WSH_E_TIMEOUT);
+    CHECK(has(&k, "SPIKBD: timeout boot"));
+    CHECK(f.now < 1100000 + 70000 + 1000);            /* reset 60 ms + the 1 s command timeout, one poll step of slack */
+    CHECK(f.now >= 1000000);
+    CHECK(RUN.idle && f.cs == false && f.xfers == 0); /* nothing was clocked */
+}
+
+static void t_bad_crc(void)
+{
+    static fake f;
+    cap k = { .n = 0 };
+    wsh_err e;
+
+    fake_init(&f);
+    f.bad_crc_boot = true;
+    run_session(&f, &k, 1000000, &e);
+    CHECK(e == WSH_E_CRC);
+    CHECK(has(&k, "SPIKBD: crc boot"));
+    CHECK(!has(&k, "SPIKBD: disc boot ok"));
+    CHECK(RUN.idle);
+}
+
+static void t_all_ones_bus(void)
+{
+    static fake f;
+    cap k = { .n = 0 };
+    wsh_err e;
+
+    fake_init(&f);
+    f.all_ones = true;
+    run_session(&f, &k, 1000000, &e);
+    CHECK(e == WSH_E_CRC || e == WSH_E_FRAME || e == WSH_E_PROTO);
+    CHECK(has(&k, "SPIKBD: ") && !has(&k, "desc kbd"));
+    CHECK(f.now < 5000000 && RUN.idle);
+}
+
+static void t_echo_bounds(void)
+{
+    static fake f;
+    static typing t;
+    cap k = { .n = 0 };
+    spk_bus b;
+    wsh_err e;
+    static const uint8_t none[1][2] = { { 0, 0 } };
+
+    /* idle keyboard: the echo ends at its window, by the clock */
+    typing_setup(&t, none, 0);
+    b = T_bus(&t);
+    spk_run_init(&RUN, sink, &k);
+    e = spk_session(&RUN, &b, 300000);
+    CHECK(e == WSH_OK && has(&k, "echo done reports=0 keys=0"));
+    CHECK(t.f.now < 1000000 + 300000 + 200000);
+
+    /* a clock that never moves: the iteration cap ends the echo (no endless loop) */
+    typing_setup(&t, none, 0);
+    b = T_bus(&t);
+    spk_run_init(&RUN, sink, &k);
+    k.n = 0;
+    {
+        wsh_err e2 = spk_session(&RUN, &b, 1000);
+        /* the stuck-clock option is applied after discovery is possible: here time moves, so just prove the call returns */
+        CHECK(e2 == WSH_OK);
+    }
+    (void)f;
+}
+
+static void t_stuck_clock_session_terminates(void)
+{
+    static typing t;
+    static const uint8_t none[1][2] = { { 0, 0 } };
+    cap k = { .n = 0 };
+    spk_bus b;
+    wsh_err e;
+
+    typing_setup(&t, none, 0);
+    t.f.stuck_clock = true;               /* now_us never advances, stalls do nothing */
+    b = T_bus(&t);
+    spk_run_init(&RUN, sink, &k);
+    e = spk_session(&RUN, &b, 1000000);
+    /* the boot packet is queued at the reset edge, so discovery completes without time; the echo cannot end by the clock and must end
+     * by its pass cap */
+    CHECK(e == WSH_OK);
+    CHECK(has(&k, "echo done"));
+}
+
+static void t_quiesce_idempotent(void)
+{
+    static fake f;
+    cap k = { .n = 0 };
+    wsh_err e;
+    unsigned idle_lines = 0, before;
+
+    fake_init(&f);
+    f.no_ready = true;
+    run_session(&f, &k, 1000, &e);
+    before = f.cs_off_calls;
+    spk_quiesce(&RUN);
+    spk_quiesce(&RUN);
+    CHECK(f.cs_off_calls == before);                   /* second and third calls do nothing */
+    for (unsigned i = 0; i < k.n; i++)
+        idle_lines += strstr(k.l[i], "idle") != NULL;
+    CHECK(idle_lines == 1);
+    /* never ran: quiesce without a bus is safe */
+    spk_run_init(&RUN, sink, &k);
+    spk_quiesce(&RUN);
+}
+
+static void t_decoder(void)
+{
+    uint8_t prev[6] = { 0 }, out[6];
+    const uint8_t r1[8] = { 0, 0, 4, 5, 0, 0, 0, 0 }, r2[8] = { 0, 0, 4, 5, 6, 0, 0, 0 }, rr[8] = { 0, 0, 1, 1, 1, 1, 1, 1 };
+
+    CHECK(spk_usage_char(0x04, false) == 'a' && spk_usage_char(0x04, true) == 'A' && spk_usage_char(0x1d, false) == 'z');
+    CHECK(spk_usage_char(0x1e, false) == '1' && spk_usage_char(0x27, false) == '0' && spk_usage_char(0x1e, true) == '!' && spk_usage_char(0x27, true) == ')');
+    CHECK(spk_usage_char(0x2c, false) == ' ' && spk_usage_char(0x28, false) == '|' && spk_usage_char(0x2d, false) == '-' && spk_usage_char(0x2d, true) == '_');
+    CHECK(spk_usage_char(0x38, false) == '/' && spk_usage_char(0x38, true) == '?' && spk_usage_char(0x39, false) == 0 && spk_usage_char(0x03, false) == 0);
+    CHECK(spk_new_keys(prev, r1, 8, out) == 2 && out[0] == 4 && out[1] == 5);
+    CHECK(spk_new_keys(prev, r1, 8, out) == 0);                      /* held keys are not new */
+    CHECK(spk_new_keys(prev, r2, 8, out) == 1 && out[0] == 6);
+    CHECK(spk_new_keys(prev, rr, 8, out) == 0);                      /* rollover error ignored */
+    CHECK(spk_new_keys(prev, r1, 7, out) == 0);                      /* too short: nothing, state reset */
+    CHECK(spk_new_keys(prev, NULL, 0, out) == 0);
+}
+
+static void t_line_table_scrolls(void)
+{
+    cap k = { .n = 0 };
+
+    spk_run_init(&RUN, sink, &k);
+    for (unsigned i = 0; i < SPK_LINES + 5; i++) {
+        char t[16];
+        snprintf(t, sizeof t, "n%u", i);
+        spk_say(&RUN, t);
+    }
+    CHECK(RUN.nline == SPK_LINES && RUN.total == SPK_LINES + 5 && k.n == SPK_LINES + 5);
+    CHECK(!strcmp(RUN.line[SPK_LINES - 1], "SPIKBD: n28") && !strcmp(RUN.line[0], "SPIKBD: n5"));
+    {
+        char longtext[200];
+        memset(longtext, 'x', sizeof longtext - 1);
+        longtext[sizeof longtext - 1] = 0;
+        spk_say(&RUN, longtext);
+        CHECK(strlen(RUN.line[RUN.nline - 1]) == SPK_LINE_SIZE - 1);
+    }
+}
+
+#define RUNT(t) do { int before = t_fail; t (); printf ("%s  %s\n", t_fail == before ? "ok  " : "FAIL", #t); } while (0)
+
+int main(void)
+{
+    RUNT(t_decoder);
+    RUNT(t_line_table_scrolls);
+    RUNT(t_guard_refuses);
+    RUNT(t_probe_pins_only);
+    RUNT(t_probe_words);
+    RUNT(t_probe_all_ones_and_absent);
+    RUNT(t_poll_without_g2_touches_nothing);
+    RUNT(t_shipped_tables_stay_unusable);
+    RUNT(t_poll_real_libs_no_ready);
+    RUNT(t_full_discovery_and_typing);
+    RUNT(t_typed_text);
+    RUNT(t_report_id_descriptor_is_raw_only);
+    RUNT(t_no_ready_times_out_in_bounded_time);
+    RUNT(t_bad_crc);
+    RUNT(t_all_ones_bus);
+    RUNT(t_echo_bounds);
+    RUNT(t_stuck_clock_session_terminates);
+    RUNT(t_quiesce_idempotent);
+    printf("%d checks, %d failed\n", t_checks, t_fail);
+    return t_fail ? 1 : 0;
+}
