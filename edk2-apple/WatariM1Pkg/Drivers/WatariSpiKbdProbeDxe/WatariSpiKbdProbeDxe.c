@@ -78,10 +78,10 @@ STATIC CHAR8                           mFooter[SPK_LINE_SIZE];
 STATIC CONST CHAR8                     *mTitle = "WATARI SPI KBD";
 STATIC UINT64                          mT0;
 
-STATIC UINT32 Rd (VOID *C, UINT64 Off)  { return MmioRead32 (((WIN_CTX *)C)->Base + (UINTN)Off); }
-STATIC VOID   Wr (VOID *C, UINT64 Off, UINT32 V)  { MmioWrite32 (((WIN_CTX *)C)->Base + (UINTN)Off, V); ArmDataSynchronizationBarrier (); }
-STATIC UINT64 NowUs (VOID *C)  { return GetTimeInNanoSecond (GetPerformanceCounter ()) / 1000; }
-STATIC VOID   StallUs (VOID *C, UINT32 Us)  { gBS->Stall (Us); }
+STATIC uint32_t Rd (VOID *C, uint64_t Off)  { return MmioRead32 (((WIN_CTX *)C)->Base + (UINTN)Off); }
+STATIC VOID   Wr (VOID *C, uint64_t Off, uint32_t V)  { MmioWrite32 (((WIN_CTX *)C)->Base + (UINTN)Off, V); ArmDataSynchronizationBarrier (); }
+STATIC uint64_t NowUs (VOID *C)  { return GetTimeInNanoSecond (GetPerformanceCounter ()) / 1000; }
+STATIC VOID   StallUs (VOID *C, uint32_t Us)  { gBS->Stall (Us); }
 
 /* Repaint the block from the run's lines (+ the typed and the report lines while echoing). */
 STATIC
