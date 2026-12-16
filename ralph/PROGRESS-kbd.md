@@ -3,7 +3,7 @@
 
 ## HANDOFF
 Session: end 08:50, last: no (session A of 2026-12-16, started 03:30; no lock was left by the previous one).
-**Now:** N-0, N-0b, B-1, N-1, N-2, N-4 done and merged. **N-5 started** (bench model of the SPI3 controller and a fake keyboard; its author must not read `drivers/spi-hid` or the probe driver), branch `n5-bench` (pushed as `ralph/kbd-night-n5`). Then N-9 keyboard part, N-6, N-7, N-8.
+**Now:** N-0, N-0b, B-1, N-1, N-2, N-4 done and merged. **N-5** on `ralph/kbd-night-n5` (492510d, not merged): the model works, `run-spi-kbd.sh all` 37/37 per its author, and the test firmware discovers the fake keyboard and echoes "watari boot" on the panel (screenshot read by Opus, `$WATARI_DATA/run/spi-kbd/s9-echo-20261216T044623Z/screen-hold.png`). Author is adding the missing S2/S3/S7/S8 checks; then review, merge, tick. Finding to fix after it: the echo decodes only the 8-byte boot layout, a keyboard with Report IDs shows raw bytes only. QEMU image `/private/tmp/work-n5.sparseimage` (internal disk, lost at reboot; rebuild 4 min). Then N-9 keyboard part, N-6, N-7, N-8.
 
 **USB stick "BARTO" (Marco, 2026-12-15 evening):** plugged into the Mac for tests. Marco: it is empty, "puoi scriverci e fare quello che vuoi su BARTO", so writing, formatting and repartitioning it are allowed. Only BARTO: right before every write to a raw device, resolve the disk again from the volume name (`diskutil info /Volumes/BARTO`, external, USB, size as expected) and never reuse an old disk number, because Arthur and the Time Machine disk are plugged in too. If the name is gone after a format, stop unless the disk is identified beyond doubt. The keyboard tasks do not need it; track order is unchanged.
 
