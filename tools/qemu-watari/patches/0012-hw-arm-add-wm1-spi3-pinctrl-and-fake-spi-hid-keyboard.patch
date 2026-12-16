@@ -1,0 +1,1792 @@
+Subject: [PATCH 12/12] hw/arm: wm1-spi (SPI3 at 0x23510c000, two Apple GPIO pin controllers, a fake SPI HID keyboard behind CS 0), wm1-spi=on (m1-like bench, HF-64 to HF-77)
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+diff -urN a/hw/arm/meson.build b/hw/arm/meson.build
+--- a/hw/arm/meson.build
++++ b/hw/arm/meson.build
+@@ -2,7 +2,8 @@
+ arm_common_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('virt.c'))
+ arm_common_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('watari_m1_var.c', 'watari_m1_sysregs.c',
+                                                                  'watari_m1_hub.c', 'watari_m1_uart.c', 'watari_m1_wdt.c',
+-                                                                 'watari_m1_dart.c', 'watari_m1_dwc3.c'))
++                                                                 'watari_m1_dart.c', 'watari_m1_dwc3.c',
++                                                                 'watari_m1_spi.c'))
+ arm_common_ss.add(when: 'CONFIG_ACPI', if_true: files('virt-acpi-build.c'))
+ arm_common_ss.add(when: 'CONFIG_DIGIC', if_true: files('digic_boards.c'))
+ arm_common_ss.add(when: 'CONFIG_EMCRAFT_SF2', if_true: files('msf2-som.c'))
+diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
+--- a/hw/arm/virt.c
++++ b/hw/arm/virt.c
+@@ -72,6 +72,7 @@
+ #include "hw/intc/watari_aic.h"
+ #include "hw/arm/watari_m1.h"
+ #include "hw/arm/watari_m1_usb.h"
++#include "hw/arm/watari_m1_spi.h"
+ #include "hw/core/or-irq.h"
+ #include "hw/core/irq.h"
+ #include "kvm_arm.h"
+@@ -1307,6 +1308,18 @@
+ #define WM1_DART0_BASE 0x382f00000ULL
+ #define WM1_DART1_BASE 0x382f80000ULL
+ #define WM1_DART_IRQ   781
++/* HF-64, HF-70: SPI3 (AIC 617), pinctrl_ap (group lines AIC 190..196) and pinctrl_nub (AIC 330..336) of the t8103 */
++#define WM1_SPI3_BASE      0x23510c000ULL
++#define WM1_SPI3_IRQ       617
++#define WM1_PIN_AP_BASE    0x23c100000ULL
++#define WM1_PIN_AP_SIZE    0x100000
++#define WM1_PIN_AP_NPINS   212
++#define WM1_PIN_AP_IRQ     190
++#define WM1_PIN_NUB_BASE   0x23d1f0000ULL
++#define WM1_PIN_NUB_SIZE   0x4000
++#define WM1_PIN_NUB_NPINS  23
++#define WM1_PIN_NUB_IRQ    330
++#define WM1_READY_PIN      13
+ enum {
+     AIC_ROUTE_RTC   = 1 << 0,
+     AIC_ROUTE_UART0 = 1 << 1,
+@@ -3107,6 +3120,10 @@
+         error_report("wm1-usb=on needs m1-like=on");
+         exit(1);
+     }
++    if (vms->wm1_spi && !vms->m1_like) {
++        error_report("wm1-spi=on needs m1-like=on");
++        exit(1);
++    }
+ }
+ 
+ /* The S5L UART takes the first -serial; the watchdog maps "reboot" to a guest reset (HF-36, HF-37). */
+@@ -3155,6 +3172,40 @@
+     sysbus_connect_irq(SYS_BUS_DEVICE(dwc3), 0, qdev_get_gpio_in(vms->aic_dev, WM1_DWC3_IRQ));
+ }
+ 
++/* SPI3, the two GPIO pin controllers and the fake SPI HID keyboard (HF-64 to HF-77). */
++static void wm1_create_spi(VirtMachineState *vms)
++{
++    DeviceState *pin[2], *spi;
++    static const hwaddr pin_base[2] = { WM1_PIN_AP_BASE, WM1_PIN_NUB_BASE };
++    static const uint32_t pin_size[2] = { WM1_PIN_AP_SIZE, WM1_PIN_NUB_SIZE };
++    static const uint32_t pin_npins[2] = { WM1_PIN_AP_NPINS, WM1_PIN_NUB_NPINS };
++    static const int pin_irq[2] = { WM1_PIN_AP_IRQ, WM1_PIN_NUB_IRQ };
++
++    WM1_FACT("HF-70");
++    for (int i = 0; i < 2; i++) {
++        pin[i] = qdev_new(TYPE_WM1_PIN);
++        qdev_prop_set_uint32(pin[i], "npins", pin_npins[i]);
++        qdev_prop_set_uint32(pin[i], "size", pin_size[i]);
++        qdev_prop_set_uint32(pin[i], "instance", i);
++        if (i == 1 && wm1_var("HF-73") == 0) {
++            qdev_prop_set_int32(pin[i], "idle-high", WM1_READY_PIN);   /* active-low ready line idles high */
++        }
++        sysbus_realize_and_unref(SYS_BUS_DEVICE(pin[i]), &error_fatal);
++        sysbus_mmio_map(SYS_BUS_DEVICE(pin[i]), 0, pin_base[i]);
++        for (int g = 0; g < WM1_PIN_GROUPS; g++) {
++            sysbus_connect_irq(SYS_BUS_DEVICE(pin[i]), g, qdev_get_gpio_in(vms->aic_dev, pin_irq[i] + g));
++        }
++    }
++    WM1_FACT("HF-64");
++    spi = qdev_new(TYPE_WM1_SPI);
++    qdev_prop_set_bit(spi, "stress", vms->wm1_spi_stress);
++    object_property_set_link(OBJECT(spi), "pin-ap", OBJECT(pin[0]), &error_fatal);
++    object_property_set_link(OBJECT(spi), "pin-nub", OBJECT(pin[1]), &error_fatal);
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(spi), &error_fatal);
++    sysbus_mmio_map(SYS_BUS_DEVICE(spi), 0, WM1_SPI3_BASE);
++    sysbus_connect_irq(SYS_BUS_DEVICE(spi), 0, qdev_get_gpio_in(vms->aic_dev, WM1_SPI3_IRQ));
++}
++
+ static void machvirt_init(MachineState *machine)
+ {
+     VirtMachineState *vms = VIRT_MACHINE(machine);
+@@ -3492,6 +3543,9 @@
+         if (vms->wm1_usb) {
+             wm1_create_usb(vms);
+         }
++        if (vms->wm1_spi) {
++            wm1_create_spi(vms);
++        }
+     } else {
+         create_uart(vms, VIRT_UART0, sysmem, serial_hd(0), false);
+     }
+@@ -4046,6 +4100,26 @@
+     VIRT_MACHINE(obj)->wm1_usb = value;
+ }
+ 
++static bool virt_get_wm1_spi(Object *obj, Error **errp)
++{
++    return VIRT_MACHINE(obj)->wm1_spi;
++}
++
++static void virt_set_wm1_spi(Object *obj, bool value, Error **errp)
++{
++    VIRT_MACHINE(obj)->wm1_spi = value;
++}
++
++static bool virt_get_wm1_spi_stress(Object *obj, Error **errp)
++{
++    return VIRT_MACHINE(obj)->wm1_spi_stress;
++}
++
++static void virt_set_wm1_spi_stress(Object *obj, bool value, Error **errp)
++{
++    VIRT_MACHINE(obj)->wm1_spi_stress = value;
++}
++
+ static bool virt_get_aic(Object *obj, Error **errp)
+ {
+     VirtMachineState *vms = VIRT_MACHINE(obj);
+@@ -4745,6 +4819,10 @@
+     object_class_property_set_description(oc, "wm1-trace", "Watari: print WM1-TRACE lines");
+     object_class_property_add_bool(oc, "wm1-usb", virt_get_wm1_usb, virt_set_wm1_usb);
+     object_class_property_set_description(oc, "wm1-usb", "Watari: the DARTs and the DWC3/xHCI of USB controller 0 (m1-like only)");
++    object_class_property_add_bool(oc, "wm1-spi", virt_get_wm1_spi, virt_set_wm1_spi);
++    object_class_property_add_bool(oc, "wm1-spi-stress", virt_get_wm1_spi_stress, virt_set_wm1_spi_stress);
++    object_class_property_set_description(oc, "wm1-spi-stress", "Watari: drive the SPI3 line and group line 0 of both pin controllers 10000 times, then hold them high (S8)");
++    object_class_property_set_description(oc, "wm1-spi", "Watari: SPI3, the two GPIO pin controllers and a fake SPI HID keyboard (m1-like only)");
+ 
+     object_class_property_add_bool(oc, "aic", virt_get_aic, virt_set_aic);
+     object_class_property_set_description(oc, "aic",
+diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
+--- a/hw/arm/watari_m1_spi.c
++++ b/hw/arm/watari_m1_spi.c
+@@ -0,0 +1,1480 @@
++/*
++ * Watari m1-like bench: wm1-spi (patch 0012). Three devices of the t8103 (j293):
++ *  - watari-spi3: the Apple SPI controller at 0x2_3510_c000 (window 0x4000, AIC line 617, level high) (HF-64 to HF-69), and
++ *    behind its chip select 0 a fake Apple SPI HID transport device: keyboard, trackpad, management interface (HF-72 to HF-77);
++ *  - two watari-pinctrl: the Apple GPIO pin controllers pinctrl_ap (0x2_3c10_0000, 212 pins) and pinctrl_nub (0x2_3d1f_0000, 23 pins)
++ *    (HF-70, HF-71). Only two pins are wired to the fake device (enable = pinctrl_ap 195, ready = pinctrl_nub 13, HF-72, HF-73);
++ *    every other pin word is plain storage that logs its writes.
++ * Sources (public, read as facts, nothing copied): AsahiLinux/linux branch asahi, drivers/spi/spi-apple.c, drivers/pinctrl/pinctrl-apple-gpio.c,
++ * drivers/hid/spi-hid/spi-hid-apple-core.c and spi-hid-apple-of.c, arch/arm64/boot/dts/apple/t8103.dtsi and t8103-j293.dts.
++ *
++ * Time: all delays run on QEMU_CLOCK_VIRTUAL (the clock of the guest's generic timer), so a guest that obeys the chip select timing in
++ * its own virtual time passes. Not modelled: DMA mode of the controller, clock gating, the real analog behaviour of a violated CS time
++ * (the strict variant corrupts the transfer by a rule of this file, HF-69), the trackpad (descriptor only, no touch reports).
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "hw/arm/watari_m1.h"
++#include "hw/arm/watari_m1_spi.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "qemu/module.h"
++#include "qemu/timer.h"
++
++#define PIN_ENABLE        195          /* pinctrl_ap (HF-72) */
++#define PIN_READY         13           /* pinctrl_nub (HF-73) */
++
++#define R_CTRL            0x000
++#define R_CFG             0x004
++#define R_STATUS          0x008
++#define R_PIN             0x00c
++#define R_TXDATA          0x010
++#define R_RXDATA          0x020
++#define R_CLKDIV          0x030
++#define R_RXCNT           0x034
++#define R_WORD_DELAY      0x038
++#define R_TXCNT           0x04c
++#define R_FIFOSTAT        0x10c
++#define R_IE_XFER         0x130
++#define R_IF_XFER         0x134
++#define R_IE_FIFO         0x138
++#define R_IF_FIFO         0x13c
++#define R_SHIFTCFG        0x150
++#define R_PINCFG          0x154
++#define R_DELAY_PRE       0x160
++#define R_DELAY_POST      0x168
++
++#define CS_SETUP_NS       65000        /* t8103-j293.dts: spi-cs-setup-delay-ns (HF-69) */
++#define CS_HOLD_NS        65000
++#define CS_INACTIVE_NS    250000
++#define RWCHG_NS          200000       /* spi-hid-apple-core.c: SPI_RW_CHG_DELAY_US between the write packet and the status read */
++#define MS                1000000LL
++
++/* HF-76 variants (the order of the table in watari_m1_var.c) */
++enum { D_NORMAL, D_SILENT_BOOT, D_SILENT_INFO, D_SILENT_DESC, D_SILENT_ALL, D_UNRELATED, D_TYPE_MISMATCH, D_BAD_CRC_ONCE,
++       D_BAD_CRC_BOOT, D_TRUNC_DESC, D_OVERSIZE_DESC };
++
++static WM1PinState *wm1_pin_exit_dev[2];
++static bool wm1_pin_atexit;
++static WM1SpiState *wm1_spi_exit_dev;
++
++static int64_t vnow(void)
++{
++    return qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++}
++
++static void G_GNUC_PRINTF(1, 2) ev(const char *fmt, ...)
++{
++    va_list ap;
++
++    if (!wm1_trace_enabled()) {
++        return;
++    }
++    fputs("WM1-SPIDEV ", stderr);
++    va_start(ap, fmt);
++    vfprintf(stderr, fmt, ap);
++    va_end(ap);
++    fputc('\n', stderr);
++}
++
++static void put16(uint8_t *p, unsigned v)
++{
++    p[0] = v & 0xff;
++    p[1] = (v >> 8) & 0xff;
++}
++
++static unsigned get16(const uint8_t *p)
++{
++    return p[0] | (p[1] << 8);
++}
++
++/* ===================================================================== pin controller (HF-70, HF-71) */
++
++static unsigned pin_mode(uint32_t w)
++{
++    return (w >> 1) & 7;
++}
++
++static unsigned pin_grp(uint32_t w)
++{
++    return (w >> 16) & 7;
++}
++
++bool wm1_pin_get_level(WM1PinState *s, unsigned n)
++{
++    uint32_t w = s->regs[n];
++
++    return pin_mode(w) == 1 ? (w & 1) : s->ext[n];
++}
++
++/* Is the level condition of the pin's interrupt mode true (modes 2 = high, 3 = low)? */
++static bool pin_cond(WM1PinState *s, unsigned n)
++{
++    unsigned mode = pin_mode(s->regs[n]);
++    bool lvl = wm1_pin_get_level(s, n);
++
++    return (mode == 2 && lvl) || (mode == 3 && !lvl);
++}
++
++static bool pin_status(WM1PinState *s, unsigned n)
++{
++    unsigned mode = pin_mode(s->regs[n]);
++
++    if (mode < 2 || mode > 6) {
++        return false;
++    }
++    if ((mode == 2 || mode == 3) && wm1_var("HF-71") == 0) {
++        return pin_cond(s, n);                     /* follows-level */
++    }
++    return s->latch[n];
++}
++
++static void pin_update_irq(WM1PinState *s)
++{
++    bool line[WM1_PIN_GROUPS] = { false };
++
++    for (unsigned n = 0; n < s->npins; n++) {
++        unsigned g = pin_grp(s->regs[n]);
++
++        if (g < WM1_PIN_GROUPS && pin_status(s, n)) {
++            line[g] = true;
++        }
++    }
++    for (unsigned g = 0; g < WM1_PIN_GROUPS; g++) {
++        if (line[g] != s->line[g]) {
++            s->line[g] = line[g];
++            qemu_set_irq(s->irq[g], line[g]);
++        }
++    }
++}
++
++static void pin_change(WM1PinState *s, unsigned n, bool old, bool new)
++{
++    unsigned mode = pin_mode(s->regs[n]);
++
++    if (old == new) {
++        return;
++    }
++    WM1_FACT("HF-71");
++    wm1_hyp("HF-71");
++    if ((mode == 4 && new) || (mode == 5 && !new) || mode == 6) {
++        s->latch[n] = 1;
++    }
++    if (wm1_var("HF-71") == 1 && ((mode == 2 && new) || (mode == 3 && !new))) {
++        s->latch[n] = 1;                           /* latched variant: the level modes latch too */
++    }
++}
++
++void wm1_pin_set_ext(WM1PinState *s, unsigned n, bool level)
++{
++    bool old = wm1_pin_get_level(s, n);
++
++    s->ext[n] = level;
++    pin_change(s, n, old, wm1_pin_get_level(s, n));
++    pin_update_irq(s);
++}
++
++static uint64_t wm1_pin_read(void *opaque, hwaddr off, unsigned size)
++{
++    WM1PinState *s = opaque;
++    unsigned idx = off >> 2;
++    uint32_t v;
++
++    WM1_FACT("HF-70");
++    if (idx < s->npins) {
++        v = s->regs[idx];
++        if (s->instance == 1 && idx == PIN_READY && !(v & (1u << 9)) && pin_mode(v) != 1) {
++            s->n_read_noinen++;                    /* HF-79: the ready pin is read with INPUT_ENABLE clear (report only) */
++        }
++        if (pin_mode(v) != 1) {
++            v = (v & ~1u) | s->ext[idx];           /* an input pin shows the line, an output pin its stored data */
++        }
++    } else if (off >= 0x800 && off < 0x800 + 0x40 * WM1_PIN_GROUPS) {
++        unsigned g = (off - 0x800) / 0x40, word = ((off - 0x800) % 0x40) / 4;
++
++        v = 0;
++        for (unsigned b = 0; b < 32; b++) {
++            unsigned n = word * 32 + b;
++
++            if (n < s->npins && pin_grp(s->regs[n]) == g && pin_status(s, n)) {
++                v |= 1u << b;
++            }
++        }
++    } else {
++        v = s->regs[idx];
++    }
++    return (v >> ((off & 3) * 8)) & (size == 4 ? 0xffffffffu : (1u << (size * 8)) - 1);
++}
++
++static void wm1_pin_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
++{
++    WM1PinState *s = opaque;
++    unsigned idx = (off & ~3ULL) >> 2;
++    uint32_t v = val;
++
++    WM1_FACT("HF-70");
++    s->n_write++;
++    if (wm1_trace_enabled()) {
++        fprintf(stderr, "WM1-PIN%s W off=0x%05" PRIx64 " val=0x%08x\n", s->instance ? "NUB" : "AP", (uint64_t)off, v);
++    }
++    if (size < 4) {                                /* sub-word store: merge into the word */
++        uint32_t mask = ((1u << (size * 8)) - 1) << ((off & 3) * 8);
++
++        v = (s->regs[idx] & ~mask) | ((v << ((off & 3) * 8)) & mask);
++    }
++    if (idx < s->npins) {
++        bool old = wm1_pin_get_level(s, idx);
++
++        s->regs[idx] = v;
++        pin_change(s, idx, old, wm1_pin_get_level(s, idx));
++        if (wm1_var("HF-71") == 1 && pin_cond(s, idx)) {
++            s->latch[idx] = 1;
++        }
++        if (pin_mode(v) < 2 || pin_mode(v) > 6) {
++            s->latch[idx] = 0;
++        }
++        pin_update_irq(s);
++        if (s->notify) {
++            s->notify(s->notify_opaque, idx);
++        }
++        return;
++    }
++    if (off >= 0x800 && off < 0x800 + 0x40 * WM1_PIN_GROUPS) {
++        unsigned g = (off - 0x800) / 0x40, word = ((off - 0x800) % 0x40) / 4;
++
++        for (unsigned b = 0; b < 32; b++) {        /* write-one-to-clear; a level that still holds stays (follows-level) */
++            unsigned n = word * 32 + b;
++
++            if ((v >> b) & 1 && n < s->npins && pin_grp(s->regs[n]) == g) {
++                s->latch[n] = 0;
++            }
++        }
++        pin_update_irq(s);
++        return;
++    }
++    s->regs[idx] = v;
++}
++
++static const MemoryRegionOps wm1_pin_ops = {
++    .read = wm1_pin_read,
++    .write = wm1_pin_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = { .min_access_size = 1, .max_access_size = 4 },
++    .impl = { .min_access_size = 1, .max_access_size = 4 },
++};
++
++static void wm1_pin_print_counters(void)
++{
++    for (int i = 0; i < 2; i++) {
++        if (wm1_pin_exit_dev[i]) {
++            fprintf(stderr, "WM1-PIN%s writes=%" PRIu64 " npins=%u reads_without_input_enable=%" PRIu64 "\n", i ? "NUB" : "AP",
++                    wm1_pin_exit_dev[i]->n_write, wm1_pin_exit_dev[i]->npins, wm1_pin_exit_dev[i]->n_read_noinen);
++        }
++    }
++}
++
++static void wm1_pin_reset(DeviceState *dev)
++{
++    WM1PinState *s = WM1_PIN(dev);
++
++    memset(s->regs, 0, s->size);
++    memset(s->latch, 0, sizeof(s->latch));
++    memset(s->ext, 0, sizeof(s->ext));
++    if (s->idle_high >= 0 && (unsigned)s->idle_high < s->npins) {
++        s->ext[s->idle_high] = 1;                  /* the ready line idles high when it is active low: the board's pull-up */
++    }
++    s->n_write = s->n_read_noinen = 0;
++    pin_update_irq(s);
++}
++
++static void wm1_pin_realize(DeviceState *dev, Error **errp)
++{
++    WM1PinState *s = WM1_PIN(dev);
++    SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
++
++    if (!s->npins || s->npins > WM1_PIN_MAX || !s->size || s->size % 4 || s->instance > 1) {
++        error_setg(errp, "watari-pinctrl: bad npins, size or instance");
++        return;
++    }
++    s->regs = g_new0(uint32_t, s->size / 4);
++    memory_region_init_io(&s->iomem, OBJECT(dev), &wm1_pin_ops, s, "watari-pinctrl", s->size);
++    sysbus_init_mmio(sbd, &s->iomem);
++    for (int g = 0; g < WM1_PIN_GROUPS; g++) {
++        sysbus_init_irq(sbd, &s->irq[g]);
++    }
++    wm1_pin_exit_dev[s->instance] = s;
++    if (!wm1_pin_atexit) {
++        wm1_pin_atexit = true;
++        atexit(wm1_pin_print_counters);
++    }
++}
++
++static const Property wm1_pin_properties[] = {
++    DEFINE_PROP_UINT32("npins", WM1PinState, npins, 0),
++    DEFINE_PROP_UINT32("size", WM1PinState, size, 0),
++    DEFINE_PROP_UINT32("instance", WM1PinState, instance, 0),
++    DEFINE_PROP_INT32("idle-high", WM1PinState, idle_high, -1),
++};
++
++static void wm1_pin_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = wm1_pin_realize;
++    device_class_set_legacy_reset(dc, wm1_pin_reset);
++    device_class_set_props(dc, wm1_pin_properties);
++    dc->desc = "Watari Apple GPIO pin controller (m1-like bench)";
++    dc->user_creatable = false;
++}
++
++static const TypeInfo wm1_pin_info = {
++    .name = TYPE_WM1_PIN,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(WM1PinState),
++    .class_init = wm1_pin_class_init,
++};
++
++/* ===================================================================== the fake HID keyboard (HF-72 to HF-77) */
++
++static uint16_t wm1_crc16(const uint8_t *p, size_t n)
++{
++    int v = wm1_var("HF-75");                      /* arc (Linux crc16, init 0) / xmodem / modbus */
++    uint16_t crc = v == 2 ? 0xffff : 0;
++
++    WM1_FACT("HF-75");
++    for (size_t i = 0; i < n; i++) {
++        if (v == 1) {
++            crc ^= (uint16_t)p[i] << 8;
++            for (int b = 0; b < 8; b++) {
++                crc = (crc & 0x8000) ? (crc << 1) ^ 0x1021 : crc << 1;
++            }
++        } else {
++            crc ^= p[i];
++            for (int b = 0; b < 8; b++) {
++                crc = (crc & 1) ? (crc >> 1) ^ 0xa001 : crc >> 1;
++            }
++        }
++    }
++    return crc;
++}
++
++static int64_t t_mult(void)
++{
++    WM1_FACT("HF-77");
++    wm1_hyp("HF-77");
++    return wm1_var("HF-77") == 1 ? 10 : 1;         /* slow: every delay of the fake device times 10 */
++}
++
++static bool ready_level(bool asserted)
++{
++    return wm1_var("HF-73") == 0 ? !asserted : asserted;   /* active-low (the DTS: IRQ_TYPE_LEVEL_LOW) / active-high */
++}
++
++static void dev_update_ready(WM1SpiState *s)
++{
++    int64_t now = vnow();
++    bool asserted = s->powered && s->q_len > 0 && !(s->cs && s->cur_valid) && now >= s->hold_until;
++
++    WM1_FACT("HF-73");
++    wm1_hyp("HF-73");
++    if (s->powered && s->q_len > 0 && now < s->hold_until) {
++        timer_mod(s->ready_timer, s->hold_until);
++    }
++    wm1_pin_set_ext(s->pin_nub, PIN_READY, ready_level(asserted));
++}
++
++static void ready_cb(void *opaque)
++{
++    dev_update_ready(opaque);
++}
++
++static void dev_put_packet(WM1SpiState *s, uint8_t flags, uint8_t device, unsigned offset, unsigned remain,
++                           const uint8_t *data, unsigned len, bool corrupt)
++{
++    WM1SpiPkt *p;
++    uint16_t crc;
++
++    if (s->q_len >= WM1_SPI_Q_MAX) {
++        s->n_q_full++;
++        return;
++    }
++    p = &s->q[(s->q_head + s->q_len) % WM1_SPI_Q_MAX];
++    memset(p, 0, sizeof(*p));
++    p->b[0] = flags;
++    p->b[1] = device;
++    put16(p->b + 2, offset);
++    put16(p->b + 4, remain);
++    put16(p->b + 6, len);
++    memcpy(p->b + 8, data, len);
++    crc = wm1_crc16(p->b, 254);
++    put16(p->b + 254, corrupt ? crc ^ 0x0100 : crc);
++    s->q_len++;
++}
++
++/* One message (header, payload, message crc) split in packets of at most 246 data bytes (spi-hid-apple-core.c packet layout). */
++static void dev_put_msg(WM1SpiState *s, uint8_t flags, uint8_t device, uint8_t u0, uint8_t u1, uint8_t u2, uint8_t id,
++                        unsigned rsplen, const uint8_t *payload, unsigned plen, bool corrupt)
++{
++    uint8_t m[1100];
++    unsigned total = 8 + plen + 2;
++
++    g_assert(total <= sizeof(m));
++    m[0] = u0;
++    m[1] = u1;
++    m[2] = u2;
++    m[3] = id;
++    put16(m + 4, rsplen);
++    put16(m + 6, plen);
++    memcpy(m + 8, payload, plen);
++    put16(m + 8 + plen, wm1_crc16(m, 8 + plen));
++    for (unsigned off = 0; off < total;) {
++        unsigned n = MIN(total - off, 246u);
++
++        dev_put_packet(s, flags, device, off, total - off - n, m + off, n, corrupt && off == 0);
++        off += n;
++    }
++}
++
++static const uint8_t kbd_desc[] = {
++    0x05, 0x01, 0x09, 0x06, 0xa1, 0x01,            /* Generic Desktop, Keyboard, Application collection */
++    0x85, 0x01,                                    /* Report ID 1 */
++    0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7,            /* Keyboard page, modifiers E0..E7 */
++    0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,   /* 8 x 1 bit, Input (Data,Var,Abs) */
++    0x95, 0x01, 0x75, 0x08, 0x81, 0x01,            /* 1 x 8 bit, Input (Const) */
++    0x95, 0x05, 0x75, 0x01, 0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x91, 0x02,   /* 5 LEDs, Output */
++    0x95, 0x01, 0x75, 0x03, 0x91, 0x01,            /* 3 bits padding, Output (Const) */
++    0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x26, 0xff, 0x00,         /* 6 x 8 bit keys, 0..255 */
++    0x05, 0x07, 0x19, 0x00, 0x29, 0xff, 0x81, 0x00,                /* Input (Data,Array) */
++    0xc0,                                          /* End Collection */
++};
++
++/* HF-78 boot-8byte: the standard USB boot keyboard descriptor (no report id, 8-byte report) */
++static const uint8_t kbd_desc_boot[] = {
++    0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
++    0x95, 0x01, 0x75, 0x08, 0x81, 0x01, 0x95, 0x05, 0x75, 0x01, 0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x91, 0x02,
++    0x95, 0x01, 0x75, 0x03, 0x91, 0x01, 0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x65, 0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00,
++    0xc0,
++};
++
++static const uint8_t tp_desc[] = {
++    0x05, 0x01, 0x09, 0x02, 0xa1, 0x01,            /* Generic Desktop, Mouse, Application collection */
++    0x85, 0x02,                                    /* Report ID 2 */
++    0x09, 0x01, 0xa1, 0x00,                        /* Pointer, Physical collection */
++    0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02,   /* 3 buttons */
++    0x95, 0x01, 0x75, 0x05, 0x81, 0x01,            /* 5 bits padding */
++    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x02, 0x81, 0x06, /* X, Y relative */
++    0xc0, 0xc0,
++};
++
++static unsigned build_desc(uint8_t *o, unsigned i)
++{
++    int d = wm1_var("HF-76");
++    unsigned n;
++
++    if (i == 2) {
++        memcpy(o, tp_desc, sizeof(tp_desc));
++        return sizeof(tp_desc);
++    }
++    WM1_FACT("HF-78");
++    wm1_hyp("HF-78");
++    if (wm1_var("HF-78") == 1) {
++        n = sizeof(kbd_desc_boot);
++        memcpy(o, kbd_desc_boot, n);
++    } else {
++        n = sizeof(kbd_desc);
++        memcpy(o, kbd_desc, n);
++    }
++    if (d == D_TRUNC_DESC) {
++        return n - 2;                              /* ends inside the last Input item: framing valid, descriptor incomplete */
++    }
++    if (d == D_OVERSIZE_DESC) {
++        n--;                                       /* drop End Collection, pad with vendor feature items past 512 bytes */
++        while (n <= 512) {
++            static const uint8_t pad[7] = { 0x06, 0x00, 0xff, 0x09, 0x01, 0xb1, 0x02 };
++
++            memcpy(o + n, pad, 7);
++            n += 7;
++        }
++        o[n++] = 0xc0;
++    }
++    return n;
++}
++
++static unsigned build_devinfo(uint8_t *o)
++{
++    memset(o, 0, 56);
++    put16(o + 0, 1);
++    put16(o + 4, 3);                               /* three interfaces: management, keyboard, trackpad */
++    put16(o + 6, 0x05ac);
++    put16(o + 8, 0x0341);
++    put16(o + 10, 0x0100);
++    put16(o + 12, 24); put16(o + 14, 6);
++    put16(o + 16, 30); put16(o + 18, 18);
++    put16(o + 20, 48); put16(o + 22, 8);
++    memcpy(o + 24, "Watari", 6);
++    memcpy(o + 30, "SPI bench keyboard", 18);
++    memcpy(o + 48, "WM1-0001", 8);
++    return 56;
++}
++
++static unsigned build_ifinfo(uint8_t *o, unsigned i)
++{
++    static const char *const names[3] = { "Management", "Keyboard / Boot", "Trackpad" };
++    static const uint16_t in[3] = { 0x20, 9, 4 }, out[3] = { 0x20, 2, 0 };
++    unsigned nl = strlen(names[i]);
++
++    memset(o, 0, 16);
++    o[1] = i;
++    put16(o + 6, in[i]);
++    put16(o + 8, out[i]);
++    put16(o + 10, in[i]);
++    put16(o + 12, 16);
++    put16(o + 14, nl);
++    memcpy(o + 16, names[i], nl);
++    return 16 + nl;
++}
++
++static void dev_reply(WM1SpiState *s, uint8_t device, uint8_t u0, uint8_t u1, uint8_t u2, uint8_t id, unsigned rsplen,
++                      const uint8_t *payload, unsigned plen)
++{
++    int d = wm1_var("HF-76");
++    bool corrupt = false;
++
++    if (d == D_UNRELATED) {                        /* an unrelated packet first: a management status message */
++        static const uint8_t st[5] = { 0xe0, 0, 0, 0, 0 };
++
++        dev_put_msg(s, 0x20, 0, 0x10, 0xe0, 0, s->out_id++, 0, st, 5, false);
++    }
++    if (d == D_TYPE_MISMATCH) {
++        u0 += 1;                                   /* a reply with other type bytes */
++    }
++    if (d == D_BAD_CRC_ONCE && !s->bad_crc_done) {
++        corrupt = true;
++        s->bad_crc_done = true;
++    }
++    dev_put_msg(s, 0x40, device, u0, u1, u2, id, rsplen, payload, plen, corrupt);
++    s->n_reply++;
++    s->hold_until = vnow() + 1 * MS * t_mult();
++}
++
++static void dev_arm_typing(WM1SpiState *s)
++{
++    if (s->kbd_served && !s->typing) {
++        timer_mod(s->type_timer, vnow() + 30 * MS * t_mult());
++    }
++}
++
++static void dev_handle_request(WM1SpiState *s, const uint8_t *p)
++{
++    int d = wm1_var("HF-76");
++    unsigned len, plen;
++    const uint8_t *m;
++    uint8_t u0, u1, u2, id, buf[1100];
++    unsigned rsplen, n;
++
++    WM1_FACT("HF-74");
++    if (wm1_crc16(p, 254) != get16(p + 254)) {
++        s->n_bad_crc_rx++;
++        ev("request dropped: packet crc");
++        return;
++    }
++    len = get16(p + 6);
++    if (p[0] != 0x40 || len < 10 || len > 246) {
++        s->n_bad_crc_rx++;
++        ev("request dropped: flags=0x%02x len=%u", p[0], len);
++        return;
++    }
++    m = p + 8;
++    plen = get16(m + 6);
++    if (plen + 10 > len || wm1_crc16(m, 8 + plen) != get16(m + 8 + plen)) {
++        s->n_bad_crc_rx++;
++        ev("request dropped: message crc");
++        return;
++    }
++    u0 = m[0]; u1 = m[1]; u2 = m[2]; id = m[3]; rsplen = get16(m + 4);
++    WM1_FACT("HF-79");
++    {
++        bool bad = get16(p + 2) != 0 || get16(p + 4) != 0;
++
++        if (u0 == 0x20) {
++            bad = bad || p[1] != 0xd0;             /* info and descriptor requests go to device 0xd0 */
++        } else {
++            bad = bad || (p[1] != 1 && p[1] != 2); /* set/get report and output reports go to the interface */
++        }
++        if (bad) {
++            s->n_viol_req++;
++            ev("violation: request packet device=0x%02x offset=%u remain=%u", p[1], get16(p + 2), get16(p + 4));
++            if (wm1_var("HF-69") == 1) {
++                return;                            /* strict: not answered */
++            }
++        }
++    }
++    s->n_req++;
++    s->last_req = vnow();
++    ev("request dev=0x%02x type=%02x/%02x/%02x id=%u len=%u", p[1], u0, u1, u2, id, plen);
++    WM1_FACT("HF-76");
++    if (d == D_SILENT_ALL) {
++        return;
++    }
++    if (u0 == 0x20 && u1 == 0x01 && u2 == 0xd0) {
++        if (d != D_SILENT_INFO) {
++            n = build_devinfo(buf);
++            dev_reply(s, 0xd0, 0x20, 0x01, 0xd0, id, rsplen, buf, n);
++        }
++    } else if (u0 == 0x20 && u1 == 0x02 && u2 <= 2) {
++        n = build_ifinfo(buf, u2);
++        dev_reply(s, 0xd0, 0x20, 0x02, u2, id, rsplen, buf, n);
++    } else if (u0 == 0x20 && u1 == 0x10 && (u2 == 1 || u2 == 2)) {
++        if (d != D_SILENT_DESC) {
++            n = build_desc(buf, u2);
++            dev_reply(s, 0xd0, 0x20, 0x10, u2, id, rsplen, buf, n);
++            if (u2 == 1) {
++                s->kbd_served = true;
++            } else {
++                s->tp_served = true;
++            }
++        }
++    } else if (u0 == 0x51) {
++        s->n_led++;
++    } else if (u0 == 0x52) {
++        s->n_mtmode++;
++    } else if (u0 == 0x32) {
++        buf[0] = 0;
++        dev_reply(s, p[1], 0x32, u1, 0, id, rsplen, buf, 1);
++    } else {
++        s->n_unhandled++;
++    }
++    dev_arm_typing(s);
++}
++
++static void dev_reset_script(WM1SpiState *s)
++{
++    s->q_len = 0;
++    s->q_head = 0;
++    s->cur_valid = false;
++    s->status_pending = false;
++    s->req_valid = false;
++    s->bad_crc_done = false;
++    s->kbd_served = s->tp_served = s->typing = false;
++    s->type_pos = 0;
++    s->hold_until = 0;
++    s->out_id = 0;
++    timer_del(s->boot_timer);
++    timer_del(s->type_timer);
++    timer_del(s->ready_timer);
++}
++
++static void boot_cb(void *opaque)
++{
++    WM1SpiState *s = opaque;
++    static const uint8_t boot[4] = { 0xa0, 0x80, 0x00, 0x00 };   /* spi-hid-apple-core.c: spi_hid_apple_booted */
++    int d = wm1_var("HF-76");
++
++    if (!s->powered) {
++        return;
++    }
++    s->n_boot++;
++    if (d == D_SILENT_BOOT) {
++        ev("boot packet withheld (silent-boot)");
++        return;
++    }
++    dev_put_packet(s, 0x20, 0, 0, 0, boot, 4, d == D_BAD_CRC_BOOT);   /* bad-crc-boot: the packet crc is wrong, once per power-on */
++    s->hold_until = vnow();
++    ev("boot packet queued");
++    dev_update_ready(s);
++}
++
++static void type_cb(void *opaque)
++{
++    WM1SpiState *s = opaque;
++
++    if (!s->powered) {
++        return;
++    }
++    if (!s->typing) {
++        s->typing = true;
++        s->type_pos = 0;
++        ev("typing starts (%u reports)", s->type_n);
++    }
++    if (s->type_pos < s->type_n) {
++        dev_put_msg(s, 0x20, 1, 0x10, 0x01, 0x00, s->out_id++, 0, s->type_ev[s->type_pos], s->type_len, false);
++        s->type_pos++;
++        s->n_keys++;
++        s->hold_until = vnow();
++        dev_update_ready(s);
++        if (s->type_pos < s->type_n) {
++            timer_mod(s->type_timer, vnow() + 5 * MS * t_mult());
++        }
++    }
++}
++
++static void build_phrase(WM1SpiState *s)
++{
++    static const char phrase[] = "watari boot";
++    unsigned n = 0, o = wm1_var("HF-78") == 1 ? 0 : 1;   /* o = offset of the modifier byte: 1 after a report id */
++    unsigned usage[2 * sizeof(phrase)], nu = 0;
++
++    for (const char *c = phrase; *c; c++) {
++        usage[nu++] = *c == ' ' ? 0x2c : (*c >= 'a' && *c <= 'z') ? 0x04 + (*c - 'a') : 0;
++    }
++    usage[nu++] = 0x29;                            /* Esc ends the phrase */
++    s->type_len = 8 + o;                           /* [report id], modifiers, reserved, six keys */
++    for (unsigned i = 0; i < nu; i++) {
++        memset(s->type_ev[n], 0, sizeof(s->type_ev[n]));
++        if (o) {
++            s->type_ev[n][0] = 1;
++        }
++        s->type_ev[n++][o + 2] = usage[i];         /* press */
++        memset(s->type_ev[n], 0, sizeof(s->type_ev[n]));
++        if (o) {
++            s->type_ev[n][0] = 1;
++        }
++        n++;                                       /* release */
++    }
++    s->type_n = n;
++}
++
++static void dev_power(WM1SpiState *s, bool on)
++{
++    if (on == s->powered) {
++        return;
++    }
++    WM1_FACT("HF-72");
++    WM1_FACT("HF-79");
++    if (on && s->t_off && vnow() - s->t_off < 5 * MS) {
++        s->n_viol_enable++;                        /* the driver holds the enable pin low 5 ms before the last rise */
++        ev("violation: enable low for %lld us < 5000", (long long)((vnow() - s->t_off) / 1000));
++        if (wm1_var("HF-69") == 1) {
++            return;                                /* strict: the device does not restart */
++        }
++    }
++    dev_reset_script(s);
++    s->powered = on;
++    if (!on) {
++        s->t_off = vnow();
++    }
++    if (on) {
++        s->n_power_on++;
++        timer_mod(s->boot_timer, vnow() + 20 * MS * t_mult());
++        ev("enable high: device restarts, boot packet in %lld ms", (long long)(20 * t_mult()));
++    } else {
++        s->n_power_off++;
++        ev("enable low: device off");
++    }
++    dev_update_ready(s);
++}
++
++static void dev_pin_notify(void *opaque, unsigned pin)
++{
++    WM1SpiState *s = opaque;
++
++    if (pin == PIN_ENABLE) {
++        dev_power(s, wm1_pin_get_level(s->pin_ap, PIN_ENABLE));
++    }
++}
++
++/* ---- chip select and transfer events from the controller ---- */
++
++static void dev_cs(WM1SpiState *s, bool asserted)
++{
++    int64_t now = vnow();
++
++    WM1_FACT("HF-69");
++    wm1_hyp("HF-69");
++    if (asserted == s->cs) {
++        return;
++    }
++    if (asserted) {
++        s->cs = true;
++        s->deaf = s->corrupt = s->hold_bad = false;
++        if (s->t_cs_deassert && now - s->t_cs_deassert < CS_INACTIVE_NS) {
++            s->n_viol_inactive++;
++            ev("CS violation: inactive %lld us < 250", (long long)((now - s->t_cs_deassert) / 1000));
++            if (wm1_var("HF-69") == 1) {
++                s->deaf = true;
++            }
++        }
++        s->t_cs_assert = now;
++        s->first_clock = -1;
++        s->status_pending = false;
++        s->cur_valid = false;
++        s->last_xfer_valid = false;
++        s->xmode = WX_NONE;
++        s->wlen = 0;
++        s->req_valid = false;
++        dev_update_ready(s);
++    } else {
++        bool strict = wm1_var("HF-69") == 1;
++        bool hold_bad = false;
++
++        if (s->last_xfer_valid && now - s->t_last_end < CS_HOLD_NS) {
++            s->n_viol_hold++;
++            ev("CS violation: hold %lld us < 65", (long long)((now - s->t_last_end) / 1000));
++            hold_bad = strict;
++        }
++        if (s->req_valid) {
++            if (s->deaf || hold_bad) {
++                s->n_dropped++;
++                ev("write packet lost");
++            } else {
++                dev_handle_request(s, s->req);
++            }
++            s->req_valid = false;
++        }
++        if (s->cur_valid) {
++            if (s->rpos < WM1_SPI_PKT) {
++                s->n_short_reads++;
++            }
++            if (hold_bad) {                        /* strict: the host did not get it, the packet stays queued */
++                s->q_head = (s->q_head + WM1_SPI_Q_MAX - 1) % WM1_SPI_Q_MAX;
++                s->q[s->q_head] = s->cur;
++                s->q_len++;
++            }
++            s->cur_valid = false;
++        }
++        s->cs = false;
++        s->t_cs_deassert = now;
++        s->hold_until = MAX(s->hold_until, now + 50000);
++        dev_update_ready(s);
++    }
++}
++
++static void dev_begin_read(WM1SpiState *s)
++{
++    bool asserted = s->powered && s->q_len > 0 && vnow() >= s->hold_until;
++
++    WM1_FACT("HF-79");
++    if (!asserted) {
++        s->n_viol_notready++;
++        ev("violation: packet read while the ready line is not asserted");
++        if (wm1_var("HF-69") == 1) {
++            s->xmode = WX_IDLE;                    /* strict: the device shows nothing */
++            return;
++        }
++    }
++    if (s->powered && s->q_len > 0) {
++        s->cur = s->q[s->q_head];
++        s->q_head = (s->q_head + 1) % WM1_SPI_Q_MAX;
++        s->q_len--;
++        s->cur_valid = true;
++        s->rpos = 0;
++        s->xmode = WX_READ;
++        s->n_reads++;
++        dev_update_ready(s);                       /* the line drops while the packet is taken */
++    } else {
++        s->xmode = WX_READ_EMPTY;
++        s->n_empty_reads++;
++    }
++}
++
++static void dev_begin(WM1SpiState *s, unsigned txw, unsigned rxw)
++{
++    int64_t now = vnow();
++
++    s->xmode = WX_NONE;
++    if (!s->cs) {
++        s->n_nocs_xfer++;
++        s->xmode = WX_IDLE;
++        return;
++    }
++    WM1_FACT("HF-79");
++    {
++        unsigned bits = (s->shiftcfg >> 16) & 0x3f, div = s->clkdiv;
++        bool bad_cfg = (s->cfg & (1u << 1)) || (s->cfg & (1u << 2)) || (s->cfg & (1u << 13)) || ((s->cfg >> 15) & 3) != 0 ||
++                       bits != 8;                  /* CPHA, CPOL, LSB first, word size: the DTS node asks for mode 0, MSB first, 8 bit */
++        bool bad_clk = div < 15 || div > 0x7ff;    /* 120 MHz / CLKDIV above the 8 MHz spi-max-frequency, or past the register maximum */
++
++        if (bad_cfg) {
++            s->n_viol_cfg++;
++            ev("violation: cfg=0x%08x shiftcfg=0x%08x (mode 0, MSB first, 8 bit expected)", s->cfg, s->shiftcfg);
++        }
++        if (bad_clk) {
++            s->n_viol_clk++;
++            ev("violation: clkdiv=%u (15..2047 expected)", div);
++        }
++        if ((bad_cfg || bad_clk) && wm1_var("HF-69") == 1) {
++            s->xmode = WX_IDLE;
++            if (txw && !rxw) {
++                s->status_pending = true;
++            }
++            return;
++        }
++    }
++    if (s->first_clock < 0) {
++        s->first_clock = now;
++        if (now - s->t_cs_assert < CS_SETUP_NS) {
++            s->n_viol_setup++;
++            ev("CS violation: setup %lld us < 65", (long long)((now - s->t_cs_assert) / 1000));
++            if (wm1_var("HF-69") == 1) {
++                s->corrupt = true;
++            }
++        }
++    }
++    if (s->deaf || s->corrupt) {
++        s->corrupt = false;                        /* only the first transfer of the assertion is lost */
++        s->xmode = WX_IDLE;
++        if (txw && !rxw) {
++            s->status_pending = true;
++        }
++        return;
++    }
++    if (txw && !rxw) {
++        s->xmode = WX_WRITE;
++        s->wlen = 0;
++    } else if (rxw && (!txw || s->status_pending)) {
++        /* the wire does not tell a read-only transfer from one that also clocks dummy bytes out: a transfer that follows a write
++         * packet in the same CS assertion is the status read, whatever its TX count */
++        if (s->status_pending) {
++            s->status_pending = false;
++            s->n_status_reads++;
++            s->rpos = 0;
++            if (s->last_xfer_valid && now - s->t_last_end < RWCHG_NS) {
++                s->n_viol_rwchg++;
++                ev("violation: write to status read gap %lld us < 200", (long long)((now - s->t_last_end) / 1000));
++                s->xmode = wm1_var("HF-69") == 1 ? WX_STATUS_BAD : WX_STATUS;
++            } else {
++                s->xmode = WX_STATUS;
++            }
++        } else {
++            dev_begin_read(s);
++        }
++    } else if (txw && rxw) {
++        s->xmode = WX_DUPLEX;
++    }
++}
++
++static uint8_t dev_byte(WM1SpiState *s, uint8_t mosi, unsigned idx)
++{
++    static const uint8_t status[4] = { 0xac, 0x27, 0x68, 0xd5 };   /* spi_hid_apple_status_ok */
++
++    if (s->xmode == WX_DUPLEX && idx == 0) {
++        if (mosi == 0x40) {
++            s->xmode = WX_WRITE;
++            s->wlen = 0;
++        } else {
++            dev_begin_read(s);
++        }
++    }
++    switch (s->xmode) {
++    case WX_WRITE:
++        if (s->wlen < WM1_SPI_PKT) {
++            s->wbuf[s->wlen++] = mosi;
++        }
++        return 0;
++    case WX_READ:
++        return s->cur_valid && s->rpos < WM1_SPI_PKT ? s->cur.b[s->rpos++] : 0;
++    case WX_STATUS:
++        return idx < 4 ? status[idx] : 0;
++    case WX_STATUS_BAD:
++        return 0;
++    case WX_READ_EMPTY:
++        return 0;
++    default:
++        return 0xff;
++    }
++}
++
++static void dev_end(WM1SpiState *s)
++{
++    if (s->xmode == WX_WRITE) {
++        if (s->wlen == WM1_SPI_PKT) {
++            memcpy(s->req, s->wbuf, WM1_SPI_PKT);
++            s->req_valid = true;
++        } else {
++            s->n_short_writes++;
++        }
++        s->status_pending = true;
++    }
++    s->t_last_end = vnow();
++    s->last_xfer_valid = true;
++    s->xmode = s->xmode == WX_READ ? WX_READ : WX_NONE;
++}
++
++/* ===================================================================== the controller (HF-64 to HF-69) */
++
++static unsigned spi_thr(WM1SpiState *s)
++{
++    switch ((s->cfg >> 17) & 3) {
++    case 0:
++        return 8;
++    case 1:
++        return 4;
++    default:
++        return 1;
++    }
++}
++
++static uint32_t spi_if_fifo(WM1SpiState *s)
++{
++    unsigned thr = spi_thr(s);
++
++    WM1_FACT("HF-66");
++    wm1_hyp("HF-66");
++    return (s->rx_len >= thr ? 1u << 4 : 0) | (s->tx_len <= thr ? 1u << 5 : 0) |
++           (s->rx_len == s->depth ? 1u << 8 : 0) | (s->tx_len == 0 ? 1u << 9 : 0) | (s->err & 0x30000);
++}
++
++static void spi_update_irq(WM1SpiState *s)
++{
++    bool level = (spi_if_fifo(s) & s->ie_fifo) || (s->if_xfer & s->ie_xfer);
++
++    if (level != s->irq_level) {
++        s->irq_level = level;
++        if (level) {
++            s->n_irq_rise++;
++        }
++        qemu_set_irq(s->irq, level);
++    }
++}
++
++static int64_t spi_word_ns(WM1SpiState *s)
++{
++    unsigned bits = (s->shiftcfg >> 16) & 0x3f;
++    unsigned div = s->clkdiv ? s->clkdiv : 1;
++
++    if (!bits) {
++        bits = 8;
++    }
++    return MAX((int64_t)bits * div * 1000 / 120, 100);   /* refclk 120 MHz (clk_120m in t8103.dtsi) */
++}
++
++static void spi_complete(WM1SpiState *s)
++{
++    if (s->txw) {
++        s->if_xfer |= 1u << 1;
++    }
++    if (s->rxw) {
++        s->if_xfer |= 1u << 0;
++    }
++    s->xfer_active = false;
++    s->n_xfer_done++;
++    dev_end(s);
++    spi_update_irq(s);
++}
++
++static void spi_tick(void *opaque)
++{
++    WM1SpiState *s = opaque;
++    uint8_t mosi = 0, miso;
++
++    if (!s->run || !s->xfer_active) {
++        return;
++    }
++    if (wm1_var("HF-66") == 2 && s->rxw && s->idx == s->total - 1 && !s->early_done) {
++        /* early-rxcomplete: the completion flags rise before the last word is in the RX FIFO (the source notes the last word can come late) */
++        s->early_done = true;
++        s->if_xfer |= (s->txw ? 2u : 0) | 1u;
++        spi_update_irq(s);
++        timer_mod(s->shift_timer, vnow() + 4 * spi_word_ns(s));
++        return;
++    }
++    if (s->idx < s->txw && s->tx_len == 0) {
++        s->stalled = true;
++        s->n_tx_stall++;
++        return;
++    }
++    if (s->idx < s->rxw && s->rx_len >= s->depth) {
++        s->stalled = true;
++        return;
++    }
++    if (s->idx < s->txw) {
++        uint32_t w = s->tx[0];
++
++        memmove(s->tx, s->tx + 1, (--s->tx_len) * sizeof(s->tx[0]));
++        if (w > 0xff) {
++            s->n_wide_words++;
++        }
++        mosi = w & 0xff;
++        s->n_tx_words++;
++    }
++    miso = dev_byte(s, mosi, s->idx);
++    if (s->idx < s->rxw) {
++        s->rx[s->rx_len++] = miso;
++        s->n_rx_words++;
++    }
++    s->idx++;
++    if (s->idx >= s->total) {
++        spi_complete(s);
++    } else {
++        timer_mod(s->shift_timer, vnow() + spi_word_ns(s));
++    }
++    spi_update_irq(s);
++}
++
++static void spi_resume(WM1SpiState *s)
++{
++    if (s->xfer_active && s->stalled) {
++        s->stalled = false;
++        timer_mod(s->shift_timer, vnow() + spi_word_ns(s));
++    }
++}
++
++static void spi_start(WM1SpiState *s)
++{
++    WM1_FACT("HF-66");
++    wm1_hyp("HF-66");
++    s->txw = s->txcnt;
++    s->rxw = s->rxcnt;
++    s->early_done = false;
++    s->total = MAX(s->txw, s->rxw);
++    s->idx = 0;
++    s->stalled = false;
++    s->n_xfer++;
++    dev_begin(s, s->txw, s->rxw);
++    ev("transfer start tx=%u rx=%u", s->txw, s->rxw);
++    if (!s->total) {
++        s->xfer_active = false;
++        return;
++    }
++    s->xfer_active = true;
++    if (wm1_var("HF-66") == 1) {
++        return;                                    /* stuck: the FIFOs never move */
++    }
++    timer_mod(s->shift_timer, vnow() + spi_word_ns(s));
++}
++
++static void spi_stop(WM1SpiState *s)
++{
++    if (s->xfer_active) {
++        s->xfer_active = false;
++        timer_del(s->shift_timer);
++        dev_end(s);                                /* aborted by the host */
++    }
++}
++
++static uint32_t spi_fifostat(WM1SpiState *s)
++{
++    return (s->tx_len == s->depth ? 1u << 4 : 0) | (s->tx_len << 8) | (s->rx_len == 0 ? 1u << 20 : 0) | (s->rx_len << 24);
++}
++
++/* the stress starts 50 ms after the guest's first access to SPI3 (so the layer and the guest are up) */
++static void stress_kick(WM1SpiState *s)
++{
++    if (s->stress && !s->stress_armed) {
++        s->stress_armed = true;
++        timer_mod(s->stress_timer, vnow() + 50 * MS);
++    }
++}
++
++static uint32_t spi_read32(WM1SpiState *s, hwaddr off)
++{
++    uint32_t v;
++
++    stress_kick(s);
++    WM1_FACT("HF-64");
++    if (off >= R_RXDATA && off < R_RXDATA + 0x10) {
++        WM1_FACT("HF-67");
++        wm1_hyp("HF-67");
++        if (!s->rx_len) {
++            s->err |= 1u << 16;                    /* RXUNDERRUN */
++            s->n_rx_underrun++;
++            spi_update_irq(s);
++            return 0;
++        }
++        v = s->rx[0];
++        if (wm1_var("HF-67") == 0) {               /* pops: a read of RXDATA removes the word */
++            memmove(s->rx, s->rx + 1, (--s->rx_len) * sizeof(s->rx[0]));
++            spi_resume(s);
++            spi_update_irq(s);
++        }
++        return v;
++    }
++    switch (off) {
++    case R_CTRL:
++        return s->run;
++    case R_CFG:
++        return s->cfg;
++    case R_STATUS:
++        return (s->if_xfer & 1u) | ((spi_if_fifo(s) & 0x30) ? 2 : 0) | ((s->if_xfer & 2u) ? 4 : 0);
++    case R_PIN:
++        return s->pin;
++    case R_CLKDIV:
++        return s->clkdiv;
++    case R_RXCNT:
++        return s->rxcnt;
++    case R_WORD_DELAY:
++        return s->word_delay;
++    case R_TXCNT:
++        return s->txcnt;
++    case R_FIFOSTAT:
++        return spi_fifostat(s);
++    case R_IE_XFER:
++        return s->ie_xfer;
++    case R_IF_XFER:
++        return s->if_xfer;
++    case R_IE_FIFO:
++        return s->ie_fifo;
++    case R_IF_FIFO:
++        return spi_if_fifo(s);
++    case R_SHIFTCFG:
++        return s->shiftcfg;
++    case R_PINCFG:
++        return s->pincfg;
++    case R_DELAY_PRE:
++        return s->delay_pre;
++    case R_DELAY_POST:
++        return s->delay_post;
++    default:
++        return off < WM1_SPI_SIZE ? s->other[off >> 2] : 0;
++    }
++}
++
++static uint64_t wm1_spi_read(void *opaque, hwaddr off, unsigned size)
++{
++    WM1SpiState *s = opaque;
++    uint32_t v = spi_read32(s, size == 4 ? off : off & ~3ULL);
++
++    return (v >> ((off & 3) * 8)) & (size == 4 ? 0xffffffffu : (1u << (size * 8)) - 1);
++}
++
++static void wm1_spi_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
++{
++    WM1SpiState *s = opaque;
++    uint32_t v = val;
++
++    s->n_write++;
++    stress_kick(s);
++    if (wm1_trace_enabled()) {
++        fprintf(stderr, "WM1-SPI3 W off=0x%04" PRIx64 " val=0x%08x\n", (uint64_t)off, v);
++    }
++    if (off >= R_TXDATA && off < R_TXDATA + 0x10) {
++        if (s->tx_len >= s->depth) {
++            s->err |= 1u << 17;                    /* TXOVERFLOW */
++            s->n_tx_overflow++;
++        } else {
++            s->tx[s->tx_len++] = v;
++            spi_resume(s);
++        }
++        spi_update_irq(s);
++        return;
++    }
++    switch (off) {
++    case R_CTRL:
++        if (v & (1u << 2)) {
++            s->tx_len = 0;
++        }
++        if (v & (1u << 3)) {
++            s->rx_len = 0;
++        }
++        if ((v & 1) && !s->run) {
++            s->run = true;
++            spi_start(s);
++        } else if (!(v & 1) && s->run) {
++            s->run = false;
++            spi_stop(s);
++        }
++        break;
++    case R_CFG:
++        s->cfg = v;
++        break;
++    case R_PIN: {
++        bool old_cs = s->pin & 2;
++
++        WM1_FACT("HF-68");
++        s->pin = v;
++        if ((v & 2) != old_cs) {
++            dev_cs(s, !(v & 2));                   /* PIN bit 1 = CS pin, low = asserted (apple_spi_set_cs) */
++        }
++        break;
++    }
++    case R_CLKDIV:
++        s->clkdiv = v;
++        break;
++    case R_RXCNT:
++        s->rxcnt = v;
++        break;
++    case R_WORD_DELAY:
++        s->word_delay = v;
++        break;
++    case R_TXCNT:
++        s->txcnt = v;
++        break;
++    case R_IE_XFER:
++        s->ie_xfer = v;
++        break;
++    case R_IF_XFER:
++        s->if_xfer &= ~v;                          /* write one to clear */
++        break;
++    case R_IE_FIFO:
++        s->ie_fifo = v;
++        break;
++    case R_IF_FIFO:
++        s->err &= ~v;                              /* only the error bits are sticky; the level flags follow the FIFOs */
++        break;
++    case R_SHIFTCFG:
++        s->shiftcfg = v;
++        break;
++    case R_PINCFG:
++        s->pincfg = v;
++        break;
++    case R_DELAY_PRE:
++        s->delay_pre = v;
++        break;
++    case R_DELAY_POST:
++        s->delay_post = v;
++        break;
++    default:
++        if (off < WM1_SPI_SIZE) {
++            s->other[off >> 2] = v;
++        }
++        break;
++    }
++    spi_update_irq(s);
++}
++
++static const MemoryRegionOps wm1_spi_ops = {
++    .read = wm1_spi_read,
++    .write = wm1_spi_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = { .min_access_size = 1, .max_access_size = 4 },
++    .impl = { .min_access_size = 1, .max_access_size = 4 },
++};
++
++static void stress_cb(void *opaque)
++{
++    WM1SpiState *s = opaque;
++
++    /* the raw lines are driven here, bypassing the registers: the guest never enabled these interrupts. 100 pulses (high, low) per timer tick */
++    if (s->stress_held) {
++        return;
++    }
++    for (int i = 0; i < 100; i++) {
++        qemu_set_irq(s->irq, 1);
++        qemu_set_irq(s->pin_nub->irq[0], 1);
++        qemu_set_irq(s->pin_ap->irq[0], 1);
++        qemu_set_irq(s->irq, 0);
++        qemu_set_irq(s->pin_nub->irq[0], 0);
++        qemu_set_irq(s->pin_ap->irq[0], 0);
++        s->n_stress_pulses++;
++    }
++    if (s->n_stress_pulses >= 10000) {
++        s->stress_held = true;                     /* leave all three lines high */
++        qemu_set_irq(s->irq, 1);
++        qemu_set_irq(s->pin_nub->irq[0], 1);
++        qemu_set_irq(s->pin_ap->irq[0], 1);
++        ev("stress: %" PRIu64 " pulses done, lines held high", s->n_stress_pulses);
++        return;
++    }
++    timer_mod(s->stress_timer, vnow() + 1 * MS);
++}
++
++static void wm1_spi_print_counters(void)
++{
++    WM1SpiState *s = wm1_spi_exit_dev;
++
++    if (!s) {
++        return;
++    }
++    fprintf(stderr, "WM1-SPI3 writes=%" PRIu64 " xfers=%" PRIu64 " xfers_done=%" PRIu64 " tx_words=%" PRIu64 " rx_words=%" PRIu64 " tx_overflow=%" PRIu64
++            " rx_underrun=%" PRIu64 " tx_stall=%" PRIu64 " irq_rises=%" PRIu64 " no_cs_xfers=%" PRIu64 " wide_words=%" PRIu64 "\n",
++            s->n_write, s->n_xfer, s->n_xfer_done, s->n_tx_words, s->n_rx_words, s->n_tx_overflow, s->n_rx_underrun, s->n_tx_stall, s->n_irq_rise,
++            s->n_nocs_xfer, s->n_wide_words);
++    if (s->stress) {
++        fprintf(stderr, "WM1-SPI3 stress pulses=%" PRIu64 " held=%d\n", s->n_stress_pulses, s->stress_held);
++    }
++    fprintf(stderr, "WM1-SPI3 cs_viol_setup=%" PRIu64 " cs_viol_hold=%" PRIu64 " cs_viol_inactive=%" PRIu64 " viol_rwchg=%" PRIu64
++            " strict=%d\n", s->n_viol_setup, s->n_viol_hold, s->n_viol_inactive, s->n_viol_rwchg, wm1_var("HF-69") == 1);
++    fprintf(stderr, "WM1-SPI3 viol_cfg=%" PRIu64 " viol_clk=%" PRIu64 " viol_notready=%" PRIu64 " viol_req=%" PRIu64 " viol_enable=%" PRIu64 "\n",
++            s->n_viol_cfg, s->n_viol_clk, s->n_viol_notready, s->n_viol_req, s->n_viol_enable);
++    fprintf(stderr, "WM1-SPIDEV power_on=%" PRIu64 " power_off=%" PRIu64 " boot=%" PRIu64 " requests=%" PRIu64 " replies=%" PRIu64
++            " bad_crc_rx=%" PRIu64 " unhandled=%" PRIu64 " keys_sent=%" PRIu64 " reads=%" PRIu64 " empty_reads=%" PRIu64
++            " short_reads=%" PRIu64 " status_reads=%" PRIu64 " short_writes=%" PRIu64 " dropped=%" PRIu64 " leds=%" PRIu64
++            " mtmode=%" PRIu64 " q_full=%" PRIu64 " ready=%d queued=%u\n",
++            s->n_power_on, s->n_power_off, s->n_boot, s->n_req, s->n_reply, s->n_bad_crc_rx, s->n_unhandled, s->n_keys,
++            s->n_reads, s->n_empty_reads, s->n_short_reads, s->n_status_reads, s->n_short_writes, s->n_dropped, s->n_led,
++            s->n_mtmode, s->n_q_full, (int)(wm1_pin_get_level(s->pin_nub, PIN_READY) == ready_level(true)), s->q_len);
++}
++
++static void wm1_spi_reset(DeviceState *dev)
++{
++    WM1SpiState *s = WM1_SPI(dev);
++
++    s->cfg = s->clkdiv = s->rxcnt = s->txcnt = s->word_delay = 0;
++    s->ie_xfer = s->if_xfer = s->ie_fifo = s->err = s->shiftcfg = s->pincfg = s->delay_pre = s->delay_post = 0;
++    s->pin = 2;                                    /* CS inactive (high) after reset [hypothesis, the driver writes it first] */
++    s->run = false;
++    memset(s->other, 0, sizeof(s->other));
++    s->tx_len = s->rx_len = 0;
++    s->xfer_active = s->stalled = false;
++    timer_del(s->shift_timer);
++    WM1_FACT("HF-65");
++    s->depth = wm1_var("HF-65") == 1 ? 8 : wm1_var("HF-65") == 2 ? 32 : 16;
++    s->cs = false;
++    s->powered = false;
++    s->t_cs_assert = s->t_cs_deassert = s->t_last_end = 0;
++    dev_reset_script(s);
++    s->irq_level = false;
++    qemu_set_irq(s->irq, 0);
++    s->n_stress_pulses = 0;
++    s->stress_high = s->stress_held = false;
++    timer_del(s->stress_timer);
++    s->stress_armed = false;
++    s->n_write = s->n_xfer = s->n_tx_words = s->n_rx_words = s->n_tx_overflow = s->n_rx_underrun = s->n_tx_stall = 0;
++    s->n_viol_setup = s->n_viol_hold = s->n_viol_inactive = s->n_viol_rwchg = s->n_irq_rise = s->n_nocs_xfer = 0;
++    s->n_power_on = s->n_power_off = s->n_boot = s->n_req = s->n_reply = s->n_bad_crc_rx = s->n_unhandled = s->n_keys = 0;
++    s->n_led = s->n_mtmode = s->n_reads = s->n_empty_reads = s->n_short_reads = s->n_status_reads = s->n_short_writes = 0;
++    s->n_dropped = s->n_wide_words = s->n_q_full = 0;
++    s->n_xfer_done = 0;
++    s->n_viol_cfg = s->n_viol_clk = s->n_viol_notready = s->n_viol_req = s->n_viol_enable = 0;
++    s->t_off = 0;
++    s->early_done = false;
++    dev_update_ready(s);
++}
++
++static void wm1_spi_realize(DeviceState *dev, Error **errp)
++{
++    WM1SpiState *s = WM1_SPI(dev);
++    SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
++
++    if (!s->pin_ap || !s->pin_nub) {
++        error_setg(errp, "watari-spi3: the links pin-ap and pin-nub are required");
++        return;
++    }
++    s->shift_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, spi_tick, s);
++    s->boot_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, boot_cb, s);
++    s->ready_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, ready_cb, s);
++    s->type_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, type_cb, s);
++    s->stress_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, stress_cb, s);
++    build_phrase(s);
++    memory_region_init_io(&s->iomem, OBJECT(dev), &wm1_spi_ops, s, "watari-spi3", WM1_SPI_SIZE);
++    sysbus_init_mmio(sbd, &s->iomem);
++    sysbus_init_irq(sbd, &s->irq);
++    s->pin_ap->notify = dev_pin_notify;
++    s->pin_ap->notify_opaque = s;
++    wm1_spi_exit_dev = s;
++    atexit(wm1_spi_print_counters);
++}
++
++static const Property wm1_spi_properties[] = {
++    DEFINE_PROP_LINK("pin-ap", WM1SpiState, pin_ap, TYPE_WM1_PIN, WM1PinState *),
++    DEFINE_PROP_LINK("pin-nub", WM1SpiState, pin_nub, TYPE_WM1_PIN, WM1PinState *),
++    DEFINE_PROP_BOOL("stress", WM1SpiState, stress, false),
++};
++
++static void wm1_spi_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = wm1_spi_realize;
++    device_class_set_legacy_reset(dc, wm1_spi_reset);
++    device_class_set_props(dc, wm1_spi_properties);
++    dc->desc = "Watari Apple SPI3 with a fake SPI HID keyboard (m1-like bench)";
++    dc->user_creatable = false;
++}
++
++static const TypeInfo wm1_spi_info = {
++    .name = TYPE_WM1_SPI,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(WM1SpiState),
++    .class_init = wm1_spi_class_init,
++};
++
++static void wm1_spi_register_types(void)
++{
++    type_register_static(&wm1_pin_info);
++    type_register_static(&wm1_spi_info);
++}
++
++type_init(wm1_spi_register_types)
+diff -urN a/hw/arm/watari_m1_var.c b/hw/arm/watari_m1_var.c
+--- a/hw/arm/watari_m1_var.c
++++ b/hw/arm/watari_m1_var.c
+@@ -13,7 +13,7 @@
+ #include "qemu/cutils.h"
+ #include "hw/arm/watari_m1.h"
+ 
+-#define WM1_VAR_MAX 6
++#define WM1_VAR_MAX 12
+ 
+ typedef struct WM1VarRow {
+     const char *id;
+@@ -52,6 +52,16 @@
+     { "HF-61", true,  { "as-first", "stream-disabled", NULL } },
+     { "HF-62", true,  { "self-clears", "stuck", NULL } },
+     { "HF-63", true,  { "none", "usb2-hs", "usb3-ss", NULL } },
++    { "HF-65", false, { "depth16", "depth8", "depth32", NULL } },
++    { "HF-66", true,  { "runs", "stuck", "early-rxcomplete", NULL } },
++    { "HF-67", false, { "pops", "no-pop", NULL } },
++    { "HF-69", true,  { "lenient", "strict", NULL } },
++    { "HF-71", true,  { "follows-level", "latched", NULL } },
++    { "HF-73", false, { "active-low", "active-high", NULL } },
++    { "HF-75", false, { "arc", "xmodem", "modbus", NULL } },
++    { "HF-76", false, { "normal", "silent-boot", "silent-info", "silent-desc", "silent-all", "unrelated-first", "type-mismatch", "bad-crc-once", "bad-crc-boot", "truncated-desc", "oversize-desc", NULL } },
++    { "HF-77", true,  { "fast", "slow", NULL } },
++    { "HF-78", true,  { "id1-9byte", "boot-8byte", NULL } },
+ };
+ 
+ static WM1VarRow *wm1_find_row(const char *id)
+diff -urN a/include/hw/arm/virt.h b/include/hw/arm/virt.h
+--- a/include/hw/arm/virt.h
++++ b/include/hw/arm/virt.h
+@@ -183,6 +183,8 @@
+     char *wm1_var;          /* Watari: variant assignments "HF-17=gate-ignored+..." */
+     bool wm1_trace;         /* Watari: wm1-trace=on */
+     bool wm1_usb;           /* Watari: DARTs and DWC3 of USB controller 0 (wm1-usb=on) */
++    bool wm1_spi;           /* Watari: SPI3, two pin controllers and the fake SPI keyboard (wm1-spi=on) */
++    bool wm1_spi_stress;    /* Watari: wm1-spi-stress=on, S8 line stress */
+     struct WM1FiqHub *wm1_hub;
+     bool ras;
+     bool mte;
+diff -urN a/include/hw/arm/watari_m1_spi.h b/include/hw/arm/watari_m1_spi.h
+--- a/include/hw/arm/watari_m1_spi.h
++++ b/include/hw/arm/watari_m1_spi.h
+@@ -0,0 +1,116 @@
++/*
++ * Watari m1-like bench: the SPI3 controller, the two GPIO pin controllers and the fake SPI HID keyboard behind SPI3 CS 0
++ * of the t8103 (j293) (patch 0012). Written for the Watari Boot project from the fact ledger
++ * docs/design/m1-like-bench/HARDWARE-FACTS.md (rows HF-64 to HF-77) and from public hardware facts only (Asahi Linux,
++ * branch asahi: drivers/spi/spi-apple.c, drivers/pinctrl/pinctrl-apple-gpio.c, drivers/hid/spi-hid/spi-hid-apple-core.c and
++ * spi-hid-apple-of.c, arch/arm64/boot/dts/apple/t8103.dtsi and t8103-j293.dts, read as facts and not copied). The model author
++ * has not read the project's SPI keyboard libraries nor its EDK2 drivers (ADR draft-m1-bench-independence).
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#ifndef HW_ARM_WATARI_M1_SPI_H
++#define HW_ARM_WATARI_M1_SPI_H
++
++#include "hw/core/sysbus.h"
++#include "system/memory.h"
++#include "qom/object.h"
++
++#define WM1_PIN_MAX      256
++#define WM1_PIN_GROUPS   7
++#define WM1_SPI_FIFO_MAX 32
++#define WM1_SPI_SIZE     0x4000
++#define WM1_SPI_PKT      256
++#define WM1_SPI_Q_MAX    64
++
++#define TYPE_WM1_PIN "watari-pinctrl"
++OBJECT_DECLARE_SIMPLE_TYPE(WM1PinState, WM1_PIN)
++
++#define TYPE_WM1_SPI "watari-spi3"
++OBJECT_DECLARE_SIMPLE_TYPE(WM1SpiState, WM1_SPI)
++
++/* One Apple GPIO pin controller (HF-70): 'npins' pin words at 4 * pin, per-group interrupt status at 0x800 + 0x40 * group. */
++struct WM1PinState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq[WM1_PIN_GROUPS];       /* group lines: AIC 190.. (pinctrl_ap) and 330.. (pinctrl_nub) */
++    bool line[WM1_PIN_GROUPS];
++    uint32_t npins;                     /* property */
++    uint32_t size;                      /* property: window size in bytes */
++    uint32_t instance;                  /* property: 0 = pinctrl_ap, 1 = pinctrl_nub (log names) */
++    int32_t idle_high;                  /* property: a pin that idles high (the ready line, active low), -1 = none */
++
++    uint32_t *regs;                     /* size / 4 words: plain storage, except the pin words and the status words */
++    uint8_t ext[WM1_PIN_MAX];           /* level driven from outside on an input pin */
++    uint8_t latch[WM1_PIN_MAX];         /* latched event for the edge modes (and the level modes in the latched variant) */
++
++    void (*notify)(void *opaque, unsigned pin);
++    void *notify_opaque;
++
++    uint64_t n_write, n_read_noinen;
++};
++
++bool wm1_pin_get_level(WM1PinState *s, unsigned pin);
++void wm1_pin_set_ext(WM1PinState *s, unsigned pin, bool level);
++
++typedef struct WM1SpiPkt {
++    uint8_t b[WM1_SPI_PKT];
++} WM1SpiPkt;
++
++enum WM1SpiXMode { WX_NONE, WX_IDLE, WX_WRITE, WX_READ, WX_READ_EMPTY, WX_STATUS, WX_STATUS_BAD, WX_DUPLEX };
++
++struct WM1SpiState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion iomem;
++    qemu_irq irq;                       /* AIC 617, level high (HF-64) */
++    WM1PinState *pin_ap, *pin_nub;      /* links */
++
++    /* controller (HF-64 to HF-69) */
++    uint32_t cfg, pin, clkdiv, rxcnt, txcnt, word_delay;
++    uint32_t ie_xfer, if_xfer, ie_fifo, err, shiftcfg, pincfg, delay_pre, delay_post;
++    bool run;
++    uint32_t other[WM1_SPI_SIZE / 4];
++    unsigned depth;
++    uint32_t tx[WM1_SPI_FIFO_MAX], rx[WM1_SPI_FIFO_MAX];
++    unsigned tx_len, rx_len;
++    bool xfer_active, stalled;
++    unsigned idx, total, txw, rxw;
++    QEMUTimer *shift_timer;
++    bool irq_level;
++
++    /* fake HID keyboard behind CS 0 (HF-72 to HF-77) */
++    bool powered, cs, deaf, corrupt, hold_bad, status_pending, req_valid;
++    bool bad_crc_done, kbd_served, tp_served, typing, last_xfer_valid;
++    int64_t t_cs_assert, t_cs_deassert, t_last_end, hold_until, first_clock, last_req;
++    enum WM1SpiXMode xmode;
++    WM1SpiPkt q[WM1_SPI_Q_MAX];
++    unsigned q_head, q_len;
++    WM1SpiPkt cur;
++    bool cur_valid;
++    unsigned rpos, wlen;
++    uint8_t wbuf[WM1_SPI_PKT];
++    uint8_t req[WM1_SPI_PKT];
++    unsigned type_pos, type_n, type_len;
++    uint8_t type_ev[64][9];
++    QEMUTimer *boot_timer, *ready_timer, *type_timer;
++    uint8_t out_id;
++
++    /* S8 stress (HF-64, HF-70): property 'stress' drives the SPI3 line and group line 0 of both pin controllers high and low 10000 times, then holds them high */
++    bool stress;
++    QEMUTimer *stress_timer;
++    uint64_t n_stress_pulses;
++    bool stress_high, stress_held, stress_armed;
++
++    /* counters, printed at exit (always) */
++    uint64_t n_write, n_xfer, n_tx_words, n_rx_words, n_tx_overflow, n_rx_underrun, n_tx_stall;
++    uint64_t n_viol_setup, n_viol_hold, n_viol_inactive, n_viol_rwchg, n_irq_rise, n_nocs_xfer;
++    uint64_t n_power_on, n_power_off, n_boot, n_req, n_reply, n_bad_crc_rx, n_unhandled, n_keys, n_led, n_mtmode;
++    uint64_t n_xfer_done;
++    uint64_t n_viol_cfg, n_viol_clk, n_viol_notready, n_viol_req, n_viol_enable;
++    int64_t t_off;
++    bool early_done;
++    uint64_t n_reads, n_empty_reads, n_short_reads, n_status_reads, n_short_writes, n_dropped, n_wide_words, n_q_full;
++};
++
++#endif
