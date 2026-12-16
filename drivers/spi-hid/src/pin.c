@@ -44,7 +44,7 @@ static wsh_err pin_update(const wsh_io *io, const wsh_pinmap *pm, uint64_t off,
         return WSH_E_TIMEOUT;
     v &= ~set;
     io->wr32(io->ctx, off, v | value);
-    io->stall_us(io->ctx, pm->settle_us);
+    io->stall_us(io->ctx, pm->settle_us);   /* time for the write to land before read-back, not a device minimum: no margin */
     v = io->rd32(io->ctx, off);
     return v != PIN_DEAD && (v & set) == value ? WSH_OK : WSH_E_TIMEOUT;
 }

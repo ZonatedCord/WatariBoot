@@ -39,7 +39,7 @@ enum wsh_dev_kind {
  * Margin on every MINIMUM duration of the table below (enable high/low/high, chip select setup/hold/inactive, write-to-status delay).
  * The table values stay the sourced minimum; a driver waits wsh_wait_min_us(value). A clock that runs fast (the bench clock was measured
  * 1.6 % fast, 2026-12-16: a 5 ms low pulse measured 4947 us) would otherwise leave the device less than its minimum. Not applied to
- * timeouts. [hypothesis: 10 % covers the clock error of the bench and of the SoC timers; the 1 us floor covers tiny values]
+ * timeouts. [hypothesis: 10 % covers the clock error of the bench and of the SoC timers; the 1 us floor covers tiny values; a zero minimum stays zero]
  */
 #define WSH_TIMING_MARGIN_PERCENT 10u
 #define WSH_TIMING_MARGIN_MIN_US  1u
@@ -48,6 +48,8 @@ static inline uint32_t wsh_wait_min_us(uint32_t us)
 {
     uint64_t m = ((uint64_t)us * WSH_TIMING_MARGIN_PERCENT + 99u) / 100u;   /* rounded up */
 
+    if (us == 0)
+        return 0;                                  /* no minimum, nothing to wait */
     if (m < WSH_TIMING_MARGIN_MIN_US)
         m = WSH_TIMING_MARGIN_MIN_US;
     return (uint32_t)((uint64_t)us + m > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint64_t)us + m);

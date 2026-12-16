@@ -566,7 +566,7 @@ static void t_fast_clock_no_violation(void)
     spk_bus b;
     wsh_err e;
 
-    CHECK(wsh_wait_min_us(5000) >= 5500 && wsh_wait_min_us(65) >= 72 && wsh_wait_min_us(0) == 1 && wsh_wait_min_us(3) == 4);
+    CHECK(wsh_wait_min_us(5000) >= 5500 && wsh_wait_min_us(65) >= 72 && wsh_wait_min_us(0) == 0 && wsh_wait_min_us(3) == 4);
     CHECK(wsh_wait_min_us(0xFFFFFFFFu) == 0xFFFFFFFFu);
     typing_setup(&TY, keys, 3);
     TY.f.fast_pct = 2;
