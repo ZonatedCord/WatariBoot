@@ -8,7 +8,7 @@ Status: **prepared 2026-12-14, NOT runnable yet, never run on hardware. Needs th
 |---|---|
 | Layer `spi-windows`: tokens `wel2.spi=probe`, `wel2.spi.gate=G1b`, `wel2.spi.powered=`, `wel2.spi.layout=` | **needs N-2/N-4 build** |
 | Loader: SPI power check, the option that requests probe mode, `--gate G1b`, and refusal of hand-written `wel2.spi*` in `--args` | **needs N-2/N-4 build**. Today `--gate` accepts only `G2`, and `--args` does **not** refuse `wel2.spi*` [verified: `tools/m3a/watari-load.py`] |
-| EDK2 test firmware with `WatariSpiKbdProbeDxe` (`WATARI_M1_SPIKBD`), with the word list of the run compiled in, and a result block that stays on screen during the hold (lesson of F-46) | not built (TASKS K-8); **needs N-2/N-4 build** |
+| EDK2 test firmware with `WatariSpiKbdProbeDxe` (`WATARI_M1_SPIKBD`), with the word list of the run compiled in, and a result block that stays on screen during the hold (lesson of F-46) | **written and built (K-8, 2026-12-16)**: `tools/build-edk2-m1.sh --bgr8 --spikbd` (pin levels only, the first run) or `--spikbd --spikbd-words` (the 13 words, the later run); never run on hardware. The bundler takes it only with `WATARI_M1_SPIKBD_OK=1`. The layer/loader side still **needs the N-2/N-4 build** |
 | Window table: the nub pin controller address is in the table (t8103.dtsi) and G1 confirms it against the ADT; pin numbers and roles from G1 | needs the G1 results (K-11) |
 | Bench checks S1, S2, S3 of TEST-STRATEGY, "bench-consistent" | needs the pieces above |
 
@@ -21,8 +21,8 @@ Status: **prepared 2026-12-14, NOT runnable yet, never run on hardware. Needs th
 - **Not done:** PMGR writes. **Powering the SPI3 power domains is its own gate (Q-4) and is never done by this procedure.** No enable-pin pulse, no SPI transfer, no discovery (that is G2).
 
 ## The word list (decided and written down before the day)
-1. **First run:** pin levels **plus only the words G1 confirms** (an ADT `reg` size or a G1 value showing that the offset is meaningful; RISKS R-3). G1 reads no SPI3 register, so if G1 confirms no offset, **the first run reads pin levels only.** A window size alone does not confirm a register.
-2. **Later run:** the remaining whitelist words. They need Marco's explicit acceptance of the residual risk. Marco accepted it on 2026-12-14 [verified: DESIGN-STATUS Q-5]; still ask for the go of the day, naming the list, after he has seen the first run.
+1. **First run** (firmware built without `--spikbd-words`; the manifest says `spikbd_words=0`): pin levels **plus only the words G1 confirms** (an ADT `reg` size or a G1 value showing that the offset is meaningful; RISKS R-3). G1 reads no SPI3 register, so if G1 confirms no offset, **the first run reads pin levels only.** A window size alone does not confirm a register.
+2. **Later run** (firmware built with `--spikbd-words`, manifest `spikbd_words=1`): the remaining whitelist words. They need Marco's explicit acceptance of the residual risk. Marco accepted it on 2026-12-14 [verified: DESIGN-STATUS Q-5]; still ask for the go of the day, naming the list, after he has seen the first run.
 
 Even a pin level rests on an assumed pin register layout [hypothesis H-5]. The list of each run goes in the session diary before the jump, and the build manifest must match it.
 
@@ -61,8 +61,12 @@ Before S3: fresh m1n1 boot, stopwatch video running, Marco's "go" in chat.
 | Where | Line | Meaning |
 |---|---|---|
 | layer log / ticker | `SPI win <name> <pa> <len> RO`, three of them | what the guest may read; any `RW` = **stop**, wrong mode |
-| screen, during the hold | `SPIKBD: probe <offset>=<value>` and the pin levels | a measurement; all ones or all zeros is also a result |
-| screen | `SPIKBD: no node` or `SPIKBD: <error>` | nothing was probed; photo, stop |
+| screen, during the hold (a block in the bottom rows, repainted) | `SPIKBD: probe start (reads only), words=pins` (or `words=all`) | which run this is; must match the manifest |
+| screen | `SPIKBD: probe pin enable 195 pinctrl_ap level=<0\|1>` and `... ready 13 pinctrl_nub level=<0\|1>`, each followed by `SPIKBD: probe pinreg <enable\|ready> 0x<off>=0x<value>` | the pin levels and the raw pin registers (H-5, pin layout rows); a pin register that reads all ones shows `FAIL timeout` instead of a level |
+| screen, `words=all` runs only | 13 lines `SPIKBD: probe 0x<offset>=0x<value>` (offsets 000 004 00c 030 10c 130 134 138 13c 150 154 160 168) | a measurement; all ones or all zeros is also a result. A first run prints `SPIKBD: probe words none (pins only run)` instead |
+| screen | `SPIKBD: probe done writes=0` | **any other number, or a `REFUSED=<n>` suffix, is a driver bug: stop** (the guard refused a write; none reached the hardware) |
+| debug console / layer ticker only, not on the screen | `SPIKBD: no node` | `wel2.spi` was off: nothing was probed, no block, no hold |
+| screen | `SPIKBD: badnode <status>`, `SPIKBD: mode irq: ...`, `SPIKBD: probe pin ... absent`, `SPIKBD: probe pin ... FAIL <err>` | nothing (more) was probed; photo, stop |
 
 **Abort:** a hang or reset with no `SPIKBD:` line (power off, record the last ticker line); a layer halt with `unhandled guest data abort` (record IPA, ESR, ELR; a fault on a read-only window may come from the firmware's mapping code, not the probe [hypothesis]); any unexpected `FATAL`. After an unexplained reset, repeat S1 before anything else. Two unexplained SoC resets on one step: stop, Marco decides (RISKS section 3).
 
