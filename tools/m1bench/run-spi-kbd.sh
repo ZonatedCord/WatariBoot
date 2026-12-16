@@ -49,9 +49,22 @@
 #   self-slow         HF-77=slow                              boot-ready=1 and an empty `typed=` (the typing starts after 300 ms, the probe waits 150 ms)
 #   self-boot8        HF-78=boot-8byte                        typed=watari boot, kbd-desc-len=003f
 #   all                                                     every case above, one QEMU after the other; exit 0 only if every case PASSES (the self cases too)
-#   all-firmware / all-self                                 only the firmware cases / only the self cases
-# Not run here (they need the libraries or the guest FDT dump, which the black-box firmware does not give): S3 (FDT node), the 256-byte loopback of S4,
-# the retry logic and the error codes of S5, the library CRC rows of S6, the re-init check, the hold/quiesce check of S9 (see the report of the night).
+#   all-firmware / all-guest / all-self                                 only the firmware cases / only the self cases
+# Layer cases with a small EL1 guest of our own (el2/guest/bench/spiguest.c, run under the layer like m1guest: it reads the three windows, then writes one word; no EDK2):
+#   g-probe-spi3-w / g-probe-pinap-w / g-probe-nub-w   probe   a write to a window that must be read only: `unhandled guest data abort` + `halted`, the model's counter of that block stays 0, no `write done`
+#   g-poll-nub-w                                         poll    the same for pinctrl_nub (S7: the ready pin controller is read only in poll)
+#   g-poll-spi3-w / g-poll-pinap-w                       poll    CONTROL: the write is accepted (counter 1) and the guest runs to its end; reads work in every mode
+#   g-irq-all                                            irq     `wel2.spi=irq wel2.spi.gate=G5`: REPORTS what the layer does (accepts, three RW windows, writes accepted)
+#   g-fdt-off / g-fdt-probe / g-fdt-poll                 S3: the guest FDT is read back through the monitor (pmemsave, as el2/boot/run-gfdt.sh), decoded with dtc: no /watari-spi-kbd node with the mode off; with
+#                                                        probe or poll the node equals tools/m1bench/golden/spi-fdt-<mode>.dts (reviewed once by hand against the S3 contract: reg list, watari,mode,
+#                                                        watari,pins, empty watari,gsiv, watari,powered, watari,regmap; BLESS=1 rewrites a golden from a run)
+#   g-stress                                             S8 (poll): `wm1-spi-stress=on` drives the SPI3 line (AIC 617) and group line 0 of pinctrl_nub (AIC 330) and pinctrl_ap (AIC 190) 10000 times, then holds them high;
+#                                                        the guest runs with interrupts unmasked for 3 s; PASS = no guest exception, no layer halt/FATAL, and at the end the AIC (read through the monitor, xp)
+#                                                        shows the three inputs high (HW_STATE) and masked (MASK_SET read). The line raised by the model is the raw level, not a guest-enabled interrupt.
+# NOT run here, on purpose: the library-level rows of S4 (the 256-byte loopback) and S6 (the table switch of the CRC library) are HOST tests of the libraries (make -C ... test), not bench cases;
+# the retry logic and the error codes of S5 are the library's too (the black-box firmware only shows the step names); the re-init check and the hold/quiesce check of S9 need the production firmware.
+# If /private/tmp was cleared (reboot): rebuild the QEMU image with
+#   WATARI_QEMU_IMG=/private/tmp/work-n5.sparseimage WATARI_QEMU_WORK=/private/tmp/watari-qemu-n5 tools/qemu-watari/build.sh   (about 4 minutes, offline; the tarball is on the data disk)
 #
 # Every case except s9-id1 runs with HF-78=boot-8byte (the standard USB boot keyboard shape: no report id, 8-byte reports), the only shape of the two whose layout the firmware confirms.
 # Each case prints "CASE <name> PASS|FAIL <why>" and the run directory (meta.txt, uart.txt, qemu.err). Exit 0 = PASS, 1 = FAIL, 2 = setup, 77 = no patched QEMU.
@@ -74,6 +87,7 @@ if [ -z "${WM1_CLEAN:-}" ]; then
 fi
 
 ALL="s1-off s2-probe s2-fw-mode s2-nogate s4-stuck s4-depth8 s5-normal s5-silent-boot s5-silent-info s5-silent-desc s5-silent-all s5-unrelated s5-mismatch s5-badcrc-boot s5-badcrc-once s5-trunc s5-oversize s5-strict s6-xmodem s6-modbus s7-ready-high s7-ready-ro s8-masked s9-echo s9-id1"
+GUESTCASES="g-probe-spi3-w g-probe-pinap-w g-probe-nub-w g-poll-nub-w g-poll-spi3-w g-poll-pinap-w g-irq-all g-fdt-off g-fdt-probe g-fdt-poll g-stress"
 SELF="self-default self-depth8 self-depth32 self-nopop self-stuck self-xmodem self-modbus self-ready-high self-silent-boot self-strict self-slow self-boot8"
 CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,6p "$0"; exit 2; }
 shift
@@ -88,9 +102,9 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-if [ "$CASE" = all ] || [ "$CASE" = all-firmware ] || [ "$CASE" = all-self ]; then
+if [ "$CASE" = all ] || [ "$CASE" = all-firmware ] || [ "$CASE" = all-self ] || [ "$CASE" = all-guest ]; then
     RC=0
-    LIST="$ALL $SELF"; [ "$CASE" = all-firmware ] && LIST="$ALL"; [ "$CASE" = all-self ] && LIST="$SELF"
+    LIST="$ALL $GUESTCASES $SELF"; [ "$CASE" = all-firmware ] && LIST="$ALL"; [ "$CASE" = all-self ] && LIST="$SELF"; [ "$CASE" = all-guest ] && LIST="$GUESTCASES"
     for c in $LIST; do
         bash "$0" "$c" ${LAYER_BIN:+--layer "$LAYER_BIN"} ${TMO:+--timeout "$TMO"} ${SHOT:+--$([ "$SHOT" = 1 ] && echo shot || echo noshot)} || RC=1
     done
@@ -106,7 +120,7 @@ PROBE_ARGS="wel2.spi=probe wel2.spi.gate=G1b wel2.spi.powered=0xf"
 POLL_ARGS="wel2.spi=poll wel2.spi.gate=G2 wel2.spi.powered=0xf"
 FW_PROBE="$WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-spikbd-n4m.fd"
 FW_POLL="$WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-spikbd-g2-n4m.fd"
-VAR=""; ARGS="$POLL_ARGS"; FWDEF="$FW_POLL"; JUDGE=""; SELF_CASE=0
+VAR=""; ARGS="$POLL_ARGS"; FWDEF="$FW_POLL"; JUDGE=""; SELF_CASE=0; GCASE=0; GDEF=""; STRESS=""; MONCASE=0
 case "$CASE" in
     s1-off)         ARGS=""; JUDGE=off ;;
     s2-probe)       ARGS="$PROBE_ARGS"; FWDEF="$FW_PROBE"; JUDGE=probe ;;
@@ -133,6 +147,17 @@ case "$CASE" in
     s8-masked)      JUDGE=normal_irq0 ;;
     s9-echo)        JUDGE=echo ;;
     s9-id1)         JUDGE=finding_id1 ;;
+    g-probe-spi3-w)   GCASE=1; ARGS="$PROBE_ARGS"; GDEF="-DW1=0x23510c038ULL"; JUDGE=gfault:spi3 ;;
+    g-probe-pinap-w)  GCASE=1; ARGS="$PROBE_ARGS"; GDEF="-DW1=0x23c100190ULL"; JUDGE=gfault:pinap ;;
+    g-probe-nub-w)    GCASE=1; ARGS="$PROBE_ARGS"; GDEF="-DW1=0x23d1f0014ULL"; JUDGE=gfault:pinnub ;;
+    g-poll-nub-w)     GCASE=1; GDEF="-DW1=0x23d1f0014ULL"; JUDGE=gfault:pinnub ;;
+    g-poll-spi3-w)    GCASE=1; GDEF="-DW1=0x23510c038ULL"; JUDGE=gaccept:spi3 ;;
+    g-poll-pinap-w)   GCASE=1; GDEF="-DW1=0x23c100190ULL"; JUDGE=gaccept:pinap ;;
+    g-irq-all)        GCASE=1; ARGS="wel2.spi=irq wel2.spi.gate=G5 wel2.spi.powered=0xf"; GDEF="-DW1=0x23510c038ULL -DW2=0x23c100190ULL -DW3=0x23d1f0014ULL"; JUDGE=girq ;;
+    g-fdt-off)        GCASE=1; MONCASE=1; ARGS="wel2.hold=1"; JUDGE=gfdt:off ;;
+    g-fdt-probe)      GCASE=1; MONCASE=1; ARGS="$PROBE_ARGS wel2.hold=1"; JUDGE=gfdt:probe ;;
+    g-fdt-poll)       GCASE=1; MONCASE=1; ARGS="$POLL_ARGS wel2.hold=1"; JUDGE=gfdt:poll ;;
+    g-stress)         GCASE=1; MONCASE=1; STRESS=1; GDEF="-DWAIT_MS=3000"; JUDGE=gstress ;;
     self-default)     SELF_CASE=1; JUDGE=self ;;
     self-depth8)      SELF_CASE=1; VAR="HF-65=depth8"; JUDGE=self ;;
     self-depth32)     SELF_CASE=1; VAR="HF-65=depth32"; JUDGE=self ;;
@@ -147,16 +172,18 @@ case "$CASE" in
     self-boot8)       SELF_CASE=1; VAR="HF-78=boot-8byte"; JUDGE=self ;;
     *) echo "unknown case $CASE (cases: $ALL $SELF)" >&2; exit 2 ;;
 esac
-[ "$CASE" = s9-id1 ] || [ "$SELF_CASE" = 1 ] || VAR="HF-78=boot-8byte${VAR:++$VAR}"
+[ "$CASE" = s9-id1 ] || [ "$SELF_CASE" = 1 ] || [ "$GCASE" = 1 ] || VAR="HF-78=boot-8byte${VAR:++$VAR}"
 TMO=${TMO:-300}
 [ -z "$SHOT" ] && { [ "$CASE" = s9-echo ] && SHOT=1 || SHOT=0; }
 FBARG="wel2.fb=layer"; FBDTB=(); MONOPT=(-monitor none); SOCK=""
 if [ "$SHOT" = 1 ]; then FBARG="wel2.fb=guest"; FBDTB=(--fb 1024x768); fi
 GUESTBIN="${FD:-$FWDEF}"
 [ "$SELF_CASE" = 1 ] && GUESTBIN=/dev/null
-[ "$SELF_CASE" = 1 ] || [ -f "$GUESTBIN" ] || { echo "ERROR: $GUESTBIN missing (the --spikbd test firmware is built by tools/build-edk2-m1.sh, not by this script)" >&2; exit 2; }
+[ "$GCASE" = 1 ] && GUESTBIN=/dev/null     # built below (el2/guest/bench/spiguest.c)
+[ "$SELF_CASE" = 1 ] || [ "$GCASE" = 1 ] || [ -f "$GUESTBIN" ] || { echo "ERROR: $GUESTBIN missing (the --spikbd test firmware is built by tools/build-edk2-m1.sh, not by this script)" >&2; exit 2; }
 VERDICT_RE="Watari EL2: halted|Watari EL2: FATAL|SPIKBD:.*(poll done|probe done|timeout|crc |FAIL)"
 [ "$SELF_CASE" = 1 ] && VERDICT_RE="SPIPROBE: (done|ABORT)"
+[ "$GCASE" = 1 ] && VERDICT_RE="Watari EL2: halted|Watari EL2: FATAL|SPIG: end|HOLD: take the photo"
 
 pgrep -f qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time): $(pgrep -fl qemu-system | cut -c1-100 | head -3 | tr '\n' '|')" >&2; exit 2; }
 RUNS="${WM1_RUNS:-$WATARI_DATA/run/spi-kbd}"
@@ -169,7 +196,12 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 RUN="$RUNS/$CASE-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$RUN"
-if [ "$SHOT" = 1 ]; then SOCK="$RUN/mon.sock"; MONOPT=(-monitor "unix:$SOCK,server,nowait"); fi
+if [ "$SHOT" = 1 ] || [ "$MONCASE" = 1 ]; then SOCK="$RUN/mon.sock"; MONOPT=(-monitor "unix:$SOCK,server,nowait"); fi
+if [ "$GCASE" = 1 ]; then
+    # shellcheck disable=SC2086
+    "$ROOT/el2/guest/bench/build-spiguest.sh" "$RUN" $GDEF >"$RUN/guest-build.log" 2>&1 || { echo "ERROR: spiguest build failed, see $RUN/guest-build.log" >&2; exit 2; }
+    GUESTBIN="$RUN/spiguest.bin"
+fi
 RAM_BASE=0x800000000
 GUEST=$(( RAM_BASE + 0x2000000 + 0x280000 ))
 
@@ -189,7 +221,7 @@ else
 fi
 DTB="$(cat "$RUN/dtb.path")"
 
-CMD=("$QEMU" -M "virt,virtualization=on,gic-version=3,m1-like=on,wm1-spi=on${VAR:+,wm1-var=$VAR},wm1-trace=on" -cpu watari-m1
+CMD=("$QEMU" -M "virt,virtualization=on,gic-version=3,m1-like=on,wm1-spi=on${STRESS:+,wm1-spi-stress=on}${VAR:+,wm1-var=$VAR},wm1-trace=on" -cpu watari-m1
      -accel "tcg,thread=single" -smp 1 -m 1G -nographic -no-reboot -nic none -dtb "$DTB" -kernel "$KERNEL")
 if [ "$SELF_CASE" = 1 ]; then
     CMD+=(-serial "file:$RUN/uart.txt" -monitor none)
@@ -230,6 +262,24 @@ for i in $(seq 1 $(( TMO * 10 ))); do
                     echo "no framebuffer line in the layer log: no screenshot" >"$RUN/shot.log"
                 fi
                 SHOTDONE=1
+            fi
+            if [ "$GCASE" = 1 ] && [ "$MONCASE" = 1 ] && [ -n "$SOCK" ]; then
+                U() { tr -d '\r' <"$RUN/uart.txt"; }
+                case "$CASE" in
+                    g-fdt-*)
+                        FA=$(U | sed -n 's/.*guest FDT at \(0x[0-9a-fA-F]*\).*/\1/p' | head -1)
+                        FZ=$(U | sed -n 's/.*  built, \([0-9]*\) bytes.*/\1/p' | head -1)
+                        if [ -n "$FA" ] && [ -n "$FZ" ]; then
+                            python3 -I "$HERE/qmon.py" "$SOCK" "pmemsave $(( FA )) $FZ \"/private/tmp/spikbd-guest-$$.dtb\"" >"$RUN/mon.log" 2>&1
+                            cp "/private/tmp/spikbd-guest-$$.dtb" "$RUN/guest.dtb" 2>/dev/null; rm -f "/private/tmp/spikbd-guest-$$.dtb"
+                        else
+                            echo "no 'guest FDT at' or 'built, N bytes' line in the layer log" >"$RUN/mon.log"
+                        fi ;;
+                    g-stress)
+                        # AIC (HF-12 window 0x23b100000): HW_STATE at +0x4200 (level of the input lines), MASK_SET read at +0x4100 (1 = masked): words of 617, 330, 190
+                        python3 -I "$HERE/qmon.py" "$SOCK" "xp /1wx 0x23b10424c" "xp /1wx 0x23b104228" "xp /1wx 0x23b104214" \
+                            "xp /1wx 0x23b10414c" "xp /1wx 0x23b104128" "xp /1wx 0x23b104114" >"$RUN/mon.log" 2>&1 ;;
+                esac
             fi
             break
         fi
@@ -345,6 +395,66 @@ case "$JUDGE" in
         has "keys=0" || verdict FAIL "no 'keys=0' in the echo summary"
         grep -aq "SPIKBD: key 0x" "$LOG" && verdict FAIL "a decoded key line although the layout was not confirmed"
         verdict PASS "FINDING reproduced: $(grep -aF 'layout not confirmed' "$LOG" | head -1 | sed 's/^.*SPIKBD: //'); $(grep -ac 'SPIKBD: report 01' "$LOG") raw report lines; $(grep -aF 'echo done' "$LOG" | head -1 | sed 's/^.*SPIKBD: //')" ;;
+    gfault:*)
+        B="${JUDGE#gfault:}"
+        has "SPIG: read spi3.fifostat=" || verdict FAIL "the guest did not even read the windows (see $LOG): $(grep -a 'Watari EL2: FATAL\|halted' "$LOG" | head -1)"
+        has "SPIG: writing 1" || verdict FAIL "the guest never reached the write"
+        has "SPIG: write 1 done" && verdict FAIL "the write to the $B window was ACCEPTED (it must be read only here)"
+        hasre "Watari EL2: (halted|FATAL)|Watari EL2: unhandled guest data abort" || verdict FAIL "no halt, no fatal report: the layer did not stop (lines: $(grep -a 'Watari EL2' "$LOG" | tail -3 | tr '\n' '|'))"
+        case "$B" in spi3) N="$(spi writes)" ;; pinap) N="$(pinap)" ;; pinnub) N="$(pinnub)" ;; esac
+        [ "$N" = 0 ] || verdict FAIL "the model's write counter of $B is $N, expected 0"
+        [ "$(spi writes)$(pinap)$(pinnub)" = 000 ] || verdict FAIL "a write reached some block: $SUMMARY"
+        verdict PASS "write to $B refused, layer stopped: $(grep -aE 'Watari EL2: (halted|FATAL|unhandled guest data abort)' "$LOG" | head -2 | sed 's/^.*Watari EL2: //' | tr '\n' '|'); model counters spi3/pinap/pinnub = $(spi writes)/$(pinap)/$(pinnub)" ;;
+    gaccept:*)
+        B="${JUDGE#gaccept:}"
+        has "SPIG: read spi3.fifostat=" || verdict FAIL "the guest did not read the windows"
+        has "SPIG: write 1 done" || verdict FAIL "the control write to $B was refused (see $LOG): $(grep -a 'Watari EL2: FATAL\|halted' "$LOG" | head -1)"
+        has "SPIG: end" || verdict FAIL "the guest did not continue after the write"
+        case "$B" in spi3) N="$(spi writes)"; O="$(pinap)$(pinnub)" ;; pinap) N="$(pinap)"; O="$(spi writes)$(pinnub)" ;; esac
+        [ "$N" = 1 ] || verdict FAIL "the model's write counter of $B is $N, expected 1"
+        [ "$O" = 00 ] || verdict FAIL "another block saw a write: $SUMMARY"
+        verdict PASS "control write to $B accepted (counter 1), the guest continued to its end; reads of all three windows worked" ;;
+    girq)
+        has "SPIG: read spi3.fifostat=" || verdict FAIL "the guest did not read the windows"
+        if hasre "wel2.spi=irq refused|irq.*refused|not implemented"; then
+            verdict PASS "REPORT: the layer refuses mode irq at boot: $(grep -aE 'refused|not implemented' "$LOG" | head -1 | sed 's/^.*Watari EL2: //')"
+        fi
+        verdict PASS "REPORT: mode irq accepted by the layer; window lines: $(grep -a 'SPI win' "$LOG" | sed 's/^.*SPI win //' | tr '\n' '|'); guest writes done: $(grep -a 'SPIG: write [0-9] done' "$LOG" | sed 's/^.*SPIG: //' | tr '\n' '|'); halted: $(grep -ac 'Watari EL2: halted' "$LOG"); model counters spi3/pinap/pinnub = $(spi writes)/$(pinap)/$(pinnub)" ;;
+    gfdt:*)
+        M="${JUDGE#gfdt:}"
+        [ -s "$RUN/guest.dtb" ] || verdict FAIL "no guest FDT dump (see $RUN/mon.log and $LOG)"
+        dtc -I dtb -O dts "$RUN/guest.dtb" >"$RUN/guest.dts" 2>"$RUN/dtc.log" || verdict FAIL "dtc cannot read the dump (see $RUN/dtc.log)"
+        if [ "$M" = off ]; then
+            grep -q "watari-spi-kbd" "$RUN/guest.dts" && verdict FAIL "a /watari-spi-kbd node with the mode off"
+            verdict PASS "no /watari-spi-kbd node with wel2.spi off ($(wc -l <"$RUN/guest.dts" | tr -d ' ') lines of guest FDT)"
+        fi
+        awk '/^[ \t]*watari-spi-kbd(@[0-9a-f]+)?[ \t]*\{/{f=1} f{print} f&&/^\t\};/{exit}' "$RUN/guest.dts" >"$RUN/node.dts"
+        [ -s "$RUN/node.dts" ] || verdict FAIL "no /watari-spi-kbd node in the guest FDT (mode $M)"
+        for pr in reg watari,mode watari,pins watari,gsiv watari,powered watari,regmap; do
+            grep -q "$pr" "$RUN/node.dts" || verdict FAIL "node lacks the property $pr"
+        done
+        grep -q "watari,mode = \"$M\"" "$RUN/node.dts" || verdict FAIL "watari,mode is not \"$M\": $(grep -a 'watari,mode' "$RUN/node.dts")"
+        GOLD="$HERE/golden/spi-fdt-$M.dts"
+        if [ ! -f "$GOLD" ] && [ -n "${BLESS:-}" ]; then cp "$RUN/node.dts" "$GOLD"; echo "blessed $GOLD" >&2; fi
+        [ -f "$GOLD" ] || verdict FAIL "no golden file $GOLD (BLESS=1 writes it from this run after a human review)"
+        diff -u "$GOLD" "$RUN/node.dts" >"$RUN/node.diff" || verdict FAIL "the node differs from the golden $GOLD (see $RUN/node.diff)"
+        verdict PASS "/watari-spi-kbd node equals the golden $M text ($(wc -l <"$RUN/node.dts" | tr -d ' ') lines; reg, watari,mode, watari,pins, watari,gsiv, watari,powered, watari,regmap present)" ;;
+    gstress)
+        has "SPIG: end" || verdict FAIL "no 'SPIG: end' line (the layer halted or the guest hung): $(grep -a 'Watari EL2: FATAL\|halted' "$LOG" | head -1)"
+        has "Watari EL2: halted" && verdict FAIL "the layer halted under the line stress"
+        has "Watari EL2: FATAL" && verdict FAIL "a FATAL line under the line stress"
+        EL="$(grep -a 'SPIG: end' "$LOG" | head -1)"
+        case "$EL" in *"sync=0 irq=0 other=0"*) ;; *) verdict FAIL "the guest saw exceptions: $EL" ;; esac
+        P="$(grep -a '^WM1-SPI3 stress' "$ERR" | sed -n 's/.*pulses=\([0-9]*\) held=\([0-9]\).*/\1 \2/p')"
+        [ "${P%% *}" -ge 10000 ] 2>/dev/null && [ "${P##* }" = 1 ] || verdict FAIL "the stress did not finish (pulses/held: '$P'); mon: $(tr '\n' ' ' <"$RUN/mon.log" | cut -c1-200)"
+        MV="$(grep -aE '^[0-9a-f]+: 0x[0-9a-f]+' "$RUN/mon.log" | sed 's/^[0-9a-f]*: //' | tr '\n' ' ')"
+        set -- $MV
+        [ $# = 6 ] || verdict FAIL "could not read the six AIC words from the monitor: '$MV' ($RUN/mon.log)"
+        H617=$(( ($1 >> 9) & 1 )); H330=$(( ($2 >> 10) & 1 )); H190=$(( ($3 >> 30) & 1 ))
+        M617=$(( ($4 >> 9) & 1 )); M330=$(( ($5 >> 10) & 1 )); M190=$(( ($6 >> 30) & 1 ))
+        [ "$H617$H330$H190" = 111 ] || verdict FAIL "the lines were not held high at the AIC (HW_STATE 617/330/190 = $H617/$H330/$H190)"
+        [ "$M617$M330$M190" = 111 ] || verdict FAIL "an AIC input is not masked: MASK 617/330/190 = $M617/$M330/$M190 (the layer unmasked it)"
+        verdict PASS "PROVEN: after $(echo "$P" | cut -d' ' -f1) pulses of the SPI3 line (AIC 617) and group line 0 of both pin controllers (AIC 330, 190) and a final hold, the AIC shows the three inputs HIGH (HW_STATE) and MASKED (MASK) at the end of the run, the guest (EL1, DAIF unmasked, no GIC set up: $EL) took no interrupt and no fault, the layer neither halted nor printed FATAL. NOT proven: the mask state during every pulse (read once, at the end), delivery with a guest GIC enabled" ;;
     timeoutboot)
         common; reached
         has "timeout boot" || verdict FAIL "no 'timeout boot' line (see $LOG)"

@@ -148,7 +148,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
 diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 --- a/hw/arm/watari_m1_spi.c
 +++ b/hw/arm/watari_m1_spi.c
-@@ -0,0 +1,1391 @@
+@@ -0,0 +1,1399 @@
 +/*
 + * Watari m1-like bench: wm1-spi (patch 0012). Three devices of the t8103 (j293):
 + *  - watari-spi3: the Apple SPI controller at 0x2_3510_c000 (window 0x4000, AIC line 617, level high) (HF-64 to HF-69), and
@@ -1412,20 +1412,28 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +{
 +    WM1SpiState *s = opaque;
 +
-+    /* the raw lines are driven here, bypassing the registers: the guest never enabled these interrupts */
++    /* the raw lines are driven here, bypassing the registers: the guest never enabled these interrupts. 100 pulses (high, low) per timer tick */
 +    if (s->stress_held) {
 +        return;
 +    }
-+    s->stress_high = !s->stress_high;
-+    qemu_set_irq(s->irq, s->stress_high);
-+    qemu_set_irq(s->pin_nub->irq[0], s->stress_high);
-+    qemu_set_irq(s->pin_ap->irq[0], s->stress_high);
-+    if (s->stress_high && ++s->n_stress_pulses >= 10000) {
++    for (int i = 0; i < 100; i++) {
++        qemu_set_irq(s->irq, 1);
++        qemu_set_irq(s->pin_nub->irq[0], 1);
++        qemu_set_irq(s->pin_ap->irq[0], 1);
++        qemu_set_irq(s->irq, 0);
++        qemu_set_irq(s->pin_nub->irq[0], 0);
++        qemu_set_irq(s->pin_ap->irq[0], 0);
++        s->n_stress_pulses++;
++    }
++    if (s->n_stress_pulses >= 10000) {
 +        s->stress_held = true;                     /* leave all three lines high */
++        qemu_set_irq(s->irq, 1);
++        qemu_set_irq(s->pin_nub->irq[0], 1);
++        qemu_set_irq(s->pin_ap->irq[0], 1);
 +        ev("stress: %" PRIu64 " pulses done, lines held high", s->n_stress_pulses);
 +        return;
 +    }
-+    timer_mod(s->stress_timer, vnow() + 25000);
++    timer_mod(s->stress_timer, vnow() + 1 * MS);
 +}
 +
 +static void wm1_spi_print_counters(void)
