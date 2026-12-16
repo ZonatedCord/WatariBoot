@@ -1,18 +1,20 @@
 <!-- SPDX-License-Identifier: MIT -->
 # G1b day: `wel2.spi=probe` on the M1 (keyboard windows read-only)
 
-Status: **prepared 2026-12-14, NOT runnable yet, never run on hardware. Needs the N-2/N-4 build.** Gate **G1b** of `docs/design/watari-spi-kbd/` (TASKS section 1, K-16). Writing this approves nothing: **Marco's go of the day is required**, and the G1 day (`m3a-spikbd-g1-readonly.md`) must have passed. Facts are tagged **[verified: source]** or **[hypothesis]**. Talk to Marco in Italian.
+Status: **prepared 2026-12-14, commands completed 2026-12-16 (N-2, N-4, N-5 merged); NEVER RUN ON HARDWARE.** Gate **G1b** of `docs/design/watari-spi-kbd/` (TASKS section 1, K-16). Writing this approves nothing: **Marco's go of the day is required**, and the G1 day (`m3a-spikbd-g1-readonly.md`) must have passed. Facts are tagged **[verified: source]** or **[hypothesis]**. Talk to Marco in Italian.
 
-## What is missing today (do not start the day until all exist)
-| Piece | State on 2026-12-14 |
+## What exists now (checked 2026-12-16; re-check against the bundle on the day)
+| Piece | State |
 |---|---|
-| Layer `spi-windows`: tokens `wel2.spi=probe`, `wel2.spi.gate=G1b`, `wel2.spi.powered=`, `wel2.spi.layout=` | **needs N-2/N-4 build** |
-| Loader: SPI power check, the option that requests probe mode, `--gate G1b`, and refusal of hand-written `wel2.spi*` in `--args` | **needs N-2/N-4 build**. Today `--gate` accepts only `G2`, and `--args` does **not** refuse `wel2.spi*` [verified: `tools/m3a/watari-load.py`] |
-| EDK2 test firmware with `WatariSpiKbdProbeDxe` (`WATARI_M1_SPIKBD`), with the word list of the run compiled in, and a result block that stays on screen during the hold (lesson of F-46) | **written and built (K-8, 2026-12-16)**: `tools/build-edk2-m1.sh --bgr8 --spikbd` (pin levels only, the first run) or `--spikbd --spikbd-words` (the 13 words, the later run); never run on hardware. The bundler takes it only with `WATARI_M1_SPIKBD_OK=1`. The layer/loader side still **needs the N-2/N-4 build** |
-| Window table: the nub pin controller address is in the table (t8103.dtsi) and G1 confirms it against the ADT; pin numbers and roles from G1 | needs the G1 results (K-11) |
-| Bench checks S1, S2, S3 of TEST-STRATEGY, "bench-consistent" | needs the pieces above |
+| Layer `spi-windows`: tokens `wel2.spi=probe`, `wel2.spi.gate=G1b`, `wel2.spi.powered=`, `wel2.spi.layout=` | **merged (N-2)**; the SPI window modes are host-tested and bench-tested on QEMU only [verified: `ralph/PROGRESS-kbd.md` N-2, N-5]; never on the M1 |
+| Loader: `--spi probe --gate G1b`, the read-only PMGR power check (exit 2 before anything is sent), the tokens added by the loader, refusal of hand-written `wel2.spi*` in `--args` | **merged (N-4 / K-6)** [verified: `tools/m3a/watari-load.py --help`, `tools/m3a/test_spi_load.py`] |
+| EDK2 test firmware with `WatariSpiKbdProbeDxe`, a result block that stays on the screen during a 20 s hold (lesson of F-46) | **built (N-4)**: `tools/build-edk2-m1.sh --bgr8 --spikbd` (pin levels only: the first run) or `--bgr8 --spikbd --spikbd-words` (the 13 words: the later run). The bundler takes it only with `WATARI_M1_SPIKBD_OK=1`. The bundle folders, firmware hashes and the bundle hashes are in `m3a-day6-keyboard.md` |
+| `ehw4.py` in the bundle (S1) | **shipped by the bundler since 2026-12-16** (with `ehw3.py`, `ehw2.py`, `spi_power.py`, `usb_power.py`); preflight asks for them in a keyboard bundle |
+| Window table: the nub pin controller address (0x23d1f0000, length 0x4000) is in the layer table | from the Linux device tree, facts only [verified: `docs/design/watari-spi-kbd/DESIGN-STATUS.md`, N-2 update]; **G1 must confirm it against the ADT first** |
+| Pin numbers and roles | enable pin 195 on the AP controller, ready pin 13 on the nub controller (public DTS); **G1 A3 must confirm them** [hypothesis H-5] |
+| Bench checks S1, S2, S3, S9 of TEST-STRATEGY | "bench-consistent" on the N-5 bench [verified: `ralph/PROGRESS-kbd.md` N-5]; this is not hardware evidence |
 
-**Never work around a missing piece** by typing `wel2.spi...` tokens into `--args`: that skips the power check, and a read of an unpowered block can hang the SoC.
+**Never work around a missing piece** by typing `wel2.spi...` tokens into `--args`: the loader refuses it, and doing it by any other route would skip the power check, and a read of an unpowered block can hang the SoC.
 
 ## What this step does and does not do
 - The layer maps `spi3`, `pinctrl_ap` and `pinctrl_nub` into the guest **read-only** (Device-nGnRnE) and describes them in `/watari-spi-kbd` in the guest FDT. A guest write there halts the layer with a panel dump (ARCHITECTURE section 4).
@@ -35,27 +37,40 @@ Even a pin level rests on an assumed pin register layout [hypothesis H-5]. The l
 6. No retry on the same day after a hang, halt or unexplained reset.
 
 ## S1: power state again (runnable with the G1 files)
-On the host, run the whole "Host setup" block of the G1 procedure (again after every boot of the target), then:
+On the host, run the "Host setup" block of the G1 procedure (again after every boot of the target; `cd` into the bundle folder of this day instead of `work/spikbd-g1`: the bundle carries `ehw4.py`, `ehw3.py` and `ehw2.py` together), then:
 ```sh
-cd "$HOSTDIR/work/spikbd-g1"
+cd "$HOSTDIR/work/day6-spikbd-g1b"          # the same folder for every step of this day
 PATH="$HOSTDIR/venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" PYTHONPATH="$HOSTDIR/work/m1n1-main/proxyclient" \
   python3 ehw4.py --step A1 2>&1 | tee "$HOSTDIR/work/photos/ehw4-g1b-pmgr-$(date +%H%M%S).txt"
 echo "exit=${pipestatus[1]}"
 ```
 Go on only with `exit=0` and `powered mask ... | 0xf`. Anything else: stop; powering a domain is Q-4's gate, not this day's.
 
-## S2 and S3: preview and run (**needs N-2/N-4 build**)
-The existing part of the loader call is `--rung D0` (preview, never jumps) or `--rung D2 ... --go` (jump), with `--edk2 WATARI_M1_EFI.fd --fb band --m1n1 "$HOSTDIR/work/m1n1-main"` and `--args wel2.hold=1`, plus `--dry-run` for a run with no device [verified: these options exist in `watari-load.py`]. The design adds a request for probe mode and `--gate G1b` (PRD FR-15); **the name of the probe-mode option is not fixed**, so no runnable command is written here. The task that adds it must fill in the three commands (dry run, preview, jump) and re-check them.
+## S2 and S3: preview and run
+Bundle folder on the host: `$HOSTDIR/work/day6-spikbd-g1b` for the **first run (pin levels only)**, `$HOSTDIR/work/day6-spikbd-g1b-words` for the **later run (13 words)**; the inside of each is a `bundle/` folder copied as described in `m3a-day6-keyboard.md`. Firmware inside: `WATARI_M1_EFI.fd`. Never run the later run from the first run's folder or the other way round: the word list is compiled into the firmware.
 
-The boot arguments the dry run must show, in the design's tokens (DESIGN-IN-THE-SMALL 2.5):
-```text
-... wel2.abi=fdt wel2.gfdt=build wel2.fb=band wel2.spi=probe wel2.spi.gate=G1b wel2.spi.powered=0xf wel2.spi.layout=<hex, only if G1 found one> wel2.hold=1
+```sh
+cd "$HOSTDIR/work/day6-spikbd-g1b"
+shasum -a 256 -c SHA256SUMS
+# S2a: no device. Prints every proxy call and the boot arguments; the PMGR gates are all reported ACTIVE in a dry run.
+python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --spi probe --gate G1b --dry-run --args wel2.hold=1 | grep -E 'boot arguments|SPI power'
+# S2b: preview on the device. Reads (never writes) the PMGR gates of the keyboard blocks, writes RAM only, NEVER jumps.
+python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --fb band --spi probe --gate G1b --m1n1 "$HOSTDIR/work/m1n1-main"
+# S3: the jump. Fresh m1n1 boot first (the preview above is its own power cycle's step), the stopwatch video running, Marco's "go" in chat.
+python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --spi probe --gate G1b --go --args wel2.hold=1 --m1n1 "$HOSTDIR/work/m1n1-main"
 ```
-- `powered` bits: 0 `spi3`, 1 `sio`, 2 `spi_p`, 3 pin controllers. `ehw4` counts `sio_cpu` in bit 1 [choice of `ehw4.py`; the loader must use the same rule].
-- The whole string must stay under 250 characters (the layer reads at most 255) [verified: `watari-load.py` `BOOTARGS_MAX`].
-- The loader must run its own read-only power check and **exit 2 before sending anything** if a block is not ACTIVE.
+[verified: every option above is in `watari-load.py --help`; the dry run of this exact S2a shape was run on 2026-12-16 against a day-6 bundle with the loader of this tree and printed the line quoted below; `--go` is the same switch day 6 uses for the USB jump.] `--spi probe` needs `--gate G1b`, needs `--edk2`, and is refused together with `--usb`; the loader adds `wel2.spi=probe`, `wel2.spi.gate=G1b` and `wel2.spi.powered=` itself, and adds `wel2.spi.layout=` only if the ADT gives a layout code (the property name is not known before G1: today none is sent) [verified: `tools/m3a/spi_power.py` `LAYOUT_PROP = None`].
 
-Before S3: fresh m1n1 boot, stopwatch video running, Marco's "go" in chat.
+Boot arguments the dry run (S2a) must show, tail compared (the `wel2.guest=` address comes from the allocator and differs on the device):
+```text
+boot arguments: "wel2.cpuif=trap wel2.guest=0x846000000 wel2.abi=fdt wel2.gfdt=build wel2.fb=band wel2.spi=probe wel2.spi.gate=G1b wel2.spi.powered=0xf wel2.hold=1"
+```
+- `powered` bits: 0 `spi3`, 1 `sio` and `sio_cpu` both, 2 `spi_p`, 3 `gpio` (the pin controllers) [verified: `tools/m3a/spi_power.py`]. A mask other than `0xf` is never sent: the loader **exits 2 before sending anything** if a block is not ACTIVE.
+- The whole string stays under 250 characters (the layer reads at most 255) [verified: `watari-load.py` `BOOTARGS_MAX`]; this one is about 170.
+- The S2b preview prints the same `SPI power check: PASS, wel2.spi.powered=0xf` line from real PMGR reads, and a `boot arguments:` line with only `wel2.hold=1` (a D0 preview passes no `wel2.*` tokens because it does not jump) [verified: dry run of 2026-12-16].
+- If the dry run, the preview or the jump prints anything different (another mask, a missing `wel2.spi.gate=G1b`, `exit 2`), stop: no edit of a command on the day.
+
+Before S3: fresh m1n1 boot, stopwatch video running, Marco's "go" in chat. S2b and S3 may be one power cycle only if Marco says so: the default is **S2b, then power cycle, then S3**.
 
 ## Expected and abort
 | Where | Line | Meaning |
