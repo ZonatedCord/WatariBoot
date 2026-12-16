@@ -2,8 +2,13 @@
 # Keyboard night (2026-12-14/15): progress
 
 ## HANDOFF
-Session: end 13:40, last: yes (session B of 2026-12-16, started 08:55; session A was cut at 06:44, its stale lock was removed).
-**Now:** N-0 to N-5, B-1, N-0b done and merged. **Open: N-9, keyboard part** (bundles for G1b and G2 from a clean tree, G2/G3 procedure, keyboard block of the day plan), branch `n9-kbd`, pushed as `ralph/kbd-night-n9` if cut. Then N-6, N-7, N-8. QEMU with the keyboard model: `$WATARI_DATA/qemu-watari/work-n5.sparseimage`, after a reboot attach it at `/private/tmp/watari-qemu-n5`.
+Session: closed early on 2026-12-16 at 09:40 at Marco's request (weekly usage 98 %). No `## Final summary` on purpose: the work resumes from here. The next session states its own end time.
+**Now:** N-0 to N-5, B-1, N-0b done and merged. **Open: N-9, keyboard part**, branch `ralph/kbd-night-n9` (c365c9c; local branch `n9-kbd`, worktree `.claude/worktrees/n9-kbd`), **not reviewed, not merged, not ticked**. Written there: the payload ships `ehw4.py` and preflight checks the keyboard tools; G1b procedure with the S2/S3 commands; new `m3a-spikbd-g2.md` (G2/G3, draft); new `m3a-day6-keyboard.md`; new place of the N-5 image in INSTALLED/uninstall (WIP). The author was stopped, its test results are unknown.
+
+**Next step, exactly:** (1) in that worktree: `python3 -I tools/m3a/test_*.py` one by one, uninstall dry-run (never `--yes`); (2) from the clean commit build the untagged firmwares `tools/build-edk2-m1.sh --bgr8 --spikbd`, `--bgr8 --spikbd --spikbd-words`, and `--bgr8 --spikbd-g2` with `WATARI_M1_SPIKBD_REFCLK_HZ=120000000 WATARI_M1_SPIKBD_BUS_HZ=8000000`; (3) bundles `$WATARI_DATA/day6-spikbd-g1b`, `-g1b-words`, `-g2` with `build-m1-payload.sh`, `shasum -c`, preflight (only HOSTDIR may fail), loader `--dry-run`; none of these builds or bundles exists yet; (4) hashes into `m3a-day6-keyboard.md`; (5) independent review of every command, then merge (N-9 is ticked only when its USB part is done too). Then N-6, N-7, N-8.
+
+**For N-6:** backup check passed on 2026-12-16 (Time Machine snapshot 08:40); repeat it before the first download. Nothing was downloaded.
+**QEMU with the keyboard model:** `$WATARI_DATA/qemu-watari/work-n5.sparseimage`, after a reboot `hdiutil attach` it at `/private/tmp/watari-qemu-n5`.
 
 **USB stick "BARTO" (Marco, 2026-12-15 evening):** plugged into the Mac for tests. Marco: it is empty, "puoi scriverci e fare quello che vuoi su BARTO", so writing, formatting and repartitioning it are allowed. Only BARTO: right before every write to a raw device, resolve the disk again from the volume name (`diskutil info /Volumes/BARTO`, external, USB, size as expected) and never reuse an old disk number, because Arthur and the Time Machine disk are plugged in too. If the name is gone after a format, stop unless the disk is identified beyond doubt. The keyboard tasks do not need it; track order is unchanged.
 
