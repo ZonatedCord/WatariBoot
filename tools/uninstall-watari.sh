@@ -65,7 +65,13 @@ if [[ "$(mount)" == *" on $QW3 "* ]]; then
 else
     echo "QEMU N-5 work image: not mounted."
 fi
-[ -f /private/tmp/work-n5.sparseimage ] && echo "Note: /private/tmp/work-n5.sparseimage is the N-5 image file; delete it by hand after detaching (it is not removed by this script)."
+if [ -f /private/tmp/work-n5.sparseimage ]; then
+    if [ "$DO" = 1 ] && [[ "$(mount)" != *" on $QW3 "* ]]; then
+        rm -f /private/tmp/work-n5.sparseimage && echo "N-5 image file removed."
+    else
+        echo "  (dry-run or still mounted) rm /private/tmp/work-n5.sparseimage"
+    fi
+fi
 [ -d "$HOME/.gnupg" ] && echo "Note: ~/.gnupg was created by 'gpg --verify' on 2026-11-03 (empty keyring); not removed by this script, delete it by hand if you want."
 
 if [ ! -f "$BEFORE" ]; then

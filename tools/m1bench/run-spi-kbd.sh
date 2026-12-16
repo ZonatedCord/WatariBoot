@@ -28,6 +28,7 @@
 #   s5-badcrc-once    poll   HF-76=bad-crc-once             DIAGNOSED: `crc device-info` (the first reply has a bad packet crc) OR the run passes after one retry; no hang
 #   s5-trunc          poll   HF-76=truncated-desc           the descriptor is refused: `desc report-desc` (no `desc kbd ... ok`), no echo, no hang
 #   s5-oversize       poll   HF-76=oversize-desc            the same (the 520-byte descriptor needs three packets)
+#   s5-early-rx       poll   HF-66=early-rxcomplete         same as s5-normal (RXCOMPLETE rises before the last word is in the RX FIFO, as the driver source says it can on the real part)
 #   s5-strict         poll   HF-69=strict                   same as s5-normal AND cs_viol_* = 0 (the firmware obeys the chip select times of the DTS)
 #   s6-xmodem         poll   HF-75=xmodem                   the firmware (built for the Linux crc16) fails closed: `crc boot`, no echo
 #   s6-modbus         poll   HF-75=modbus                   the same
@@ -86,7 +87,7 @@ if [ -z "${WM1_CLEAN:-}" ]; then
     exec env -i "${PASS[@]}" bash "$0" "$@"
 fi
 
-ALL="s1-off s2-probe s2-fw-mode s2-nogate s4-stuck s4-depth8 s5-normal s5-silent-boot s5-silent-info s5-silent-desc s5-silent-all s5-unrelated s5-mismatch s5-badcrc-boot s5-badcrc-once s5-trunc s5-oversize s5-strict s6-xmodem s6-modbus s7-ready-high s7-ready-ro s8-masked s9-echo s9-id1"
+ALL="s1-off s2-probe s2-fw-mode s2-nogate s4-stuck s4-depth8 s5-normal s5-silent-boot s5-silent-info s5-silent-desc s5-silent-all s5-unrelated s5-mismatch s5-badcrc-boot s5-badcrc-once s5-trunc s5-oversize s5-early-rx s5-strict s6-xmodem s6-modbus s7-ready-high s7-ready-ro s8-masked s9-echo s9-id1"
 GUESTCASES="g-probe-spi3-w g-probe-pinap-w g-probe-nub-w g-poll-nub-w g-poll-spi3-w g-poll-pinap-w g-irq-all g-fdt-off g-fdt-probe g-fdt-poll g-stress"
 SELF="self-default self-depth8 self-depth32 self-nopop self-stuck self-xmodem self-modbus self-ready-high self-silent-boot self-strict self-slow self-boot8"
 CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,6p "$0"; exit 2; }
@@ -125,20 +126,21 @@ case "$CASE" in
     s1-off)         ARGS=""; JUDGE=off ;;
     s2-probe)       ARGS="$PROBE_ARGS"; FWDEF="$FW_PROBE"; JUDGE=probe ;;
     s2-fw-mode)     ARGS="$PROBE_ARGS"; JUDGE=probe ;;
-    s2-nogate)      ARGS="wel2.spi=poll wel2.spi.powered=0xf"; JUDGE=fatal:gate ;;
-    s4-stuck)       VAR="HF-66=stuck"; JUDGE=timeout ;;
+    s2-nogate)      ARGS="wel2.spi=poll wel2.spi.powered=0xf"; JUDGE=fatal:wel2.spi.gate ;;
+    s4-stuck)       VAR="HF-66=stuck"; JUDGE=timeout:boot ;;
     s4-depth8)      VAR="HF-65=depth8"; JUDGE=ends ;;
     s5-normal)      JUDGE=normal ;;
     s5-silent-boot) VAR="HF-76=silent-boot"; JUDGE=timeoutboot ;;
-    s5-silent-info) VAR="HF-76=silent-info"; JUDGE=timeout ;;
-    s5-silent-desc) VAR="HF-76=silent-desc"; JUDGE=timeout ;;
-    s5-silent-all)  VAR="HF-76=silent-all"; JUDGE=timeout ;;
+    s5-silent-info) VAR="HF-76=silent-info"; JUDGE=timeout:device-info ;;
+    s5-silent-desc) VAR="HF-76=silent-desc"; JUDGE=timeout:report-desc ;;
+    s5-silent-all)  VAR="HF-76=silent-all"; JUDGE=timeout:device-info ;;
     s5-unrelated)   VAR="HF-76=unrelated-first"; JUDGE=normal ;;
     s5-mismatch)    VAR="HF-76=type-mismatch"; JUDGE=refused:timeout ;;
     s5-badcrc-boot) VAR="HF-76=bad-crc-boot"; JUDGE=crcboot ;;
     s5-badcrc-once) VAR="HF-76=bad-crc-once"; JUDGE=diag ;;
     s5-trunc)       VAR="HF-76=truncated-desc"; JUDGE=refused:desc-report-desc ;;
     s5-oversize)    VAR="HF-76=oversize-desc"; JUDGE=refused:desc-report-desc ;;
+    s5-early-rx)    VAR="HF-66=early-rxcomplete"; JUDGE=normal ;;
     s5-strict)      VAR="HF-69=strict"; JUDGE=normal_nocs ;;
     s6-xmodem)      VAR="HF-75=xmodem"; JUDGE=crcboot ;;
     s6-modbus)      VAR="HF-75=modbus"; JUDGE=crcboot ;;
@@ -334,11 +336,20 @@ normal_checks() {
     [ "$(dev power_on)" -ge 1 ] 2>/dev/null || verdict FAIL "the device was never powered on (power_on=$(dev power_on))"
     [ "$(dev boot)" -ge 1 ] 2>/dev/null || verdict FAIL "no boot packet was sent"
     [ "$(dev requests)" -ge 3 ] 2>/dev/null || verdict FAIL "fewer than 3 requests reached the device (requests=$(dev requests))"
+    # a correct driver never overflows, underruns, reads short, writes short, loses a write, sends a bad crc, clocks without CS or reads an empty queue, and obeys every contract and time of the DTS/driver
+    for k in tx_overflow rx_underrun no_cs_xfers cs_viol_setup cs_viol_hold cs_viol_inactive viol_rwchg viol_cfg viol_clk viol_notready viol_req viol_enable; do
+        [ "$(spi $k)" = 0 ] || verdict FAIL "$k=$(spi $k), expected 0 ($SUMMARY)"
+    done
+    for k in short_reads short_writes dropped bad_crc_rx empty_reads; do
+        [ "$(dev $k)" = 0 ] || verdict FAIL "$k=$(dev $k), expected 0 ($SUMMARY)"
+    done
 }
 
 case "$JUDGE" in
     off)
         common
+        has "Watari EL2: eret to the guest" || verdict FAIL "the layer never handed over to the guest (hang or early stop): $(grep -a 'Watari EL2' "$LOG" | tail -1)"
+        [ "$TIMED_OUT" = 0 ] || verdict FAIL "QEMU did not end by itself"
         has "SPI win" && verdict FAIL "'SPI win' in the layer log with no wel2.spi token"
         [ "$(spi writes)" = 0 ] && [ "$(pinap)" = 0 ] && [ "$(pinnub)" = 0 ] || verdict FAIL "a guest write reached SPI3 or a pin controller: $SUMMARY"
         hasre "SPIKBD:.*(reset ok|disc boot ok)" && verdict FAIL "the firmware ran the keyboard with the layer mode off"
@@ -382,11 +393,10 @@ case "$JUDGE" in
         verdict PASS "refused at boot: $(grep -aF 'FATAL:' "$LOG" | head -1 | sed 's/^.*FATAL: //')" ;;
     normal|normal_nocs|normal_nubro|normal_irq0|echo)
         normal_checks
-        [ "$JUDGE" = normal_nocs ] && { [ "$(spi cs_viol_setup)$(spi cs_viol_hold)$(spi cs_viol_inactive)$(spi viol_rwchg)" = 0000 ] || verdict FAIL "strict chip select times: violations $(spi cs_viol_setup)/$(spi cs_viol_hold)/$(spi cs_viol_inactive)/$(spi viol_rwchg) (setup/hold/inactive/rwchg)"; }
         [ "$JUDGE" = normal_nubro ] && { [ "$(pinnub)" = 0 ] || verdict FAIL "the firmware wrote pinctrl_nub $(pinnub) times (the ready pin must be read only)"; }
         [ "$JUDGE" = normal_irq0 ] && { [ "$(spi irq_rises)" = 0 ] || verdict FAIL "the SPI3 line rose $(spi irq_rises) times in poll mode"; }
         [ "$JUDGE" = echo ] && [ "$SHOT" = 1 ] && { [ -s "$RUN/screen-hold.png" ] || verdict FAIL "no screenshot (see $RUN/shot.log)"; }
-        N=""; [ "$JUDGE" = normal ] && N=" (cs violations setup/hold/inactive/rwchg: $(spi cs_viol_setup)/$(spi cs_viol_hold)/$(spi cs_viol_inactive)/$(spi viol_rwchg), reported not judged)"
+        N=" (all contract and chip select violation counters 0; ready pin reads without INPUT_ENABLE: $(grep -a "^WM1-PINNUB " "$ERR" | tail -1 | sed -n "s/.*reads_without_input_enable=\([0-9]*\).*/\1/p"), report only)"
         verdict PASS "poll run complete, echo '$(echo_letters)'; $SUMMARY$N" ;;
     finding_id1)
         common; reached
@@ -401,10 +411,19 @@ case "$JUDGE" in
         has "SPIG: writing 1" || verdict FAIL "the guest never reached the write"
         has "SPIG: write 1 done" && verdict FAIL "the write to the $B window was ACCEPTED (it must be read only here)"
         hasre "Watari EL2: (halted|FATAL)|Watari EL2: unhandled guest data abort" || verdict FAIL "no halt, no fatal report: the layer did not stop (lines: $(grep -a 'Watari EL2' "$LOG" | tail -3 | tr '\n' '|'))"
+        W1="$(echo "$GDEF" | sed -n 's/.*-DW1=0x\([0-9a-f]*\)ULL.*/\1/p')"
+        IPA="$(sed -n 's/^  IPA       = 0x0*\([0-9a-f]*\)$/\1/p' "$LOG" | head -1)"
+        ESR="$(sed -n 's/^  ESR_EL2  = 0x0*\([0-9a-f]*\)$/\1/p' "$LOG" | head -1)"
+        [ -n "$IPA" ] && [ -n "$ESR" ] || verdict FAIL "no IPA or ESR_EL2 line in the layer's abort report"
+        [ $(( 0x$IPA >> 14 )) = $(( 0x$W1 >> 14 )) ] || verdict FAIL "the faulting IPA 0x$IPA is not in the 16 KB page of the write (0x$W1)"
+        [ $(( (0x$ESR >> 26) & 0x3f )) = 36 ] || verdict FAIL "ESR_EL2 0x$ESR is not a data abort from a lower EL (EC 0x24)"
+        DF=$(( 0x$ESR & 0x3f ))
+        [ "$DF" -ge 13 ] && [ "$DF" -le 15 ] || verdict FAIL "ESR_EL2 0x$ESR: DFSC=$DF is not a permission fault (13 to 15)"
+        [ $(( (0x$ESR >> 6) & 1 )) = 1 ] || verdict FAIL "ESR_EL2 0x$ESR: not a write (WnR clear)"
         case "$B" in spi3) N="$(spi writes)" ;; pinap) N="$(pinap)" ;; pinnub) N="$(pinnub)" ;; esac
         [ "$N" = 0 ] || verdict FAIL "the model's write counter of $B is $N, expected 0"
         [ "$(spi writes)$(pinap)$(pinnub)" = 000 ] || verdict FAIL "a write reached some block: $SUMMARY"
-        verdict PASS "write to $B refused, layer stopped: $(grep -aE 'Watari EL2: (halted|FATAL|unhandled guest data abort)' "$LOG" | head -2 | sed 's/^.*Watari EL2: //' | tr '\n' '|'); model counters spi3/pinap/pinnub = $(spi writes)/$(pinap)/$(pinnub)" ;;
+        verdict PASS "write to $B refused: stage-2 permission fault (DFSC $DF, ESR_EL2 0x$ESR) at IPA 0x$IPA, layer stopped: $(grep -aE 'Watari EL2: (halted|FATAL|unhandled guest data abort)' "$LOG" | head -2 | sed 's/^.*Watari EL2: //' | tr '\n' '|'); model counters spi3/pinap/pinnub = $(spi writes)/$(pinap)/$(pinnub)" ;;
     gaccept:*)
         B="${JUDGE#gaccept:}"
         has "SPIG: read spi3.fifostat=" || verdict FAIL "the guest did not read the windows"
@@ -465,11 +484,15 @@ case "$JUDGE" in
         has "crc boot" || verdict FAIL "no 'crc boot' line (see $LOG); firmware lines: $(grep -a 'SPIKBD:' "$LOG" | head -3 | tr '\n' '|')"
         [ -z "$(echo_letters)" ] || verdict FAIL "key echo '$(echo_letters)' although the crc failed"
         verdict PASS "$(grep -aF 'crc boot' "$LOG" | head -1 | sed 's/^.*SPIKBD: //')" ;;
-    timeout)
+    timeout:*)
+        W="${JUDGE#timeout:}"
         common; reached
-        hasre "timeout" || verdict FAIL "no timeout line (see $LOG); firmware lines: $(grep -a 'SPIKBD:' "$LOG" | head -3 | tr '\n' '|')"
+        has "timeout $W" || verdict FAIL "no 'timeout $W' line (see $LOG); firmware lines: $(grep -a 'SPIKBD:' "$LOG" | head -4 | tr '\n' '|')"
         [ -z "$(echo_letters)" ] || verdict FAIL "key echo '$(echo_letters)' although the device was silent or the FIFOs stuck"
-        verdict PASS "$(grep -aE 'SPIKBD:.*timeout' "$LOG" | head -1 | sed 's/^.*SPIKBD: //') ($SUMMARY)" ;;
+        if [ "$CASE" = s4-stuck ]; then
+            [ "$(spi xfers_done)" = 0 ] && [ "$(spi xfers)" -ge 1 ] || verdict FAIL "stuck FIFOs: xfers=$(spi xfers) xfers_done=$(spi xfers_done), expected started >= 1 and completed 0"
+        fi
+        verdict PASS "$(grep -aF "timeout $W" "$LOG" | head -1 | sed 's/^.*SPIKBD: //') (xfers=$(spi xfers) completed=$(spi xfers_done))" ;;
     refused:*)
         W="${JUDGE#refused:}"
         common; reached

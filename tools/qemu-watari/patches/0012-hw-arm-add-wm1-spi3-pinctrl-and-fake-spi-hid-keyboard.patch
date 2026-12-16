@@ -148,7 +148,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
 diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 --- a/hw/arm/watari_m1_spi.c
 +++ b/hw/arm/watari_m1_spi.c
-@@ -0,0 +1,1478 @@
+@@ -0,0 +1,1480 @@
 +/*
 + * Watari m1-like bench: wm1-spi (patch 0012). Three devices of the t8103 (j293):
 + *  - watari-spi3: the Apple SPI controller at 0x2_3510_c000 (window 0x4000, AIC line 617, level high) (HF-64 to HF-69), and
@@ -1200,6 +1200,7 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +        s->if_xfer |= 1u << 0;
 +    }
 +    s->xfer_active = false;
++    s->n_xfer_done++;
 +    dev_end(s);
 +    spi_update_irq(s);
 +}
@@ -1517,9 +1518,9 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +    if (!s) {
 +        return;
 +    }
-+    fprintf(stderr, "WM1-SPI3 writes=%" PRIu64 " xfers=%" PRIu64 " tx_words=%" PRIu64 " rx_words=%" PRIu64 " tx_overflow=%" PRIu64
++    fprintf(stderr, "WM1-SPI3 writes=%" PRIu64 " xfers=%" PRIu64 " xfers_done=%" PRIu64 " tx_words=%" PRIu64 " rx_words=%" PRIu64 " tx_overflow=%" PRIu64
 +            " rx_underrun=%" PRIu64 " tx_stall=%" PRIu64 " irq_rises=%" PRIu64 " no_cs_xfers=%" PRIu64 " wide_words=%" PRIu64 "\n",
-+            s->n_write, s->n_xfer, s->n_tx_words, s->n_rx_words, s->n_tx_overflow, s->n_rx_underrun, s->n_tx_stall, s->n_irq_rise,
++            s->n_write, s->n_xfer, s->n_xfer_done, s->n_tx_words, s->n_rx_words, s->n_tx_overflow, s->n_rx_underrun, s->n_tx_stall, s->n_irq_rise,
 +            s->n_nocs_xfer, s->n_wide_words);
 +    if (s->stress) {
 +        fprintf(stderr, "WM1-SPI3 stress pulses=%" PRIu64 " held=%d\n", s->n_stress_pulses, s->stress_held);
@@ -1566,6 +1567,7 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +    s->n_power_on = s->n_power_off = s->n_boot = s->n_req = s->n_reply = s->n_bad_crc_rx = s->n_unhandled = s->n_keys = 0;
 +    s->n_led = s->n_mtmode = s->n_reads = s->n_empty_reads = s->n_short_reads = s->n_status_reads = s->n_short_writes = 0;
 +    s->n_dropped = s->n_wide_words = s->n_q_full = 0;
++    s->n_xfer_done = 0;
 +    s->n_viol_cfg = s->n_viol_clk = s->n_viol_notready = s->n_viol_req = s->n_viol_enable = 0;
 +    s->t_off = 0;
 +    s->early_done = false;
@@ -1671,7 +1673,7 @@ diff -urN a/include/hw/arm/virt.h b/include/hw/arm/virt.h
 diff -urN a/include/hw/arm/watari_m1_spi.h b/include/hw/arm/watari_m1_spi.h
 --- a/include/hw/arm/watari_m1_spi.h
 +++ b/include/hw/arm/watari_m1_spi.h
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,116 @@
 +/*
 + * Watari m1-like bench: the SPI3 controller, the two GPIO pin controllers and the fake SPI HID keyboard behind SPI3 CS 0
 + * of the t8103 (j293) (patch 0012). Written for the Watari Boot project from the fact ledger
@@ -1780,6 +1782,7 @@ diff -urN a/include/hw/arm/watari_m1_spi.h b/include/hw/arm/watari_m1_spi.h
 +    uint64_t n_write, n_xfer, n_tx_words, n_rx_words, n_tx_overflow, n_rx_underrun, n_tx_stall;
 +    uint64_t n_viol_setup, n_viol_hold, n_viol_inactive, n_viol_rwchg, n_irq_rise, n_nocs_xfer;
 +    uint64_t n_power_on, n_power_off, n_boot, n_req, n_reply, n_bad_crc_rx, n_unhandled, n_keys, n_led, n_mtmode;
++    uint64_t n_xfer_done;
 +    uint64_t n_viol_cfg, n_viol_clk, n_viol_notready, n_viol_req, n_viol_enable;
 +    int64_t t_off;
 +    bool early_done;
