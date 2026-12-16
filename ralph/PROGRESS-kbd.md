@@ -30,7 +30,7 @@ EULA: yes. Marco, 2026-12-14, in his session: "Sì, autorizzo" to accepting the 
 
 ## Log
 
-### 2026-12-16 09:45 · N-5 [x]
+### 2026-12-16 09:29 · N-5 [x]
 - Firmware follow-up merged (4ce240f, 2f42cc1, d6fa8eb, on top of the reviewed 0082477): the missing tests and the small review fixes; diff read by Opus, 16 mutants killed per its author.
 - Run by Opus on the merged tree: `make -C drivers/spi-hid test`, probe tests 177, platform library 109, SSDT tests; `WM1_FW_TAG=n5g run-spi-kbd.sh all`: 50 cases, ALL PASS (`$WATARI_DATA/logs/kbd-n5g-all.log`), panel screenshot read: key codes, `typed watari boot`, `idle ok`, hold.
 - `run-usb-g2.sh all` ALL PASS with the G2 QEMU and with the N-5 QEMU (`kbd-n5g-usbg2*.log`). One earlier run stopped with "SOME FAILED" and no case: not explained for certain, probably its "one QEMU at a time" `pgrep -f` matching the shell that launched it with the QEMU path in the command line; the same run started from a plain shell passed.
