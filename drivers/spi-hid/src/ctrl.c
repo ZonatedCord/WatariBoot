@@ -5,7 +5,8 @@
  * drivers/spi/spi-apple.c (apple_spi_init, apple_spi_set_cs, apple_spi_transfer_one;
  * facts only). Assumed, to be measured at G1b/G2 [hypothesis: H-1]: the FIFO flush
  * bits need no explicit clear, the flags are write 1 to clear and are raised with the
- * interrupt enables at zero, every word sent returns one, bus = reference / divider.
+ * interrupt enables at zero, every word sent returns one, bus = reference / divider, RUN is cleared (ctrl = 0) on exit of
+ * every transfer, also after an error [hypothesis: H-1].
  */
 #include "wsh_ctrl.h"
 

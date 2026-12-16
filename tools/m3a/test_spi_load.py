@@ -160,6 +160,9 @@ t.ps_values = {0x23b700777 & ~3: 0x44}
 check(sp.check(t, logs.append, stub)[0] == 0xe, "an ADT gate that differs and is not ACTIVE clears bit 0 (stricter of the two)")
 check(sp.check(AdtFake(FakeAdt(reg0=0x999990000)), logs.append, stub)[0] == 0xe, "ADT reg of spi3 differs from the layer's window: bit 0 refused")
 check(sp.check(AdtFake(FakeAdt(gates=(99,))), logs.append, stub)[0] == 0xe, "an unresolvable ADT gate: bit 0 refused")
+m, r = sp.check(AdtFake(FakeAdt(reg0=None)), logs.append, stub)
+check(m == 0xe and not r[0][2] and "reg[0]" in r[0][3] and "unreadable" in r[0][3],
+      "an ADT whose spi3 reg[0] cannot be read fails closed with a reason (not skipped): %r" % (r[0][3],))
 
 # the layout code: the property name is not known before G1
 check(sp.LAYOUT_PROP is None, "the ADT layout property name is not guessed (filled from G1)")
@@ -219,6 +222,15 @@ with tempfile.TemporaryDirectory() as tmp:
         t = Fake()
         rc, out = run(EDK + argv, t, tmp)
         check(rc == 2 and t.calls == [], "%s refused (exit 2), no proxy call at all" % why)
+    # N-2: gate G5 and --spi irq are refused before ANY proxy call, in every combination
+    for argv, why in ((["--spi", "irq"], "--spi irq without --gate"), (["--spi", "irq", "--gate", "G5"], "--spi irq --gate G5"),
+                      (["--spi", "irq", "--gate", "G1b"], "--spi irq --gate G1b"), (["--spi", "probe", "--gate", "G5"], "--spi probe --gate G5"),
+                      (["--spi", "poll", "--gate", "G5"], "--spi poll --gate G5"), (["--usb", "host", "--gate", "G5"], "--usb host --gate G5"),
+                      (["--usb", "probe", "--gate", "G5"], "--usb probe --gate G5"), (["--gate", "G5"], "--gate G5 alone")):
+        for rung in (["--rung", "D2", "--go", "--no-smp"], ["--rung", "D0"]):
+            t = Fake()
+            rc, out = run(["--edk2", "WATARI_M1_EFI.fd"] + rung + argv, t, tmp)
+            check(rc == 2 and t.calls == [], "%s (%s): exit 2 before any proxy call" % (why, rung[1]))
     t = Fake()
     rc, out = run(EDK + ["--spi", "irq", "--gate", "G5"], t, tmp)
     check("G5" in out and "interrupt" in out, "--spi irq says why")

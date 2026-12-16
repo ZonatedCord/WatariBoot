@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 /* Host tests: watari-spi-kbd task K-5 (boot/spi_windows.c, the /watari-spi-kbd node of the guest FDT). TEST-STRATEGY 4.4:
  * first test (TDD) = an empty command line is off. S1 (off is byte-identical), S2 (window modes), S3 (the FDT node) at the
- * level of the tables and the blob. The nub pin controller has no known address before gate G1: the tests of its
- * permissions use a synthetic table (NUB_TEST_PA is an arbitrary test value, not a measurement). */
+ * level of the tables and the blob. The nub pin controller is the real table row (0x23d1f0000, verified from the t8103 device tree);
+ * the synthetic NUB_TEST_PA is kept only for the alignment test. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,7 +19,8 @@
 #define NTAB (WEL2_S2_POOL_BYTES / 16384u)
 #define SPI3_PA   0x23510c000ULL
 #define AP_PA     0x23c100000ULL
-#define NUB_TEST_PA 0x23e000000ULL          /* synthetic */
+#define NUB_PA    0x23d1f0000ULL
+#define NUB_TEST_PA 0x23e000000ULL          /* synthetic, alignment test only */
 
 static uint8_t POOL[WEL2_S2_POOL_BYTES] __attribute__((aligned(16384)));
 static uint8_t POOL2[WEL2_S2_POOL_BYTES] __attribute__((aligned(16384)));
@@ -168,7 +169,8 @@ static void t_table(void)
 	CHECK(!strcmp(s->name, "spi3") && !strcmp(a->name, "pinctrl_ap") && !strcmp(n->name, "pinctrl_nub"));
 	CHECK_EQ(s->base, SPI3_PA);
 	CHECK_EQ(a->base, AP_PA);
-	CHECK_EQ(n->base, 0);                                          /* unknown until G1: never guessed */
+	CHECK_EQ(n->base, NUB_PA);
+	CHECK((n->base & 0x3fff) == 0);
 	CHECK_EQ(s->size, 0x4000);
 	CHECK_EQ(a->size, 0x4000);
 	CHECK_EQ(n->size, 0x4000);
@@ -270,6 +272,7 @@ static void t_probe_read_only(void)
 	CHECK(ua - ub <= 2);
 	check_win(&pt, SPI3_PA, 1);
 	check_win(&pt, AP_PA, 1);
+	check_win(&pt, NUB_PA, 1);
 	CHECK(leaf(&pt, 0x235004000ULL) == ~0ULL);                     /* the SIO DART */
 	CHECK(leaf(&pt, 0x23b700000ULL) == ~0ULL);                     /* PMGR */
 	{
@@ -291,12 +294,11 @@ static void t_poll_roles(void)
 	check_win(&pt, AP_PA, 3);
 }
 
-/* The table G1 will produce, with a synthetic nub address. */
+/* The real table (a copy, so a test can alter a row). */
 static void full_table(struct wel2_spi_win t[WEL2_SPI_NWIN])
 {
 	for (unsigned i = 0; i < WEL2_SPI_NWIN; i++)
 		t[i] = *spi_windows_table(i);
-	t[2].base = NUB_TEST_PA;
 }
 
 static void t_nub_roles(void)
@@ -315,20 +317,37 @@ static void t_nub_roles(void)
 		CHECK_EQ(spi_windows_map_rows(&pt, &c, t, WEL2_SPI_NWIN, NULL, NULL), 0);
 		check_win(&pt, SPI3_PA, want[i].spi);
 		check_win(&pt, AP_PA, want[i].ap);
-		check_win(&pt, NUB_TEST_PA, want[i].nub);
+		check_win(&pt, NUB_PA, want[i].nub);
 		CHECK(pt.used < pt.ntables);
 	}
 }
 
-static void t_irq_needs_the_nub(void)
+static void t_irq_maps_the_nub(void)
 {
+	/* the nub row has a real address now: irq (with its G5 gate token, checked by the parser) maps it read-write */
+	struct wel2_pt pt;
+	struct wel2_spi_cfg c = parse_ok(IRQ);
+
+	m1_tables(&pt, POOL);
+	CHECK_EQ(spi_windows_map(&pt, &c, NULL, NULL), 0);
+	check_win(&pt, SPI3_PA, 3);
+	check_win(&pt, AP_PA, 3);
+	check_win(&pt, NUB_PA, 3);
+}
+
+static void t_unknown_row_refused(void)
+{
+	/* a row without an address is still refused where it would be writable, and nothing is mapped */
+	struct wel2_spi_win t[WEL2_SPI_NWIN];
 	struct wel2_pt pt;
 	struct wel2_spi_cfg c = parse_ok(IRQ);
 	unsigned before;
 
+	full_table(t);
+	t[2].base = 0;
 	m1_tables(&pt, POOL);
 	before = pt.used;
-	CHECK_EQ(spi_windows_map(&pt, &c, NULL, NULL), WEL2_SPI_E_UNKNOWN);
+	CHECK_EQ(spi_windows_map_rows(&pt, &c, t, WEL2_SPI_NWIN, NULL, NULL), WEL2_SPI_E_UNKNOWN);
 	CHECK_EQ(pt.used, before);
 	CHECK(leaf(&pt, SPI3_PA) == ~0ULL && leaf(&pt, AP_PA) == ~0ULL);
 }
@@ -544,18 +563,19 @@ static void t_fdt_probe_node(void)
 
 	base_input(&in);
 	CHECK_EQ(spi_windows_gfdt_fill(&in.spi, &c), 0);
-	CHECK_EQ(in.spi.nwin, 2);                                       /* the nub controller has no address yet */
+	CHECK_EQ(in.spi.nwin, 3);                                       /* probe maps all three (nub read-only) */
 	CHECK_EQ(guest_fdt_build(BLOB, sizeof(BLOB), &in, &size), 0);
 	CHECK_EQ(fdt_check(BLOB), 0);
 	memset(&col, 0, sizeof(col));
 	CHECK_EQ(fdt_walk_props(BLOB, collect_cb, &col), 0);
 	CHECK((p = find(&col, "compatible")) && !strcmp((const char *)p->val, "watari,spi-kbd"));
-	CHECK((p = find(&col, "reg")) && p->len == 32);
-	if (p && p->len == 32) {
+	CHECK((p = find(&col, "reg")) && p->len == 48);
+	if (p && p->len == 48) {
 		CHECK_EQ(be64(p->val), SPI3_PA);    CHECK_EQ(be64(p->val + 8), 0x4000);
 		CHECK_EQ(be64(p->val + 16), AP_PA); CHECK_EQ(be64(p->val + 24), 0x4000);
+		CHECK_EQ(be64(p->val + 32), NUB_PA); CHECK_EQ(be64(p->val + 40), 0x4000);
 	}
-	CHECK((p = find(&col, "reg-names")) && p->len == 16 && !memcmp(p->val, "spi3\0pinctrl_ap\0", 16));
+	CHECK((p = find(&col, "reg-names")) && p->len == 28 && !memcmp(p->val, "spi3\0pinctrl_ap\0pinctrl_nub\0", 28));
 	CHECK((p = find(&col, "watari,mode")) && !strcmp((const char *)p->val, "probe"));
 	CHECK((p = find(&col, "watari,pins")) && p->len == 8 && be32(p->val) == 195 && be32(p->val + 4) == 13);
 	CHECK((p = find(&col, "watari,pin-ctrls")) && p->len == 23 && !memcmp(p->val, "pinctrl_ap\0pinctrl_nub\0", 23));
@@ -598,6 +618,41 @@ static void t_fdt_layout_and_irq(void)
 	CHECK_EQ(spi_windows_gfdt_fill(&in.spi, NULL), -1);
 }
 
+/* s2_map_dev silently replaces Device pages: a SPI window that shares a 16 KB page with a USB window (either controller) would
+ * change what the USB mapping does. Compare the rows rounded OUT to whole pages. Rows with base 0 are "not known yet": never mapped. */
+static void t_no_overlap_with_usb(void)
+{
+	const uint64_t pg = WEL2_GRAN_16K;
+	unsigned seen = 0;
+
+	for (unsigned i = 0; i < WEL2_SPI_NWIN; i++) {
+		const struct wel2_spi_win *s = spi_windows_table(i);
+
+		CHECK(s != NULL);
+		if (!s || !s->base)
+			continue;
+		uint64_t s0 = s->base & ~(pg - 1), s1 = (s->base + s->size + pg - 1) & ~(pg - 1);
+
+		for (unsigned c = 0; c < 2; c++)
+			for (unsigned j = 0; j < WEL2_USB_NWIN; j++) {
+				const struct wel2_usb_win *u = usb_windows_table(c, j);
+
+				CHECK(u != NULL);
+				if (!u)
+					continue;
+				uint64_t u0 = u->base & ~(pg - 1), u1 = (u->base + u->size + pg - 1) & ~(pg - 1);
+
+				seen++;
+				CHECK(s1 <= u0 || u1 <= s0);
+				if (!(s1 <= u0 || u1 <= s0))
+					printf("      spi %s [0x%llx,0x%llx) overlaps usb ctl%u %s [0x%llx,0x%llx)\n", s->name,
+					       (unsigned long long)s0, (unsigned long long)s1, c, u->name, (unsigned long long)u0,
+					       (unsigned long long)u1);
+			}
+	}
+	CHECK(seen >= WEL2_SPI_NWIN * 2 * WEL2_USB_NWIN);          /* the loop really compared the full product */
+}
+
 int main(void)
 {
 	RUN(t_parse_default_off);
@@ -608,11 +663,13 @@ int main(void)
 	RUN(t_probe_read_only);
 	RUN(t_poll_roles);
 	RUN(t_nub_roles);
-	RUN(t_irq_needs_the_nub);
+	RUN(t_irq_maps_the_nub);
+	RUN(t_unknown_row_refused);
 	RUN(t_irq_lines_stay_denied);
 	RUN(t_powered_selection);
 	RUN(t_guards);
 	RUN(t_pool_worst_case);
+	RUN(t_no_overlap_with_usb);
 	RUN(t_fdt_off_identical);
 	RUN(t_fdt_probe_node);
 	RUN(t_fdt_layout_and_irq);

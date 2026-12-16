@@ -124,7 +124,7 @@ Not modules (configuration and tooling): the loader gate flags (`--gate G2`, `--
 
 **Must do**
 1. `wel2.spi=off` (default): no mapping, no FDT node, tables byte-equal to today's (bench check S1).
-2. Other modes: map the windows below at 16 KB granule, Device-nGnRnE, with the S2AP of the mode. Every base and length is 16 KB aligned; the code asserts it. SPI3 0x23510c000 and pinctrl_ap 0x23c100000 are 0x4000-aligned [verified: arithmetic on the addresses of `re/m3b-inherited-state.md` 5.4]; the nub pin controller's address and length come from G1 (alignment asserted in code).
+2. Other modes: map the windows below at 16 KB granule, Device-nGnRnE, with the S2AP of the mode. Every base and length is 16 KB aligned; the code asserts it. SPI3 0x23510c000 and pinctrl_ap 0x23c100000 are 0x4000-aligned [verified: arithmetic on the addresses of `re/m3b-inherited-state.md` 5.4]; the nub pin controller is 0x23d1f0000, length 0x4000, also 0x4000-aligned [verified: Linux arch/arm64/boot/dts/apple/t8103.dtsi, pinctrl_nub reg; facts only; its interrupts AIC 330..336 are not routed by this build]; G1 confirms it against the ADT.
 3. Describe the same windows, the interrupt numbers, the mode, the pin numbers and the keyboard layout code (copied from the ADT by the loader into a boot-argument token, because the layer has no ADT) in the guest FDT node, from the same table row as the mapping (one source of truth).
 4. Keep every line other than the two listed below denied (default). In mode `irq` only: AIC 617 and the pin-controller group line of the ready pin (hwirq from G1) are allowed with the trigger **measured at G5 or accepted by Marco as level** (Q-12; G1 gives only the line numbers); vINTID is `32 + hwirq` because both are below the MSI pool 704-735 [verified: R: `el2/vgic/intr_map.c` 11-24 allow rows, 100-104 vINTID rule, and `el2/include/wel2_intr_map.h:29`; today 617 is in neither table, so it is default-denied].
 5. Modes need the deliberate tokens `wel2.spi.gate=G1b` (for `probe`), `G2` (for `poll`) or `G5` (for `irq`) and `wel2.spi.powered=<mask>` set by the loader after its power check; a missing token is fatal at boot (same as USB FR-13/FR-15).
@@ -144,7 +144,7 @@ Not modules (configuration and tooling): the loader gate flags (`--gate G2`, `--
 |---|---|---|---|---|---|---|
 | `spi3` controller | 0x2_3510_c000 [verified: inh 5.4] | 0x4000 [hypothesis: ADT length, G1] | RO | RW | RW | the whole controller block; side effects of reads (FIFO pop, H-11) are why `probe` uses a word whitelist in the guest (DESIGN-IN-THE-SMALL 5) |
 | `pinctrl_ap` | 0x2_3c10_0000 [verified: inh 5.4] | 0x4000 [hypothesis: ADT length, G1] | RO | RW | RW | the enable pin (enable role: pin 195 per the Asahi DT [verified: inh 4.1] vs H-5); the 16 KB granule exposes **every** AP pin (R-6) |
-| `pinctrl_nub` | from G1 | same as above | RO | RO | RW | ready role (pin 13 per the Asahi DT [verified: inh 4.1] vs H-5); RW only in `irq` (interrupt configuration) |
+| `pinctrl_nub` | 0x23d1f0000 (len 0x4000) [verified: Linux t8103.dtsi] | same as above | RO | RO | RW | ready role (pin 13 per the Asahi DT [verified: inh 4.1] vs H-5); RW only in `irq` (interrupt configuration) |
 
 ## 5. Data flows
 

@@ -9,7 +9,7 @@ Status: **prepared 2026-12-14, NOT runnable yet, never run on hardware. Needs th
 | Layer `spi-windows`: tokens `wel2.spi=probe`, `wel2.spi.gate=G1b`, `wel2.spi.powered=`, `wel2.spi.layout=` | **needs N-2/N-4 build** |
 | Loader: SPI power check, the option that requests probe mode, `--gate G1b`, and refusal of hand-written `wel2.spi*` in `--args` | **needs N-2/N-4 build**. Today `--gate` accepts only `G2`, and `--args` does **not** refuse `wel2.spi*` [verified: `tools/m3a/watari-load.py`] |
 | EDK2 test firmware with `WatariSpiKbdProbeDxe` (`WATARI_M1_SPIKBD`), with the word list of the run compiled in, and a result block that stays on screen during the hold (lesson of F-46) | not built (TASKS K-8); **needs N-2/N-4 build** |
-| Window table with the nub pin controller, pin numbers and roles from G1 | needs the G1 results (K-11) |
+| Window table: the nub pin controller address is in the table (t8103.dtsi) and G1 confirms it against the ADT; pin numbers and roles from G1 | needs the G1 results (K-11) |
 | Bench checks S1, S2, S3 of TEST-STRATEGY, "bench-consistent" | needs the pieces above |
 
 **Never work around a missing piece** by typing `wel2.spi...` tokens into `--args`: that skips the power check, and a read of an unpowered block can hang the SoC.

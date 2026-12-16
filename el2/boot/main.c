@@ -626,7 +626,7 @@ static void stage2_init(void)
         } else if (src == WEL2_SPI_E_NONE) {
             fatal_msg("wel2.spi: wel2.spi.powered leaves no window to map");
         } else if (src == WEL2_SPI_E_UNKNOWN) {
-            fatal_msg("wel2.spi: this mode writes pinctrl_nub, whose address is not known before gate G1: refused");
+            fatal_msg("wel2.spi: this mode needs a window row without an address (base 0), which is never mapped: refused");
         } else if (src) {
             fatal_msg("wel2.spi: a window could not be mapped (alignment, inside guest RAM or beyond the IPA range)");
         }

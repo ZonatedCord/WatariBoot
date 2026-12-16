@@ -11,14 +11,15 @@
  * spi3 0x2_3510_c000 and pinctrl_ap 0x2_3c10_0000 [verified: re/m3b-inherited-state.md 5.4]; their length 0x4000 is one
  * 16 KB granule [hypothesis: the ADT length is read at G1]. The granule of a pin controller exposes EVERY pin of that
  * controller (RISKS R-6).
- * pinctrl_nub: address NOT KNOWN before G1 (no design or research note of this repository has it), so base 0 = never mapped;
- * G1 fills it in [hypothesis: same length].
+ * pinctrl_nub 0x2_3d1f_0000, length 0x4000 [verified: Linux arch/arm64/boot/dts/apple/t8103.dtsi, pinctrl_nub reg; facts only].
+ * Its interrupts are AIC 330..336 [verified: same file]; they are NOT routed by this build (comment only).
+ * A row with base 0 is never mapped (kept as a rule for tables built without an address).
  * Permissions: the window with the enable pin is writable from poll, the one with the ready pin only in irq (ARCHITECTURE 4)
  * [hypothesis H-5: the roles may be the other way round]. */
 static const struct wel2_spi_win g_win[WEL2_SPI_NWIN] = {
 	{ "spi3", 0x23510c000ULL, 0x4000, WEL2_SPI_P_SPI3 | WEL2_SPI_P_SIO | WEL2_SPI_P_SPI_P, true, true },
 	{ "pinctrl_ap", 0x23c100000ULL, 0x4000, WEL2_SPI_P_PINCTRL, true, true },
-	{ "pinctrl_nub", 0, 0x4000, WEL2_SPI_P_PINCTRL, false, true },
+	{ "pinctrl_nub", 0x23d1f0000ULL, 0x4000, WEL2_SPI_P_PINCTRL, false, true },
 };
 
 const struct wel2_spi_win *spi_windows_table(unsigned i)
