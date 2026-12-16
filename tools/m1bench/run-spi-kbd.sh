@@ -7,8 +7,8 @@
 #   tools/m1bench/run-spi-kbd.sh <case|all> [--layer wel2.bin] [--timeout S] [--shot|--noshot]
 #
 # The DECLARED outcome of every case is written below (before the first run, TEST-STRATEGY 5); a result that differs is a finding, never
-# a silent re-declaration. Layer tokens: probe = `wel2.spi=probe wel2.spi.gate=G1b wel2.spi.powered=0xf` (firmware ...-spikbd-n4m.fd, reads
-# only), poll = `wel2.spi=poll wel2.spi.gate=G2 wel2.spi.powered=0xf` (firmware ...-spikbd-g2-n4m.fd: reset, discovery, key echo).
+# a silent re-declaration. Layer tokens: probe = `wel2.spi=probe wel2.spi.gate=G1b wel2.spi.powered=0xf` (firmware ...-spikbd[-<tag>].fd, reads
+# only), poll = `wel2.spi=poll wel2.spi.gate=G2 wel2.spi.powered=0xf` (firmware ...-spikbd-g2[-<tag>].fd: reset, discovery, key echo).
 #
 #   case              mode   model variant (wm1-var)        declared outcome
 #   s1-off            off    -                              no `SPI win` line in the layer log, model counters all 0 (no SPI3/pin write), no FATAL, no abort
@@ -33,11 +33,11 @@
 #   s6-xmodem         poll   HF-75=xmodem                   the firmware (built for the Linux crc16) fails closed: `crc boot`, no echo
 #   s6-modbus         poll   HF-75=modbus                   the same
 #   s7-ready-high     poll   HF-73=active-high              NOT CLAIMED (the line idles low): the run must end without a hang
-#   s7-enable-pulse   poll   -                              the enable pin is held low at least 5 ms before the last rise (viol_enable=0). KNOWN FINDING: the poll firmware holds it low 4950 us (1% short of the driver's msleep(5)); this case FAILS until the firmware is fixed
+#   s7-enable-pulse   poll   -                              the enable pin is held low at least 5 ms before the last rise (viol_enable=0). the firmware adds the timing margin (wsh_wait_min_us, 10 %), so a bench clock that runs fast no longer shortens the 5 ms pulse (it measured 4947 us before, FAIL); needs a firmware built after the margin
 #   s7-ready-ro       poll   -                              as s5-normal and the firmware never writes pinctrl_nub (WM1-PINNUB writes=0): the ready pin is read only in poll
 #   s8-masked         poll   -                              as s5-normal, the SPI3 line was never raised (irq_rises=0): the poll firmware enables no interrupt. AIC 617 mask state of the layer is NOT observable from outside
 #   s9-echo           poll   -                              as s5-normal, with the key echo equal to the phrase `watari boot` and a panel screenshot
-#   s9-id1            poll   (HF-78 default id1-9byte)       FINDING, reproduced here: the firmware prints `key echo: layout not confirmed, raw bytes only` and the raw reports `report 01 00 00 xx ...`, `keys=0`, no `key 0x..` line, for a keyboard with report id 1 and a 9-byte report (a valid descriptor); PASS = the finding reproduces
+#   s9-id1            poll   (HF-78 default id1-9byte)       as s5-normal for a keyboard with report id 1 and a 9-byte report: the layout comes from the descriptor (`key echo: layout from the descriptor: report id 1, length 9`), the raw `report 01 ..` lines are still printed AND the key echo equals the phrase (this case used to pin the finding `layout not confirmed, raw bytes only`)
 #   Model self-check (no layer, no project firmware: el2/guest/bench/spiprobe.c, a bare EL2 program that drives the model like a minimal driver; it prints `SPIPROBE: OBS name=value` and
 #   `SPIPROBE: CHECK name ok|FAIL`; each case also proves that a ledger row is LIVE: switching it changes an observation):
 #   self-default      -                                       no CHECK FAIL, depth=10 (16), typed=watari boot, status=ac2768d5, aic617-on=1 / aic617-off=0, aic330=1 (pin group line), viol-byte0=00 (lenient), cs_viol_setup, cs_viol_hold and cs_viol_inactive >= 1 and viol_rwchg = 0 (the probe's deliberate violations)
@@ -68,9 +68,10 @@
 # If /private/tmp was cleared (reboot): rebuild the QEMU image with
 #   WATARI_QEMU_IMG=/private/tmp/work-n5.sparseimage WATARI_QEMU_WORK=/private/tmp/watari-qemu-n5 tools/qemu-watari/build.sh   (about 4 minutes, offline; the tarball is on the data disk)
 #
-# Every case except s9-id1 runs with HF-78=boot-8byte (the standard USB boot keyboard shape: no report id, 8-byte reports), the only shape of the two whose layout the firmware confirms.
+# Every case except s9-id1 runs with HF-78=boot-8byte (the standard USB boot keyboard shape: no report id, 8-byte reports); s9-id1 runs the default shape (report id 1, 9-byte reports). The firmware decodes both from the descriptor.
 # Each case prints "CASE <name> PASS|FAIL <why>" and the run directory (meta.txt, uart.txt, qemu.err). Exit 0 = PASS, 1 = FAIL, 2 = setup, 77 = no patched QEMU.
-# QEMU=<binary with patch 0012> (default /private/tmp/watari-qemu-n5/build/qemu-system-aarch64), FD=<firmware file> overrides the default of the case.
+# QEMU=<binary with patch 0012> (default /private/tmp/watari-qemu-n5/build/qemu-system-aarch64), FD=<firmware file> overrides the default of the case,
+# WM1_FW_TAG=<tag> picks the tagged default firmware names (WATARI_M1_BUILD_TAG of the build; none = untagged).
 # Nothing is downloaded or installed; one QEMU at a time (a lock directory and a refusal while any qemu-system runs).
 #
 # Honest limits: the model is written from public Asahi Linux sources and the DTS (ledger rows HF-64 to HF-78): a PASS is "bench-consistent", not a statement about
@@ -85,6 +86,7 @@ if [ -z "${WM1_CLEAN:-}" ]; then
           WATARI_DATA="${WATARI_DATA:-/Volumes/Arthur Fonzarelli/WatariBoot-data}")
     [ -n "${WM1_RUNS:-}" ] && PASS+=(WM1_RUNS="$WM1_RUNS")
     [ -n "${FD:-}" ] && PASS+=(FD="$FD")
+    [ -n "${WM1_FW_TAG:-}" ] && PASS+=(WM1_FW_TAG="$WM1_FW_TAG")
     exec env -i "${PASS[@]}" bash "$0" "$@"
 fi
 
@@ -120,8 +122,10 @@ fi
 
 PROBE_ARGS="wel2.spi=probe wel2.spi.gate=G1b wel2.spi.powered=0xf"
 POLL_ARGS="wel2.spi=poll wel2.spi.gate=G2 wel2.spi.powered=0xf"
-FW_PROBE="$WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-spikbd-n4m.fd"
-FW_POLL="$WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-spikbd-g2-n4m.fd"
+# Firmware names follow tools/build-edk2-m1.sh: WATARI_M1_EFI-bgr8-spikbd[-g2][-<tag>].fd; the tag is the WATARI_M1_BUILD_TAG of the build, given here as WM1_FW_TAG (none: the untagged build)
+FW_TAG="${WM1_FW_TAG:+-$WM1_FW_TAG}"
+FW_PROBE="$WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-spikbd${FW_TAG}.fd"
+FW_POLL="$WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-spikbd-g2${FW_TAG}.fd"
 VAR=""; ARGS="$POLL_ARGS"; FWDEF="$FW_POLL"; JUDGE=""; SELF_CASE=0; GCASE=0; GDEF=""; STRESS=""; MONCASE=0
 case "$CASE" in
     s1-off)         ARGS=""; JUDGE=off ;;
@@ -150,7 +154,7 @@ case "$CASE" in
     s7-ready-ro)    JUDGE=normal_nubro ;;
     s8-masked)      JUDGE=normal_irq0 ;;
     s9-echo)        JUDGE=echo ;;
-    s9-id1)         JUDGE=finding_id1 ;;
+    s9-id1)         JUDGE=id1 ;;
     g-probe-spi3-w)   GCASE=1; ARGS="$PROBE_ARGS"; GDEF="-DW1=0x23510c038ULL"; JUDGE=gfault:spi3 ;;
     g-probe-pinap-w)  GCASE=1; ARGS="$PROBE_ARGS"; GDEF="-DW1=0x23c100190ULL"; JUDGE=gfault:pinap ;;
     g-probe-nub-w)    GCASE=1; ARGS="$PROBE_ARGS"; GDEF="-DW1=0x23d1f0014ULL"; JUDGE=gfault:pinnub ;;
@@ -400,13 +404,12 @@ case "$JUDGE" in
         [ "$JUDGE" = echo ] && [ "$SHOT" = 1 ] && { [ -s "$RUN/screen-hold.png" ] || verdict FAIL "no screenshot (see $RUN/shot.log)"; }
         N=" (enable pulse violations viol_enable=$(spi viol_enable): judged only by s7-enable-pulse; all other contract and chip select violation counters 0; ready pin reads without INPUT_ENABLE: $(grep -a "^WM1-PINNUB " "$ERR" | tail -1 | sed -n "s/.*reads_without_input_enable=\([0-9]*\).*/\1/p"), report only)"
         verdict PASS "poll run complete, echo '$(echo_letters)'; $SUMMARY$N" ;;
-    finding_id1)
-        common; reached
-        has "layout not confirmed" || verdict FAIL "the finding did not reproduce: no 'layout not confirmed' line (firmware lines: $(grep -a 'SPIKBD:' "$LOG" | sed -n 20,26p | tr '\n' '|'))"
+    id1)
+        normal_checks
+        has "layout from the descriptor: report id 1, length 9" || verdict FAIL "no 'layout from the descriptor: report id 1, length 9' line (firmware lines: $(grep -a 'SPIKBD:' "$LOG" | sed -n 20,26p | tr '\n' '|'))"
+        has "layout not confirmed" && verdict FAIL "the layout was not confirmed although the descriptor has one"
         hasre "SPIKBD: report 01 00 00 1a" || verdict FAIL "the raw report of 'w' (usage 0x1a) is missing"
-        has "keys=0" || verdict FAIL "no 'keys=0' in the echo summary"
-        grep -aq "SPIKBD: key 0x" "$LOG" && verdict FAIL "a decoded key line although the layout was not confirmed"
-        verdict PASS "FINDING reproduced: $(grep -aF 'layout not confirmed' "$LOG" | head -1 | sed 's/^.*SPIKBD: //'); $(grep -ac 'SPIKBD: report 01' "$LOG") raw report lines; $(grep -aF 'echo done' "$LOG" | head -1 | sed 's/^.*SPIKBD: //')" ;;
+        verdict PASS "report id 1 keyboard decoded: $(grep -aF 'layout from the descriptor' "$LOG" | head -1 | sed 's/^.*SPIKBD: //'); $(grep -ac 'SPIKBD: report 01' "$LOG") raw report lines; echo '$(echo_letters)'; $(grep -aF 'echo done' "$LOG" | head -1 | sed 's/^.*SPIKBD: //')" ;;
     gfault:*)
         B="${JUDGE#gfault:}"
         has "SPIG: read spi3.fifostat=" || verdict FAIL "the guest did not even read the windows (see $LOG): $(grep -a 'Watari EL2: FATAL\|halted' "$LOG" | head -1)"
