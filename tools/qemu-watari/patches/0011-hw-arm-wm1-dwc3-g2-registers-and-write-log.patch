@@ -1,0 +1,244 @@
+Subject: [PATCH 11/11] hw/arm: wm1-dwc3 for G2: GSNPSID 0x33313130 default, PHYSOFTRST registers, DCTL.CSFTRST core reset, GFLADJ/GSBUSCFG reads, 2 root ports, PORTSC connect overlay, per-write log and USBCMD-write watch (HF-51, HF-62, HF-63)
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+diff -urN a/hw/arm/watari_m1_dwc3.c b/hw/arm/watari_m1_dwc3.c
+--- a/hw/arm/watari_m1_dwc3.c
++++ b/hw/arm/watari_m1_dwc3.c
+@@ -26,12 +26,27 @@
+ 
+ #define DWC3_SIZE        0xcd00
+ #define XHCI_LEN         0x4000        /* QEMU's xHCI register block */
++#define XHCI_USBCMD      0x40          /* operational base 0x40 (CAPLENGTH): QEMU's xHCI layout */
+ #define XHCI_USBSTS      0x44          /* operational base 0x40 + 4: QEMU's xHCI layout */
++#define XHCI_PORTSC(n)   (0x40 + 0x400 + 0x10 * (n))
++#define USBCMD_RS        (1u << 0)
++#define PORTSC_CCS       (1u << 0)
++#define PORTSC_CSC       (1u << 17)
++#define PORTSC_SPEED_SHIFT 10
++#define PORTSC_SPEED_MASK  (0xfu << PORTSC_SPEED_SHIFT)
+ #define USBSTS_HCH       (1u << 0)
+ #define USBSTS_CNR       (1u << 11)
++#define DWC3_GSBUSCFG0   0xc100
++#define DWC3_GSBUSCFG1   0xc104
+ #define DWC3_GCTL        0xc110
+ #define DWC3_GSNPSID     0xc120
+ #define DWC3_GHWPARAMS0  0xc140
++#define DWC3_GUSB2PHYCFG 0xc200
++#define DWC3_GUSB3PIPECTL 0xc2c0
++#define DWC3_GFLADJ      0xc630
++#define DWC3_DCTL        0xc704
++#define DCTL_CSFTRST     (1u << 30)
++#define PHYSOFTRST       (1u << 31)
+ #define GCTL_CORESOFTRESET (1u << 11)
+ #define GCTL_PRTCAPDIR_SHIFT 12
+ #define GCTL_PRTCAPDIR_MASK  (3u << GCTL_PRTCAPDIR_SHIFT)
+@@ -49,7 +64,9 @@
+     WM1DartState *dart[2];
+ 
+     uint32_t gctl;
++    uint32_t gusb2phycfg, gusb3pipectl, dctl;
+     uint64_t n_xhci_read, n_xhci_write, n_dma_ok, n_dma_fault, n_mismatch;
++    uint64_t n_usbcmd_writes, n_rs_set, n_gctl_resets, n_phy_resets, n_dwc3_writes, n_dctl_resets;
+ };
+ 
+ static WM1Dwc3State *wm1_dwc3_exit_dev;
+@@ -100,19 +117,54 @@
+                 break;
+             }
+         }
++        if (size == 4) {
++            int var = wm1_var("HF-63");             /* none / usb2-hs / usb3-ss */
++
++            WM1_FACT("HF-63");
++            /* QEMU's xHCI numbers the USB3 ports first, then the USB2 ports (hw/usb/hcd-xhci.c:3381-3397, usb_xhci_init: USB2 port i is
++             * ports[i + numports_3], USB3 port i is ports[i]); with p2 = p3 = 1 PORTSC 0 (op+0x400) is the USB3 port, PORTSC 1 the USB2 one. */
++            if (var > 0 && off == XHCI_PORTSC(var == 1 ? 1 : 0)) {
++                wm1_hyp("HF-63");
++                v = (v & ~(uint64_t)PORTSC_SPEED_MASK) | PORTSC_CCS | PORTSC_CSC |
++                    ((uint64_t)(var == 1 ? 3 : 4) << PORTSC_SPEED_SHIFT);
++            }
++        }
+         return v;
+     }
+     switch (off) {
+     case DWC3_GCTL:
+         return s->gctl;
++    case DWC3_DCTL:
++        WM1_FACT("HF-55");
++        return s->dctl;
++    case DWC3_GFLADJ:
++        WM1_FACT("HF-62");
++        wm1_hyp("HF-62");
++        return 0x00008020u;                        /* reset values of the public DWC3 map, not measured: read only here (the driver never writes them) */
++    case DWC3_GSBUSCFG0:
++        WM1_FACT("HF-62");
++        wm1_hyp("HF-62");
++        return 0x0000000eu;
++    case DWC3_GSBUSCFG1:
++        WM1_FACT("HF-62");
++        wm1_hyp("HF-62");
++        return 0x00000300u;
++    case DWC3_GUSB2PHYCFG:
++        WM1_FACT("HF-62");
++        return s->gusb2phycfg;
++    case DWC3_GUSB3PIPECTL:
++        WM1_FACT("HF-62");
++        return s->gusb3pipectl;
+     case DWC3_GSNPSID:
+         WM1_FACT("HF-51");
+         wm1_hyp("HF-51");
+         switch (wm1_var("HF-51")) {
+         case 0:
+-            return 0x5533330a;                     /* dwc3-330a */
++            return 0x33313130;                     /* dwc31-3130: what the M1 reads (HF-51) */
+         case 1:
+             return 0x3331190a;                     /* dwc31-190a */
++        case 3:
++            return 0x5533330a;                     /* dwc3-330a */
+         default:
+             return 0x12345678;                     /* unsupported-id */
+         }
+@@ -133,6 +185,19 @@
+     uint8_t b[8];
+ 
+     WM1_FACT("HF-48");
++    s->n_dwc3_writes++;
++    if (wm1_trace_enabled()) {
++        fprintf(stderr, "WM1-DWC3 W off=0x%04" PRIx64 " val=0x%08" PRIx64 "\n", (uint64_t)off, val);
++    }
++    if (off <= XHCI_USBCMD && off + size > XHCI_USBCMD) {
++        /* G2 writes USBCMD never: every write is loud, not only with wm1-trace (counted, logged even when xHCI is hidden) */
++        s->n_usbcmd_writes++;
++        if ((val >> ((XHCI_USBCMD - off) * 8)) & USBCMD_RS) {
++            s->n_rs_set++;
++        }
++        fprintf(stderr, "WM1-DWC3 USBCMD-WRITE val=0x%08" PRIx64 " off=0x%04" PRIx64 " size=%u usbcmd_writes=%" PRIu64
++                " rs_set=%" PRIu64 "\n", val, (uint64_t)off, size, s->n_usbcmd_writes, s->n_rs_set);
++    }
+     if (off < XHCI_LEN) {
+         if (!wm1_dwc3_xhci_visible(s)) {
+             return;
+@@ -147,13 +212,55 @@
+ 
+         WM1_FACT("HF-50");
+         wm1_hyp("HF-50");
+-        if ((v & GCTL_CORESOFTRESET) && wm1_var("HF-55") != 1) {
+-            v &= ~GCTL_CORESOFTRESET;              /* the soft reset completes at once and clears itself */
+-        } else if (v & GCTL_CORESOFTRESET) {
+-            wm1_hyp("HF-55");                      /* core-reset-stuck: the bit never clears */
++        if (v & GCTL_CORESOFTRESET) {
++            s->n_gctl_resets++;
+         }
++        if (v & GCTL_CORESOFTRESET) {
++            v &= ~GCTL_CORESOFTRESET;              /* harmless: the DWC_usb31 core is reset through DCTL.CSFTRST; this bit just clears itself */
++        }
+         s->gctl = v;
++        return;
+     }
++    if (off == DWC3_DCTL) {
++        uint32_t v = val;
++
++        WM1_FACT("HF-55");
++        wm1_hyp("HF-55");
++        if (v & DCTL_CSFTRST) {
++            s->n_dctl_resets++;                    /* counted before the bit clears */
++        }
++        if (wm1_var("HF-55") == 1) {               /* core-reset-stuck: once set CSFTRST never clears, a write of 0 is ignored */
++            if (s->dctl & DCTL_CSFTRST) {
++                v |= DCTL_CSFTRST;
++            }
++        } else {
++            v &= ~DCTL_CSFTRST;                    /* the core reset completes at once and the bit clears itself */
++        }
++        s->dctl = v;
++        return;
++    }
++    if (off == DWC3_GUSB2PHYCFG || off == DWC3_GUSB3PIPECTL) {
++        uint32_t v = val;
++
++        WM1_FACT("HF-62");
++        wm1_hyp("HF-62");
++        if (v & PHYSOFTRST) {
++            s->n_phy_resets++;                     /* counted before the bit clears */
++        }
++        if (wm1_var("HF-62") == 1) {               /* stuck: once set the bit never clears, a write of 0 is ignored */
++            if ((off == DWC3_GUSB2PHYCFG ? s->gusb2phycfg : s->gusb3pipectl) & PHYSOFTRST) {
++                v |= PHYSOFTRST;
++            }
++        } else {
++            v &= ~PHYSOFTRST;                      /* self-clears at once */
++        }
++        if (off == DWC3_GUSB2PHYCFG) {
++            s->gusb2phycfg = v;
++        } else {
++            s->gusb3pipectl = v;
++        }
++        return;
++    }
+     /* GSNPSID, GHWPARAMS0 and the rest of the window: read only or not modelled */
+ }
+ 
+@@ -211,10 +318,12 @@
+ {
+     WM1Dwc3State *s = wm1_dwc3_exit_dev;
+ 
+-    if (s && wm1_trace_enabled()) {
++    if (s) {                                       /* always printed (G2 judges usbcmd_writes from it) */
+         fprintf(stderr, "WM1-DWC3 xhci_reads=%" PRIu64 " xhci_writes=%" PRIu64 " dma_ok=%" PRIu64
+-                " dma_fault=%" PRIu64 " dart_mismatch=%" PRIu64 " gctl=0x%x\n",
+-                s->n_xhci_read, s->n_xhci_write, s->n_dma_ok, s->n_dma_fault, s->n_mismatch, s->gctl);
++                " dma_fault=%" PRIu64 " dart_mismatch=%" PRIu64 " gctl=0x%x usbcmd_writes=%" PRIu64 " rs_set=%" PRIu64
++                " dwc3_writes=%" PRIu64 " core_resets=%" PRIu64 " phy_resets=%" PRIu64 " gctl_resets=%" PRIu64 "\n",
++                s->n_xhci_read, s->n_xhci_write, s->n_dma_ok, s->n_dma_fault, s->n_mismatch, s->gctl,
++                s->n_usbcmd_writes, s->n_rs_set, s->n_dwc3_writes, s->n_dctl_resets, s->n_phy_resets, s->n_gctl_resets);
+     }
+ }
+ 
+@@ -225,8 +334,15 @@
+     WM1_FACT("HF-50");
+     wm1_hyp("HF-50");
+     /* after m1n1 the core is halted in device mode (HF-50) */
+-    s->gctl = (wm1_var("HF-50") == 0 ? PRTCAP_DEVICE : PRTCAP_HOST) << GCTL_PRTCAPDIR_SHIFT;
++    /* the M1 reads GCTL = 0x30c12004 in device mode [verified: docs/sessions/2026-12-11-ciani-01.md G1]; the fields other than PRTCAPDIR are kept */
++    s->gctl = 0x30c10004u | ((wm1_var("HF-50") == 0 ? PRTCAP_DEVICE : PRTCAP_HOST) << GCTL_PRTCAPDIR_SHIFT);
++    WM1_FACT("HF-62");
++    wm1_hyp("HF-62");
++    s->gusb2phycfg = 0x00002400u;                  /* reset values recalled from the public DWC3 map, not measured */
++    s->gusb3pipectl = 0x00010e02u;
++    s->dctl = 0x00f00000u;                         /* [hypothesis] RUN_STOP clear (halted), CSFTRST clear */
+     s->n_xhci_read = s->n_xhci_write = s->n_dma_ok = s->n_dma_fault = s->n_mismatch = 0;
++    s->n_usbcmd_writes = s->n_rs_set = s->n_gctl_resets = s->n_phy_resets = s->n_dwc3_writes = s->n_dctl_resets = 0;
+ }
+ 
+ static void wm1_dwc3_realize(DeviceState *dev, Error **errp)
+@@ -245,6 +361,8 @@
+     object_property_add_child(OBJECT(dev), "xhci", OBJECT(s->xhci));
+     object_unref(OBJECT(s->xhci));
+     qdev_prop_set_uint32(s->xhci, "intrs", 1);
++    qdev_prop_set_uint32(s->xhci, "p2", 1);          /* MaxPorts = 2: one USB2 and one USB3 root port (G2 reads HCSPARAMS1) */
++    qdev_prop_set_uint32(s->xhci, "p3", 1);
+     WM1_FACT("HF-53");
+     wm1_hyp("HF-53");
+     if (wm1_var("HF-53") == 1) {                   /* ac64-off: HCCPARAMS1.AC64 reads 0 (QEMU option added by this patch) */
+diff -urN a/hw/arm/watari_m1_var.c b/hw/arm/watari_m1_var.c
+--- a/hw/arm/watari_m1_var.c
++++ b/hw/arm/watari_m1_var.c
+@@ -39,7 +39,7 @@
+     { "HF-46", true,  { "instant", "stuck-busy", NULL } },
+     { "HF-47", true,  { "write-ignored", "write-raises-error", NULL } },
+     { "HF-50", true,  { "device-at-handover", "host-at-handover", NULL } },
+-    { "HF-51", true,  { "dwc3-330a", "dwc31-190a", "unsupported-id", NULL } },
++    { "HF-51", true,  { "dwc31-3130", "dwc31-190a", "unsupported-id", "dwc3-330a", NULL } },
+     { "HF-52", true,  { "aw36", "aw32", NULL } },
+     { "HF-53", true,  { "ac64-on", "ac64-off", NULL } },
+     { "HF-54", true,  { "both-must-pass", "dart0-only", NULL } },
+@@ -50,6 +50,8 @@
+     { "HF-59", true,  { "bit8-raz-wi", "bit8-stores", NULL } },
+     { "HF-60", true,  { "drd", "gadget-only", NULL } },
+     { "HF-61", true,  { "as-first", "stream-disabled", NULL } },
++    { "HF-62", true,  { "self-clears", "stuck", NULL } },
++    { "HF-63", true,  { "none", "usb2-hs", "usb3-ss", NULL } },
+ };
+ 
+ static WM1VarRow *wm1_find_row(const char *id)

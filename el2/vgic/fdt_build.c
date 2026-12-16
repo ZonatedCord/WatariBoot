@@ -373,6 +373,13 @@ int guest_fdt_build(void *buf, uint32_t cap, const struct wel2_gfdt_in *in, uint
 			if (!in->usb.win[i].name || !in->usb.win[i].size || in->usb.win[i].base + in->usb.win[i].size < in->usb.win[i].base)
 				return -1;
 	}
+	if (in->spi.nwin) {
+		if (in->spi.nwin > WEL2_SPI_NWIN || !in->spi.mode || !in->spi.regmap || !in->spi.ctl_enable || !in->spi.ctl_ready)
+			return -1;
+		for (unsigned i = 0; i < in->spi.nwin; i++)
+			if (!in->spi.win[i].name || !in->spi.win[i].size || in->spi.win[i].base + in->spi.win[i].size < in->spi.win[i].base)
+				return -1;
+	}
 	if (cap > WEL2_GFDT_MAX)                         /* the same bound for every caller, whatever buffer it passes */
 		cap = WEL2_GFDT_MAX;
 	wel2_fdtw_init(&w, buf, cap);
@@ -512,6 +519,35 @@ int guest_fdt_build(void *buf, uint32_t cap, const struct wel2_gfdt_in *in, uint
 		wel2_fdtw_end(&w);
 	}
 
+	/* watari-spi-kbd K-5: the SPI3 and pin-controller windows the layer mapped, for the EDK2 keyboard drivers (and the SSDT
+	 * they build). watari,gsiv is empty: no interrupt is routed. Absent when the member is zero. */
+	if (in->spi.nwin) {
+		const char *names[WEL2_SPI_NWIN], *ctls[2] = { in->spi.ctl_enable, in->spi.ctl_ready };
+		uint32_t reg[4 * WEL2_SPI_NWIN], pins[2] = { in->spi.pin_enable, in->spi.pin_ready };
+
+		for (unsigned i = 0; i < in->spi.nwin; i++) {
+			names[i] = in->spi.win[i].name;
+			reg[4 * i + 0] = (uint32_t)(in->spi.win[i].base >> 32);
+			reg[4 * i + 1] = (uint32_t)in->spi.win[i].base;
+			reg[4 * i + 2] = (uint32_t)(in->spi.win[i].size >> 32);
+			reg[4 * i + 3] = (uint32_t)in->spi.win[i].size;
+		}
+		unit_name(name, sizeof(name), "watari-spi-kbd@", in->spi.win[0].base);
+		wel2_fdtw_begin(&w, name);
+		wel2_fdtw_prop_str(&w, "compatible", "watari,spi-kbd");
+		wel2_fdtw_prop_cells(&w, "reg", reg, 4 * in->spi.nwin);
+		wel2_fdtw_prop_strlist(&w, "reg-names", names, in->spi.nwin);
+		wel2_fdtw_prop_str(&w, "watari,mode", in->spi.mode);
+		wel2_fdtw_prop_cells(&w, "watari,pins", pins, 2);
+		wel2_fdtw_prop_strlist(&w, "watari,pin-ctrls", ctls, 2);
+		wel2_fdtw_prop_empty(&w, "watari,gsiv");
+		wel2_fdtw_prop_u32(&w, "watari,powered", in->spi.powered);
+		if (in->spi.have_layout)
+			wel2_fdtw_prop_u32(&w, "watari,layout", in->spi.layout);
+		wel2_fdtw_prop_str(&w, "watari,regmap", in->spi.regmap);
+		wel2_fdtw_end(&w);
+	}
+
 	wel2_fdtw_begin(&w, "chosen");
 	if (in->fb) {
 		uint32_t reg[4] = { (uint32_t)(in->fb->base >> 32), (uint32_t)in->fb->base,
@@ -622,6 +658,8 @@ int wel2_gfdt_place_ramdisk(const struct wel2_range *ranges, unsigned n, uint64_
 		return WEL2_RD_ZERO;
 	if ((rd_base & ((1ULL << gshift) - 1)) || (rd_size & 0xfff))
 		return WEL2_RD_ALIGN;
+	if (rd_size & 0xffff)      /* F-38: EDK2's DxeCore rounds AllocatePages(AllocateAddress) up to 64 KiB on AArch64 */
+		return WEL2_RD_SIZE_64K;
 	if (!in_one_range(ranges, n, rd_base, rd_size))
 		return WEL2_RD_NOT_IN_RAM;
 	if (rd_base < out->fdt_end && rd_base + rd_size > out->entry)

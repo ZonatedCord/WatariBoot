@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 make -s || { echo "FAIL: build"; exit 2; }
 BIN=build/wel2-moved.bin
 cp build/wel2.bin "$BIN"
-# text_offset is the little-endian u64 at byte 8 of the header: 0x80000 -> 0x84000 (T6c: the bigger M1 table pools make the layer 0x164000 bytes, so the move must stay small)
+# text_offset is the little-endian u64 at byte 8 of the header: 0x80000 -> 0x84000 (the move must stay small: linker.ld guarantees only 16 KB of headroom in the carve-out)
 printf '\x00\x40\x08\x00\x00\x00\x00\x00' | dd of="$BIN" bs=1 seek=8 conv=notrunc 2>/dev/null
 
 LOG=build/uart-moved.log

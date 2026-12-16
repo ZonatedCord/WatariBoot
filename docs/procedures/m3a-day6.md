@@ -1,0 +1,229 @@
+<!-- SPDX-License-Identifier: MIT -->
+# M3a day 6: soak again, G1 again (F-45), G1b with the F-46 firmware, G2 (DWC3 host init, no Run/Stop)
+
+Status: **prepared 2026-12-13, G2 parts revised 2026-12-14 (new usbhost bundle, DCTL reset), never run on hardware.** The day runs on Marco's own M1 (13", j293). Who drives m1n1 (Ciani's Mac or Marco's) is decided on the day; this text says "the host". Repository text is English; **talk to Marco in Italian.** Claims are tagged **[verified: source]**, **[hypothesis]** or **[check]** (a name or command to confirm on the day). The G2 loader option, the layer host mode and the test drivers are merged on `ralph/g2-night` (1444ad0). Where this text disagrees with `docs/procedures/m3a-day5-ciani.md`, `m3a-monday-runbook.md` or `m3a-usb-g1b.md` for a rung they describe, those win. The day-5 text is the model: it explains the gates, the photo discipline and the exit codes in more detail.
+
+Sources: `m3a-day5-ciani.md` (sections 0, 1, 2, 4), `m3a-usb-g1b.md`, `docs/sessions/2026-12-11-marco-01.md` (G2 plan), `2026-12-11-ciani-01.md` (day-5 results), `ralph/PROGRESS-g2.md` (G2-1 choices), `docs/design/watari-usb/TEST-STRATEGY.md` (row G2), `tools/m3a/` (`monday.py`, `watari-load.py`, `ehw3.py`, `usb_power.py`, `build-m1-payload.sh`).
+
+## One-page checklist (tick in order; stop at the first failed item)
+
+| # | Item | Time |
+|---|---|---|
+| A | Time Machine backup finished **today**, confirmed by Marco in chat | 0 |
+| B | Marco's explicit **go of the day** for this procedure, and a separate go for **each jump** (steps 1, 3, 4) | 0 |
+| C | Bundles `day6-j293`, `day6-usbprobe`, `day6-usbhost-p1b` (**not** the old `day6-usbhost`), `shasum -a 256 -c SHA256SUMS` OK on both Macs, `monday.py preflight` PASS on the host Mac, hashes equal to the table in section 0.4 | 20 min |
+| D | Disk "Arthur Fonzarelli" NOT connected to the M1; macOS booted once since the last forced power-off; brightness at maximum; camera ready; rung E PASS | 15 min |
+| 1 | The soak again: W2, 8 cores, 20 min | 1 h 15 |
+| 2 | G1 again: `ehw3.py --ctl 1`, then `--ctl 0` (read-only, no jump) | 40 min |
+| 3 | G1b again, controller 1, F-46 firmware | 50 min |
+| 4 | **G2**, controller 1, receiver plugged before boot, bundle `day6-usbhost-p1b` (GATE in section 4) | 50 min |
+| 6 | Collect, zip, store (section 6; abort rules are section 5) | 20 min |
+
+Photos rule (applies to every row): the photos of the previous step are listed on the host before the next step or any power-off (section 0b).
+
+Between jumps: power off (hold about 10 s), boot macOS once, boot m1n1 again. **One change per power cycle.** Plan a full day. Steps 1, 3 and 4 each need their own jump go.
+
+**Not on this day:** G3 (`--usb dma`; the loader refuses it anyway), any DART write, any PHY or PMGR write, any `USBCMD` write (Run/Stop, HCRST, INTE), no ring, no xHCI registered with the guest, no Windows install, no disk access (NVMe, ANS, USB stick), no internal-keyboard work, no RAM post-mortem (DRAM is not retained, memory `m1-dram-not-retained`), no `m1n1.setup`, no downloads or installs on any Mac.
+
+## 0. Before (nothing starts until all are true)
+
+1. **Backup (absolute rule, `CLAUDE.md`).** Marco confirms in chat that Time Machine finished today. Only then `python3 monday.py confirm backup --by Marco --note "Time Machine finished <date>, confirmed by Marco in chat"`. Ask: *"Marco, conferma che il backup Time Machine di oggi e' completato e verificato. Senza il tuo si', non parte niente."* [verified: day 5 section 0, runbook section 1]
+2. **Marco's go of the day** in chat, naming G2. A G2 go given on another day does not carry over; the 2026-12-11 plan is a proposal [verified: marco-01 diary].
+3. **Hard rules:** the data disk is never connected to the M1 or to the cable in use; macOS and recovery are never touched; nothing is downloaded or installed; photos, video and the UART (if present) are the only evidence.
+4. **Bundles** (built on Marco's Mac by G2-8; nothing is built or downloaded on the day). The bundler refuses a tagged firmware, so all three firmwares are **untagged** builds from clean trees, manifests `dirty=0`: j293 is the day-5 file (commit 30d015a), usbprobe is from 9aad269 [verified: `ralph/PROGRESS-g2.md` G2-8], usbhost is from ef258cc (`usbhost=1`, DCTL reset) [verified: its manifest `WATARI_M1_EFI.fd.build.txt`, 2026-12-14]. Inside each bundle the firmware is `WATARI_M1_EFI.fd`. The tagged `-usbprobe-f46` / `-usbhost-g2` files are dirty builds and are **not** for the Mac.
+
+   | Bundle folder (`$WATARI_DATA/...`) | Firmware in `build-m1/` (commit) | Firmware SHA-256 | `SHA256SUMS` SHA-256 (62 files) | Used by |
+   |---|---|---|---|---|
+   | `day6-j293/bundle` (with `winram/`) | `WATARI_M1_EFI-bgr8.fd` (30d015a) | `1be37ac050d6845476095da12716ac86ce1f6696af5c72cfc5427fe784e53c00` | `25774e11d8f51c3b552624d911f5ea590e0e3cc11bf96eb0ac1735af47c18ef2` | step 1 soak, step 2 G1 |
+   | `day6-usbprobe/bundle` | `WATARI_M1_EFI-bgr8-usbprobe.fd` (9aad269, F-46 included) | `db94ed54ce3b525194179fc08e52529abbfad3ef06dd97bf7f078ac9b6172126` | `ecc3fb82d32882d8885c8eb26faff2226459ca6e475d324ea5aaead6e56b72f1` | step 3 G1b |
+   | `day6-usbhost-p1b/bundle` | `WATARI_M1_EFI-bgr8-usbhost-p1b.fd` (ef258cc) | `68112a64107b5694ff4cd7a618bee0e2a230c08610881df1082b817bda1d2d27` | `42f2fb37c17308602b0e7b020f7974338a9cfe198074baafefab674b011c6ce1` | step 4 G2 |
+   | `day6-usbhost/bundle`, **OLD RESET, do not use** | `WATARI_M1_EFI-bgr8-usbhost.fd` (9aad269) | `a5e075d645230be6209b4273abd85039d27d437b45f8d74f8329fad62f898544` | `7ed52400568d91da82622d4eb0ad5539e70ee374624ef83b9ba32be4e791fcc4` | nothing |
+
+   [verified: PROGRESS G2-8 for the j293 and usbprobe rows (`shasum -a 256 -c SHA256SUMS`, 0 mismatches); the `day6-usbhost-p1b` row re-checked with `shasum` on 2026-12-14, 62 files, 0 mismatches.] The bundler guards are `WATARI_M1_USBPROBE_OK=1` and `WATARI_M1_USBHOST_OK=1` [verified: `build-m1-payload.sh` lines 115, 120]. **Never mix firmwares:** the test firmwares are never in the j293 bundle, and neither is a fallback. Each of the three carries the same `ehw2.py`, `ehw3.py`, `usb_power.py`, `watari-load.py` and `monday.py`. **The layer is not the same in all three:** `day6-j293` and `day6-usbprobe` have the 9aad269 layer (identical `wel2-m1.bin` and `wel2-chain.bin`); `day6-usbhost-p1b` has the ef258cc layer (both `.bin` files, `gfdt_dump` and the `fdt_build` sources differ) [verified: the three `SHA256SUMS`]. The source differences in the layer are the refusal of a `wel2.ramdisk` size that is not a multiple of 64 KiB (F-38) and a bench-only canary poll (`WEL2_CANARY_TEST`) [verified: `git diff 9aad269 ef258cc -- el2/boot/main.c el2/vgic/fdt_build.c`]; G2 uses no RAM disk. Both have host mode, canary off by default. Check the printed hashes against this table on the host.
+
+   **On the host** the content of each `bundle/` folder is copied (AirDrop or stick, as day 5 section 0.5: `mv ~/Downloads/bundle ...`) to a folder named like its source: `$HOSTDIR/work/day6-j293`, `$HOSTDIR/work/day6-usbprobe`, `$HOSTDIR/work/day6-usbhost-p1b` (from `$WATARI_DATA/day6-usbhost-p1b/bundle`; a host folder called `day6-usbhost` left from an earlier copy is the old one and is not used). Those are the folders every `cd` below uses. Move each received `bundle` folder away before receiving the next.
+5. **Per bundle, on the host:** `shasum -a 256 -c SHA256SUMS` all OK, then
+   ```sh
+   source ~/WatariBoot-host/env.sh                       # or Marco's own env on his Mac: source tools/env.sh
+   export MONDAY_OUT="$HOSTDIR/work/monday-day6"         # NEW results folder for this day
+   export M1N1DEVICE=$(ls /dev/cu.usbmodem*1)            # only once the target is in m1n1 proxy mode
+   [ -e "$M1N1DEVICE" ] && echo "device found" || echo "NO DEVICE: do not continue"
+   python3 monday.py preflight                           # run from inside the bundle folder
+   ```
+   [verified: day 5 section 0.6; `monday.py` defaults to the bundle it sits in; `--bundle` is a global option placed before the subcommand: `python3 monday.py --bundle DIR preflight`; `preflight --bundle` fails.] PASS: preflight PASS (run it **in each of the three bundles**, or `python3 monday.py --bundle <dir> preflight`) and the printed hashes equal the table above. **State on Marco's Mac:** preflight failed in the three bundles of 2026-12-13 (j293, usbprobe, old usbhost; it has not been run on `day6-usbhost-p1b`) on one item only, `HOSTDIR: not set` (no `~/WatariBoot-host` there); every other item passed (files, 62 sums, firmware manifest j293/no tag, firmware SHA = manifest, the two dump tools, loader `--help`) [verified: PROGRESS G2-8]. **So the day-6 host Mac (Marco decides which) must have the host setup (`~/WatariBoot-host`, venv, m1n1 checkout) and preflight must PASS there, including the venv and m1n1 items, which have not run yet.** Nothing is installed on the day; if the setup is missing, stop.
+6. **Rung E (read-only inventory), from the `day6-j293` bundle:** `python3 monday.py rung E`, read `ehw2-out.txt`, then `python3 monday.py verdict E PASS --note "<what you read>"` [verified: day 5 section 1.1]. FAIL if a coprocessor/SART buffer overlaps the RAM-disk, layer or EDK2 plan: stop, Marco decides. E is a hard gate for the W-rungs.
+7. **Camera:** a stopwatch in frame for every jump; a paper note with the clock time next to the panel for the soak.
+
+## 0b. Photos and videos: where they go
+
+Why: on day 5 the soak was first reported as arriving, but its photos never reached the host, and the M1 was restarted before they did; the soak is "NOT COMPLETED", evidence ends at 10:38:06 [verified: `docs/sessions/2026-12-11-ciani-01.md`]. One rule, no exceptions:
+
+1. **One folder on the host:** every photo and video of the day goes to `$HOSTDIR/work/photos/` on the host Mac that runs m1n1 (the folder the `ehw3.py` output of step 2 already uses) [verified: this file, step 2]. Create it before step 1:
+   ```sh
+   mkdir -p "$HOSTDIR/work/photos"
+   ```
+   Nothing stays only on the phone. At the end the folder is part of the zip and is stored on Marco's Mac under `$WATARI_DATA/hw-photos/2026-12-<day>-m3a-day6/` (section 6).
+2. **Name with the time:** `HHMMSS-<step>-<what>.jpg` (or `.mov`), step = `soak`, `g1`, `g1b`, `g2`, for example `103806-soak-band-20min.jpg`. The phone's original name may stay as a suffix. The time is the phone clock, the same as the clock note in frame [hypothesis: the phone clock is close enough to the host clock; note any offset in the log].
+3. **List and hash on the host** after each soak checkpoint (0, 5, 10, 15, 20 min), after each other step, and before any power-off:
+   ```sh
+   ls -l "$HOSTDIR/work/photos/"
+   shasum -a 256 "$HOSTDIR/work/photos/"* | tee -a "$HOSTDIR/work/photos-manifest.txt"
+   ```
+   The operator reads back that the new files are in the list and are not zero size, and says so in chat. **No power-off until the photos of that step are listed on the host.** Only exception: a safety abort (section 5). Then photograph first, power off, transfer immediately after, and still before the next step.
+4. **If a transfer fails:** do not touch the phone and delete nothing on it. Retry by a second route (AirDrop, then cable or Photos import; exact tool names [check] on the day). Write the failure and the time in the log. **Do not start the next step until the evidence of the current one is on the host.** If it cannot be recovered, the result of that step in the diary is **"not evidenced"**, whatever was seen on the screen.
+
+## 1. The soak again (about 1 h 15)
+
+**Goal.** Redo what day 5 did not finish (evidence ended at 10:38 [verified: ciani-01 diary]): 8 cores, Setup page, 20 minutes. Bundle `day6-j293`.
+
+```sh
+python3 monday.py confirm image-ok --by Marco --note "pre-approved 2026-11-15, docs/decisions/2026-11-15-marco-monday.md"   # [check] that Marco repeats it today
+python3 monday.py rung W1a --force-gate "D0-D4 passed on 2026-11-17, recorded in docs/sessions/2026-11-24-ciani-01.md"      # 64 MiB rate test, no jump; Marco's yes first
+python3 monday.py verdict W1a PASS --note "<MB/s, read-back identical>"
+python3 monday.py rung W2 --marco-go --force-gate "D4 passed 2026-11-24 (W2 PASS) and 2026-12-11; W1c-e1 not run today"
+```
+[verified: `monday.py` `rung("W2")` gates: backup, image-ok, E, W1a PASS, D4 PASS, W1c NONE/PASS, rate OK; the `--force-gate` text is the day-5 one adapted. `rung W1a` records `rate-ok` by itself when the rate decision is PREAPPROVED (`monday.py` about lines 1199-1200); otherwise run `python3 monday.py confirm rate-ok --by Marco` after Marco's yes. W1c NONE passes without the e1 run (the gate accepts PASS or NONE, `rung("W2")`). Gates backup, image-ok, E are hard; D4 and W1a are soft: bypass only after Marco's yes.] The loader command behind W2 is `--rung D2 --edk2 WATARI_M1_EFI.fd --ramdisk winram/winram.img --fb band --go --cpuif trap-notc --smp --args wel2.hold=1` [verified: `monday.py`].
+
+- Video with the stopwatch from the loader line `kboot_boot(0x...)` (T0). Marco's "go" in chat before the command.
+- From the moment the driver page appears start a timer. **Photos at 0, 5, 10, 15 and 20 min:** one sharp photo of the whole panel and one of the band rows, with the clock note in frame. (Transfer and list them on the host after each, section 0b.)
+- **At the 20-minute mark, two photos 30 s apart** of the band rows to read `CATCH N` growing.
+- **PASS:** after 20 min the screen is alive and unchanged: `CATCH N` grows between the two photos, `GUEST EXCEPTION: NONE`, `LAST ERROR: NONE`, `CPU_ON OK 7 REF 0 UP 01234567` (or the fallback evidence of day 5 section 1.3), colours right, no reset, no stop code, `UP` list unchanged [verified: day 5 sections 1.3, 1.4].
+- **FAIL / abort:** frozen counters, a stop code (photograph all four parameters), a layer `FATAL`, a reset. Photograph first, record the minute, power off. A FAIL here does not stop step 2, which needs no jump; steps 3 and 4 only with Marco's go.
+- After: `python3 monday.py verdict W2 PASS|FAIL|ABORT --note "..."`, then power off (hold about 10 s; only after the 0b listing, safety aborts excepted), boot macOS once.
+
+## 2. G1 again with the fixed `ehw3.py` (about 40 min, no jump)
+
+Validates the F-45 fix on the real ADT: the bundled `ehw2.py`/`ehw3.py`/`usb_power.py` replace the host patch of day 5 [verified: marco-01 diary, F-45]. **Read-only:** the proxy is wrapped by `ReadOnlyProxy` (only `read32`, `set_exc_guard`, `get_exc_count`) [verified: `tools/m3a/README.md`]. Fresh m1n1 boot, no previous jump in this boot. Run it from the `day6-j293` bundle (any of the three carries the same fixed script); **use the bundled script, not a patched copy.**
+
+```sh
+cd "$HOSTDIR/work/day6-j293"                              # bundle folder on the host
+[ -e "$M1N1DEVICE" ] && echo "device found" || echo "NO DEVICE: do not continue"
+python3 -I ehw3.py --ctl 1 --dry-run                      # no device: prints the plan; compare with tools/m3a/testdata/ehw3-dry-run-ctl1.txt, which is not in the bundle: the host needs a repo checkout or a copy of that file next to it
+PATH="$HOSTDIR/venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" PYTHONPATH="$HOSTDIR/work/m1n1-main/proxyclient" \
+  python3 ehw3.py --ctl 1 --out "$HOSTDIR/work/photos/ehw3-ctl1.json" 2>&1 | tee "$HOSTDIR/work/photos/ehw3-ctl1.txt"
+echo "exit=${pipestatus[1]}"                              # zsh; in bash: set -o pipefail first, then echo $?
+```
+Then the same with `ctl0` in the dry run, `--ctl 0`, and the two file names. **`--ctl 1` first, then `--ctl 0`** [verified: day 5 section 2.1; options `--ctl`, `--step`, `--dry-run`, `--out` from `ehw3.py` argparse]. The proxy cable is on controller 0 (live DSTS on day 5 [verified: ciani-01 diary]).
+
+- **Expected [verified: day-5 results, same hardware]:** exit 0 on both, about 85 reads, 0 faults, M0 power table all ACTIVE, DART CONFIG lock=0, bypass_supported=1, STREAMS_ENABLE 0xffff, TCR 0x80080, verdict `CanSetBypass`, DWC3 GSNPSID 0x33313130, GCTL 0x30c12004 (device mode) on ctl0. Whether ctl1 reads the same GCTL is **[hypothesis]**. A different value is a measurement, not a failure.
+- **What validates F-45:** no `TypeError 'Container' object...` and no "have no PS register" line, exit 0 without a patched script. **If exit 2 returns with those messages, F-45 is not fixed:** keep the `.txt`, do not patch on the day, tell Marco; steps 3 and 4 then wait (their loaders use the same gate resolution).
+- **Exit codes [verified: README ehw3]:** 0 = done (the `.txt` and `.json` exist, the verdict line is present). 1 = no proxy (check the cable and `M1N1DEVICE`; nothing touched). 2 = a block refused or a hard stop (keep the `.txt`, no retry with edits, tell Marco; the other controller can still be tried). 3 = a read faulted: **stop, power-cycle, do not repeat the same read**; the last `[read]` line is the cause; no JSON.
+- **Save:** both `.txt` and both `.json` (and the `.txt` of any run that ended 2 or 3); a photo of the terminal with the verdict line and the exit code. Never the device name or serial numbers in anything shown.
+
+Then: power off (hold about 10 s; only after the 0b listing, safety aborts excepted), boot macOS once, boot m1n1 again.
+
+## 3. G1b again with the F-46 firmware, controller 1 (about 50 min)
+
+Source `docs/procedures/m3a-usb-g1b.md` (wins). Needs step 2 done and **Marco's go for this jump**. Bundle `day6-usbprobe` (the firmware inside is `WATARI_M1_EFI.fd`). **Goal:** read `can-set-bypass` **steady**, on several photos, because day 5 read it from one video frame (F-46) [verified: marco-01 diary]. The F-46 firmware paints a result block into the bottom rows of the guest framebuffer, repainted ten times a second for the 20 s hold [verified: marco-01 diary].
+
+```sh
+cd "$HOSTDIR/work/day6-usbprobe"
+python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb probe --usb-ctl 1 --dry-run --args wel2.hold=1 | grep -E 'boot arguments|USB power'
+python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --fb band --usb probe --usb-ctl 1 --m1n1 "$HOSTDIR/work/m1n1-main"        # preview: reads 3 PMGR gates, never jumps
+python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb probe --usb-ctl 1 --go --args wel2.hold=1 --m1n1 "$HOSTDIR/work/m1n1-main"
+```
+[verified: options `--rung`, `--edk2`, `--fb`, `--usb`, `--usb-ctl`, `--dry-run`, `--args`, `--go`, `--m1n1` in the `watari-load.py` argparse; command shape from `m3a-usb-g1b.md` and day 5 section 3.] Controller 1 because the proxy cable is on controller 0 [verified: ciani-01 diary]. Dry run expected: `boot arguments: "... wel2.usb=probe wel2.usb.ctl=1 wel2.usb.powered=0x7 wel2.hold=1"`, under 250 characters. The loader **exits 2 before sending anything** if a block is not ACTIVE: do not jump, back to step 2, tell Marco. Fresh m1n1 boot before the jump; stopwatch video; Marco's "go".
+
+- **Expected:** layer lines (`wel2.usb = probe, controller 1`, `powered mask = 0x7`, three `USB win ... RO`, `stage-2 tables used before/after`) and, on screen for about 20 s, the `USB:` block: `USB: probe ctl=1 powered=7 read-only`, `USB: dartK ...` for K = 0, 1, **`USB: dart verdict can-set-bypass (both DARTs, enabled streams)`**, `USB: dwc3 id=0x33313130 ... mode=...` [verified: g1b procedure; the id value is the day-5 GSNPSID, and the bypass/verdict lines of the F-46 block are the F-46 design, not yet seen on the M1: **[hypothesis]**].
+- **Photos:** at least **four sharp photos spread over the 20 s hold** (first second, then every 5 s, plus the footer countdown), the ticker lines during boot, the final screen. Read the verdict line on **more than one photo**.
+- **PASS:** the verdict reads `can-set-bypass` on at least three photos, no `FATAL`, no `not-read`.
+- **Abort:** a hang or a reset with no `USB:` line; a layer halt with `unhandled guest data abort` (record IPA, ESR, ELR); any unexpected `FATAL`: photo, stop, power off. **No retry the same day;** after any reset not explained by the protocol repeat step 2 for controller 1 before anything else. A verdict other than `can-set-bypass` is a result (it differs from G1 and from day 5): Marco decides whether G2 goes on.
+
+Then: power off (hold about 10 s; only after the 0b listing, safety aborts excepted), boot macOS once.
+
+## 4. G2: DWC3 host init on controller 1, device plugged before boot (about 50 min)
+
+**GATE (read first).** G2 runs on the M1 only with a usbhost bundle whose manifest commit contains P-1b (13e2792 or later) and after the bench G2 run passes with the DCTL model. The valid bundle is `$WATARI_DATA/day6-usbhost-p1b/bundle` (`WATARI_DATA` as in `tools/env.sh`), copied to `$HOSTDIR/work/day6-usbhost-p1b` (section 0.4). The old `day6-usbhost` bundle (firmware `a5e075d6...`) has the OLD reset (`GCTL` bit 11 and `PHYSOFTRST`) and **must not be used**. Check on the host, from inside the copied folder:
+
+```sh
+cd "$HOSTDIR/work/day6-usbhost-p1b"
+grep -E '^(usbhost|commit|dirty|fd_sha256)=' WATARI_M1_EFI.fd.build.txt
+shasum -a 256 WATARI_M1_EFI.fd SHA256SUMS
+shasum -a 256 -c SHA256SUMS
+```
+
+Required: `usbhost=1`, `commit=ef258cca...`, `dirty=0`, `fd_sha256` and the `WATARI_M1_EFI.fd` hash `68112a64...`, the `SHA256SUMS` hash `42f2fb37...` (full values in the table of section 0.4), every file OK. That the commit contains P-1b is checked in a repository checkout: `git merge-base --is-ancestor 13e2792 ef258cc && echo CONTAINS`. Any mismatch: no G2. The bench G2 run passed all five cases on the same code (`$WATARI_DATA/logs/kbd-b1.log`): it ran a bench firmware built at 29365a1, which differs from ef258cc only outside the firmware and the layer (`tools/m3a/`, `docs/`, `ralph/`, `drivers/spi-hid/`; nothing under `el2/`, `edk2-apple/` or `tools/qemu-watari/`), with a layer binary identical to the bundle's `wel2-chain.bin` [verified: log, the `meta.txt` of the `host-ok` run, `git diff --name-only 29365a1 ef258cc -- el2 edk2-apple tools/qemu-watari` is empty]. [verified for the reset: `re/dwc3-m1-step4-facts.md` section 2; `WatariDwc3HostCore.c` step 2]
+
+**What it is.** The layer maps the DWC3 window of controller 1 read-write and the two DART windows read-only; the EDK2 test driver `WatariDwc3HostInit` resets the core through **`DCTL` (offset 0xc704) `CSFTRST`**, one write that sets CSFTRST and clears RUN_STOP, polled until CSFTRST reads 0 (no `GCTL` bit 11, no `PHYSOFTRST`), then sets host mode (`PRTCAPDIR`) and reads back (row 3a of `re/dwc3-m1-step4-facts.md` section 4 also clears `GCTL` SCALEDOWN, bits 5:4; **the driver does not do this**, step 3 of `WatariDwc3HostCore.c` changes only `PRTCAPDIR`), sets **`GUSB2PHYCFG` SUSPHY (bit 6) after `PRTCAPDIR`**, checks `USBSTS.HCH = 1`, reads `HCSPARAMS1`, `HCCPARAMS1` and every `PORTSC`. **`FLADJ` (`GFLADJ`) and `GSBUSCFG0/1` are only read and printed, never written** (the Asahi device tree supplies no value). Default writes to the DWC3 core: three (`DCTL`, `GCTL`, `GUSB2PHYCFG`). Two USB3-oriented opt-ins are off and need Marco's decision: `GUSB3PIPECTL` SUSPHY and the Apple vendor block 0xcd38/0xcd3c/0xcd40. No boot argument turns them on: it takes a code change, a rebuild and a new bundle. **`USBCMD` is never written** (no Run/Stop, no ring, no xHCI registered). No PHY windows (decision Q-2: G2 starts without them) [verified: `WatariDwc3HostCore.c` steps 2-4; `re/dwc3-m1-step4-facts.md` sections 1.1, 1.3, 2, 4]. Needs steps 2 and 3 done and read, and **Marco's separate go for G2**. Bundle `day6-usbhost-p1b`.
+
+**The device.** Marco's **wireless mouse receiver (not Logitech)** in a **USB-C to USB-A adapter** (Marco has no USB keyboard) [verified: Marco's instruction in `ralph/TASKS-g2.md` G2-7]. Plug it **before the boot of this power cycle** and keep it plugged through macOS and m1n1, in the port of **controller 1, not the port with the host cable**. Which physical port is controller 1 is **[hypothesis]**: use the port that is not the cable's, as day 5's G1b did, and note which one. Whether the port supplies VBUS without the PD controller is exactly what TEST-STRATEGY USB-J asks [hypothesis]: if the receiver shows no power (no light, if it has one), that is the result.
+
+```sh
+cd "$HOSTDIR/work/day6-usbhost-p1b"
+python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb host --gate G2 --usb-ctl 1 --dry-run --args wel2.hold=1 | grep -E 'boot arguments|USB power'
+python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --fb band --usb host --gate G2 --usb-ctl 1 --m1n1 "$HOSTDIR/work/m1n1-main"        # preview, never jumps
+python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb host --gate G2 --usb-ctl 1 --go --args wel2.hold=1 --m1n1 "$HOSTDIR/work/m1n1-main"
+```
+[verified: `--rung`, `--edk2`, `--fb`, `--usb host`, `--gate G2`, `--usb-ctl`, `--dry-run`, `--args`, `--go`, `--m1n1` are in the current `watari-load.py` argparse; `--gate G2` is required with `--usb host` and refused with any other `--usb`. The loader runs the read-only power check, then adds `wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=<N> wel2.usb.powered=<mask>` itself; **hand-written `wel2.usb*` tokens in `--args` are refused** (never type one), and `--usb dma` is refused always.] Dry run expected: `boot arguments: "... wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=1 wel2.usb.powered=0x7 wel2.hold=1"`, under 250 characters [verified: `watari-load.py` token order]. Abort before the jump on: a `wel2.usb=dma` token, a missing gate token, a missing mask, exit 2 from the power check. Fresh m1n1 boot, stopwatch video, Marco's "go", then the jump.
+
+**Expected on the layer ticker/UART:** `wel2.usb = host, controller 0x0000000000000001`, `powered mask = 0x0000000000000007`, `USB win dwc3 ... RW`, `USB win dart0/dart1 ... RO` [verified: PROGRESS G2-3].
+
+**Expected on the screen (F-46 block, about 20 s hold).** Exact lines of the bench run `host-ok` on the bundle's code (run directory `$WATARI_DATA/run/usb-g2/host-ok-20261214T172352Z`, `uart.txt` and `screen-block.png`; the panel font shows upper case) [verified: QEMU model, **bench-consistent only**; the values after `=` on the M1 may differ]:
+```
+USB: dwc3 gsnpsid=0x33313130 usb31
+USB: dwc3 reset ok
+USB: dwc3 gctl=30c11004 prtcapdir=host
+USB: dwc3 gfladj=00008020 sbus0=0000000e sbus1=00000300
+USB: dwc3 u2=00002440 u3=00010e02
+USB: xhci caplength=40 hciversion=0100 HCH=1 CNR=0
+USB: xhci hcsparams1=02000101 hccparams1=00087001 AC64=1
+USB: xhci usbcmd=00000000 usbsts=00000001 ports=2
+USB: port0 portsc=000202a0 CCS=0 PED=0 speed=none
+USB: port1 portsc=00020ea1 CCS=1 PED=0 speed=hs
+USB: dwc3 host ok
+USB: host init done, holding 20 s
+```
+**Bench reference (QEMU M1-like model, read-only registers):** `GFLADJ=00008020`, `GSBUSCFG0=0000000e`, `GSBUSCFG1=00000300`, `GUSB2PHYCFG=00002440` (after the SUSPHY write), `GUSB3PIPECTL=00010e02`. These are the model's **hypothesis values, not measurements: the real M1 may differ, and a different value is a measurement, not a failure** [verified: bench run `host-ok`, `uart.txt`; **[hypothesis]** for the M1]. The bench DWC3 write log of the same code is exactly three writes: `W off=0xc704 val=0x40f00000` (`DCTL`, CSFTRST bit 30 set, RUN_STOP bit 31 clear), `W off=0xc110 val=0x30c11004` (`GCTL`, PRTCAPDIR = host), `W off=0xc200 val=0x00002440` (`GUSB2PHYCFG`, SUSPHY), exit counters `usbcmd_writes=0 rs_set=0 dwc3_writes=3` [verified: bench log]. On the M1 the loader/layer side cannot show the write log; the on-screen lines are the evidence.
+
+Only `gfladj`, `sbus0`, `sbus1` and the untouched `u3` (`GUSB3PIPECTL`) show reset values. `u2` (`GUSB2PHYCFG`) is read **after** the driver's write of SUSPHY (bit 6), so it is not a reset value [verified: `WatariDwc3HostCore.c` step 4]. **GCTL SCALEDOWN deviation.** Linux clears `GCTL` SCALEDOWN (bits 5:4) in its global-control step; the driver deliberately does not: it read-modify-writes `GCTL` and changes only PRTCAPDIR (bits 13:12), so bits 5:4 keep whatever the core holds after the reset [verified: `WatariDwc3HostCore.c` step 3; `re/dwc3-m1-step4-facts.md` section 1 and row 3a]. The bench value `gctl=30c11004` has bits 5:4 = 0 (the model starts from `0x30c10004`), so the bench cannot show the deviation. The M1 read `GCTL = 0x30c12004` in device mode on day 5, also bits 5:4 = 0 [verified: `docs/sessions/2026-12-11-ciani-01.md` G1, as quoted in the 0011 bench patch]; that the value is still 0 **after** the DCTL reset is **[hypothesis]**. Check on the M1: the low byte of the printed `gctl=` must be `04` (bits 5:4 = 0, same as the bench); a non-zero SCALEDOWN there is a result to record, not a fault of the step, and the driver does not fix it (a later change would be a code change and a new bundle).
+
+On the M1 read: GSNPSID `0x33313130` (day-5 value), `HCH=1 CNR=0`, `usbcmd=00000000` (R/S and INTE zero), `AC64=1` [hypothesis], one `portN` line per port, and ideally one port with `CCS=1` (the receiver) [hypothesis until seen]. The code reads CAPLENGTH (0x40 is only the model's layout).
+
+**Failure lines** (`USB: dwc3 host FAIL <reason>`) [verified: `WatariDwc3HostCore.c`]:
+- `FAIL unsupported gsnpsid=<hex>` (nothing was written);
+- `FAIL timeout dwc3-reset dctl=<hex>` (`DCTL` value of the last poll; CSFTRST never cleared);
+- `FAIL devfault gctl=<hex>`: after the `GCTL` write, the PRTCAPDIR read-back is not host (the write did not stick; `<hex>` is the `GCTL` value read); `FAIL devfault caplength=<hex>`: CAPLENGTH is outside the accepted range or not a multiple of 4 (the xHCI window is not what the driver expects); `FAIL timeout xhci-ready=<usbsts hex>`: `HCH=1` and `CNR=0` were not reached within the poll; `FAIL devfault usbcmd=<hex>` (only if R/S or INTE is set after the reset; other non-zero bits do not fail);
+- `refused <reason>` (`mode-not-host`, `powered-incomplete`, `window-missing`, `window-bad`, `node-bad-cells`, `node-bad-reg`, `node-bad-names`, `node-dup-name`): the driver refused the layer's description before touching anything; photograph it, it is a layer/FDT mismatch;
+- `USB: dwc3 FAIL map <status> base=<hex> len=<hex>` (debug line: EDK2 could not map the DWC3 window), then `USB: dwc3 host FAIL refused window-missing` [verified: `WatariDwc3HostDxe.c`]; nothing was touched;
+- suffix ` prtcapdir=host-left` on a FAIL: the core was already switched to host mode before the failure; note it, a later gate must not assume device mode.
+
+**The reset model is [hypothesis] on the M1:** `DCTL.CSFTRST` with RUN_STOP cleared is the Linux method (`dwc3_core_soft_reset`) [verified: `re/dwc3-m1-step4-facts.md` section 2], but that it completes on the M1 core without PHY work, and the revision threshold it relies on (10 x 20 ms poll), are not measured. A `timeout dwc3-reset dctl=` on the Mac is **a result to record** (with the `dctl` value), **not a fault of the day**; do not retry.
+
+**What a failure now points to** (record, photograph, no retry; Marco decides the next step):
+- `timeout dwc3-reset dctl=<v>`: the reset path (CSFTRST never cleared; read `dctl` for bit 30 and bit 31; possible causes: the core not accessible, a clock or PHY reset line still asserted, or the poll too short) [hypothesis].
+- `host ok` but `CCS=0` on every port with the receiver plugged (no device seen): the most likely causes are **no VBUS on the port** (the receiver is not powered because the PD controller is not driven, USB-J; no light on the receiver, if it has one, points the same way), the **PHY not set up** (decision Q-2, PHY windows), or a receiver or adapter that does not present itself on that port [hypothesis]. Do not conclude that the DWC3 init is wrong from `CCS=0` alone. The two opt-ins (`GUSB3PIPECTL` SUSPHY, Apple vendor block) are USB3-oriented and less likely to matter for a USB2 receiver; trying them needs a code change and a rebuild. **Marco decides** what is tried on a later gate.
+- `FAIL devfault gctl=<hex>`: the write of PRTCAPDIR = host did not read back as host, so the core did **not** reach host mode (the layer window, a register that ignores the write, or a controller locked in device mode) [hypothesis for the cause; verified: `WatariDwc3HostCore.c` step 3 for what it prints]. Because the write was issued, the line carries the ` prtcapdir=host-left` suffix, which only means the driver attempted the switch: **do not read the suffix as proof that the core is in host mode**; the `gctl=` value says. Note both, no retry.
+- `FAIL devfault caplength=`, `FAIL timeout xhci-ready=` or `FAIL devfault usbcmd=`: the DWC3 host switch was done but the xHCI block did not look as expected; note the printed value.
+
+- **No enumeration happens in G2:** USBCMD is never written, so the receiver can only show as connected in `PORTSC`; it will not enumerate and the mouse will not move [hypothesis until seen]. `CCS=0` on every port is a valid result (VBUS or PHY not up without tipd or PHY work, USB-J) and goes to Marco; it is **not** a failure of the step.
+- **PASS:** `USB: dwc3 host ok`, `HCH=1`, the `hcsparams1`/`hccparams1` line readable, at least one `portN portsc=` line, no `FATAL`, no reset; read on **several photos** during the hold. `CCS=1` is the good outcome, not the criterion.
+- **Photographs:** the stopwatch video of the jump; the ticker lines during boot (a photo every few seconds); **at least four sharp photos across the hold** of the whole block, one close-up of the `portN` and `hcsparams1` lines; the final screen; the loader console log; the UART if connected. A note of which physical port held the receiver.
+
+## 5. Abort rules (for steps 3 and 4)
+- **A reset or a hang:** record the photo and the time, **stop**. Power off (hold about 10 s), boot macOS once, then **G1 again (step 2) before anything else.** No retry of G2 the same day [verified: TEST-STRATEGY row G2].
+- **A layer `FATAL`, an `unhandled guest data abort` or any permission-fault line:** photograph it (IPA, ESR, ELR if shown), stop, power off. A fault on a DART window means the guest wrote into a read-only window: do not repeat.
+- **A hang with no `USB:` line:** stop the day's USB work; likely a block that lost power between the loader's check and the first access [hypothesis, as G1b].
+- **Nothing on this day starts G3.** `--usb dma` is refused by the loader and by the layer; G3 needs the DART verdict, the isolation acceptance and Marco's separate yes.
+
+## 6. End of day: what to bring back and where it goes
+
+**Zip as `m3a-day6-results.zip` from `$HOSTDIR`** (never serial numbers, never `prepared-fdt.dtb`, never a Microsoft binary):
+- Photos and videos of steps 1, 3 and 4 (panel photos with the clock note; the `USB:` blocks; the stopwatch videos).
+- `work/photos/` (all of it, including the step-2 terminal photos) and `work/photos-manifest.txt`.
+- `$MONDAY_OUT` (`results.md`, the logs of every rung, `ehw2-out.txt`).
+- `ehw3-ctl1.txt/.json`, `ehw3-ctl0.txt/.json` (and the `.txt` of any run that ended 2 or 3).
+- The loader console logs of steps 3 and 4 (no `prepared-fdt.dtb` from `--out`; it holds device data) and any UART capture.
+- The notes: bundle, layer and firmware hashes, the port that held the receiver, every power cycle with its time.
+
+**Store on Marco's Mac** under `$WATARI_DATA`, git-excluded (as day 5 section 4): `hw-photos/2026-12-<day>-m3a-day6/` and `hw-results/day6/`. Never commit photos, `ehw2-out.txt` or Microsoft content. The winram image in `day6-j293` is deleted from the host after the zip is verified and Marco says OK (run any `rm` by hand; no destructive command goes into a runnable block, memory `no-runnable-destructive-commands`).
+
+**What the results feed:**
+| Result | Decision |
+|---|---|
+| Soak PASS (20 min) | closes the open point of day 5; 8-core Setup is the baseline |
+| G1 again, no F-45 errors | F-45 validated on the real ADT; the bundled tools replace the host patch |
+| G1b verdict steady `can-set-bypass` | G2 may go on; the day-5 verdict was one frame |
+| G2 `host ok`, `HCH=1`, `PORTSC` | writes to the DWC3 core are safe; `CCS` answers USB-J; `gfladj`/`sbus` and the untouched `u3` record reset values (`u2` is after the SUSPHY write); a `timeout dwc3-reset dctl=` points to the reset path; `CCS=0` with the receiver plugged points to VBUS/PD (USB-J) or the PHY windows (Q-2), the USB3 opt-ins need a code change and rebuild; Marco decides |
+| G3 | **not decided here**; needs Marco's separate yes |
+
+**End of session (project rule):** diary `docs/sessions/2026-12-<day>-<author>-NN.md` (per-step PASS/FAIL with photo names), `docs/STATUS.md`, new failures in `docs/FAILURES.md` (F-NN), token counter `python3 -I tools/token-usage.py --autore <marco|ciani>`, branch and PR to `main` (never push to `main`).

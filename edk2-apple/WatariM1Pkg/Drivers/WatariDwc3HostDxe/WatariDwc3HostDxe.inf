@@ -1,0 +1,59 @@
+## @file
+#  Watari Boot, watari-usb gate G2: WatariDwc3HostInit as a DXE driver. With the layer's node /watari-usb (compatible
+#  "watari,usb-host") saying `watari,mode` = host and `watari,powered` covering the DWC3 and both DARTs, it resets the DWC3 core,
+#  sets PRTCAPDIR = host, waits for USBSTS.HCH = 1 / CNR = 0, reads the xHCI capability and port registers and prints the result.
+#  It never writes USBCMD (Run/Stop and INTE stay 0, no HCRST), never programs a ring or DCBAA, never uses DMA, never touches a DART,
+#  and registers no device: the stock XhciDxe / USB stack is NOT part of the firmware.
+#  TEST BUILD ONLY: it is part of the firmware only with `-D WATARI_M1_USBHOST=TRUE` (tools/build-edk2-m1.sh --usbhost), which is mutually
+#  exclusive with --usbprobe. The production build does not contain it and its forbidden-module check still passes.
+#  Design: docs/design/watari-usb/ (DESIGN-IN-THE-SMALL 3.3, PRD FR-13 / FR-15). The on-screen result block (F-46) is the probe's
+#  WatariUsbProbeBlock.c, used from its directory so that the probe driver stays untouched.
+#
+#  Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WatariDwc3HostDxe
+  FILE_GUID                      = 7c3d5a18-b94e-4e60-8f21-d6a0c54b9e37
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = WatariDwc3HostEntry
+
+[Sources]
+  WatariDwc3HostDxe.c
+  WatariDwc3HostCore.c
+  WatariDwc3HostCore.h
+  ../WatariUsbProbeDxe/WatariUsbProbeBlock.c
+  ../WatariUsbProbeDxe/WatariUsbProbeBlock.h
+  ../WatariUsbProbeDxe/WatariUsbProbeCore.h
+  ../WatariUsbProbeDxe/WatariUsbProbeFont.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  WatariM1Pkg/WatariM1Pkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DxeServicesTableLib
+  IoLib
+  MemoryAllocationLib
+  PrintLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+  WatariUsbPlatformLib
+
+[Protocols]
+  gEfiGraphicsOutputProtocolGuid                ## CONSUMES
+  gFdtClientProtocolGuid                        ## CONSUMES
+
+[Guids]
+  gEfiEventReadyToBootGuid                      ## CONSUMES
+
+[Depex]
+  gFdtClientProtocolGuid

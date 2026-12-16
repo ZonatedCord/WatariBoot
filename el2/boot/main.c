@@ -19,6 +19,7 @@
 #include "wel2_guest_place.h"
 #include "wel2_fdt_build.h"
 #include "wel2_usb.h"
+#include "wel2_spi.h"
 #include "wel2_vmpidr.h"
 
 #define HCR_VM   (1ULL << 0)
@@ -98,6 +99,12 @@ void __attribute__((noreturn)) layer_reset(bool locked)
             big_unlock();
         if (g_plat->park)
             g_plat->park();
+#ifdef WEL2_CANARY_TEST
+        /* U-22 bench only: the canary runs on guest exits, and a held layer has none; keep polling so run-canary.sh can show the band. */
+        for (;;)
+            if (g_canary_on)
+                canary_poll();
+#endif
         for (;;)
             __asm__ volatile("wfe");
     }
@@ -439,6 +446,8 @@ struct fdt_aic_info g_aic_info;         /* the Watari AIC node (#42), found when
 static uint8_t s2_pool[WEL2_S2_POOL_BYTES] __attribute__((aligned(16384)));
 /* watari-usb G1b: wel2.usb=probe (el2/include/wel2_usb.h). Parsed in parse_bootargs(); off (the zeroed default) changes nothing. */
 static struct wel2_usb_cfg g_usb;
+/* watari-spi-kbd K-5: wel2.spi=probe|poll|irq (el2/include/wel2_spi.h). Parsed in parse_bootargs(); off changes nothing. */
+static struct wel2_spi_cfg g_spi;
 static struct wel2_pt s2_pt;
 /* wel2.vgicipa=m1 (T16b, QEMU bench only): the guest-visible vGIC windows. Default: the platform's own (g_plat->vgic_*);
  * with the option the guest sees the distributor and redistributors at the M1 addresses (the j293 ACPI tables and the
@@ -557,7 +566,8 @@ static void stage2_init(void)
     if (g_fbs.on && wel2_s2_map_fb(&s2_pt, g_fbs.base, g_fbs.size))
         fatal_msg("stage-2 tables: the framebuffer shadow does not fit the table pool");
     /* watari-usb G1b: wel2.usb=probe maps the USB windows of one controller READ-ONLY (Device-nGnRnE, never executable); a guest
-     * write is a permission fault and halts in handle_dabt(). Off (default): this block does nothing and the tables are as before. */
+     * write is a permission fault and halts in handle_dabt(). G2: wel2.usb=host (gate token required by the parser) maps the DWC3
+     * window read/write, the DART windows stay read-only. Off (default): this block does nothing and the tables are as before. */
     if (g_usb.mode != WEL2_USB_OFF) {
         unsigned ub = 0, ua = 0;
         const struct wel2_usb_win *sel[WEL2_USB_NWIN];
@@ -571,11 +581,13 @@ static void stage2_init(void)
             put_kv("Watari EL2: wel2.usb: stage-2 table pool exhausted, tables used = ", s2_pt.used);
             fatal_msg("wel2.usb: the stage-2 table pool is exhausted (grow WEL2_S2_POOL_BYTES in the same change)");
         } else if (urc == WEL2_USB_E_NONE) {
-            fatal_msg("wel2.usb=probe: wel2.usb.powered clears every block: nothing to map");
+            fatal_msg("wel2.usb: wel2.usb.powered clears every block: nothing to map");
         } else if (urc) {
             fatal_msg("wel2.usb: a window could not be mapped (alignment, inside guest RAM or beyond the IPA range)");
         }
-        put_kv("Watari EL2: wel2.usb = probe, controller ", g_usb.ctl);
+        puts_("Watari EL2: wel2.usb = ");
+        puts_(usb_windows_mode_name(g_usb.mode));
+        put_kv(", controller ", g_usb.ctl);
         put_kv("Watari EL2:   powered mask = ", g_usb.powered);
         for (unsigned i = 0; i < nsel; i++) {
             puts_("Watari EL2: USB win ");
@@ -584,7 +596,7 @@ static void stage2_init(void)
             puthex(sel[i]->base);
             puts_(" ");
             puthex(sel[i]->size);
-            puts_(" RO\n");
+            puts_(usb_windows_is_rw(&g_usb, sel[i]) ? " RW\n" : " RO\n");
         }
         for (unsigned i = 0; i < WEL2_USB_NWIN; i++) {
             const struct wel2_usb_win *w = usb_windows_table(g_usb.ctl, i);
@@ -595,6 +607,51 @@ static void stage2_init(void)
                 puts_(" NOT MAPPED (its block is not in wel2.usb.powered)\n");
             }
         }
+        put_kv("Watari EL2:   stage-2 tables used before = ", ub);
+        put_kv("Watari EL2:   stage-2 tables used after  = ", ua);
+    }
+    /* watari-spi-kbd K-5: wel2.spi=probe|poll|irq maps the SPI3 and pin-controller windows (Device-nGnRnE, never executable),
+     * read-only or read/write by role; a write the mode does not allow halts in handle_dabt(). No interrupt is routed (AIC 617
+     * stays denied). Off (default): this block does nothing and the tables are as before. */
+    if (g_spi.mode != WEL2_SPI_OFF) {
+        unsigned ub = 0, ua = 0;
+        int src;
+
+        if (!g_plat->m1_memory)
+            fatal_msg("wel2.spi: only the M1 platform has the SPI windows (the m1-like bench is the M1 platform: -M virt,m1-like=on)");
+        src = spi_windows_map(&s2_pt, &g_spi, &ub, &ua);
+        if (src == WEL2_SPI_E_POOL) {
+            put_kv("Watari EL2: wel2.spi: stage-2 table pool exhausted, tables used = ", s2_pt.used);
+            fatal_msg("wel2.spi: the stage-2 table pool is exhausted (grow WEL2_S2_POOL_BYTES in the same change)");
+        } else if (src == WEL2_SPI_E_NONE) {
+            fatal_msg("wel2.spi: wel2.spi.powered leaves no window to map");
+        } else if (src == WEL2_SPI_E_UNKNOWN) {
+            fatal_msg("wel2.spi: this mode needs a window row without an address (base 0), which is never mapped: refused");
+        } else if (src) {
+            fatal_msg("wel2.spi: a window could not be mapped (alignment, inside guest RAM or beyond the IPA range)");
+        }
+        puts_("Watari EL2: wel2.spi = ");
+        puts_(spi_windows_mode_name(g_spi.mode));
+        put_kv(", powered mask = ", g_spi.powered);
+        for (unsigned i = 0; i < WEL2_SPI_NWIN; i++) {
+            const struct wel2_spi_win *w = spi_windows_table(i);
+
+            puts_("Watari EL2: SPI win ");
+            puts_(w->name);
+            if (!w->base) {
+                puts_(" NOT MAPPED (address unknown before gate G1)\n");
+            } else if ((g_spi.powered & w->need) != w->need) {
+                puts_(" NOT MAPPED (its blocks are not in wel2.spi.powered)\n");
+            } else {
+                puts_(" ");
+                puthex(w->base);
+                puts_(" ");
+                puthex(w->size);
+                puts_(spi_windows_is_rw(&g_spi, w) ? " RW\n" : " RO\n");
+            }
+        }
+        if (g_spi.mode == WEL2_SPI_IRQ)
+            puts_("Watari EL2:   no interrupt route in this build: AIC 617 stays denied, watari,gsiv is empty\n");
         put_kv("Watari EL2:   stage-2 tables used before = ", ub);
         put_kv("Watari EL2:   stage-2 tables used after  = ", ua);
     }
@@ -843,6 +900,8 @@ void el2_exception(struct frame *f, unsigned idx)
 {
     el2_exception_body(f, idx);
     fbshadow_poll();
+    if (__builtin_expect(g_canary_on, 0))
+        canary_poll();                  /* U-22: one bounded CRC slice per second, only with wel2.canary=1 */
 }
 
 /* Identify this core among the redistributors and publish its index. */
@@ -1066,6 +1125,9 @@ static void __attribute__((noreturn)) chain_fdt(void)
                 "wel2.ramdisk: the range is not wholly inside one guest RAM range (layer, framebuffer or a hole in it?)",
                 "wel2.ramdisk: the range overlaps the guest image or the guest FDT",
                 "wel2.ramdisk: cutting the range out of the guest RAM leaves too many pieces",
+                "wel2.ramdisk: placement failed",   /* WEL2_RD_PLACE, handled above: keeps the table index = code */
+                "wel2.ramdisk: placement failed",   /* WEL2_RD_PLACE0, same */
+                "wel2.ramdisk: size is not a multiple of 64 KiB (F-38)",
             };
             fatal_msg(rwhy[(unsigned)rc < sizeof(rwhy) / sizeof(rwhy[0]) ? (unsigned)rc : 0]);
         }
@@ -1098,6 +1160,8 @@ static void __attribute__((noreturn)) chain_fdt(void)
     }
     if (usb_windows_gfdt_fill(&gi.usb, &g_usb))              /* watari-usb G1b: /watari-usb (zero when wel2.usb is off: blob unchanged) */
         fatal_msg("guest FDT: bad wel2.usb state");
+    if (spi_windows_gfdt_fill(&gi.spi, &g_spi))              /* watari-spi-kbd K-5: /watari-spi-kbd (zero when wel2.spi is off) */
+        fatal_msg("guest FDT: bad wel2.spi state");
     gi.fb_mode = "none";                                     /* wel2.fb=layer: the framebuffer stays the layer's */
     if (g_fb.fmt && g_fb_plan.mode != WEL2_FBM_LAYER) {      /* E9: a simple-framebuffer node for the guest's part */
         gfb.base = g_fbs.on ? g_fbs.base : g_fb_plan.guest_base;           /* F-44: the shadow, format x8r8g8b8, the layer converts it */
@@ -1257,6 +1321,7 @@ static void __attribute__((noreturn)) chain_to_edk2(uint64_t fdt)
  *                        3..5 select the guest's checks
  *   wel2.lpi=off         do not expose LPIs/ITS (default: exposed when the physical GIC has them)
  *   wel2.trace=SKIP      log trapped GICD/GICR accesses after the first SKIP (M2 diagnostics)
+ *   wel2.canary=1|0      U-22 layer canary (default 0): CRC32 of text, rodata and the stage-2 tables, re-checked 64 KB per second; LAYER CRC BAD on the panel (el2/include/wel2_canary.h)
  *   wel2.test=noeoi      test knob: LRs without EOI maintenance, only UIE refills them (#54) */
 static bool arg_is(const char *p, const char *key)
 {
@@ -1270,12 +1335,20 @@ static bool arg_is(const char *p, const char *key)
 static void parse_bootargs(uint64_t fdt)
 {
     char args[256];
-    const char *usb_err;
+    const char *usb_err;          /* also the refusal text of the SPI and canary parsers */
 
     if (!fdt || (fdt & 7) || fdt_check((void *)fdt) || fdt_get_bootargs((void *)fdt, args, sizeof(args)) < 0)
         return;
     /* watari-usb G1b: the whole string, whatever the position. wel2.usb=host|dma and every malformed value stop the boot here. */
     usb_err = usb_windows_parse(args, &g_usb);
+    if (usb_err)
+        fatal_msg(usb_err);
+    /* watari-spi-kbd K-5: the whole string too; a mode without its gate or power mask stops the boot here. */
+    usb_err = spi_windows_parse(args, &g_spi);
+    if (usb_err)
+        fatal_msg(usb_err);
+    /* watari-usb U-22: wel2.canary=1|0 (default off); wel2.canary.test=flip only in a WEL2_CANARY_TEST bench build. Bad value: fatal. */
+    usb_err = canary_parse(args);
     if (usb_err)
         fatal_msg(usb_err);
     for (const char *p = args; *p; p++) {
@@ -1677,6 +1750,7 @@ void __attribute__((noreturn)) el2_main(uint64_t fdt)
     fbshadow_start(fdt);                        /* F-44: carve the framebuffer shadow out of the guest RAM before stage 2 is built */
     stage2_init();
     stage2_enable();
+    canary_start(s2_pool, s2_pt.used * (1u << g_gran));   /* U-22: the stage-2 tables are final here (stage2_init is the only writer) */
     set_virtual_ids();
     puts_("Watari EL2: stage-2 on (identity, GICD/GICR unmapped), vGIC ready\n");
     layer_checkpoint(WEL2_LCHK_STAGE2_ON, "STAGE2_ON");

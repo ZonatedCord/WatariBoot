@@ -18,6 +18,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "wel2_usb.h"
+#include "wel2_spi.h"
 #include "wel2_maps.h"            /* struct wel2_range */
 
 /* ---- the writer ------------------------------------------------------------------------------------------------ */
@@ -98,6 +99,9 @@ struct wel2_gfdt_in {
 							* (compatible watari,pmlog, no-map); cut out of `ranges` by the caller as well */
 	struct wel2_gfdt_usb usb;                      /* watari-usb G1b: nwin 0 (zeroed) = no /watari-usb node, blob byte-identical; else the node
 							* (compatible watari,usb-host, reg + reg-names per window, watari,mode/ctl/gsiv/powered) */
+	struct wel2_gfdt_spi spi;                      /* watari-spi-kbd K-5: nwin 0 (zeroed) = no /watari-spi-kbd node, blob byte-identical; else
+							* the node (compatible watari,spi-kbd, reg + reg-names, watari,mode/pins/pin-ctrls/gsiv/
+							* powered/layout/regmap) */
 };
 
 /* Builds the guest FDT into buf (cap bytes). 0 and *size, or -1: bad input, buffer too small, or the result would
@@ -144,6 +148,7 @@ enum wel2_rd_err {
 	WEL2_RD_TOO_MANY,          /* the cut-out would leave more than WEL2_MAX_GUEST_RANGES pieces */
 	WEL2_RD_PLACE,             /* the placement of the image in the carved ranges fails: *place_rc says why (wel2_gfdt_place_err) */
 	WEL2_RD_PLACE0,            /* the placement fails even before the cut-out (*place_rc), as without wel2.ramdisk */
+	WEL2_RD_SIZE_64K,          /* size not a multiple of 64 KiB (F-38: DxeCore rounds the claim to 64 KiB, which then spans two memory map entries) */
 };
 
 /* wel2_gfdt_place for a guest with a RAM disk at [rd_base, rd_base + rd_size): validates the range, cuts it out of `ranges`

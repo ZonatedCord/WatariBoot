@@ -20,11 +20,13 @@
 /* Table pools (bytes), enough for the QEMU virt maps with either granule (test_pt.c prints the real use):
  * stage 2 with 16 KB needs a level-2 table per 64 GB of the 1 TB device window, stage 1 three tables.
  * T6c: the M1 stage 1 is the larger user. The measured j293 layout (8 GB, ten scattered reserved ranges, framebuffer,
- * cpu-release page) takes 18 tables with 16 KB (two level-3 tables per odd range edge, 17 with 4 KB); 40 tables
- * hold about 20 reserved ranges. The guest stage 2 of the M1 (32 MB blocks, RAM only) takes 2 tables with 16 KB and
- * 9 with 4 KB. The QEMU maps need at most 21 stage-2 tables (six holes, 16 KB), hence 24; the pools make the layer 0x160000 bytes.
+ * cpu-release page) takes 18 tables with 16 KB [verified: el2/tests/test_pt.c prints it] (17 with 4 KB, out of 128).
+ * N-0 (#106): 32 tables, down from 40, to free 128 KB of the image limit (el2/boot/linker.ld). The 14 spare tables
+ * cover further reserved ranges; the real M1 boot FDT may differ from the fixture [hypothesis: the stage-1 table
+ * count is not printed by the boot log]. The guest stage 2 of the M1 (32 MB blocks, RAM only) takes 2 tables with 16 KB
+ * and 9 with 4 KB. The QEMU maps need at most 21 stage-2 tables (six holes, 16 KB), hence 24.
  * A layout that does not fit stops the boot with a message (stage1.c), it never maps less silently. */
-#define WEL2_S1_POOL_BYTES  (40u * 16384u)
+#define WEL2_S1_POOL_BYTES  (32u * 16384u)
 #define WEL2_S2_POOL_BYTES  (24u * 16384u)
 
 struct wel2_range {
@@ -127,6 +129,9 @@ int wel2_s2_map_fb(struct wel2_pt *pt, uint64_t base, uint64_t size);
  * Device-nGnRnE (a window inside guest RAM), when it wraps or lies beyond the IPA range, or when the table pool is exhausted
  * (the tables are then partly built: the caller treats it as fatal). Call after wel2_s2_build / wel2_s2_build_ram. */
 int wel2_s2_map_dev_ro(struct wel2_pt *pt, uint64_t base, uint64_t size);
+
+/* G2 (watari-usb, mode host): as wel2_s2_map_dev_ro but READ/WRITE Device-nGnRnE (S2AP 0b11), never executable; same refusals. */
+int wel2_s2_map_dev_rw(struct wel2_pt *pt, uint64_t base, uint64_t size);
 
 /* 0, or -1 on bad arguments / pool exhausted. */
 int wel2_s2_build(struct wel2_pt *pt, const struct wel2_ram *ram, const struct wel2_range *holes, unsigned nholes);

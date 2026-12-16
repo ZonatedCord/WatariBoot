@@ -189,6 +189,12 @@ void fbshadow_arm(uint64_t base, uint64_t size);   /* fbshadow_hw.c: zero + flus
 void fbshadow_poll(void);                    /* end of every EL2 exit, no lock held: one converted slice when due */
 void fbshadow_final(void);                   /* convert every row now, then stop for good (the guest's final reset on hold) */
 void fbshadow_report(void);                  /* statistics line(s): slices, frames, longest slice, duty */
+/* canary_hw.c: wel2.canary=1 (include/wel2_canary.h). canary_parse returns NULL or a fatal message; canary_start after stage2_init;
+ * canary_poll at the end of every EL2 exit, no lock held, only when g_canary_on. */
+const char *canary_parse(const char *args);
+void canary_start(const uint8_t *s2, uint32_t s2_len);
+void canary_poll(void);
+extern bool g_canary_on;
 void fbshadow_stat(void);                    /* fbshadow_report to the UART only; periodic (from the poll) and at reset / power off */
 void fbshadow_stop(void);                    /* fatal paths: no more slices, ever (waits a little for a slice in progress) */
 unsigned guest_ranges(struct wel2_range *out);   /* stage1.c: the ranges the guest FDT lists, out[WEL2_MAX_GUEST_RANGES] */

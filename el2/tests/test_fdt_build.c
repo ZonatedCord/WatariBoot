@@ -639,19 +639,28 @@ static void t_place_ramdisk(void)
 	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0, 0, G16, &gp, &prc), WEL2_RD_OK);
 	CHECK_EQ(gp.n, 2);
 	/* above the image, 704 MiB + 4 KiB: the first range splits, the image's piece stays first */
-	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x840000000ULL, 0x2c001000ULL, G16, &gp, &prc), WEL2_RD_OK);
+	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x840000000ULL, 0x2c010000ULL, G16, &gp, &prc), WEL2_RD_OK);
 	CHECK_EQ(gp.n, 3);
 	CHECK_EQ(gp.ordered[0].base, 0x800000000ULL); CHECK_EQ(gp.ordered[0].size, 0x40000000ULL);
 	/* in the other range */
-	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x990000000ULL, 0x1001000, G16, &gp, &prc), WEL2_RD_OK);
+	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x990000000ULL, 0x1010000, G16, &gp, &prc), WEL2_RD_OK);
 	CHECK_EQ(gp.n, 3);
 	CHECK_EQ(gp.ordered[0].base, 0x800000000ULL);
 	/* granules */
-	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x840001000ULL, 0x1001000, G4, &gp, &prc), WEL2_RD_OK);
+	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x840001000ULL, 0x1010000, G4, &gp, &prc), WEL2_RD_OK);
 	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x840001000ULL, 0x1001000, G16, &gp, &prc), WEL2_RD_ALIGN);
 	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x840000000ULL, 0x1000800, G16, &gp, &prc), WEL2_RD_ALIGN);
+	/* F-38: the size must be a multiple of 64 KiB (checked after ALIGN, before the range tests) */
+	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x840000000ULL, 0x10000, G16, &gp, &prc), WEL2_RD_OK);
+	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x842000000ULL, 0x2ca00000ULL, G16, &gp, &prc), WEL2_RD_OK);
+	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x842000000ULL, 0x2c901000ULL, G16, &gp, &prc), WEL2_RD_SIZE_64K);
+	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x840000000ULL, 0x4000, G16, &gp, &prc), WEL2_RD_SIZE_64K);
+	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x840000000ULL, 0xF000 + 0x10000, G16, &gp, &prc), WEL2_RD_SIZE_64K);
+	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x840000000ULL, 0x1001000, G4, &gp, &prc), WEL2_RD_SIZE_64K);
+	/* ALIGN still wins when both are wrong; a 4 KB-multiple that is not a 16 KB one is a 64K refusal, not an ALIGN one */
+	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x840001000ULL, 0x1001000, G16, &gp, &prc), WEL2_RD_ALIGN);
 	/* zero, trailer-only, wrapping */
-	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0, 0x1001000, G16, &gp, &prc), WEL2_RD_ZERO);
+	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0, 0x1010000, G16, &gp, &prc), WEL2_RD_ZERO);
 	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x840000000ULL, 0x1000, G16, &gp, &prc), WEL2_RD_ZERO);
 	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0xfffffffffffff000ULL, 0x2000, G16, &gp, &prc), WEL2_RD_ZERO);
 	/* not inside one range: in the hole, straddling the end of a range, beyond RAM */
@@ -660,12 +669,12 @@ static void t_place_ramdisk(void)
 	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0xf00000000ULL, 0x1000000, G16, &gp, &prc), WEL2_RD_NOT_IN_RAM);
 	/* overlaps the image or the FDT behind it */
 	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x801000000ULL, 0x2000000, G16, &gp, &prc), WEL2_RD_OVERLAP_IMAGE);
-	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x804000000ULL, 0x4000, G16, &gp, &prc), WEL2_RD_OVERLAP_IMAGE);
+	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x804000000ULL, 0x10000, G16, &gp, &prc), WEL2_RD_OVERLAP_IMAGE);
 	/* leaves the image's piece without room for PrePi's 64 MB region (image ends 0x804000000, FDT after it) */
-	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x806000000ULL, 0x1001000, G16, &gp, &prc), WEL2_RD_PLACE);
+	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, entry, isz, FDTMAX, 0x806000000ULL, 0x1010000, G16, &gp, &prc), WEL2_RD_PLACE);
 	CHECK_EQ(prc, WEL2_GFP_SMALL_RANGE);
 	/* a layout that already fails without the RAM disk reports that */
-	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, 0x10000000ULL, isz, FDTMAX, 0x840000000ULL, 0x1001000, G16, &gp, &prc), WEL2_RD_PLACE0);
+	CHECK_EQ(wel2_gfdt_place_ramdisk(R, 2, 0x10000000ULL, isz, FDTMAX, 0x840000000ULL, 0x1010000, G16, &gp, &prc), WEL2_RD_PLACE0);
 	CHECK_EQ(prc, WEL2_GFP_NOT_IN_RAM);
 }
 

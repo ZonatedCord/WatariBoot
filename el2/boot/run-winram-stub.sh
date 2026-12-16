@@ -5,7 +5,7 @@
 # the layer, QEMU TCG, -m 4G -smp 4, no split: a 64 MiB FAT32 (ESP) image with the stand-in at \EFI\BOOT\BOOTAA64.EFI and a dummy
 # \EFI\Microsoft\Boot\BCD, plus the 4 KiB trailer, is loaded by QEMU (-device loader) at 0x100000000 (ABOVE 4 GB, the HighMem path of
 # the driver: GCD AddMemorySpace + Cpu->SetMemoryAttributes) the way watari-load.py will put the real image. The layer is started with
-# wel2.ramdisk=0x100000000,0x4001000: it writes /reserved-memory/ramdisk@100000000 and cuts the range out of /memory; WatariM1RamDiskDxe
+# wel2.ramdisk=0x100000000,0x4010000: it writes /reserved-memory/ramdisk@100000000 and cuts the range out of /memory; WatariM1RamDiskDxe
 # claims it as EfiBootServicesData, checks the CRC-32, registers the RAM disk; EDK2 finds the file system and boots the stand-in from it.
 #   PASS = "T16A BOOTED from \EFI\BOOT\BOOTAA64.EFI" after the driver's "registered: Success" line.
 # Cases (CASES="..."): ramdisk (the above) and nonode (same firmware, no wel2.ramdisk: the driver says nothing and the self-test runs,
@@ -17,7 +17,7 @@ CPUIF="${CPUIF:-trap}"
 CASES="${CASES:-ramdisk nonode}"
 ENTRY=0x40280000
 RDBASE=0x100000000
-RDSIZE=0x4001000       # 64 MiB image + 4 KiB trailer
+RDSIZE=0x4010000       # 64 MiB image + zero pad + 4 KiB trailer in the last 4 KiB: a 64 KiB multiple (F-38)
 TAGSUF=""; [ -n "${WATARI_M1_BUILD_TAG:-}" ] && TAGSUF="-$WATARI_M1_BUILD_TAG"
 # shellcheck source=/dev/null
 source ../../tools/env.sh || { echo "FAIL: data disk not mounted"; exit 2; }
@@ -37,6 +37,11 @@ hdiutil create -quiet -size 64m -fs "MS-DOS FAT32" -volname WINRAM -layout GPTSP
 mv "$IMG/disk.cdr" "$IMG/disk.raw"
 [ "$(stat -f %z "$IMG/disk.raw")" = 67108864 ] || { echo "FAIL: image is not 64 MiB"; exit 2; }
 python3 -I ../../tools/m3a/winram_trailer.py append "$IMG/disk.raw" "$IMG/winram.raw" || { echo "FAIL: trailer"; exit 2; }
+# F-38: pad to a 64 KiB multiple, the trailer stays in the last 4 KiB (the layer refuses other sizes)
+python3 -I -c "
+import sys
+d = open(sys.argv[1], 'rb').read(); n = (len(d) + 0xFFFF) & ~0xFFFF
+open(sys.argv[1], 'wb').write(d[:-4096] + b'\\0' * (n - len(d)) + d[-4096:])" "$IMG/winram.raw" || { echo "FAIL: pad"; exit 2; }
 total_rc=0
 
 run_case() {
@@ -65,7 +70,7 @@ run_case() {
     grep -aqE "ASSERT [/A-Za-z(]|ASSERT_EFI_ERROR|Synchronous Exception|FATAL" "$T" && { echo "FAIL: ASSERT/exception/FATAL in the log"; rc=1; }
     if [ "$c" = ramdisk ]; then
         chk "Watari EL2: ramdisk at 0x0000000100000000"
-        chk "WatariM1RamDisk: node: image at 100000000, 4001000 bytes"
+        chk "WatariM1RamDisk: node: image at 100000000, 4010000 bytes"
         chk "WatariM1RamDisk: CRC-32 "
         chk "WatariM1RamDisk: image at 100000000, 4000000 bytes registered: Success"
         chk 'T16A BOOTED from \EFI\BOOT\BOOTAA64.EFI'

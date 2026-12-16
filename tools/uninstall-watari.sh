@@ -41,6 +41,37 @@ if [[ "$(mount)" == *" on $QW "* ]]; then
 else
     echo "QEMU work image: not mounted."
 fi
+# Second work image (G2-5a): mounted at /private/tmp/watari-qemu-g2, the image file is in $WATARI_DATA/qemu-watari/.
+QW2=/private/tmp/watari-qemu-g2
+if [[ "$(mount)" == *" on $QW2 "* ]]; then
+    echo "QEMU G2 work image mounted at $QW2 ($(du -sh "$QW2" 2>/dev/null | cut -f1))"
+    if [ "$DO" = 1 ]; then
+        hdiutil detach "$QW2" && echo "QEMU G2 work image detached."
+    else
+        echo "  (dry-run) hdiutil detach $QW2"
+    fi
+else
+    echo "QEMU G2 work image: not mounted."
+fi
+# Third work image (N-5, 2026-12-16, series 0001-0012): mounted at /private/tmp/watari-qemu-n5, the image file is /private/tmp/work-n5.sparseimage (internal disk, not the data disk).
+QW3=/private/tmp/watari-qemu-n5
+if [[ "$(mount)" == *" on $QW3 "* ]]; then
+    echo "QEMU N-5 work image mounted at $QW3 ($(du -sh "$QW3" 2>/dev/null | cut -f1))"
+    if [ "$DO" = 1 ]; then
+        hdiutil detach "$QW3" && echo "QEMU N-5 work image detached."
+    else
+        echo "  (dry-run) hdiutil detach $QW3"
+    fi
+else
+    echo "QEMU N-5 work image: not mounted."
+fi
+if [ -f /private/tmp/work-n5.sparseimage ]; then
+    if [ "$DO" = 1 ] && [[ "$(mount)" != *" on $QW3 "* ]]; then
+        rm -f /private/tmp/work-n5.sparseimage && echo "N-5 image file removed."
+    else
+        echo "  (dry-run or still mounted) rm /private/tmp/work-n5.sparseimage"
+    fi
+fi
 [ -d "$HOME/.gnupg" ] && echo "Note: ~/.gnupg was created by 'gpg --verify' on 2026-11-03 (empty keyring); not removed by this script, delete it by hand if you want."
 
 if [ ! -f "$BEFORE" ]; then

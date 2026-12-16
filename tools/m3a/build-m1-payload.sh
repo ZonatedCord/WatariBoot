@@ -25,6 +25,7 @@
 #   ehw2.py              optional read-only inherited-state inventory (docs/procedures/m3a-ehw2-rung.md)
 #   ehw3.py              optional read-only USB/DART measurement for gate G1 (tools/m3a/README.md; imports ehw2.py)
 #   usb_power.py         read-only PMGR power check of the USB blocks, imported by watari-load.py --usb probe (needs ehw2.py)
+#   spi_power.py         read-only PMGR power check of the keyboard blocks, watari-load.py --spi probe|poll (needs usb_power.py, ehw2.py)
 #   idregs.py            read-only ID/feature register dump + decode, rung ID0 (docs/procedures/m3a-monday-runbook.md)
 #   hacr_probe.py        HACR_EL2[56] readback probe (writes only HACR_EL2 and restores it), rung HACR0 (docs/procedures/m3a-monday-runbook.md)
 #   monday.py            Monday runner (T16i): rung commands, automatic checks, results, gates (docs/procedures/m3a-monday-runbook.md)
@@ -115,6 +116,21 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
             [ "${WATARI_M1_USBPROBE_OK:-0}" = 1 ] || die "firmware is a --usbprobe TEST build ($MANIFEST): it is for gate G1b only (docs/procedures/m3a-usb-g1b.md); set WATARI_M1_USBPROBE_OK=1 to bundle it on purpose"
             echo "  NOTE: --usbprobe test firmware (gate G1b: reads the USB windows, never writes)"
         fi
+        # watari-usb G2: a --usbhost build (WatariDwc3HostDxe resets the DWC3 and reads the xHCI) is a TEST firmware: only on the G2 day, only on purpose.
+        if [ "$(mval usbhost)" = 1 ]; then
+            [ "${WATARI_M1_USBHOST_OK:-0}" = 1 ] || die "firmware is a --usbhost TEST build ($MANIFEST): it is for gate G2 only; set WATARI_M1_USBHOST_OK=1 to bundle it on purpose"
+            echo "  NOTE: --usbhost test firmware (gate G2: resets the DWC3, reads the xHCI, never writes USBCMD)"
+        fi
+        # watari-spi-kbd K-8: a --spikbd build (WatariSpiKbdSsdtDxe + WatariSpiKbdProbeDxe) is a TEST firmware: only on a keyboard gate day, only on purpose.
+        # A --spikbd-g2 build also WRITES to the enable pin and SPI3 with unmeasured register rows: it needs its own, second switch.
+        if [ "$(mval spikbd)" = 1 ]; then
+            [ "${WATARI_M1_SPIKBD_OK:-0}" = 1 ] || die "firmware is a --spikbd TEST build ($MANIFEST): it is for the keyboard gates only (docs/procedures/m3a-spikbd-g1b.md); set WATARI_M1_SPIKBD_OK=1 to bundle it on purpose"
+            echo "  NOTE: --spikbd test firmware (gate G1b: reads the keyboard windows, never writes; words=$([ "$(mval spikbd_words)" = 1 ] && echo all || echo pins))"
+        fi
+        if [ "$(mval spikbd_g2)" = 1 ]; then
+            [ "${WATARI_M1_SPIKBD_G2_OK:-0}" = 1 ] || die "firmware is a --spikbd-g2 TEST build ($MANIFEST): it WRITES (enable pin, SPI3) with unmeasured register rows, gate G2 only, Marco's scope decision; set WATARI_M1_SPIKBD_G2_OK=1 to bundle it on purpose"
+            echo "  NOTE: --spikbd-g2 test firmware (gate G2: writes the enable pin and SPI3; ref clock $(mval spikbd_refclk_hz) Hz, bus $(mval spikbd_bus_hz) Hz)"
+        fi
         [ -z "$(mval build_tag)" ] || die "firmware has a build tag '$(mval build_tag)' ($MANIFEST)"
         [ -z "$(mval build_pcd)" ] || die "firmware was built with WATARI_M1_BUILD_PCD ($MANIFEST)"
         [ "$(mval fd_sha256)" = "$(shasum -a 256 "$EFI_SRC" | cut -d' ' -f1)" ] || die "firmware SHA-256 differs from its manifest: edited, copied from elsewhere or rebuilt since ($MANIFEST)"
@@ -139,6 +155,9 @@ if [ "${#FALLBACKS[@]}" -gt 0 ]; then
         [ "$(fval bench)" = 0 ] || die "--fallback-efi $fbn: firmware is a --bench build ($fbm)"
         [ "$(fval ramdisk_standin)" = 0 ] || die "--fallback-efi $fbn: firmware is a --ramdisk bench build ($fbm)"
         [ "$(fval usbprobe)" != 1 ] || die "--fallback-efi $fbn: a --usbprobe test build cannot be a fallback ($fbm)"
+        [ "$(fval usbhost)" != 1 ] || die "--fallback-efi $fbn: a --usbhost test build cannot be a fallback ($fbm)"
+        [ "$(fval spikbd)" != 1 ] || die "--fallback-efi $fbn: a --spikbd test build cannot be a fallback ($fbm)"
+        [ "$(fval spikbd_g2)" != 1 ] || die "--fallback-efi $fbn: a --spikbd-g2 test build cannot be a fallback ($fbm)"
         [ "$(fval build_tag)" = "$fbn" ] || die "--fallback-efi $fbn: build tag is '$(fval build_tag)', expected '$fbn' ($fbm)"
         [ -z "$(fval build_pcd)" ] || die "--fallback-efi $fbn: firmware was built with WATARI_M1_BUILD_PCD ($fbm)"
         [ "$(fval bgr8)" = "$(mval bgr8)" ] || die "--fallback-efi $fbn: bgr8=$(fval bgr8) differs from the main firmware's bgr8=$(mval bgr8)"
@@ -275,6 +294,7 @@ cp "$HERE/watari-load.py" "$OUT/"
 cp "$HERE/ehw2.py" "$OUT/"
 cp "$HERE/ehw3.py" "$OUT/"
 cp "$HERE/usb_power.py" "$OUT/"
+cp "$HERE/spi_power.py" "$OUT/"
 cp "$HERE/idregs.py" "$OUT/"
 cp "$HERE/hacr_probe.py" "$OUT/"
 cp "$HERE/monday.py" "$OUT/"

@@ -1,0 +1,78 @@
+/*
+ * SSDT template: one xHCI controller (Synopsys DWC3 in host mode) of the Apple M1, for Windows.
+ * Used by WatariUsbSsdtDxe (docs/design/watari-usb/DESIGN-PATTERNS.md "Template instantiation",
+ * DESIGN-IN-THE-SMALL.md 3.4): the driver patches the @@...@@ tokens below at EndOfDxe, and only after
+ * gWatariUsbHostReadyProtocolGuid reported EFI_SUCCESS. This file is NOT compilable as is; a filled
+ * copy is. tools/check-dsdt-usb.py checks both forms (template mode, and --filled).
+ * Source of the shape: docs/adr/draft-usb-acpi-xhci-node.md (proposed) and the ACPI specification
+ * (section numbers below are those of ACPI 6.x [hypothesis: numbering not re-read against the PDF]).
+ *
+ * Tokens filled at run time from the layer's table row / the ready protocol (one source of truth):
+ *   @@CTL@@   controller index, 0 or 1 (watari,ctl)                                       -> _UID, device name
+ *   @@BASE@@  absolute base of the xHCI register window, e.g. 0x382280000 (ATC0)          -> _CRS (reg of the FDT node)
+ *   @@LEN@@   length of the window Windows may see: 0x8000 (NOT the 0x10000 EDK2 mapping,
+ *             so Windows never addresses the DWC3 globals at +0xc100 or the vendor block)  -> _CRS
+ *   @@END@@   @@BASE@@ + @@LEN@@ - 1 (a constant: ASL resource arguments take no expressions we rely on)
+ *   @@GSIV@@  guest interrupt number, 809 (watari,gsiv; AIC 777 -> vSPI 809)               -> _CRS Interrupt
+ * Tokens that stay Marco's decisions (docs/design/watari-usb/DESIGN-STATUS.md); NOT chosen here:
+ *   @@CID_Q3@@  Q-3: the compatible ID, EISAID ("PNP0D10") = xHCI with standard debug capability, or
+ *               EISAID ("PNP0D15") = xHCI without it. The design text says "_HID PNP0D10 or PNP0D15" but the ADR puts the
+ *               PNPxxxx value in _CID and a project-private string in _HID (see the _HID line); DESIGN-STATUS Q-3 wording is to be aligned with
+ *               docs/adr/draft-usb-acpi-xhci-node.md decision 2.
+ *               Decided by the xECP walk (M4); the ready protocol's DebugCap says which.
+ *   @@CCA_Q4@@  Q-4: _CCA, 1 (DMA coherent) or 0 (non-coherent). Decided by the coherency probe
+ *               (TEST-STRATEGY 8) and confirmed at G4. A wrong value corrupts silently (RISKS R-4).
+ *
+ * Deliberately absent (each forbidden by the design; tools/check-dsdt-usb.py enforces it):
+ *   _DMA, IORT (ADR xhci-node decision 4: no DMA description; a new ADR if G4 says otherwise),
+ *   _PRW (no wake), _PS0/_PS3/_PSC/_PR0/_PR3 and _DSM (decision 2: always on, no D3cold).
+ *
+ * SPDX-License-Identifier: BSD-2-Clause-Patent
+ */
+DefinitionBlock ("WatariUsb.aml", "SSDT", 2, "WATARI", "WTRIUSB@@CTL@@", 1)
+{
+  Scope (\_SB)
+  {
+    // Device object: ACPI 6.x 6.3 (Device Identification Objects), 6.5.1 _ADR, 19.6.33 Device.
+    Device (XHC@@CTL@@)
+    {
+      // _HID: ACPI 6.1.5. Project-private vendor string, ADR xhci-node decision 2 [hypothesis: not a registered
+      // ACPI vendor ID; one-line edit when a registered one exists]. Not Apple's ID (rejected in the ADR).
+      Name (_HID, "WTRI0001")
+
+      // _CID: ACPI 6.1.2. Q-3 OPEN: EISAID ("PNP0D10") or EISAID ("PNP0D15"). Do not choose in this template.
+      Name (_CID, @@CID_Q3@@)
+
+      // _UID: ACPI 6.1.12. The controller index (0 = ATC0, 1 = ATC1).
+      Name (_UID, @@CTL@@)
+
+      // _CCA: ACPI 6.2.17. Q-4 OPEN: 0 or 1, by measurement only.
+      Name (_CCA, @@CCA_Q4@@)
+
+      // _STA: ACPI 6.3.7. Present, enabled, shown, functioning (0x0F). The table is installed only after a
+      // successful bring-up, so the device is never reported present when it is dead (ADR decision 1).
+      Method (_STA, 0, NotSerialized)
+      {
+        Return (0x0F)
+      }
+
+      // _CRS: ACPI 6.2.2, resource descriptors 6.4.3.5.14 (QWord Address Space) and 6.4.3.6 (Extended Interrupt).
+      // The base is above 4 GB, so a QWordMemory descriptor is used (Memory32Fixed cannot express it) (ADR decision 2).
+      // Exactly ONE memory window of @@LEN@@ = 0x8000 bytes (xHCI part only) and ONE Interrupt: level, active high.
+      Name (_CRS, ResourceTemplate ()
+      {
+        QWordMemory (ResourceConsumer, PosDecode, MinFixed, MaxFixed, NonCacheable, ReadWrite,
+          0x0, @@BASE@@, @@END@@, 0x0, @@LEN@@, , , , )
+        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, , , ) { @@GSIV@@ }
+      })
+
+      // Root hub child: ACPI 6.1.1 _ADR 0 = the root hub of a USB host controller (Microsoft hierarchy rule, usb-route 4 /
+      // ADR decision 2). Port children with _UPC/_PLD are the next step (RISKS R-11); ports are not described here yet
+      // [hypothesis: Windows enumerates the hub's ports without them; the exact _PLD contents come from the Microsoft page].
+      Device (RHUB)
+      {
+        Name (_ADR, 0)
+      }
+    }
+  }
+}

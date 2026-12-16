@@ -23,6 +23,14 @@
 #                                    WatariM1RamDiskDxe, is in every build and does nothing without the FDT node.
 #    -D WATARI_M1_USBPROBE=TRUE      watari-usb gate G1b (TEST BUILD ONLY, tools/build-edk2-m1.sh --usbprobe): add WatariUsbProbeDxe, the read-only
 #                                    reader of the USB windows that `wel2.usb=probe` gives the guest (/watari-usb node). Reads only; never in production.
+#    -D WATARI_M1_USBHOST=TRUE       watari-usb gate G2 (TEST BUILD ONLY, tools/build-edk2-m1.sh --usbhost; not together with WATARI_M1_USBPROBE): add
+#                                    WatariDwc3HostDxe, WatariDwc3HostInit: DWC3 reset, PRTCAPDIR = host, wait HCH/CNR, read xHCI + ports. Never writes USBCMD.
+#    -D WATARI_M1_SPIKBD=TRUE        watari-spi-kbd K-7 (TEST BUILD ONLY, tools/build-edk2-m1.sh --spikbd; not together with WATARI_M1_USBPROBE / WATARI_M1_USBHOST): add
+#                                    WatariSpiKbdSsdtDxe, which installs the internal keyboard's SSDT when the /watari-spi-kbd node says poll or irq, and
+#                                    WatariSpiKbdProbeDxe (G1b read-only probe; with the G2 define also reset + discovery + key echo). Never in production yet.
+#    -D WATARI_M1_SPIKBD_G2=TRUE     (with WATARI_M1_SPIKBD, tools/build-edk2-m1.sh --spikbd-g2) the probe driver makes a LOCAL usable copy of the unmeasured v1 tables
+#                                    and writes: enable pin, SPI3. Marco's G2 scope decision; needs WATARI_M1_SPIKBD_REFCLK_HZ and WATARI_M1_SPIKBD_BUS_HZ (G1 A5).
+#    -D WATARI_M1_SPIKBD_WORDS_ALL=TRUE  (tools/build-edk2-m1.sh --spikbd-words) the G1b probe reads the 13 whitelist words; otherwise the pin levels only.
 #    -D WATARI_FB_REPORT_BGR8=TRUE   report the 10-bit panel as 8-bit BGR (untruthful, E11/DESIGN 8.5).
 #
 #  Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
@@ -46,6 +54,12 @@
   DEFINE WATARI_M1_SHELL_BOOT    = FALSE
   DEFINE WATARI_M1_BENCH_RAMDISK = FALSE
   DEFINE WATARI_M1_USBPROBE      = FALSE
+  DEFINE WATARI_M1_USBHOST       = FALSE
+  DEFINE WATARI_M1_SPIKBD        = FALSE
+  DEFINE WATARI_M1_SPIKBD_G2     = FALSE
+  DEFINE WATARI_M1_SPIKBD_WORDS_ALL = FALSE
+  DEFINE WATARI_M1_SPIKBD_REFCLK_HZ = 0
+  DEFINE WATARI_M1_SPIKBD_BUS_HZ = 0
   DEFINE WATARI_FB_REPORT_BGR8   = FALSE
 
   # Shell: useful for the bench and for the RAM-disk step; the build script reports it.
@@ -293,6 +307,10 @@
   PerformanceLib|MdeModulePkg/Library/DxeCorePerformanceLib/DxeCorePerformanceLib.inf
 
 [LibraryClasses.common.DXE_DRIVER]
+  # watari-usb P-4c: built only when a module lists it in [LibraryClasses] (the --usbprobe / --usbhost test builds); a production build never does.
+  WatariUsbPlatformLib|WatariM1Pkg/Library/WatariUsbPlatformLib/WatariUsbPlatformLib.inf
+  # watari-spi-kbd K-7: likewise built only when a module of a --spikbd build lists it.
+  WatariSpiKbdPlatformLib|WatariM1Pkg/Library/WatariSpiKbdPlatformLib/WatariSpiKbdPlatformLib.inf
   SecurityManagementLib|MdeModulePkg/Library/DxeSecurityManagementLib/DxeSecurityManagementLib.inf
   PerformanceLib|MdeModulePkg/Library/DxePerformanceLib/DxePerformanceLib.inf
   MemoryAllocationLib|MdePkg/Library/UefiMemoryAllocationLib/UefiMemoryAllocationLib.inf
@@ -582,4 +600,19 @@
 !endif
 !if $(WATARI_M1_USBPROBE) == TRUE
   WatariM1Pkg/Drivers/WatariUsbProbeDxe/WatariUsbProbeDxe.inf
+!endif
+!if $(WATARI_M1_USBHOST) == TRUE
+  WatariM1Pkg/Drivers/WatariDwc3HostDxe/WatariDwc3HostDxe.inf
+!endif
+!if $(WATARI_M1_SPIKBD) == TRUE
+  WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe/WatariSpiKbdSsdtDxe.inf
+  WatariM1Pkg/Drivers/WatariSpiKbdProbeDxe/WatariSpiKbdProbeDxe.inf {
+    <BuildOptions>
+!if $(WATARI_M1_SPIKBD_G2) == TRUE
+      GCC:*_*_*_CC_FLAGS = -DWATARI_SPIKBD_G2=1 -DWATARI_SPIKBD_REFCLK_HZ=$(WATARI_M1_SPIKBD_REFCLK_HZ) -DWATARI_SPIKBD_BUS_HZ=$(WATARI_M1_SPIKBD_BUS_HZ)
+!endif
+!if $(WATARI_M1_SPIKBD_WORDS_ALL) == TRUE
+      GCC:*_*_*_CC_FLAGS = -DWATARI_SPIKBD_WORDS_ALL=1
+!endif
+  }
 !endif

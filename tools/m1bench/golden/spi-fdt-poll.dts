@@ -1,0 +1,11 @@
+	watari-spi-kbd@23510c000 {
+		compatible = "watari,spi-kbd";
+		reg = <0x02 0x3510c000 0x00 0x4000 0x02 0x3c100000 0x00 0x4000 0x02 0x3d1f0000 0x00 0x4000>;
+		reg-names = "spi3", "pinctrl_ap", "pinctrl_nub";
+		watari,mode = "poll";
+		watari,pins = <0xc3 0x0d>;
+		watari,pin-ctrls = "pinctrl_ap", "pinctrl_nub";
+		watari,gsiv;
+		watari,powered = <0x0f>;
+		watari,regmap = "v1";
+	};

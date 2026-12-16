@@ -195,6 +195,31 @@
         }
       }
     },
+    "6d00687715a9": {
+      "models": {
+        "claude-haiku-5-5": {
+          "cache_read": 2068625,
+          "cache_write_1h": 0,
+          "cache_write_5m": 440124,
+          "input": 64,
+          "output": 69396
+        },
+        "claude-opus-5-5": {
+          "cache_read": 33613311,
+          "cache_write_1h": 393781,
+          "cache_write_5m": 0,
+          "input": 388,
+          "output": 115503
+        },
+        "claude-sonnet-5-5": {
+          "cache_read": 13263634,
+          "cache_write_1h": 0,
+          "cache_write_5m": 1029293,
+          "input": 318,
+          "output": 153030
+        }
+      }
+    },
     "6d68f8a2d89e": {
       "models": {
         "claude-opus-5-5": {
@@ -249,6 +274,31 @@
         }
       }
     },
+    "797e9d9024e4": {
+      "models": {
+        "claude-haiku-5-5": {
+          "cache_read": 1799116,
+          "cache_write_1h": 0,
+          "cache_write_5m": 219007,
+          "input": 44,
+          "output": 27722
+        },
+        "claude-opus-5-5": {
+          "cache_read": 15392594,
+          "cache_write_1h": 208252,
+          "cache_write_5m": 0,
+          "input": 220,
+          "output": 56690
+        },
+        "claude-sonnet-5-5": {
+          "cache_read": 10427877,
+          "cache_write_1h": 0,
+          "cache_write_5m": 1033415,
+          "input": 286,
+          "output": 133141
+        }
+      }
+    },
     "79992f9a2ccf": {
       "models": {
         "claude-opus-5-5": {
@@ -268,6 +318,17 @@
           "cache_write_5m": 0,
           "input": 64,
           "output": 25841
+        }
+      }
+    },
+    "8b2470f692d4": {
+      "models": {
+        "claude-opus-5-5": {
+          "cache_read": 428207,
+          "cache_write_1h": 48175,
+          "cache_write_5m": 0,
+          "input": 12,
+          "output": 1857
         }
       }
     },
@@ -379,6 +440,28 @@
         }
       }
     },
+    "b3701a205dc0": {
+      "models": {
+        "claude-opus-5-5": {
+          "cache_read": 526246,
+          "cache_write_1h": 58085,
+          "cache_write_5m": 0,
+          "input": 14,
+          "output": 2380
+        }
+      }
+    },
+    "be720a476aff": {
+      "models": {
+        "claude-opus-5-5": {
+          "cache_read": 267357,
+          "cache_write_1h": 29726,
+          "cache_write_5m": 0,
+          "input": 8,
+          "output": 978
+        }
+      }
+    },
     "c0d6ebddfc57": {
       "models": {
         "claude-fable-5-2": {
@@ -425,29 +508,72 @@
           "output": 8654
         },
         "claude-opus-5-5": {
-          "cache_read": 1087629,
-          "cache_write_1h": 64583,
+          "cache_read": 1252956,
+          "cache_write_1h": 142403,
           "cache_write_5m": 0,
-          "input": 36,
-          "output": 11033
+          "input": 42,
+          "output": 13105
+        }
+      }
+    },
+    "cbc5f9834547": {
+      "models": {
+        "claude-opus-5-5": {
+          "cache_read": 790891,
+          "cache_write_1h": 56976,
+          "cache_write_5m": 0,
+          "input": 20,
+          "output": 3965
+        }
+      }
+    },
+    "d627ee85b6b6": {
+      "models": {
+        "claude-haiku-5-5": {
+          "cache_read": 2767968,
+          "cache_write_1h": 0,
+          "cache_write_5m": 281826,
+          "input": 48,
+          "output": 47656
+        },
+        "claude-opus-5-5": {
+          "cache_read": 31913654,
+          "cache_write_1h": 264618,
+          "cache_write_5m": 0,
+          "input": 394,
+          "output": 86835
+        },
+        "claude-sonnet-5-5": {
+          "cache_read": 41614745,
+          "cache_write_1h": 0,
+          "cache_write_5m": 2076532,
+          "input": 854,
+          "output": 327408
         }
       }
     },
     "e724291f3e90": {
       "models": {
+        "claude-haiku-5-5": {
+          "cache_read": 1042735,
+          "cache_write_1h": 0,
+          "cache_write_5m": 128627,
+          "input": 24,
+          "output": 22577
+        },
         "claude-opus-5-5": {
-          "cache_read": 5786496,
-          "cache_write_1h": 139295,
+          "cache_read": 20489610,
+          "cache_write_1h": 445998,
           "cache_write_5m": 0,
-          "input": 92,
-          "output": 27773
+          "input": 266,
+          "output": 78006
         },
         "claude-sonnet-5-5": {
-          "cache_read": 4971293,
+          "cache_read": 5749903,
           "cache_write_1h": 0,
-          "cache_write_5m": 330369,
-          "input": 108,
-          "output": 65254
+          "cache_write_5m": 476547,
+          "input": 138,
+          "output": 75928
         }
       }
     },
