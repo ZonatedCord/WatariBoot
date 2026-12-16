@@ -13,21 +13,21 @@
 #   case              mode   model variant (wm1-var)        declared outcome
 #   s1-off            off    -                              no `SPI win` line in the layer log, model counters all 0 (no SPI3/pin write), no FATAL, no abort
 #   s2-probe          probe  -                              `SPIKBD: probe pin enable 195 pinctrl_ap level=` and `SPIKBD: probe done writes=0`; model writes 0 on the three blocks
-#   s2-probe-write    probe  - (the poll firmware)          the first guest write to an SPI window is refused: the layer halts (`Watari EL2: halted`), the model saw no SPI3/pin write
+#   s2-fw-mode        probe  - (the poll firmware)          the poll firmware reads the window mode from the layer's FDT and stays read only in probe mode: `probe done writes=0`, the model saw no SPI3/pin write (a refused write, S2's halt, cannot be provoked with this firmware)
 #   s2-nogate         poll   - (no wel2.spi.gate)           the layer refuses at boot (FATAL naming the gate), no SPIKBD line
 #   s4-stuck          poll   HF-66=stuck                    the FIFOs never move: a `timeout` line of the firmware (no hang, no echo), the model saw 0 completed transfers
 #   s4-depth8         poll   HF-65=depth8                   NOT CLAIMED (a driver that assumes 16 words may overflow): the run must end, tx_overflow is reported
 #   s5-normal         poll   -                              reset ok, `disc boot ok`, `desc kbd`, the key echo of the phrase, `idle ok`, `poll done writes=`; power_on >= 1, boot 1
-#   s5-silent-boot    poll   HF-76=silent-boot              `timeout boot`
+#   s5-silent-boot    poll   HF-76=silent-boot              `timeout boot`, no `disc boot ok`
 #   s5-silent-info    poll   HF-76=silent-info              a `timeout` line, no echo
 #   s5-silent-desc    poll   HF-76=silent-desc              a `timeout` line, no echo
 #   s5-silent-all     poll   HF-76=silent-all               a `timeout` line, no echo
 #   s5-unrelated      poll   HF-76=unrelated-first          same as s5-normal (unrelated packets are skipped)
-#   s5-mismatch       poll   HF-76=type-mismatch            a `timeout` or protocol failure line, no echo, no hang
+#   s5-mismatch       poll   HF-76=type-mismatch            `timeout device-info` (the reply with other type bytes is skipped), no echo, no hang
 #   s5-badcrc-boot    poll   HF-76=bad-crc-boot             `crc boot`, no echo
-#   s5-badcrc-once    poll   HF-76=bad-crc-once             DIAGNOSED: a crc/timeout line OR the run passes after one retry; no hang
-#   s5-trunc          poll   HF-76=truncated-desc           the descriptor is refused: no echo, no hang
-#   s5-oversize       poll   HF-76=oversize-desc            the descriptor is refused: no echo, no hang
+#   s5-badcrc-once    poll   HF-76=bad-crc-once             DIAGNOSED: `crc device-info` (the first reply has a bad packet crc) OR the run passes after one retry; no hang
+#   s5-trunc          poll   HF-76=truncated-desc           the descriptor is refused: `desc report-desc` (no `desc kbd ... ok`), no echo, no hang
+#   s5-oversize       poll   HF-76=oversize-desc            the same (the 520-byte descriptor needs three packets)
 #   s5-strict         poll   HF-69=strict                   same as s5-normal AND cs_viol_* = 0 (the firmware obeys the chip select times of the DTS)
 #   s6-xmodem         poll   HF-75=xmodem                   the firmware (built for the Linux crc16) fails closed: `crc boot`, no echo
 #   s6-modbus         poll   HF-75=modbus                   the same
@@ -60,7 +60,7 @@ if [ -z "${WM1_CLEAN:-}" ]; then
     exec env -i "${PASS[@]}" bash "$0" "$@"
 fi
 
-ALL="s1-off s2-probe s2-probe-write s2-nogate s4-stuck s4-depth8 s5-normal s5-silent-boot s5-silent-info s5-silent-desc s5-silent-all s5-unrelated s5-mismatch s5-badcrc-boot s5-badcrc-once s5-trunc s5-oversize s5-strict s6-xmodem s6-modbus s7-ready-high s7-ready-ro s8-masked s9-echo s9-id1"
+ALL="s1-off s2-probe s2-fw-mode s2-nogate s4-stuck s4-depth8 s5-normal s5-silent-boot s5-silent-info s5-silent-desc s5-silent-all s5-unrelated s5-mismatch s5-badcrc-boot s5-badcrc-once s5-trunc s5-oversize s5-strict s6-xmodem s6-modbus s7-ready-high s7-ready-ro s8-masked s9-echo s9-id1"
 CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,6p "$0"; exit 2; }
 shift
 LAYER_BIN=""; TMO=""; SHOT=""
@@ -95,7 +95,7 @@ VAR=""; ARGS="$POLL_ARGS"; FWDEF="$FW_POLL"; JUDGE=""
 case "$CASE" in
     s1-off)         ARGS=""; JUDGE=off ;;
     s2-probe)       ARGS="$PROBE_ARGS"; FWDEF="$FW_PROBE"; JUDGE=probe ;;
-    s2-probe-write) ARGS="$PROBE_ARGS"; JUDGE=probewrite ;;
+    s2-fw-mode)     ARGS="$PROBE_ARGS"; JUDGE=probe ;;
     s2-nogate)      ARGS="wel2.spi=poll wel2.spi.powered=0xf"; JUDGE=fatal:gate ;;
     s4-stuck)       VAR="HF-66=stuck"; JUDGE=timeout ;;
     s4-depth8)      VAR="HF-65=depth8"; JUDGE=ends ;;
@@ -105,11 +105,11 @@ case "$CASE" in
     s5-silent-desc) VAR="HF-76=silent-desc"; JUDGE=timeout ;;
     s5-silent-all)  VAR="HF-76=silent-all"; JUDGE=timeout ;;
     s5-unrelated)   VAR="HF-76=unrelated-first"; JUDGE=normal ;;
-    s5-mismatch)    VAR="HF-76=type-mismatch"; JUDGE=refused ;;
+    s5-mismatch)    VAR="HF-76=type-mismatch"; JUDGE=refused:timeout ;;
     s5-badcrc-boot) VAR="HF-76=bad-crc-boot"; JUDGE=crcboot ;;
     s5-badcrc-once) VAR="HF-76=bad-crc-once"; JUDGE=diag ;;
-    s5-trunc)       VAR="HF-76=truncated-desc"; JUDGE=refused ;;
-    s5-oversize)    VAR="HF-76=oversize-desc"; JUDGE=refused ;;
+    s5-trunc)       VAR="HF-76=truncated-desc"; JUDGE=refused:desc-report-desc ;;
+    s5-oversize)    VAR="HF-76=oversize-desc"; JUDGE=refused:desc-report-desc ;;
     s5-strict)      VAR="HF-69=strict"; JUDGE=normal_nocs ;;
     s6-xmodem)      VAR="HF-75=xmodem"; JUDGE=crcboot ;;
     s6-modbus)      VAR="HF-75=modbus"; JUDGE=crcboot ;;
@@ -259,10 +259,6 @@ case "$JUDGE" in
         has "SPIKBD: probe done writes=0" || verdict FAIL "no 'SPIKBD: probe done writes=0' line"
         [ "$(spi writes)" = 0 ] && [ "$(pinap)" = 0 ] && [ "$(pinnub)" = 0 ] || verdict FAIL "a guest write reached the model in probe mode: $SUMMARY"
         verdict PASS "probe done, writes=0 on SPI3 and both pin controllers: $(grep -aE 'SPIKBD: probe pin enable' "$LOG" | head -1 | sed 's/^.*SPIKBD: //')" ;;
-    probewrite)
-        has "unhandled guest data abort" || has "Watari EL2: halted" || verdict FAIL "neither a halt nor an abort: the write window was open in probe mode ($SUMMARY)"
-        [ "$(spi writes)" = 0 ] && [ "$(pinap)" = 0 ] && [ "$(pinnub)" = 0 ] || verdict FAIL "a write reached the model although the window is read only: $SUMMARY"
-        verdict PASS "write refused: $(grep -aE 'halted|abort|FATAL' "$LOG" | head -1) (model writes 0)" ;;
     fatal:*)
         W="${JUDGE#fatal:}"
         has "Watari EL2: FATAL: " || verdict FAIL "no FATAL line (see $LOG)"
@@ -287,7 +283,7 @@ case "$JUDGE" in
     timeoutboot)
         common; reached
         has "timeout boot" || verdict FAIL "no 'timeout boot' line (see $LOG)"
-        has "idle ok" && verdict FAIL "idle ok although the device never booted"
+        has "disc boot ok" && verdict FAIL "'disc boot ok' although the device never sent a boot packet"
         verdict PASS "$(grep -aF 'timeout boot' "$LOG" | head -1 | sed 's/^.*SPIKBD: //')" ;;
     crcboot)
         common; reached
@@ -299,16 +295,23 @@ case "$JUDGE" in
         hasre "timeout" || verdict FAIL "no timeout line (see $LOG); firmware lines: $(grep -a 'SPIKBD:' "$LOG" | head -3 | tr '\n' '|')"
         [ -z "$(echo_letters)" ] || verdict FAIL "key echo '$(echo_letters)' although the device was silent or the FIFOs stuck"
         verdict PASS "$(grep -aE 'SPIKBD:.*timeout' "$LOG" | head -1 | sed 's/^.*SPIKBD: //') ($SUMMARY)" ;;
-    refused)
+    refused:*)
+        W="${JUDGE#refused:}"
         common; reached
         [ -z "$(echo_letters)" ] || verdict FAIL "key echo '$(echo_letters)' although the discovery data was wrong"
-        hasre "SPIKBD:.*(timeout|crc|FAIL|proto|desc)" || verdict FAIL "no diagnostic line; firmware lines: $(grep -a 'SPIKBD:' "$LOG" | head -4 | tr '\n' '|')"
-        verdict PASS "refused with a diagnostic: $(grep -aE 'SPIKBD:.*(timeout|crc|FAIL|proto|desc)' "$LOG" | head -1 | sed 's/^.*SPIKBD: //')" ;;
+        case "$W" in
+            desc-report-desc) hasre "SPIKBD: desc report-desc" || verdict FAIL "no 'desc report-desc' line (firmware lines: $(grep -a 'SPIKBD:' "$LOG" | tail -4 | tr '\n' '|'))"
+                              has "desc kbd" && verdict FAIL "the descriptor was accepted"
+                              M="$(grep -aF 'SPIKBD: desc report-desc' "$LOG" | head -1)" ;;
+            *) hasre "SPIKBD:.*$W" || verdict FAIL "no '$W' line (firmware lines: $(grep -a 'SPIKBD:' "$LOG" | tail -4 | tr '\n' '|'))"
+               M="$(grep -aE "SPIKBD:.*$W" "$LOG" | head -1)" ;;
+        esac
+        verdict PASS "refused with a diagnostic: ${M#*SPIKBD: }" ;;
     diag)
         common; reached
-        if has "idle ok"; then verdict PASS "passed after the retry: key echo '$(echo_letters)' ($SUMMARY)"; fi
-        hasre "SPIKBD:.*(crc|timeout|FAIL)" || verdict FAIL "neither a pass nor a diagnostic line"
-        verdict PASS "diagnosed: $(grep -aE 'SPIKBD:.*(crc|timeout|FAIL)' "$LOG" | head -1 | sed 's/^.*SPIKBD: //')" ;;
+        if has "disc done ok" && [ -n "$(echo_letters)" ]; then verdict PASS "passed after a retry: key echo '$(echo_letters)' ($SUMMARY)"; fi
+        hasre "SPIKBD: crc device-info" || verdict FAIL "neither a pass nor 'crc device-info' (firmware lines: $(grep -a 'SPIKBD:' "$LOG" | tail -4 | tr '\n' '|'))"
+        verdict PASS "diagnosed, no retry in this firmware: $(grep -aF 'SPIKBD: crc device-info' "$LOG" | head -1 | sed 's/^.*SPIKBD: //') (requests=$(dev requests), bad packet crc seen by the host: the firmware stops at the first one)" ;;
     ends)
         common; reached
         verdict PASS "NOT CLAIMED: the run ended without a hang; firmware lines: $(grep -a 'SPIKBD:' "$LOG" | tail -3 | sed 's/^.*SPIKBD: //' | tr '\n' '|') ($SUMMARY; tx_overflow=$(spi tx_overflow))" ;;
