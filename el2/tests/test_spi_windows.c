@@ -618,6 +618,41 @@ static void t_fdt_layout_and_irq(void)
 	CHECK_EQ(spi_windows_gfdt_fill(&in.spi, NULL), -1);
 }
 
+/* s2_map_dev silently replaces Device pages: a SPI window that shares a 16 KB page with a USB window (either controller) would
+ * change what the USB mapping does. Compare the rows rounded OUT to whole pages. Rows with base 0 are "not known yet": never mapped. */
+static void t_no_overlap_with_usb(void)
+{
+	const uint64_t pg = WEL2_GRAN_16K;
+	unsigned seen = 0;
+
+	for (unsigned i = 0; i < WEL2_SPI_NWIN; i++) {
+		const struct wel2_spi_win *s = spi_windows_table(i);
+
+		CHECK(s != NULL);
+		if (!s || !s->base)
+			continue;
+		uint64_t s0 = s->base & ~(pg - 1), s1 = (s->base + s->size + pg - 1) & ~(pg - 1);
+
+		for (unsigned c = 0; c < 2; c++)
+			for (unsigned j = 0; j < WEL2_USB_NWIN; j++) {
+				const struct wel2_usb_win *u = usb_windows_table(c, j);
+
+				CHECK(u != NULL);
+				if (!u)
+					continue;
+				uint64_t u0 = u->base & ~(pg - 1), u1 = (u->base + u->size + pg - 1) & ~(pg - 1);
+
+				seen++;
+				CHECK(s1 <= u0 || u1 <= s0);
+				if (!(s1 <= u0 || u1 <= s0))
+					printf("      spi %s [0x%llx,0x%llx) overlaps usb ctl%u %s [0x%llx,0x%llx)\n", s->name,
+					       (unsigned long long)s0, (unsigned long long)s1, c, u->name, (unsigned long long)u0,
+					       (unsigned long long)u1);
+			}
+	}
+	CHECK(seen >= WEL2_SPI_NWIN * 2 * WEL2_USB_NWIN);          /* the loop really compared the full product */
+}
+
 int main(void)
 {
 	RUN(t_parse_default_off);
@@ -634,6 +669,7 @@ int main(void)
 	RUN(t_powered_selection);
 	RUN(t_guards);
 	RUN(t_pool_worst_case);
+	RUN(t_no_overlap_with_usb);
 	RUN(t_fdt_off_identical);
 	RUN(t_fdt_probe_node);
 	RUN(t_fdt_layout_and_irq);
