@@ -66,7 +66,8 @@
 # NOT run here, on purpose: the library-level rows of S4 (the 256-byte loopback) and S6 (the table switch of the CRC library) are HOST tests of the libraries (make -C ... test), not bench cases;
 # the retry logic and the error codes of S5 are the library's too (the black-box firmware only shows the step names); the re-init check and the hold/quiesce check of S9 need the production firmware.
 # If /private/tmp was cleared (reboot): rebuild the QEMU image with
-#   WATARI_QEMU_IMG=/private/tmp/work-n5.sparseimage WATARI_QEMU_WORK=/private/tmp/watari-qemu-n5 tools/qemu-watari/build.sh   (about 4 minutes, offline; the tarball is on the data disk)
+#   WATARI_QEMU_IMG="$WATARI_DATA/qemu-watari/work-n5.sparseimage" WATARI_QEMU_WORK=/private/tmp/watari-qemu-n5 tools/qemu-watari/build.sh   (about 4 minutes, offline; the tarball is on the data disk;
+#   after a reboot: hdiutil attach "$WATARI_DATA/qemu-watari/work-n5.sparseimage" -mountpoint /private/tmp/watari-qemu-n5 -nobrowse)
 #
 # Every case except s9-id1 runs with HF-78=boot-8byte (the standard USB boot keyboard shape: no report id, 8-byte reports); s9-id1 runs the default shape (report id 1, 9-byte reports). The firmware decodes both from the descriptor.
 # Each case prints "CASE <name> PASS|FAIL <why>" and the run directory (meta.txt, uart.txt, qemu.err). Exit 0 = PASS, 1 = FAIL, 2 = setup, 77 = no patched QEMU.
