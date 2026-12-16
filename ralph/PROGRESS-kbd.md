@@ -2,6 +2,9 @@
 # Keyboard night (2026-12-14/15): progress
 
 ## HANDOFF
+Session: end 08:50, last: no (session A of 2026-12-16, started 03:30; no lock was left by the previous one).
+**Now:** N-2 closing: independent review of d33cf12 + b15cfef running (only the nub row had been reviewed before). Next: N-1 core review (`origin/ralph/kbd-night-n1-core`), then N-4, N-5, N-9 keyboard part, N-6, N-7, N-8.
+
 **USB stick "BARTO" (Marco, 2026-12-15 evening):** plugged into the Mac for tests. Marco: it is empty, "puoi scriverci e fare quello che vuoi su BARTO", so writing, formatting and repartitioning it are allowed. Only BARTO: right before every write to a raw device, resolve the disk again from the volume name (`diskutil info /Volumes/BARTO`, external, USB, size as expected) and never reuse an old disk number, because Arthur and the Time Machine disk are plugged in too. If the name is gone after a format, stop unless the disk is identified beyond doubt. The keyboard tasks do not need it; track order is unchanged.
 
 **Plan for 2026-12-16 (Marco, 2026-12-15 evening):** session A 03:30 to 08:50 (not last), session B 08:55 to 13:40 (last). The weekly limit (80% used at 22:51, resets 14:00) may cut either one. One track at a time: keyboard first, USB after (see PROMPT, "One track at a time"). First step: the bookkeeping ticks, then review and merge N-1 core. The downloads permission and the EULA line still hold for N-6, only with the Time Machine check.
@@ -26,6 +29,10 @@ Note: `drivers/spi-hid` tests need the Homebrew clang (Apple cc + ASan hangs; th
 EULA: yes. Marco, 2026-12-14, in his session: "Sì, autorizzo" to accepting the licence terms of Visual Studio Build Tools and the WDK, to install them in the build VM on Arthur (only those, only from Microsoft, after the backup check).
 
 ## Log
+
+### 2026-12-16 03:45 · N-0, B-1, N-0b [x] (P-1b ticked in TASKS-g3prep)
+- N-0 (10dfcb4, review PASS on 2026-12-14): measured by Opus on 2bf056a, `build-chain` `__layer_end` = 0x15c000, limit 0x180000, **headroom 144 KB** with N-2 in the tree. A scratch copy with a 192 KB extra array fails to link with the headroom message. `make -C el2 test` green, `run-all.sh` 47/47 in both configs on 6cdce53. Two low review notes stay open: `stage1.c:635-641` (framebuffer map failure continues) and a stale count in `wel2_maps.h:27`. Re-check the headroom after B-3.
+- B-1: bundle `$WATARI_DATA/day6-usbhost-p1b/bundle` re-checked (`shasum -c` all OK, SHA256SUMS sha 42f2fb37...e6ce1), procedure `m3a-day6.md` names it and marks the old one "do not use"; bench G2 ALL PASS was on 2026-12-14.
 
 ### 2026-12-14 18:22 · B-2 [x] (and P-3 ticked in TASKS-g3prep)
 - `WEL2_ARGS="wel2.e2h=0 wel2.gran=4k" el2/boot/run-all.sh` run by Opus on ad367ea + drivers/-only commits: 47 PASS, 0 FAIL, 0 SKIP (log `$WATARI_DATA/logs/kbd-b2-runall-e2h0.log`). With the g3-prep session's own `run-t16a.sh` 6/6 and default 47/47, P-3 is ticked.
