@@ -78,6 +78,23 @@ FIRM="$T/bench-main.fd" refuse "a bench build as the main firmware, fallbacks de
 WATARI_M1_EFI_ALLOW_BENCH=1 refuse "bench override (env) with fallbacks" "not together with WATARI_M1_EFI_ALLOW_BENCH" --fallback-efi "e4=$T/e4.fd"
 WATARI_NO_EDK2=1 refuse "WATARI_NO_EDK2 with fallbacks" "needs the main EDK2 image" --fallback-efi "e4=$T/e4.fd"
 
+# 3b. watari-spi-kbd K-8: the --spikbd test firmwares need their own switches; a g2 build needs a second one; neither can be a fallback
+mkfd "$T/sk.fd" 6; mkman "$T/sk.fd" j293 0 0 1 "" "" 0 $C; { echo "spikbd=1"; echo "spikbd_g2=0"; echo "spikbd_words=0"; } >> "$T/sk.fd.build.txt"
+# the sha is of the .fd only, so appending to the manifest keeps it valid
+FIRM="$T/sk.fd" refuse "--spikbd firmware without WATARI_M1_SPIKBD_OK" "is a --spikbd TEST build"
+FIRM="$T/sk.fd" WATARI_M1_SPIKBD_G2_OK=1 refuse "--spikbd firmware with only the G2 switch" "is a --spikbd TEST build"
+mkfd "$T/sg.fd" 7; mkman "$T/sg.fd" j293 0 0 1 "" "" 0 $C; { echo "spikbd=1"; echo "spikbd_g2=1"; echo "spikbd_words=0"; echo "spikbd_refclk_hz=1"; echo "spikbd_bus_hz=1"; } >> "$T/sg.fd.build.txt"
+FIRM="$T/sg.fd" refuse "--spikbd-g2 firmware without any switch" "is a --spikbd TEST build"
+FIRM="$T/sg.fd" WATARI_M1_SPIKBD_OK=1 refuse "--spikbd-g2 firmware with the spikbd switch but not the G2 one" "is a --spikbd-g2 TEST build"
+mkfd "$T/fbs.fd" 8; mkman "$T/fbs.fd" j293-e4 0 0 1 e4 "" 0 $C; { echo "spikbd=1"; echo "spikbd_g2=0"; } >> "$T/fbs.fd.build.txt"
+refuse "a --spikbd build as a fallback" "a --spikbd test build cannot be a fallback" --fallback-efi "e4=$T/fbs.fd"
+mkfd "$T/fbg.fd" 9; mkman "$T/fbg.fd" j293-e4 0 0 1 e4 "" 0 $C; { echo "spikbd=0"; echo "spikbd_g2=1"; } >> "$T/fbg.fd.build.txt"
+refuse "a --spikbd-g2 build as a fallback" "a --spikbd-g2 test build cannot be a fallback" --fallback-efi "e4=$T/fbg.fd"
+mkfd "$T/pl.fd" 10; mkman "$T/pl.fd" j293 0 0 1 "" "" 0 $C; { echo "spikbd=0"; echo "spikbd_g2=0"; } >> "$T/pl.fd.build.txt"
+FIRM="$T/pl.fd" WATARI_NO_EDK2=0 run; [ "$RC" = 0 ] && ok "a production manifest with spikbd=0 passes" || { bad "spikbd=0 manifest refused"; echo "$OUTTXT" | tail -3; }
+FIRM="$T/sk.fd" WATARI_M1_SPIKBD_OK=1 run; [ "$RC" = 0 ] && echo "$OUTTXT" | grep -q "NOTE: --spikbd test firmware" && ok "--spikbd firmware with WATARI_M1_SPIKBD_OK=1 is bundled, with a NOTE" || { bad "--spikbd with the switch not bundled"; echo "$OUTTXT" | tail -3; }
+FIRM="$T/sg.fd" WATARI_M1_SPIKBD_OK=1 WATARI_M1_SPIKBD_G2_OK=1 run; [ "$RC" = 0 ] && echo "$OUTTXT" | grep -q "NOTE: --spikbd-g2 test firmware" && ok "--spikbd-g2 firmware with both switches is bundled, with a NOTE" || { bad "--spikbd-g2 with both switches not bundled"; echo "$OUTTXT" | tail -3; }
+
 # 4. the accepting run: both fallbacks declared; a full bundle
 run --fallback-efi "e4=$T/e4.fd" --fallback-efi "e1=$T/e1.fd"
 B="$OUT/bundle"
