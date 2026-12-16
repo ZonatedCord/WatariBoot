@@ -1,0 +1,316 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# run-spi-kbd.sh: the SPI keyboard bench cases S1-S9 (docs/design/watari-spi-kbd/TEST-STRATEGY.md) on the M1-like QEMU machine
+# (-M virt,m1-like=on,wm1-spi=on,wm1-trace=on; QEMU patch 0012: SPI3, pinctrl_ap, pinctrl_nub and a fake SPI HID keyboard) with the layer
+# and the EDK2 TEST firmware WatariSpiKbd* (a --spikbd build, TEST ONLY; the firmware is a black box here: it is run, never read).
+#
+#   tools/m1bench/run-spi-kbd.sh <case|all> [--layer wel2.bin] [--timeout S] [--shot|--noshot]
+#
+# The DECLARED outcome of every case is written below (before the first run, TEST-STRATEGY 5); a result that differs is a finding, never
+# a silent re-declaration. Layer tokens: probe = `wel2.spi=probe wel2.spi.gate=G1b wel2.spi.powered=0xf` (firmware ...-spikbd-n4m.fd, reads
+# only), poll = `wel2.spi=poll wel2.spi.gate=G2 wel2.spi.powered=0xf` (firmware ...-spikbd-g2-n4m.fd: reset, discovery, key echo).
+#
+#   case              mode   model variant (wm1-var)        declared outcome
+#   s1-off            off    -                              no `SPI win` line in the layer log, model counters all 0 (no SPI3/pin write), no FATAL, no abort
+#   s2-probe          probe  -                              `SPIKBD: probe pin enable 195 pinctrl_ap level=` and `SPIKBD: probe done writes=0`; model writes 0 on the three blocks
+#   s2-probe-write    probe  - (the poll firmware)          the first guest write to an SPI window is refused: the layer halts (`Watari EL2: halted`), the model saw no SPI3/pin write
+#   s2-nogate         poll   - (no wel2.spi.gate)           the layer refuses at boot (FATAL naming the gate), no SPIKBD line
+#   s4-stuck          poll   HF-66=stuck                    the FIFOs never move: a `timeout` line of the firmware (no hang, no echo), the model saw 0 completed transfers
+#   s4-depth8         poll   HF-65=depth8                   NOT CLAIMED (a driver that assumes 16 words may overflow): the run must end, tx_overflow is reported
+#   s5-normal         poll   -                              reset ok, `disc boot ok`, `desc kbd`, the key echo of the phrase, `idle ok`, `poll done writes=`; power_on >= 1, boot 1
+#   s5-silent-boot    poll   HF-76=silent-boot              `timeout boot`
+#   s5-silent-info    poll   HF-76=silent-info              a `timeout` line, no echo
+#   s5-silent-desc    poll   HF-76=silent-desc              a `timeout` line, no echo
+#   s5-silent-all     poll   HF-76=silent-all               a `timeout` line, no echo
+#   s5-unrelated      poll   HF-76=unrelated-first          same as s5-normal (unrelated packets are skipped)
+#   s5-mismatch       poll   HF-76=type-mismatch            a `timeout` or protocol failure line, no echo, no hang
+#   s5-badcrc-boot    poll   HF-76=bad-crc-boot             `crc boot`, no echo
+#   s5-badcrc-once    poll   HF-76=bad-crc-once             DIAGNOSED: a crc/timeout line OR the run passes after one retry; no hang
+#   s5-trunc          poll   HF-76=truncated-desc           the descriptor is refused: no echo, no hang
+#   s5-oversize       poll   HF-76=oversize-desc            the descriptor is refused: no echo, no hang
+#   s5-strict         poll   HF-69=strict                   same as s5-normal AND cs_viol_* = 0 (the firmware obeys the chip select times of the DTS)
+#   s6-xmodem         poll   HF-75=xmodem                   the firmware (built for the Linux crc16) fails closed: `crc boot`, no echo
+#   s6-modbus         poll   HF-75=modbus                   the same
+#   s7-ready-high     poll   HF-73=active-high              NOT CLAIMED (the line idles low): the run must end without a hang
+#   s7-ready-ro       poll   -                              as s5-normal and the firmware never writes pinctrl_nub (WM1-PINNUB writes=0): the ready pin is read only in poll
+#   s8-masked         poll   -                              as s5-normal, the SPI3 line was never raised (irq_rises=0): the poll firmware enables no interrupt. AIC 617 mask state of the layer is NOT observable from outside
+#   s9-echo           poll   -                              as s5-normal, with the key echo equal to the phrase `watari boot` and a panel screenshot
+#   s9-id1            poll   (HF-78 default id1-9byte)       FINDING, reproduced here: the firmware prints `key echo: layout not confirmed, raw bytes only` and the raw reports `report 01 00 00 xx ...`, `keys=0`, no `key 0x..` line, for a keyboard with report id 1 and a 9-byte report (a valid descriptor); PASS = the finding reproduces
+#   all                                                     every case above, one QEMU after the other; exit 0 only if every case PASSES
+# Not run here (they need the libraries or the guest FDT dump, which the black-box firmware does not give): S3 (FDT node), the 256-byte loopback of S4,
+# the retry logic and the error codes of S5, the library CRC rows of S6, the re-init check, the hold/quiesce check of S9 (see the report of the night).
+#
+# Every case except s9-id1 runs with HF-78=boot-8byte (the standard USB boot keyboard shape: no report id, 8-byte reports), the only shape of the two whose layout the firmware confirms.
+# Each case prints "CASE <name> PASS|FAIL <why>" and the run directory (meta.txt, uart.txt, qemu.err). Exit 0 = PASS, 1 = FAIL, 2 = setup, 77 = no patched QEMU.
+# QEMU=<binary with patch 0012> (default /private/tmp/watari-qemu-n5/build/qemu-system-aarch64), FD=<firmware file> overrides the default of the case.
+# Nothing is downloaded or installed; one QEMU at a time (a lock directory and a refusal while any qemu-system runs).
+#
+# Honest limits: the model is written from public Asahi Linux sources and the DTS (ledger rows HF-64 to HF-77): a PASS is "bench-consistent", not a statement about
+# the real M1 or about the real keyboard device.
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+
+if [ -z "${WM1_CLEAN:-}" ]; then
+    PASS=(WM1_CLEAN=1 PATH="/opt/homebrew/bin:/opt/homebrew/opt/llvm/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+          QEMU="${QEMU:-/private/tmp/watari-qemu-n5/build/qemu-system-aarch64}"
+          WATARI_DATA="${WATARI_DATA:-/Volumes/Arthur Fonzarelli/WatariBoot-data}")
+    [ -n "${WM1_RUNS:-}" ] && PASS+=(WM1_RUNS="$WM1_RUNS")
+    [ -n "${FD:-}" ] && PASS+=(FD="$FD")
+    exec env -i "${PASS[@]}" bash "$0" "$@"
+fi
+
+ALL="s1-off s2-probe s2-probe-write s2-nogate s4-stuck s4-depth8 s5-normal s5-silent-boot s5-silent-info s5-silent-desc s5-silent-all s5-unrelated s5-mismatch s5-badcrc-boot s5-badcrc-once s5-trunc s5-oversize s5-strict s6-xmodem s6-modbus s7-ready-high s7-ready-ro s8-masked s9-echo s9-id1"
+CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,6p "$0"; exit 2; }
+shift
+LAYER_BIN=""; TMO=""; SHOT=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --layer) LAYER_BIN="$2"; shift 2 ;;
+        --timeout) TMO="$2"; shift 2 ;;
+        --shot) SHOT=1; shift ;;
+        --noshot) SHOT=0; shift ;;
+        *) echo "unknown option $1" >&2; exit 2 ;;
+    esac
+done
+
+if [ "$CASE" = all ]; then
+    RC=0
+    for c in $ALL; do
+        bash "$0" "$c" ${LAYER_BIN:+--layer "$LAYER_BIN"} ${TMO:+--timeout "$TMO"} ${SHOT:+--$([ "$SHOT" = 1 ] && echo shot || echo noshot)} || RC=1
+    done
+    [ "$RC" = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
+    exit $RC
+fi
+
+[ -x "$QEMU" ] || { echo "SKIP: no QEMU with patch 0012 at $QEMU (see tools/qemu-watari/README.md)"; exit 77; }
+"$QEMU" -M virt,help 2>&1 | grep -q 'wm1-spi=' || { echo "SKIP: $QEMU has no wm1-spi option"; exit 77; }
+[ -d "$WATARI_DATA" ] || { echo "ERROR: $WATARI_DATA not found" >&2; exit 2; }
+
+PROBE_ARGS="wel2.spi=probe wel2.spi.gate=G1b wel2.spi.powered=0xf"
+POLL_ARGS="wel2.spi=poll wel2.spi.gate=G2 wel2.spi.powered=0xf"
+FW_PROBE="$WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-spikbd-n4m.fd"
+FW_POLL="$WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-spikbd-g2-n4m.fd"
+VAR=""; ARGS="$POLL_ARGS"; FWDEF="$FW_POLL"; JUDGE=""
+case "$CASE" in
+    s1-off)         ARGS=""; JUDGE=off ;;
+    s2-probe)       ARGS="$PROBE_ARGS"; FWDEF="$FW_PROBE"; JUDGE=probe ;;
+    s2-probe-write) ARGS="$PROBE_ARGS"; JUDGE=probewrite ;;
+    s2-nogate)      ARGS="wel2.spi=poll wel2.spi.powered=0xf"; JUDGE=fatal:gate ;;
+    s4-stuck)       VAR="HF-66=stuck"; JUDGE=timeout ;;
+    s4-depth8)      VAR="HF-65=depth8"; JUDGE=ends ;;
+    s5-normal)      JUDGE=normal ;;
+    s5-silent-boot) VAR="HF-76=silent-boot"; JUDGE=timeoutboot ;;
+    s5-silent-info) VAR="HF-76=silent-info"; JUDGE=timeout ;;
+    s5-silent-desc) VAR="HF-76=silent-desc"; JUDGE=timeout ;;
+    s5-silent-all)  VAR="HF-76=silent-all"; JUDGE=timeout ;;
+    s5-unrelated)   VAR="HF-76=unrelated-first"; JUDGE=normal ;;
+    s5-mismatch)    VAR="HF-76=type-mismatch"; JUDGE=refused ;;
+    s5-badcrc-boot) VAR="HF-76=bad-crc-boot"; JUDGE=crcboot ;;
+    s5-badcrc-once) VAR="HF-76=bad-crc-once"; JUDGE=diag ;;
+    s5-trunc)       VAR="HF-76=truncated-desc"; JUDGE=refused ;;
+    s5-oversize)    VAR="HF-76=oversize-desc"; JUDGE=refused ;;
+    s5-strict)      VAR="HF-69=strict"; JUDGE=normal_nocs ;;
+    s6-xmodem)      VAR="HF-75=xmodem"; JUDGE=crcboot ;;
+    s6-modbus)      VAR="HF-75=modbus"; JUDGE=crcboot ;;
+    s7-ready-high)  VAR="HF-73=active-high"; JUDGE=ends ;;
+    s7-ready-ro)    JUDGE=normal_nubro ;;
+    s8-masked)      JUDGE=normal_irq0 ;;
+    s9-echo)        JUDGE=echo ;;
+    s9-id1)         JUDGE=finding_id1 ;;
+    *) echo "unknown case $CASE (cases: $ALL)" >&2; exit 2 ;;
+esac
+[ "$CASE" = s9-id1 ] || VAR="HF-78=boot-8byte${VAR:++$VAR}"
+TMO=${TMO:-300}
+[ -z "$SHOT" ] && { [ "$CASE" = s9-echo ] && SHOT=1 || SHOT=0; }
+FBARG="wel2.fb=layer"; FBDTB=(); MONOPT=(-monitor none); SOCK=""
+if [ "$SHOT" = 1 ]; then FBARG="wel2.fb=guest"; FBDTB=(--fb 1024x768); fi
+GUESTBIN="${FD:-$FWDEF}"
+[ -f "$GUESTBIN" ] || { echo "ERROR: $GUESTBIN missing (the --spikbd test firmware is built by tools/build-edk2-m1.sh, not by this script)" >&2; exit 2; }
+VERDICT_RE="Watari EL2: halted|Watari EL2: FATAL|SPIKBD:.*(poll done|probe done|timeout|crc |FAIL)"
+
+pgrep -f qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time)" >&2; exit 2; }
+RUNS="${WM1_RUNS:-$WATARI_DATA/run/spi-kbd}"
+LOCK="$WATARI_DATA/run/m1like.lock"
+mkdir -p "$RUNS"
+mkdir "$LOCK" 2>/dev/null || { echo "ERROR: lock $LOCK exists (another bench run, or a stale lock: remove it by hand)" >&2; exit 2; }
+QPID=""
+cleanup() { [ -n "$QPID" ] && kill -0 "$QPID" 2>/dev/null && kill -9 "$QPID" 2>/dev/null; [ -n "$SOCK" ] && rm -f "$SOCK"; rmdir "$LOCK" 2>/dev/null; }
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+RUN="$RUNS/$CASE-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$RUN"
+if [ "$SHOT" = 1 ]; then SOCK="$RUN/mon.sock"; MONOPT=(-monitor "unix:$SOCK,server,nowait"); fi
+RAM_BASE=0x800000000
+GUEST=$(( RAM_BASE + 0x2000000 + 0x280000 ))
+
+if [ -n "$LAYER_BIN" ]; then
+    KERNEL="$LAYER_BIN"
+else
+    make -s -C "$ROOT/el2/boot" chain >"$RUN/build.log" 2>&1 || { echo "ERROR: layer build failed, see $RUN/build.log" >&2; exit 2; }
+    KERNEL="$ROOT/el2/boot/build-chain/wel2.bin"
+fi
+"$HERE/dtb-fixup.sh" --out "$RUN" --ram-base "$RAM_BASE" --ram-size 0x40000000 --layer "$KERNEL" ${FBDTB[@]+"${FBDTB[@]}"} >"$RUN/dtb.path" 2>"$RUN/dtb.log" || { echo "ERROR: dtb-fixup failed, see $RUN/dtb.log" >&2; exit 2; }
+DTB="$(cat "$RUN/dtb.path")"
+
+CMD=("$QEMU" -M "virt,virtualization=on,gic-version=3,m1-like=on,wm1-spi=on${VAR:+,wm1-var=$VAR},wm1-trace=on" -cpu watari-m1
+     -accel "tcg,thread=single" -smp 1 -m 1G -nographic -no-reboot -nic none -dtb "$DTB" -kernel "$KERNEL"
+     -append "wel2.guest=$(printf '0x%x' "$GUEST") wel2.cpuif=trap wel2.abi=fdt wel2.gfdt=build ${FBARG} ${ARGS}"
+     -device "loader,file=$GUESTBIN,addr=$(printf '0x%x' "$GUEST"),force-raw=on"
+     -serial "file:$RUN/uart.txt" "${MONOPT[@]}")
+{
+    echo "case=$CASE"; echo "var=$VAR"; echo "layer_args=$ARGS"; echo "layer=$KERNEL"; echo "firmware=$GUESTBIN"
+    echo "layer_sha256=$(shasum -a 256 "$KERNEL" | cut -d' ' -f1)"
+    echo "firmware_sha256=$(shasum -a 256 "$GUESTBIN" | cut -d' ' -f1)"
+    echo "commit=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    echo "command=${CMD[*]}"
+} >"$RUN/meta.txt"
+: >"$RUN/uart.txt"
+"${CMD[@]}" >"$RUN/qemu.out" 2>"$RUN/qemu.err" &
+QPID=$!
+TIMED_OUT=0; SHOTDONE=0; VSEEN=0
+for i in $(seq 1 $(( TMO * 10 ))); do
+    kill -0 "$QPID" 2>/dev/null || break
+    if [ $(( i % 10 )) = 0 ] && grep -qaE "$VERDICT_RE" "$RUN/uart.txt" 2>/dev/null; then
+        VSEEN=$(( VSEEN + 1 ))
+        # let the firmware finish its report and paint the panel, then (optionally) dump the panel through the monitor
+        if [ "$VSEEN" -ge 4 ]; then
+            if [ "$SHOT" = 1 ] && [ "$SHOTDONE" = 0 ]; then
+                U() { tr -d '\r' <"$RUN/uart.txt"; }
+                FB=$(U | sed -n 's/^Watari EL2: framebuffer at \(0x[0-9a-fA-F]*\).*/\1/p' | head -1)
+                FW=$(U | sed -n 's/^Watari EL2:   width  = \([0-9]*\).*/\1/p' | head -1)
+                FH=$(U | sed -n 's/^Watari EL2:   height = \([0-9]*\).*/\1/p' | head -1)
+                FS=$(U | sed -n 's/^Watari EL2:   stride = \([0-9]*\).*/\1/p' | head -1)
+                RE=$(U | sed -n 's/^Watari EL2:   RAM end = \(0x[0-9a-fA-F]*\).*/\1/p' | head -1)
+                if [ -z "$RE" ] || [ -z "$FB" ] || [ $(( RE )) -gt $(( FB )) ]; then
+                    echo "guest RAM end ${RE:-?} is not below the panel base ${FB:-?}: the panel would be guest memory, no screenshot" >"$RUN/shot.log"
+                elif [ -n "$FW" ] && [ -n "$FH" ] && [ -n "$FS" ]; then
+                    /usr/bin/python3 -I "$HERE/fb2png.py" "$SOCK" "$FB" "$FW" "$FH" "$FS" x8r8g8b8 "$RUN/screen-hold.png" "$RUN/screen-block.png" 400 >"$RUN/shot.log" 2>&1 || echo "shot failed, see $RUN/shot.log" >&2
+                else
+                    echo "no framebuffer line in the layer log: no screenshot" >"$RUN/shot.log"
+                fi
+                SHOTDONE=1
+            fi
+            break
+        fi
+    fi
+    sleep 0.1
+done
+# SIGTERM first: QEMU then exits normally and the model prints its counter lines (atexit); SIGKILL only if it does not go
+if kill -0 "$QPID" 2>/dev/null; then
+    kill "$QPID" 2>/dev/null
+    for i in $(seq 1 50); do kill -0 "$QPID" 2>/dev/null || break; sleep 0.1; done
+    kill -0 "$QPID" 2>/dev/null && { kill -9 "$QPID" 2>/dev/null; TIMED_OUT=1; }
+fi
+wait "$QPID" 2>/dev/null
+QRC=$?
+[ -n "$SOCK" ] && rm -f "$SOCK"
+echo "qemu_rc=$QRC" >>"$RUN/meta.txt"; echo "timed_out=$TIMED_OUT" >>"$RUN/meta.txt"
+tr -d '\r' <"$RUN/uart.txt" >"$RUN/uart.tmp" && mv "$RUN/uart.tmp" "$RUN/uart.txt"
+LOG="$RUN/uart.txt"; ERR="$RUN/qemu.err"
+
+verdict() { echo "CASE $CASE $1 $2"; echo "run: $RUN"; [ "$1" = PASS ]; exit $(( $? )); }
+has() { grep -aqF -- "$1" "$LOG"; }
+hasre() { grep -aqE -- "$1" "$LOG"; }
+# value of "key=N" on the model's exit line that starts with the given prefix (empty when missing)
+ctr() { grep -a "^$1 " "$ERR" | grep -a " $2=" | tail -1 | sed -n "s/.* $2=\([0-9-]*\).*/\1/p"; }
+spi() { ctr WM1-SPI3 "$1"; }
+dev() { ctr WM1-SPIDEV "$1"; }
+pinap() { grep -a '^WM1-PINAP ' "$ERR" | tail -1 | sed -n 's/.* writes=\([0-9]*\).*/\1/p'; }
+pinnub() { grep -a '^WM1-PINNUB ' "$ERR" | tail -1 | sed -n 's/.* writes=\([0-9]*\).*/\1/p'; }
+HYP="$(grep -a '^WM1-HYP ' "$ERR" | sed 's/^WM1-HYP //' | tr '\n' ';')"
+SUMMARY="spi3 writes=$(spi writes) xfers=$(spi xfers) viol(setup/hold/inactive/rwchg)=$(spi cs_viol_setup)/$(spi cs_viol_hold)/$(spi cs_viol_inactive)/$(spi viol_rwchg); dev boot=$(dev boot) requests=$(dev requests) replies=$(dev replies) keys_sent=$(dev keys_sent); pinap=$(pinap) pinnub=$(pinnub); hyp: $HYP"
+
+# every case that lets the firmware run: the model's counter lines exist, no layer FATAL, no guest abort
+common() {
+    has "Watari EL2: FATAL" && verdict FAIL "a FATAL line in the layer log: $(grep -aF 'FATAL' "$LOG" | head -1)"
+    has "unhandled guest data abort" && verdict FAIL "a guest abort (an access the layer refused)"
+    [ -n "$(spi writes)" ] || verdict FAIL "no 'WM1-SPI3 writes=' counter line in qemu.err (QEMU killed hard, or a QEMU without patch 0012)"
+    [ "$TIMED_OUT" = 0 ] || verdict FAIL "QEMU had to be killed (hang after the verdict?)"
+}
+# the verdict was reached (a hang is a FAIL)
+reached() { grep -qaE "$VERDICT_RE" "$LOG" || verdict FAIL "no verdict line within ${TMO}s (hang): $SUMMARY"; }
+# the key echo of the firmware: the letters of the "key 0x.. c" lines
+echo_letters() { sed -n 's/^.*key 0x[0-9a-fA-F]* \(.\).*$/\1/p' "$LOG" | tr -d '\n ' | tr 'A-Z' 'a-z'; }
+normal_checks() {
+    common; reached
+    has "SPIKBD: reset ok" || verdict FAIL "no 'SPIKBD: reset ok' (see $LOG): $SUMMARY"
+    has "disc boot ok" || verdict FAIL "no 'disc boot ok'"
+    has "desc kbd" || verdict FAIL "no 'desc kbd' line"
+    has "idle ok" || verdict FAIL "no 'idle ok'"
+    hasre "poll done writes=" || verdict FAIL "no 'poll done writes=' line"
+    L="$(echo_letters)"
+    case "$L" in *watariboot*) ;; *) verdict FAIL "key echo is '$L', expected the phrase 'watariboot' (letters of 'watari boot'): $SUMMARY" ;; esac
+    [ "$(dev power_on)" -ge 1 ] 2>/dev/null || verdict FAIL "the device was never powered on (power_on=$(dev power_on))"
+    [ "$(dev boot)" -ge 1 ] 2>/dev/null || verdict FAIL "no boot packet was sent"
+    [ "$(dev requests)" -ge 3 ] 2>/dev/null || verdict FAIL "fewer than 3 requests reached the device (requests=$(dev requests))"
+}
+
+case "$JUDGE" in
+    off)
+        common
+        has "SPI win" && verdict FAIL "'SPI win' in the layer log with no wel2.spi token"
+        [ "$(spi writes)" = 0 ] && [ "$(pinap)" = 0 ] && [ "$(pinnub)" = 0 ] || verdict FAIL "a guest write reached SPI3 or a pin controller: $SUMMARY"
+        hasre "SPIKBD:.*(reset ok|disc boot ok)" && verdict FAIL "the firmware ran the keyboard with the layer mode off"
+        verdict PASS "layer mode off: no SPI window line, no SPI3/pin write, no FATAL ($SUMMARY)" ;;
+    probe)
+        common; reached
+        hasre "SPIKBD: probe pin enable 195 pinctrl_ap level=" || verdict FAIL "no 'probe pin enable 195 pinctrl_ap level=' line"
+        has "SPIKBD: probe done writes=0" || verdict FAIL "no 'SPIKBD: probe done writes=0' line"
+        [ "$(spi writes)" = 0 ] && [ "$(pinap)" = 0 ] && [ "$(pinnub)" = 0 ] || verdict FAIL "a guest write reached the model in probe mode: $SUMMARY"
+        verdict PASS "probe done, writes=0 on SPI3 and both pin controllers: $(grep -aE 'SPIKBD: probe pin enable' "$LOG" | head -1 | sed 's/^.*SPIKBD: //')" ;;
+    probewrite)
+        has "unhandled guest data abort" || has "Watari EL2: halted" || verdict FAIL "neither a halt nor an abort: the write window was open in probe mode ($SUMMARY)"
+        [ "$(spi writes)" = 0 ] && [ "$(pinap)" = 0 ] && [ "$(pinnub)" = 0 ] || verdict FAIL "a write reached the model although the window is read only: $SUMMARY"
+        verdict PASS "write refused: $(grep -aE 'halted|abort|FATAL' "$LOG" | head -1) (model writes 0)" ;;
+    fatal:*)
+        W="${JUDGE#fatal:}"
+        has "Watari EL2: FATAL: " || verdict FAIL "no FATAL line (see $LOG)"
+        grep -aF "FATAL:" "$LOG" | grep -q "$W" || verdict FAIL "the FATAL line does not name '$W': $(grep -aF 'FATAL:' "$LOG" | head -1)"
+        has "SPIKBD:" && verdict FAIL "the firmware ran after a FATAL"
+        verdict PASS "refused at boot: $(grep -aF 'FATAL:' "$LOG" | head -1 | sed 's/^.*FATAL: //')" ;;
+    normal|normal_nocs|normal_nubro|normal_irq0|echo)
+        normal_checks
+        [ "$JUDGE" = normal_nocs ] && { [ "$(spi cs_viol_setup)$(spi cs_viol_hold)$(spi cs_viol_inactive)$(spi viol_rwchg)" = 0000 ] || verdict FAIL "strict chip select times: violations $(spi cs_viol_setup)/$(spi cs_viol_hold)/$(spi cs_viol_inactive)/$(spi viol_rwchg) (setup/hold/inactive/rwchg)"; }
+        [ "$JUDGE" = normal_nubro ] && { [ "$(pinnub)" = 0 ] || verdict FAIL "the firmware wrote pinctrl_nub $(pinnub) times (the ready pin must be read only)"; }
+        [ "$JUDGE" = normal_irq0 ] && { [ "$(spi irq_rises)" = 0 ] || verdict FAIL "the SPI3 line rose $(spi irq_rises) times in poll mode"; }
+        [ "$JUDGE" = echo ] && [ "$SHOT" = 1 ] && { [ -s "$RUN/screen-hold.png" ] || verdict FAIL "no screenshot (see $RUN/shot.log)"; }
+        N=""; [ "$JUDGE" = normal ] && N=" (cs violations setup/hold/inactive/rwchg: $(spi cs_viol_setup)/$(spi cs_viol_hold)/$(spi cs_viol_inactive)/$(spi viol_rwchg), reported not judged)"
+        verdict PASS "poll run complete, echo '$(echo_letters)'; $SUMMARY$N" ;;
+    finding_id1)
+        common; reached
+        has "layout not confirmed" || verdict FAIL "the finding did not reproduce: no 'layout not confirmed' line (firmware lines: $(grep -a 'SPIKBD:' "$LOG" | sed -n 20,26p | tr '\n' '|'))"
+        hasre "SPIKBD: report 01 00 00 1a" || verdict FAIL "the raw report of 'w' (usage 0x1a) is missing"
+        has "keys=0" || verdict FAIL "no 'keys=0' in the echo summary"
+        grep -aq "SPIKBD: key 0x" "$LOG" && verdict FAIL "a decoded key line although the layout was not confirmed"
+        verdict PASS "FINDING reproduced: $(grep -aF 'layout not confirmed' "$LOG" | head -1 | sed 's/^.*SPIKBD: //'); $(grep -ac 'SPIKBD: report 01' "$LOG") raw report lines; $(grep -aF 'echo done' "$LOG" | head -1 | sed 's/^.*SPIKBD: //')" ;;
+    timeoutboot)
+        common; reached
+        has "timeout boot" || verdict FAIL "no 'timeout boot' line (see $LOG)"
+        has "idle ok" && verdict FAIL "idle ok although the device never booted"
+        verdict PASS "$(grep -aF 'timeout boot' "$LOG" | head -1 | sed 's/^.*SPIKBD: //')" ;;
+    crcboot)
+        common; reached
+        has "crc boot" || verdict FAIL "no 'crc boot' line (see $LOG); firmware lines: $(grep -a 'SPIKBD:' "$LOG" | head -3 | tr '\n' '|')"
+        [ -z "$(echo_letters)" ] || verdict FAIL "key echo '$(echo_letters)' although the crc failed"
+        verdict PASS "$(grep -aF 'crc boot' "$LOG" | head -1 | sed 's/^.*SPIKBD: //')" ;;
+    timeout)
+        common; reached
+        hasre "timeout" || verdict FAIL "no timeout line (see $LOG); firmware lines: $(grep -a 'SPIKBD:' "$LOG" | head -3 | tr '\n' '|')"
+        [ -z "$(echo_letters)" ] || verdict FAIL "key echo '$(echo_letters)' although the device was silent or the FIFOs stuck"
+        verdict PASS "$(grep -aE 'SPIKBD:.*timeout' "$LOG" | head -1 | sed 's/^.*SPIKBD: //') ($SUMMARY)" ;;
+    refused)
+        common; reached
+        [ -z "$(echo_letters)" ] || verdict FAIL "key echo '$(echo_letters)' although the discovery data was wrong"
+        hasre "SPIKBD:.*(timeout|crc|FAIL|proto|desc)" || verdict FAIL "no diagnostic line; firmware lines: $(grep -a 'SPIKBD:' "$LOG" | head -4 | tr '\n' '|')"
+        verdict PASS "refused with a diagnostic: $(grep -aE 'SPIKBD:.*(timeout|crc|FAIL|proto|desc)' "$LOG" | head -1 | sed 's/^.*SPIKBD: //')" ;;
+    diag)
+        common; reached
+        if has "idle ok"; then verdict PASS "passed after the retry: key echo '$(echo_letters)' ($SUMMARY)"; fi
+        hasre "SPIKBD:.*(crc|timeout|FAIL)" || verdict FAIL "neither a pass nor a diagnostic line"
+        verdict PASS "diagnosed: $(grep -aE 'SPIKBD:.*(crc|timeout|FAIL)' "$LOG" | head -1 | sed 's/^.*SPIKBD: //')" ;;
+    ends)
+        common; reached
+        verdict PASS "NOT CLAIMED: the run ended without a hang; firmware lines: $(grep -a 'SPIKBD:' "$LOG" | tail -3 | sed 's/^.*SPIKBD: //' | tr '\n' '|') ($SUMMARY; tx_overflow=$(spi tx_overflow))" ;;
+esac
+verdict FAIL "no judge"

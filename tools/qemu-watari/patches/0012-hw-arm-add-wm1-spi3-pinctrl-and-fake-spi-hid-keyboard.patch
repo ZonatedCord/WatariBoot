@@ -135,7 +135,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
 diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 --- a/hw/arm/watari_m1_spi.c
 +++ b/hw/arm/watari_m1_spi.c
-@@ -0,0 +1,1326 @@
+@@ -0,0 +1,1351 @@
 +/*
 + * Watari m1-like bench: wm1-spi (patch 0012). Three devices of the t8103 (j293):
 + *  - watari-spi3: the Apple SPI controller at 0x2_3510_c000 (window 0x4000, AIC line 617, level high) (HF-64 to HF-69), and
@@ -195,6 +195,7 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +       D_BAD_CRC_BOOT, D_TRUNC_DESC, D_OVERSIZE_DESC };
 +
 +static WM1PinState *wm1_pin_exit_dev[2];
++static bool wm1_pin_atexit;
 +static WM1SpiState *wm1_spi_exit_dev;
 +
 +static int64_t vnow(void)
@@ -439,7 +440,10 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +        sysbus_init_irq(sbd, &s->irq[g]);
 +    }
 +    wm1_pin_exit_dev[s->instance] = s;
-+    atexit(wm1_pin_print_counters);
++    if (!wm1_pin_atexit) {
++        wm1_pin_atexit = true;
++        atexit(wm1_pin_print_counters);
++    }
 +}
 +
 +static const Property wm1_pin_properties[] = {
@@ -581,6 +585,14 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +    0xc0,                                          /* End Collection */
 +};
 +
++/* HF-78 boot-8byte: the standard USB boot keyboard descriptor (no report id, 8-byte report) */
++static const uint8_t kbd_desc_boot[] = {
++    0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
++    0x95, 0x01, 0x75, 0x08, 0x81, 0x01, 0x95, 0x05, 0x75, 0x01, 0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x91, 0x02,
++    0x95, 0x01, 0x75, 0x03, 0x91, 0x01, 0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x65, 0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00,
++    0xc0,
++};
++
 +static const uint8_t tp_desc[] = {
 +    0x05, 0x01, 0x09, 0x02, 0xa1, 0x01,            /* Generic Desktop, Mouse, Application collection */
 +    0x85, 0x02,                                    /* Report ID 2 */
@@ -600,8 +612,15 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +        memcpy(o, tp_desc, sizeof(tp_desc));
 +        return sizeof(tp_desc);
 +    }
-+    n = sizeof(kbd_desc);
-+    memcpy(o, kbd_desc, n);
++    WM1_FACT("HF-78");
++    wm1_hyp("HF-78");
++    if (wm1_var("HF-78") == 1) {
++        n = sizeof(kbd_desc_boot);
++        memcpy(o, kbd_desc_boot, n);
++    } else {
++        n = sizeof(kbd_desc);
++        memcpy(o, kbd_desc, n);
++    }
 +    if (d == D_TRUNC_DESC) {
 +        return n - 2;                              /* ends inside the last Input item: framing valid, descriptor incomplete */
 +    }
@@ -798,7 +817,7 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +        ev("typing starts (%u reports)", s->type_n);
 +    }
 +    if (s->type_pos < s->type_n) {
-+        dev_put_msg(s, 0x20, 1, 0x10, 0x01, 0x00, s->out_id++, 0, s->type_ev[s->type_pos], 9, false);
++        dev_put_msg(s, 0x20, 1, 0x10, 0x01, 0x00, s->out_id++, 0, s->type_ev[s->type_pos], s->type_len, false);
 +        s->type_pos++;
 +        s->n_keys++;
 +        s->hold_until = vnow();
@@ -812,22 +831,26 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +static void build_phrase(WM1SpiState *s)
 +{
 +    static const char phrase[] = "watari boot";
-+    unsigned n = 0;
++    unsigned n = 0, o = wm1_var("HF-78") == 1 ? 0 : 1;   /* o = offset of the modifier byte: 1 after a report id */
++    unsigned usage[2 * sizeof(phrase)], nu = 0;
 +
 +    for (const char *c = phrase; *c; c++) {
-+        unsigned u = *c == ' ' ? 0x2c : (*c >= 'a' && *c <= 'z') ? 0x04 + (*c - 'a') : 0;
-+
-+        memset(s->type_ev[n], 0, 9);
-+        s->type_ev[n][0] = 1;                      /* report id 1, then modifiers, reserved, six keys (the descriptor above) */
-+        s->type_ev[n++][3] = u;
-+        memset(s->type_ev[n], 0, 9);
-+        s->type_ev[n++][0] = 1;                    /* release */
++        usage[nu++] = *c == ' ' ? 0x2c : (*c >= 'a' && *c <= 'z') ? 0x04 + (*c - 'a') : 0;
 +    }
-+    memset(s->type_ev[n], 0, 9);
-+    s->type_ev[n][0] = 1;
-+    s->type_ev[n++][3] = 0x29;                     /* Esc ends the phrase */
-+    memset(s->type_ev[n], 0, 9);
-+    s->type_ev[n++][0] = 1;
++    usage[nu++] = 0x29;                            /* Esc ends the phrase */
++    s->type_len = 8 + o;                           /* [report id], modifiers, reserved, six keys */
++    for (unsigned i = 0; i < nu; i++) {
++        memset(s->type_ev[n], 0, sizeof(s->type_ev[n]));
++        if (o) {
++            s->type_ev[n][0] = 1;
++        }
++        s->type_ev[n++][o + 2] = usage[i];         /* press */
++        memset(s->type_ev[n], 0, sizeof(s->type_ev[n]));
++        if (o) {
++            s->type_ev[n][0] = 1;
++        }
++        n++;                                       /* release */
++    }
 +    s->type_n = n;
 +}
 +
@@ -973,7 +996,9 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +    if (txw && !rxw) {
 +        s->xmode = WX_WRITE;
 +        s->wlen = 0;
-+    } else if (!txw && rxw) {
++    } else if (rxw && (!txw || s->status_pending)) {
++        /* the wire does not tell a read-only transfer from one that also clocks dummy bytes out: a transfer that follows a write
++         * packet in the same CS assertion is the status read, whatever its TX count */
 +        if (s->status_pending) {
 +            s->status_pending = false;
 +            s->n_status_reads++;
@@ -1474,7 +1499,7 @@ diff -urN a/hw/arm/watari_m1_var.c b/hw/arm/watari_m1_var.c
  
  typedef struct WM1VarRow {
      const char *id;
-@@ -52,6 +52,15 @@
+@@ -52,6 +52,16 @@
      { "HF-61", true,  { "as-first", "stream-disabled", NULL } },
      { "HF-62", true,  { "self-clears", "stuck", NULL } },
      { "HF-63", true,  { "none", "usb2-hs", "usb3-ss", NULL } },
@@ -1487,6 +1512,7 @@ diff -urN a/hw/arm/watari_m1_var.c b/hw/arm/watari_m1_var.c
 +    { "HF-75", false, { "arc", "xmodem", "modbus", NULL } },
 +    { "HF-76", false, { "normal", "silent-boot", "silent-info", "silent-desc", "silent-all", "unrelated-first", "type-mismatch", "bad-crc-once", "bad-crc-boot", "truncated-desc", "oversize-desc", NULL } },
 +    { "HF-77", true,  { "fast", "slow", NULL } },
++    { "HF-78", true,  { "id1-9byte", "boot-8byte", NULL } },
  };
  
  static WM1VarRow *wm1_find_row(const char *id)
@@ -1598,7 +1624,7 @@ diff -urN a/include/hw/arm/watari_m1_spi.h b/include/hw/arm/watari_m1_spi.h
 +    unsigned rpos, wlen;
 +    uint8_t wbuf[WM1_SPI_PKT];
 +    uint8_t req[WM1_SPI_PKT];
-+    unsigned type_pos, type_n;
++    unsigned type_pos, type_n, type_len;
 +    uint8_t type_ev[64][9];
 +    QEMUTimer *boot_timer, *ready_timer, *type_timer;
 +    uint8_t out_id;
