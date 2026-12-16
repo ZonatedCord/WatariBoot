@@ -479,7 +479,7 @@ static wsh_err reset_pulse(spk_run *r, const spk_bus *b)
             fail(r, "reset", e);
             return e;
         }
-        b->stall_us(b->ctx, t->pwr[i].wait_us);
+        b->stall_us(b->ctx, wsh_wait_min_us(t->pwr[i].wait_us));   /* minimum plus margin */
     }
     spk_say(r, "reset ok");
     return WSH_OK;
@@ -519,12 +519,14 @@ static wsh_err cs_assert(spk_run *r, const spk_bus *b)
     if (r->cs_off_valid) {
         uint64_t since = b->now_us(b->ctx) - r->cs_off_at;
 
-        if (since < t->cs_inactive_us)
-            b->stall_us(b->ctx, (uint32_t)(t->cs_inactive_us - since));
+        uint32_t need = wsh_wait_min_us(t->cs_inactive_us);
+
+        if (since < need)
+            b->stall_us(b->ctx, (uint32_t)(need - since));
     }
     e = b->cs(b->ctx, true);
     if (e == WSH_OK)
-        b->stall_us(b->ctx, t->cs_setup_us);
+        b->stall_us(b->ctx, wsh_wait_min_us(t->cs_setup_us));
     return e;
 }
 
@@ -532,7 +534,7 @@ static wsh_err cs_release(spk_run *r, const spk_bus *b)
 {
     wsh_err e;
 
-    b->stall_us(b->ctx, wsh_wire_apple.timing.cs_hold_us);
+    b->stall_us(b->ctx, wsh_wait_min_us(wsh_wire_apple.timing.cs_hold_us));
     e = b->cs(b->ctx, false);
     r->cs_off_at = b->now_us(b->ctx);
     r->cs_off_valid = true;
@@ -548,7 +550,7 @@ static wsh_err send_packet(spk_run *r, const spk_bus *b, const wsh_action *a, ui
     if (e == WSH_OK)
         e = b->xfer(b->ctx, a->pkt, 0, wsh_wire_apple.pkt_size, SPK_XFER_TIMEOUT_US);
     if (e == WSH_OK) {
-        b->stall_us(b->ctx, wsh_wire_apple.timing.change_delay_us);
+        b->stall_us(b->ctx, wsh_wait_min_us(wsh_wire_apple.timing.change_delay_us));
         e = b->xfer(b->ctx, 0, status, 4, SPK_XFER_TIMEOUT_US);
     }
     e2 = cs_release(r, b);

@@ -79,6 +79,8 @@ typedef struct fake {
      * the 200 us write-to-status delay is the wire profile's] */
     uint64_t cs_on_at, last_off_at, last_xfer_end, last_write_end;
     bool had_off, xfer_in_cs;
+    unsigned fast_pct;                    /* the host clock runs this many percent fast against the device's */
+    uint64_t enable_at; bool enable_seen; unsigned viol_enable;
     unsigned viol_setup, viol_hold, viol_inactive, viol_status_delay, viol_no_cs;
 } fake;
 
@@ -100,6 +102,10 @@ static wsh_err fb_enable(void *c, bool level)
     fake *f = c;
 
     f->enable_events++;
+    if (f->enable_seen && !f->stuck_clock && f->now - f->enable_at < 5000)   /* every enable level before the last holds at least 5 ms */
+        f->viol_enable++;
+    f->enable_seen = true;
+    f->enable_at = f->now;
     if (!level)
         f->was_low = true;
     if (level && f->was_low) {            /* rising edge after a low pulse: the device restarts and sends its boot packet */
@@ -217,8 +223,8 @@ static wsh_err fb_xfer(void *c, const uint8_t *tx, uint8_t *rx, uint32_t len, ui
     return WSH_OK;
 }
 
-static uint64_t fb_now(void *c) { return ((fake *)c)->now; }
-static void fb_stall(void *c, uint32_t us) { fake *f = c; if (!f->stuck_clock) f->now += us; }
+static uint64_t fb_now(void *c) { fake *f = c; return f->now * (100 + f->fast_pct) / 100; }
+static void fb_stall(void *c, uint32_t us) { fake *f = c; if (!f->stuck_clock) f->now += (uint64_t)us * 100 / (100 + f->fast_pct); }
 
 static spk_bus fake_bus(fake *f)
 {
@@ -454,7 +460,7 @@ static void t_full_discovery_and_typing(void)
     CHECK(has(&k, "SPIKBD: rx boot"));
     CHECK(idx(&k, "reset ok") < idx(&k, "disc boot ok") && idx(&k, "disc boot ok") < idx(&k, "desc kbd"));
     CHECK(f.cs == false && RUN.idle);
-    CHECK(f.viol_setup + f.viol_hold + f.viol_inactive + f.viol_status_delay + f.viol_no_cs == 0);
+    CHECK(f.viol_setup + f.viol_hold + f.viol_inactive + f.viol_status_delay + f.viol_no_cs + f.viol_enable == 0);
     CHECK(f.cs_on_calls >= 8);                         /* boot read + requests: many back-to-back transactions */
 }
 
@@ -529,6 +535,26 @@ static void t_typed_text(void)
     CHECK(TY.f.cs_on_calls > 12);
     CHECK(TY.f.cs_off_calls >= 1);
     CHECK(RUN.rep[0] != 0);
+}
+
+/* The margin: a host clock 2 % fast (stalls and now_us both measured by it) must leave every minimum intact, enable pulses included. */
+static void t_fast_clock_no_violation(void)
+{
+    static const uint8_t keys[][2] = { { 0, 0x04 }, { 0, 0x05 }, { 0, 0x29 } };
+    cap k = { .n = 0 };
+    spk_bus b;
+    wsh_err e;
+
+    CHECK(wsh_wait_min_us(5000) >= 5500 && wsh_wait_min_us(65) >= 72 && wsh_wait_min_us(0) == 1 && wsh_wait_min_us(3) == 4);
+    CHECK(wsh_wait_min_us(0xFFFFFFFFu) == 0xFFFFFFFFu);
+    typing_setup(&TY, keys, 3);
+    TY.f.fast_pct = 2;
+    b = T_bus(&TY);
+    spk_run_init(&RUN, sink, &k);
+    e = spk_session(&RUN, &b, 2000000);
+    CHECK(e == WSH_OK && RUN.kbd_layout && RUN.nkeys == 3);
+    CHECK(TY.f.cs_on_calls > 12);
+    CHECK(TY.f.viol_setup + TY.f.viol_hold + TY.f.viol_inactive + TY.f.viol_status_delay + TY.f.viol_no_cs + TY.f.viol_enable == 0);
 }
 
 static void t_report_id_descriptor_is_raw_only(void)
@@ -843,6 +869,7 @@ int main(void)
     RUNT(t_poll_real_libs_no_ready);
     RUNT(t_full_discovery_and_typing);
     RUNT(t_typed_text);
+    RUNT(t_fast_clock_no_violation);
     RUNT(t_report_id_descriptor_is_raw_only);
     RUNT(t_no_ready_times_out_in_bounded_time);
     RUNT(t_bad_crc);
