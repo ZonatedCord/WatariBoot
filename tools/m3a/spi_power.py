@@ -79,7 +79,10 @@ def check(target, say, ehw2=None):
                 reg0 = adt[node].get_reg(0)[0]
             except Exception:
                 reg0 = None
-            if reg0 is not None and reg0 != SPI3_PA:
+            if reg0 is None:                        # an ADT is present but gives no address: fail closed, never skip the match
+                ok = False
+                why.append("ADT %s reg[0] unreadable: cannot confirm the layer's window 0x%x, block refused" % (node, SPI3_PA))
+            elif reg0 != SPI3_PA:
                 ok = False
                 why.append("ADT %s reg[0] = 0x%x but the layer's window is 0x%x" % (node, reg0, SPI3_PA))
         for label, addr in gates:
