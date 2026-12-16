@@ -75,6 +75,11 @@ typedef struct fake {
     bool no_ready, all_ones, bad_crc_boot, stuck_clock, always_ready_junk;
     const uint8_t *kdesc; unsigned kdesc_len;
     unsigned xfers;
+    /* chip-select timing, checked with the fake's own clock [verified: Asahi t8103-j293.dts spi3: setup 65 us, hold 65 us, inactive 250 us;
+     * the 200 us write-to-status delay is the wire profile's] */
+    uint64_t cs_on_at, last_off_at, last_xfer_end, last_write_end;
+    bool had_off, xfer_in_cs;
+    unsigned viol_setup, viol_hold, viol_inactive, viol_status_delay, viol_no_cs;
 } fake;
 
 static void q_push(fake *f, const uint8_t *p) { if (f->qn < QMAX) memcpy(f->q[f->qn++], p, 256); }
@@ -118,8 +123,20 @@ static wsh_err fb_cs(void *c, bool on)
 {
     fake *f = c;
 
+    if (on) {
+        if (!f->stuck_clock && f->had_off && f->now - f->last_off_at < 250)
+            f->viol_inactive++;
+        f->cs_on_at = f->now;
+        f->xfer_in_cs = false;
+        f->cs_on_calls++;
+    } else {
+        if (!f->stuck_clock && f->cs && f->xfer_in_cs && f->now - f->last_xfer_end < 65)
+            f->viol_hold++;
+        f->last_off_at = f->now;
+        f->had_off = true;
+        f->cs_off_calls++;
+    }
     f->cs = on;
-    if (on) f->cs_on_calls++; else f->cs_off_calls++;
     return WSH_OK;
 }
 
@@ -163,6 +180,22 @@ static wsh_err fb_xfer(void *c, const uint8_t *tx, uint8_t *rx, uint32_t len, ui
 
     (void)to;
     f->xfers++;
+    if (!f->cs) {
+        f->viol_no_cs++;
+        return WSH_E_PROTO;
+    }
+    if (!f->stuck_clock && f->now - f->cs_on_at < 65) {                       /* clocked before the setup time: the transfer fails */
+        f->viol_setup++;
+        return WSH_E_TIMEOUT;
+    }
+    if (!f->stuck_clock && rx && !tx && len == 4 && f->now - f->last_write_end < 200) {   /* status read earlier than the 200 us delay */
+        f->viol_status_delay++;
+        return WSH_E_TIMEOUT;
+    }
+    f->xfer_in_cs = true;
+    f->last_xfer_end = f->now;
+    if (tx && len == 256)
+        f->last_write_end = f->now;
     if (tx && len == 256) {
         memcpy(f->last_tx, tx, 256);
         f->tx_seen = true;
@@ -229,9 +262,9 @@ static wsh_io rf_io(rf *r) { wsh_io io = { r, rf_rd, rf_wr, rf_now, rf_stall }; 
 static void hw_for(spk_hw *h, wsh_io *spi, wsh_io *en, wsh_io *rd)
 {
     memset(h, 0, sizeof *h);
-    h->spi.io = spi; h->spi.len = 0x4000; h->spi.name = "spi3";
-    h->en.io = en;   h->en.len = 0x4000;  h->en.name = "pinctrl_ap";
-    h->rd.io = rd;   h->rd.len = 0x4000;  h->rd.name = "pinctrl_nub";
+    h->spi.io = spi; h->spi.len = 0x4000; h->spi.name = "spi3"; h->spi.rw = true;          /* poll mode of the layer: spi3 and pinctrl_ap rw, nub ro */
+    h->en.io = en;   h->en.len = 0x4000;  h->en.name = "pinctrl_ap"; h->en.rw = true;
+    h->rd.io = rd;   h->rd.len = 0x4000;  h->rd.name = "pinctrl_nub"; h->rd.rw = false;
     h->enable_pin = 195; h->ready_pin = 13;
     h->ref_clk_hz = 120000000; h->bus_hz = 8000000;      /* test values, not hardware facts */
 }
@@ -421,12 +454,13 @@ static void t_full_discovery_and_typing(void)
     CHECK(has(&k, "SPIKBD: rx boot"));
     CHECK(idx(&k, "reset ok") < idx(&k, "disc boot ok") && idx(&k, "disc boot ok") < idx(&k, "desc kbd"));
     CHECK(f.cs == false && RUN.idle);
-
+    CHECK(f.viol_setup + f.viol_hold + f.viol_inactive + f.viol_status_delay + f.viol_no_cs == 0);
+    CHECK(f.cs_on_calls >= 8);                         /* boot read + requests: many back-to-back transactions */
 }
 
 /* A device that, once discovery is over, plays a typing script; implemented as a bus wrapper that queues the script when the host
  * sends the last request (report-desc of interface 2). */
-typedef struct { fake f; unsigned script; bool queued; const uint8_t (*keys)[2]; unsigned nkeys; } typing;
+typedef struct { fake f; unsigned script; bool queued; bool stick_after_disc; const uint8_t (*keys)[2]; unsigned nkeys; } typing;
 static typing TY;
 
 static wsh_err ty_xfer(void *c, const uint8_t *tx, uint8_t *rx, uint32_t len, uint32_t to)
@@ -436,6 +470,8 @@ static wsh_err ty_xfer(void *c, const uint8_t *tx, uint8_t *rx, uint32_t len, ui
 
     if (tx && len == 256 && tx[8] == 0x20 && tx[9] == 0x10 && tx[10] == 2 && !t->queued) {   /* the last request of discovery */
         t->queued = true;
+        if (t->stick_after_disc)
+            t->f.always_ready_junk = true;
         for (unsigned i = 0; i < t->nkeys; i++) {
             key_report(&t->f, t->keys[i][0], t->keys[i][1]);
             key_report(&t->f, 0, 0);
@@ -486,8 +522,11 @@ static void t_typed_text(void)
     CHECK(has(&k, "SPIKBD: key 0x29"));
     CHECK(!has(&k, "key 0x04"));
     CHECK(RUN.nkeys == 6);
+    CHECK(TY.f.viol_setup + TY.f.viol_hold + TY.f.viol_inactive + TY.f.viol_status_delay + TY.f.viol_no_cs == 0);
     CHECK(has(&k, "SPIKBD: echo done reports="));
     CHECK(RUN.idle && TY.f.cs == false);
+    CHECK(TY.f.viol_setup + TY.f.viol_hold + TY.f.viol_inactive + TY.f.viol_status_delay + TY.f.viol_no_cs == 0);
+    CHECK(TY.f.cs_on_calls > 12);
     CHECK(TY.f.cs_off_calls >= 1);
     CHECK(RUN.rep[0] != 0);
 }
@@ -635,7 +674,8 @@ static void t_decoder(void)
 
     CHECK(spk_usage_char(0x04, false) == 'a' && spk_usage_char(0x04, true) == 'A' && spk_usage_char(0x1d, false) == 'z');
     CHECK(spk_usage_char(0x1e, false) == '1' && spk_usage_char(0x27, false) == '0' && spk_usage_char(0x1e, true) == '!' && spk_usage_char(0x27, true) == ')');
-    CHECK(spk_usage_char(0x2c, false) == ' ' && spk_usage_char(0x28, false) == '|' && spk_usage_char(0x2d, false) == '-' && spk_usage_char(0x2d, true) == '_');
+    CHECK(spk_usage_char(0x2c, false) == ' ' && spk_usage_char(0x28, false) == '\n' && spk_usage_char(0x2a, false) == '\b' && spk_usage_char(0x2b, false) == '\t' &&
+          spk_usage_char(0x36, true) == '<' && spk_usage_char(0x36, false) == ',' && spk_usage_char(0x37, true) == '>' && spk_usage_char(0x2d, false) == '-' && spk_usage_char(0x2d, true) == '_');
     CHECK(spk_usage_char(0x38, false) == '/' && spk_usage_char(0x38, true) == '?' && spk_usage_char(0x39, false) == 0 && spk_usage_char(0x03, false) == 0);
     CHECK(spk_new_keys(prev, r1, 8, out) == 2 && out[0] == 4 && out[1] == 5);
     CHECK(spk_new_keys(prev, r1, 8, out) == 0);                      /* held keys are not new */
@@ -643,6 +683,123 @@ static void t_decoder(void)
     CHECK(spk_new_keys(prev, rr, 8, out) == 0);                      /* rollover error ignored */
     CHECK(spk_new_keys(prev, r1, 7, out) == 0);                      /* too short: nothing, state reset */
     CHECK(spk_new_keys(prev, NULL, 0, out) == 0);
+}
+
+static void t_shift_comma_is_not_backspace(void)
+{
+    static const uint8_t keys[][2] = { { 0, 0x04 }, { 0x02, 0x36 }, { 0, 0x05 }, { 0, 0x2a }, { 0, 0x29 } };   /* a, shift+comma, b, Backspace, Esc */
+    cap k = { .n = 0 };
+    spk_bus b;
+
+    typing_setup(&TY, keys, 5);
+    b = T_bus(&TY);
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_session(&RUN, &b, 5000000) == WSH_OK);
+    CHECK(!strcmp(RUN.typed, "a<"));                 /* '<' kept, 'b' erased by Backspace */
+}
+
+static void t_poll_refused_on_read_only_windows(void)
+{
+    static rf a, b, c;
+    static spk_real real;
+    wsh_io ia = rf_io(&a), ib = rf_io(&b), ic = rf_io(&c);
+    spk_hw h;
+    cap k = { .n = 0 };
+
+    memset(&a, 0, sizeof a); memset(&b, 0, sizeof b); memset(&c, 0, sizeof c);
+    hw_for(&h, &ia, &ib, &ic);
+    h.en.rw = false;                                   /* the enable pin's window read-only (probe mode, or swapped roles) */
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_poll(&RUN, &real, &h, true, 1000000) == WSH_E_NOTREADY);
+    CHECK(has(&k, "poll refused: spi3 or the enable-pin window is not read/write"));
+    CHECK(a.reads + a.writes + b.reads + b.writes + c.reads + c.writes == 0);
+    hw_for(&h, &ia, &ib, &ic);
+    h.spi.rw = false;
+    k.n = 0;
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_poll(&RUN, &real, &h, true, 1000000) == WSH_E_NOTREADY);
+    CHECK(a.reads + a.writes + b.reads + b.writes + c.reads + c.writes == 0);
+    hw_for(&h, &ia, &ib, &ic);
+    h.rd.io = NULL;
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_poll(&RUN, &real, &h, true, 1000000) == WSH_E_NOTREADY);
+    CHECK(a.reads + a.writes + b.reads + b.writes + c.reads + c.writes == 0);
+}
+
+static void t_write_guard_by_window_rw(void)
+{
+    static rf a, b, c;
+    static spk_real real;
+    wsh_io ia = rf_io(&a), ib = rf_io(&b), ic = rf_io(&c);
+    spk_hw h;
+    uint32_t refused = 9;
+
+    memset(&a, 0, sizeof a); memset(&b, 0, sizeof b); memset(&c, 0, sizeof c);
+    hw_for(&h, &ia, &ib, &ic);
+    CHECK(spk_real_open(&real, &h, true) == WSH_OK);
+    real.hw->rd.io->wr32(real.hw->rd.io->ctx, 0x34, 1);        /* the read-only nub window */
+    CHECK(c.writes == 0 && c.reg[13] == 0);
+    CHECK(spk_real_writes(&real, &refused) == 1 && refused == 1);
+    real.hw->en.io->wr32(real.hw->en.io->ctx, 0x30c, 1);       /* the rw pin window */
+    CHECK(b.writes == 1 && b.reg[195] == 1);
+    CHECK(spk_real_writes(&real, &refused) == 2 && refused == 1);
+    /* the real bus's own pin write to the ready window cannot get through either */
+    c.reg[13] = 0;
+    CHECK(wsh_pin_out(real.hw->rd.io, &real.pm_rd, 13, true) != WSH_OK || c.writes == 0);
+    CHECK(c.writes == 0);
+}
+
+static void t_probe_counts_refused_writes(void)
+{
+    /* the number of `probe done writes=` is the attempts: a forwarded write and a refused one both count */
+    static rf a;
+    wsh_io ia = rf_io(&a);
+    spk_guard g;
+    cap k = { .n = 0 };
+    spk_hw h;
+    static rf b, c;
+    wsh_io ib = rf_io(&b), ic = rf_io(&c);
+
+    memset(&a, 0, sizeof a); memset(&b, 0, sizeof b); memset(&c, 0, sizeof c);
+    spk_guard_init(&g, &ia, false);
+    g.io.wr32(g.io.ctx, 4, 1);
+    CHECK(g.refused == 1 && g.writes == 0);
+    hw_for(&h, &ia, &ib, &ic);
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_probe(&RUN, &h, false) == WSH_OK);
+    CHECK(has(&k, "probe done writes=0") && RUN.probe_writes == 0);
+}
+
+static void t_ready_stuck_low(void)
+{
+    static fake f;
+    cap k = { .n = 0 };
+    spk_bus b;
+    wsh_err e;
+
+    /* discovery completes, then the ready line sticks low and every packet is empty (all zero) */
+    static const uint8_t none[1][2] = { { 0, 0 } };
+    typing_setup(&TY, none, 0);
+    b = T_bus(&TY);
+    TY.f.always_ready_junk = true;                     /* ready asserted for ever; the queue is empty: the fake sends zero packets */
+    TY.f.qn = 0;
+    spk_run_init(&RUN, sink, &k);
+    e = spk_session(&RUN, &b, 600000000);
+    /* with the line stuck from the start the BOOT read already sees only empty packets: discovery gives up first */
+    CHECK(e != WSH_OK);
+    (void)f;
+
+    /* stuck only after discovery: the typing wrapper switches the junk on once the last request went out */
+    typing_setup(&TY, none, 0);
+    TY.stick_after_disc = true;
+    b = T_bus(&TY);
+    k.n = 0;
+    spk_run_init(&RUN, sink, &k);
+    e = spk_session(&RUN, &b, 600000000);
+    CHECK(e == WSH_E_PROTO);
+    CHECK(has(&k, "SPIKBD: ready stuck low: 64 bad or empty packets in a row"));
+    CHECK(TY.f.now < 10000000);                        /* ended long before the 600 s window */
+    CHECK(RUN.idle && TY.f.cs == false);
 }
 
 static void t_line_table_scrolls(void)
@@ -671,6 +828,11 @@ static void t_line_table_scrolls(void)
 int main(void)
 {
     RUNT(t_decoder);
+    RUNT(t_shift_comma_is_not_backspace);
+    RUNT(t_poll_refused_on_read_only_windows);
+    RUNT(t_write_guard_by_window_rw);
+    RUNT(t_probe_counts_refused_writes);
+    RUNT(t_ready_stuck_low);
     RUNT(t_line_table_scrolls);
     RUNT(t_guard_refuses);
     RUNT(t_probe_pins_only);

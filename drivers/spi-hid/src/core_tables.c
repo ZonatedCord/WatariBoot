@@ -42,6 +42,8 @@ const wsh_wire wsh_wire_apple = {
     .timing = {
         .cmd_timeout_us = 1000000,                        /* [verified: S1 SPIHID_DEF_WAIT] */
         .change_delay_us = 200,                           /* [verified: S1; applespi uses 100] */
+        /* [verified: Asahi t8103-j293.dts spi3 hid-transport@0: spi-cs-setup-delay-ns 65000, -hold- 65000, -inactive- 250000] */
+        .cs_setup_us = 65, .cs_hold_us = 65, .cs_inactive_us = 250,
         .n_pwr = 3,                                       /* [verified: S2 spi-hid-apple-of.c] */
         .pwr = { { 1, 5000 }, { 0, 5000 }, { 1, 50000 } },/* high 5 ms, low 5 ms, high 50 ms */
     },

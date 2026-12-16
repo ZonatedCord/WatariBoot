@@ -295,8 +295,9 @@ wsh_err spk_probe(spk_run *r, const spk_hw *hw, bool words_all)
         }
     }
 
-    r->probe_writes = g[0].writes + g[1].writes + g[2].writes;
+    /* writes= counts every ATTEMPT (forwarded and refused), so the number means something: 0 is the only good value */
     r->probe_refused = g[0].refused + g[1].refused + g[2].refused;
+    r->probe_writes = g[0].writes + g[1].writes + g[2].writes + r->probe_refused;
     ln_init(&l);
     ln_s(&l, "probe done writes=");
     ln_d(&l, r->probe_writes);
@@ -356,11 +357,32 @@ static void rb_stall(void *ctx, uint32_t us)
     x->hw->spi.io->stall_us(x->hw->spi.io->ctx, us);
 }
 
+uint32_t spk_real_writes(const spk_real *x, uint32_t *refused)
+{
+    uint32_t w = 0, f = 0;
+
+    for (unsigned i = 0; i < 3; i++) {
+        w += x->guard[i].writes;
+        f += x->guard[i].refused;
+    }
+    if (refused)
+        *refused = f;
+    return w + f;
+}
+
 wsh_err spk_real_open(spk_real *x, const spk_hw *hw, bool usable)
 {
     if (!x || !hw || !hw->spi.io || !hw->en.io || !hw->rd.io)
         return WSH_E_PARAM;
-    x->hw = hw;
+    /* every window goes through a guard that lets a write pass only if the layer maps that window read/write */
+    x->hwg = *hw;
+    spk_guard_init(&x->guard[0], hw->spi.io, hw->spi.rw);
+    spk_guard_init(&x->guard[1], hw->en.io, hw->en.rw);
+    spk_guard_init(&x->guard[2], hw->rd.io, hw->rd.rw);
+    x->hwg.spi.io = &x->guard[0].io;
+    x->hwg.en.io = &x->guard[1].io;
+    x->hwg.rd.io = &x->guard[2].io;
+    hw = x->hw = &x->hwg;
     x->rm = wsh_regmap_v1;
     x->rm.usable = usable;             /* the only place a table is made usable, and only for a G2 build */
     x->pm_en = pin_map_for(&hw->en, &hw->enable_pin, WSH_MODE_POLL, usable);
@@ -386,6 +408,11 @@ wsh_err spk_poll(spk_run *r, spk_real *real, const spk_hw *hw, bool g2, uint32_t
         spk_say(r, "poll refused: register rows unmeasured (ASM, usable=false); no access");
         return WSH_E_NOTREADY;
     }
+    /* the session writes SPI3 and the enable pin: both windows must be mapped read/write, or a write would be a fatal stage-2 fault */
+    if (!hw->spi.io || !hw->en.io || !hw->rd.io || !hw->spi.rw || !hw->en.rw) {
+        spk_say(r, "poll refused: spi3 or the enable-pin window is not read/write in this mode; no access");
+        return WSH_E_NOTREADY;
+    }
     e = spk_real_open(real, hw, true);
     if (e != WSH_OK) {
         fail(r, "open", e);
@@ -397,7 +424,7 @@ wsh_err spk_poll(spk_run *r, spk_real *real, const spk_hw *hw, bool g2, uint32_t
     ln_s(&l, " bus=");
     ln_d(&l, hw->bus_hz);
     emit(r, &l);
-    e = wsh_ctrl_init(&real->ctrl, hw->spi.io, &real->rm, hw->ref_clk_hz, hw->bus_hz, WSH_MODE_POLL);
+    e = wsh_ctrl_init(&real->ctrl, real->hw->spi.io, &real->rm, hw->ref_clk_hz, hw->bus_hz, WSH_MODE_POLL);   /* the guarded io */
     if (e != WSH_OK) {
         fail(r, "ctrl-init", e);
         return e;
@@ -406,6 +433,18 @@ wsh_err spk_poll(spk_run *r, spk_real *real, const spk_hw *hw, bool g2, uint32_t
     spk_say(r, "ctrl-init ok");
     e = spk_session(r, &real->bus, echo_us);
     spk_quiesce(r);
+    {
+        uint32_t refused = 0, attempted = spk_real_writes(real, &refused);
+
+        ln_init(&l);
+        ln_s(&l, "poll done writes=");
+        ln_d(&l, attempted);
+        if (refused) {
+            ln_s(&l, " REFUSED=");
+            ln_d(&l, refused);
+        }
+        emit(r, &l);
+    }
     return e;
 }
 
@@ -470,29 +509,59 @@ static wsh_err wait_ready(const spk_bus *b, uint32_t timeout_us, bool *seen)
     return WSH_OK;
 }
 
+/* Chip-select timing of the wire profile [verified: Asahi t8103-j293.dts spi3; wsh_timing.cs_*]: CS stays inactive cs_inactive_us from the last
+ * release, then setup before the first clock, hold after the last. Every assertion and release of the session goes through these two. */
+static wsh_err cs_assert(spk_run *r, const spk_bus *b)
+{
+    const wsh_timing *t = &wsh_wire_apple.timing;
+    wsh_err e;
+
+    if (r->cs_off_valid) {
+        uint64_t since = b->now_us(b->ctx) - r->cs_off_at;
+
+        if (since < t->cs_inactive_us)
+            b->stall_us(b->ctx, (uint32_t)(t->cs_inactive_us - since));
+    }
+    e = b->cs(b->ctx, true);
+    if (e == WSH_OK)
+        b->stall_us(b->ctx, t->cs_setup_us);
+    return e;
+}
+
+static wsh_err cs_release(spk_run *r, const spk_bus *b)
+{
+    wsh_err e;
+
+    b->stall_us(b->ctx, wsh_wire_apple.timing.cs_hold_us);
+    e = b->cs(b->ctx, false);
+    r->cs_off_at = b->now_us(b->ctx);
+    r->cs_off_valid = true;
+    return e;
+}
+
 static wsh_err send_packet(spk_run *r, const spk_bus *b, const wsh_action *a, uint8_t status[4])
 {
     wsh_err e, e2;
 
     raw(r, "tx", a->step, a->pkt, WSH_PKT_SIZE);
-    e = b->cs(b->ctx, true);
+    e = cs_assert(r, b);
     if (e == WSH_OK)
         e = b->xfer(b->ctx, a->pkt, 0, wsh_wire_apple.pkt_size, SPK_XFER_TIMEOUT_US);
     if (e == WSH_OK) {
         b->stall_us(b->ctx, wsh_wire_apple.timing.change_delay_us);
         e = b->xfer(b->ctx, 0, status, 4, SPK_XFER_TIMEOUT_US);
     }
-    e2 = b->cs(b->ctx, false);
+    e2 = cs_release(r, b);
     return e != WSH_OK ? e : e2;
 }
 
-static wsh_err read_packet(const spk_bus *b, uint8_t *pkt)
+static wsh_err read_packet(spk_run *r, const spk_bus *b, uint8_t *pkt)
 {
-    wsh_err e = b->cs(b->ctx, true), e2;
+    wsh_err e = cs_assert(r, b), e2;
 
     if (e == WSH_OK)
         e = b->xfer(b->ctx, 0, pkt, wsh_wire_apple.pkt_size, SPK_XFER_TIMEOUT_US);
-    e2 = b->cs(b->ctx, false);
+    e2 = cs_release(r, b);
     return e != WSH_OK ? e : e2;
 }
 
@@ -561,7 +630,7 @@ static wsh_err discover(spk_run *r, const spk_bus *b, bool *have_kbd)
             break;
         }
         case WSH_ACT_READ_PACKET:
-            e = read_packet(b, pkt);
+            e = read_packet(r, b, pkt);
             if (e != WSH_OK) {
                 fail(r, act.step, e);
                 return e;
@@ -629,9 +698,9 @@ char spk_usage_char(uint8_t u, bool shift)
     if (u >= 0x1e && u <= 0x27)
         return shift ? digs[u - 0x1e] : (u == 0x27 ? '0' : (char)('1' + (u - 0x1e)));
     switch (u) {
-    case 0x28: return '|';       /* Enter */
-    case 0x2a: return '<';       /* Backspace */
-    case 0x2b: return '>';       /* Tab */
+    case 0x28: return '\n';      /* Enter */
+    case 0x2a: return '\b';      /* Backspace */
+    case 0x2b: return '\t';      /* Tab */
     case 0x2c: return ' ';
     default: break;
     }
@@ -672,11 +741,15 @@ static void typed_add(spk_run *r, char c)
 
     while (r->typed[n])
         n++;
-    if (c == '<') {                      /* backspace */
+    if (c == '\b') {
         if (n)
             r->typed[n - 1] = 0;
         return;
     }
+    if (c == '\n')
+        c = '|';                         /* shown so; a typed '|' looks the same, only the display */
+    else if (c == '\t')
+        c = '>';
     if (n >= sizeof r->typed - 1) {      /* scroll */
         for (unsigned i = 1; i < n; i++)
             r->typed[i - 1] = r->typed[i];
@@ -699,12 +772,24 @@ static void set_rep(spk_run *r, const uint8_t *rep, uint32_t len)
     r->rep[n] = 0;
 }
 
+/* An idle packet: all zero or all ones (an all-ones bus). */
+static bool is_blank(const uint8_t *p)
+{
+    bool z = true, o = true;
+
+    for (unsigned i = 0; i < WSH_PKT_SIZE; i++) {
+        z = z && p[i] == 0x00;
+        o = o && p[i] == 0xff;
+    }
+    return z || o;
+}
+
 static wsh_err echo(spk_run *r, const spk_bus *b, uint32_t echo_us)
 {
     uint8_t pkt[WSH_PKT_SIZE];
     uint8_t prev[6] = { 0, 0, 0, 0, 0, 0 };
     uint64_t t0 = b->now_us(b->ctx), tick = t0;
-    unsigned errs = 0;
+    unsigned errs = 0, bad = 0;
     bool esc = false;
     LN l;
     wsh_err e = wsh_input_init(&r->in);
@@ -736,20 +821,31 @@ static wsh_err echo(spk_run *r, const spk_bus *b, uint32_t echo_us)
             b->stall_us(b->ctx, SPK_ECHO_IDLE_US);
             continue;
         }
-        e = read_packet(b, pkt);
+        e = read_packet(r, b, pkt);
         if (e != WSH_OK) {
             fail(r, "read", e);
             return e;
         }
         e = wsh_input_feed(&r->in, &wsh_wire_apple, pkt, &rep, &len);
-        if (e != WSH_OK) {
-            if (errs++ < 8)
+        if (e != WSH_OK || is_blank(pkt)) {
+            if (e != WSH_OK && errs++ < 8)
                 fail(r, "input", e);
+            if (++bad >= SPK_ECHO_BAD_MAX) {          /* the ready line sticks low and the device says nothing usable */
+                LN l2;
+
+                ln_init(&l2);
+                ln_s(&l2, "ready stuck low: ");
+                ln_d(&l2, bad);
+                ln_s(&l2, " bad or empty packets in a row");
+                emit(r, &l2);
+                return WSH_E_PROTO;
+            }
             b->stall_us(b->ctx, SPK_ECHO_IDLE_US);   /* a bad packet while ready stays asserted must not spin */
             continue;
         }
         if (!rep)
             continue;
+        bad = 0;
         r->nreports++;
         set_rep(r, rep, len);
         if (r->nreports <= 8) {
@@ -821,7 +917,7 @@ void spk_quiesce(spk_run *r)
     if (!r->bus || r->idle)
         return;
     r->idle = true;
-    if (r->bus->cs(r->bus->ctx, false) == WSH_OK)
+    if (cs_release(r, r->bus) == WSH_OK)
         spk_say(r, "idle ok (chip select released)");
     else {
         ln_init(&l);

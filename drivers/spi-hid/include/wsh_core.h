@@ -43,6 +43,12 @@ typedef struct wsh_pwr_step {
 typedef struct wsh_timing {
     uint32_t     cmd_timeout_us;  /* a command or get-report must answer within this */
     uint32_t     change_delay_us; /* SPI delay between the write and the status read */
+    /* Chip-select timing of the keyboard's SPI node. Shorter values are unreliable: every assertion of CS waits cs_setup_us before the first
+     * clock, every release waits cs_hold_us after the last, and CS stays inactive at least cs_inactive_us between two transactions
+     * (measured from the last release). [verified: Asahi arch/arm64/boot/dts/apple/t8103-j293.dts, &spi3 hid-transport@0:
+     * spi-cs-setup-delay-ns 65000, spi-cs-hold-delay-ns 65000, spi-cs-inactive-delay-ns 250000; its comment: Apple's ADT says 20 us, the
+     * HID interface metadata 45 us, "either seems not to be reliable, but adding both works"; facts only] */
+    uint32_t     cs_setup_us, cs_hold_us, cs_inactive_us;
     uint32_t     n_pwr;
     wsh_pwr_step pwr[WSH_PWR_STEPS]; /* power-on sequence of the enable GPIO */
 } wsh_timing;

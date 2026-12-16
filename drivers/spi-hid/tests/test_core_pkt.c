@@ -178,6 +178,7 @@ static void test_golden(void)
     CHECK(W->status_ok[0] == 0xAC && W->status_ok[1] == 0x27
           && W->status_ok[2] == 0x68 && W->status_ok[3] == 0xD5);
     CHECK(W->timing.cmd_timeout_us == 1000000 && W->timing.change_delay_us == 200);
+    CHECK(W->timing.cs_setup_us == 65 && W->timing.cs_hold_us == 65 && W->timing.cs_inactive_us == 250);   /* t8103-j293.dts spi3 */
     CHECK(W->timing.n_pwr == 3
           && W->timing.pwr[0].level == 1 && W->timing.pwr[0].wait_us == 5000
           && W->timing.pwr[1].level == 0 && W->timing.pwr[1].wait_us == 5000

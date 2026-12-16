@@ -174,6 +174,7 @@ SetWindow (
 
   W->io   = NULL;
   W->len  = 0;
+  W->rw   = FALSE;
   W->name = WskpRoleName (Role);
   Win     = WskpFindWindow (Node, Role);
   if (Win == NULL) {
@@ -194,6 +195,7 @@ SetWindow (
   mIo[Slot].stall_us = StallUs;
   W->io  = &mIo[Slot];
   W->len = (UINT32)Win->Size;
+  W->rw  = Win->Rw;                              /* the layer's permission for this mode: the core's guard lets a write through only here */
 }
 
 STATIC
@@ -249,7 +251,13 @@ OnReadyToBoot (
     mHw.ready_pin  = Node.ReadyPin;
     mHw.ref_clk_hz = WATARI_SPIKBD_REFCLK_HZ;
     mHw.bus_hz     = WATARI_SPIKBD_BUS_HZ;
-    if (Node.Mode == WATARI_SPIKBD_MODE_PROBE) {
+    if ((Node.Mode == WATARI_SPIKBD_MODE_POLL) && !WskpNodeOsUsable (&Node)) {
+      //
+      // A write to a window the layer maps read-only is a fatal stage-2 fault: poll is refused unless every window needed is present,
+      // powered and the enable pin's window (and SPI3) read/write in this mode.
+      //
+      spk_say (&mRun, "poll refused: node not usable (a window missing or read-only, or not all blocks powered); nothing touched");
+    } else if (Node.Mode == WATARI_SPIKBD_MODE_PROBE) {
       spk_probe (&mRun, &mHw, WATARI_SPIKBD_WORDS_ALL != 0);
     } else {
       spk_poll (&mRun, &mReal, &mHw, WATARI_SPIKBD_G2 != 0, SPK_ECHO_US_DEFAULT);

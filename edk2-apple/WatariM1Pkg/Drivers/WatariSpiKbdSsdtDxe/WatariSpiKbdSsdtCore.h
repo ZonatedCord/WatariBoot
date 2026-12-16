@@ -25,6 +25,11 @@
 /* Placeholder ACPI ID (DESIGN-STATUS Q-6: a registered ID only if the project is distributed). */
 #define WSSK_HID  "WBHI0001"
 
+/* The AML PkgLength encoding (ACPI 20.2.4) of a package whose content (everything after the length bytes) is Content bytes: the value counts
+ * its own length bytes; 1 byte up to value 0x3F, 2 bytes up to 0xFFF, 3 bytes up to 0xFFFFF, 4 bytes never needed here. Writes Out[0..2], returns
+ * the number of bytes (1..3), or 0 if Content is too large. Exported for the boundary tests. */
+WSKP_UINTN WsskPkgLength (WSKP_UINTN Content, WSKP_U8 Out[3]);
+
 /* Build the SSDT for Node into Buf (Cap bytes); *Len receives the table length. The windows are emitted in the fixed role order spi3,
  * pinctrl_ap, pinctrl_nub (so the resource index of the Windows driver is the role number), then one Interrupt descriptor per vINTID of the
  * node (level, active high, exclusive, consumer). _DSD carries wsh,regmap, wsh,enable-pin, wsh,ready-pin and, only when the node has one,

@@ -1,0 +1,8 @@
+test_core
+test_core.dSYM/
+test_lib
+test_lib.dSYM/
+test_layer
+test_layer.dSYM/
+test_ssdt
+test_ssdt.dSYM/

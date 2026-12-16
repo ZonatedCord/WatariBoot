@@ -198,6 +198,26 @@ static void t_buffer_too_small (void)
 }
 
 /* Same node, built from the layer's mode "poll" or "irq" through the library's parser: the full path from properties to bytes. */
+/* The PkgLength encoding at its boundaries (ACPI 20.2.4): the value counts its own length bytes, so the 1-byte form ends at content 0x3E
+ * (value 0x3F) and the 2-byte form at content 0xFFD (value 0xFFF). */
+static void t_pkglength_boundaries (void)
+{
+  static const struct { size_t content; unsigned n; uint8_t b[3]; } c[] = {
+    { 0x00, 1, { 0x01 } }, { 0x3D, 1, { 0x3E } }, { 0x3E, 1, { 0x3F } },
+    { 0x3F, 2, { 0x41, 0x04 } }, { 0x40, 2, { 0x42, 0x04 } },
+    { 0xFFC, 2, { 0x4E, 0xFF } }, { 0xFFD, 2, { 0x4F, 0xFF } },
+    { 0xFFE, 3, { 0x81, 0x00, 0x01 } }, { 0xFFFF, 3, { 0x82, 0x00, 0x10 } },
+  };
+  uint8_t out[3];
+
+  for (unsigned i = 0; i < sizeof c / sizeof c[0]; i++) {
+    memset (out, 0xEE, sizeof out);
+    CHECK (WsskPkgLength (c[i].content, out) == c[i].n);
+    CHECK (!memcmp (out, c[i].b, c[i].n));
+  }
+  CHECK (WsskPkgLength (0xFFFFF, out) == 0);
+}
+
 static void t_deterministic (void)
 {
   WATARI_SPIKBD_NODE  N = MkNode (WATARI_SPIKBD_MODE_IRQ, 1, 1);
@@ -244,6 +264,7 @@ int main (int argc, char **argv)
   RUN (t_refusals);
   RUN (t_buffer_too_small);
   RUN (t_deterministic);
+  RUN (t_pkglength_boundaries);
   printf ("%d checks, %d failed\n", t_checks, t_fail);
   return t_fail ? 1 : 0;
 }

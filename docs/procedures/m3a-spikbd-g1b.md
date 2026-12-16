@@ -64,7 +64,7 @@ Before S3: fresh m1n1 boot, stopwatch video running, Marco's "go" in chat.
 | screen, during the hold (a block in the bottom rows, repainted) | `SPIKBD: probe start (reads only), words=pins` (or `words=all`) | which run this is; must match the manifest |
 | screen | `SPIKBD: probe pin enable 195 pinctrl_ap level=<0\|1>` and `... ready 13 pinctrl_nub level=<0\|1>`, each followed by `SPIKBD: probe pinreg <enable\|ready> 0x<off>=0x<value>` | the pin levels and the raw pin registers (H-5, pin layout rows); a pin register that reads all ones shows `FAIL timeout` instead of a level |
 | screen, `words=all` runs only | 13 lines `SPIKBD: probe 0x<offset>=0x<value>` (offsets 000 004 00c 030 10c 130 134 138 13c 150 154 160 168) | a measurement; all ones or all zeros is also a result. A first run prints `SPIKBD: probe words none (pins only run)` instead |
-| screen | `SPIKBD: probe done writes=0` | **any other number, or a `REFUSED=<n>` suffix, is a driver bug: stop** (the guard refused a write; none reached the hardware) |
+| screen | `SPIKBD: probe done writes=0` | **the number counts every write ATTEMPT, forwarded or refused; any value but 0, or a `REFUSED=<n>` suffix, is a driver bug: stop** (the guard refuses writes in probe mode; none reaches the hardware) |
 | debug console / layer ticker only, not on the screen | `SPIKBD: no node` | `wel2.spi` was off: nothing was probed, no block, no hold |
 | screen | `SPIKBD: badnode <status>`, `SPIKBD: mode irq: ...`, `SPIKBD: probe pin ... absent`, `SPIKBD: probe pin ... FAIL <err>` | nothing (more) was probed; photo, stop |
 

@@ -83,18 +83,15 @@ static WSKP_UINTN PkgBegin (AMLW *W)
   return Mark;
 }
 
-static void PkgEnd (AMLW *W, WSKP_UINTN Mark)
+WSKP_UINTN WsskPkgLength (WSKP_UINTN Content, WSKP_U8 Out[3])
 {
-  WSKP_UINTN  Content;
-  WSKP_UINTN  I;
-  WSKP_U32    L;
-  WSKP_U32    V;
+  WSKP_U32  L;
+  WSKP_U32  V;
 
-  if (W->Overflow) {
-    return;
+  if (Content + 3 > 0xFFFFF) {
+    return 0;
   }
 
-  Content = W->Pos - Mark - 3;
   if (Content + 1 <= 0x3F) {
     L = 1;
   } else if (Content + 2 <= 0xFFF) {
@@ -104,19 +101,39 @@ static void PkgEnd (AMLW *W, WSKP_UINTN Mark)
   }
 
   V = (WSKP_U32)(Content + L);
+  if (L == 1) {
+    Out[0] = (WSKP_U8)V;
+  } else if (L == 2) {
+    Out[0] = (WSKP_U8)(0x40 | (V & 0xF));
+    Out[1] = (WSKP_U8)(V >> 4);
+  } else {
+    Out[0] = (WSKP_U8)(0x80 | (V & 0xF));
+    Out[1] = (WSKP_U8)(V >> 4);
+    Out[2] = (WSKP_U8)(V >> 12);
+  }
+
+  return L;
+}
+
+static void PkgEnd (AMLW *W, WSKP_UINTN Mark)
+{
+  WSKP_UINTN  Content;
+  WSKP_UINTN  I;
+  WSKP_UINTN  L;
+  WSKP_U8     Enc[3];
+
+  if (W->Overflow) {
+    return;
+  }
+
+  Content = W->Pos - Mark - 3;
+  L       = WsskPkgLength (Content, Enc);
   for (I = 0; I < Content; I++) {                 /* forward copy: the destination is below the source */
     W->Buf[Mark + L + I] = W->Buf[Mark + 3 + I];
   }
 
-  if (L == 1) {
-    W->Buf[Mark] = (WSKP_U8)V;
-  } else if (L == 2) {
-    W->Buf[Mark]     = (WSKP_U8)(0x40 | (V & 0xF));
-    W->Buf[Mark + 1] = (WSKP_U8)(V >> 4);
-  } else {
-    W->Buf[Mark]     = (WSKP_U8)(0x80 | (V & 0xF));
-    W->Buf[Mark + 1] = (WSKP_U8)(V >> 4);
-    W->Buf[Mark + 2] = (WSKP_U8)(V >> 12);
+  for (I = 0; I < L; I++) {
+    W->Buf[Mark + I] = Enc[I];
   }
 
   W->Pos = Mark + L + Content;

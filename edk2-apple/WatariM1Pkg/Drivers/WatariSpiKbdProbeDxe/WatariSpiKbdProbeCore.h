@@ -37,6 +37,7 @@
 #define SPK_XFER_TIMEOUT_US  200000u
 #define SPK_TICK_US          100000u      /* repaint rate of the screen block during the echo */
 #define SPK_USAGE_ESC        0x29u
+#define SPK_ECHO_BAD_MAX     64u          /* consecutive bad or empty packets while ready stays asserted: the echo ends with a failure */
 
 /* The word list of the G1b probe (DESIGN-IN-THE-SMALL 5): the rows wsh_ctrl_peek accepts. */
 #define SPK_PROBE_WORDS 13u
@@ -48,6 +49,7 @@ typedef struct spk_win {
     const wsh_io *io;
     uint32_t      len;
     const char   *name;      /* "spi3", "pinctrl_ap", "pinctrl_nub" */
+    bool          rw;        /* the layer maps this window read/write in this mode; writes to any other window are refused by a guard */
 } spk_win;
 
 typedef struct spk_hw {
@@ -82,6 +84,8 @@ typedef struct spk_real {
     wsh_regmap  rm;
     wsh_pinmap  pm_en, pm_rd;
     wsh_ctrl    ctrl;
+    spk_guard   guard[3];            /* spi, enable window, ready window: a write goes through only if that window is rw */
+    spk_hw      hwg;                 /* the hw description with the guarded io */
     const spk_hw *hw;
     bool        ready_active_low;   /* [hypothesis H-6] */
     bool        up;
@@ -102,6 +106,8 @@ typedef struct spk_run {
     uint32_t    probe_writes, probe_refused;   /* of the last spk_probe */
     const spk_bus *bus;                 /* set by the session; used by quiesce */
     bool        idle;                   /* quiesce done */
+    uint64_t    cs_off_at;              /* time of the last chip-select release (for the inactive time) */
+    bool        cs_off_valid;
     bool        kbd_layout;             /* the keyboard descriptor confirmed the 8-byte boot layout */
     wsh_disc    disc;
     wsh_input   in;
@@ -124,12 +130,15 @@ wsh_err spk_session(spk_run *r, const spk_bus *bus, uint32_t echo_us);
 /* Chip select inactive on the bus of the last session; idempotent (a second call does nothing). Called at the end and at ExitBootServices. */
 void spk_quiesce(spk_run *r);
 
+/* Writes attempted through the guards of a real bus: forwarded + refused (refused ones are a bug of the caller). */
+uint32_t spk_real_writes(const spk_real *real, uint32_t *refused);
+
 /* Builds the real bus into *real (local table copies). Returns WSH_E_PARAM for missing windows. */
 wsh_err spk_real_open(spk_real *real, const spk_hw *hw, bool usable);
 
 /* ---- key decoding (USB-IF HID 1.11 Appendix B.1 boot keyboard report, HID Usage Tables keyboard page, US layout) ---- */
-/* Character of a keyboard usage; 0 for a usage with no printable form. Enter '|', Tab '>' and Backspace '<' are shown so. */
-char spk_usage_char(uint8_t usage, bool shift);
+/* Character of a keyboard usage; 0 for a usage with no printable form. */
+char spk_usage_char(uint8_t usage, bool shift);   /* Enter '\n', Tab '\t', Backspace '\b', shifted comma '<' is a plain '<' */
 /* New keys of an 8-byte boot report against the previous one: writes up to 6 usages to out, returns how many. prev is updated. */
 unsigned spk_new_keys(uint8_t prev[6], const uint8_t *rep, uint32_t len, uint8_t out[6]);
 
