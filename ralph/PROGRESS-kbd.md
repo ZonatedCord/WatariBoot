@@ -3,7 +3,7 @@
 
 ## HANDOFF
 Session: end 08:50, last: no (session A of 2026-12-16, started 03:30; no lock was left by the previous one).
-**Now:** N-2 done. N-1 core: discovery fix on `n1-core-fix` (pushed as `ralph/kbd-night-n1-core-fix`), re-review PASS; its author adds the tests for three surviving mutants, then merge and tick N-1. Next: N-4, N-5, N-9 keyboard part, N-6, N-7, N-8.
+**Now:** N-0, N-0b, B-1, N-1, N-2 done. **N-4 started**, in two steps on branch `n4-edk2` (pushed as `ralph/kbd-night-n4`): step a = K-7 (platform lib, SSDT, checker), step b = K-8 (probe/reset/echo driver, `--spikbd` build flag, bundler guard). Then N-5, N-9 keyboard part, N-6, N-7, N-8.
 
 **USB stick "BARTO" (Marco, 2026-12-15 evening):** plugged into the Mac for tests. Marco: it is empty, "puoi scriverci e fare quello che vuoi su BARTO", so writing, formatting and repartitioning it are allowed. Only BARTO: right before every write to a raw device, resolve the disk again from the volume name (`diskutil info /Volumes/BARTO`, external, USB, size as expected) and never reuse an old disk number, because Arthur and the Time Machine disk are plugged in too. If the name is gone after a format, stop unless the disk is identified beyond doubt. The keyboard tasks do not need it; track order is unchanged.
 
@@ -29,6 +29,12 @@ Note: `drivers/spi-hid` tests need the Homebrew clang (Apple cc + ASan hangs; th
 EULA: yes. Marco, 2026-12-14, in his session: "Sì, autorizzo" to accepting the licence terms of Visual Studio Build Tools and the WDK, to install them in the build VM on Arthur (only those, only from Microsoft, after the backup check).
 
 ## Log
+
+### 2026-12-16 04:10 · N-1 [x]
+- `spihid-core`: the review of 0ff246a against the Asahi source FAILED (the discovery script would have stopped at the first step on a real keyboard: boot word framing, reply flag, request type bytes, interface list). Fixed in 27388c9..0a9f330, re-review PASS; new `wsh_input_report`/`wsh_input_feed` for key reports after discovery. The last commit (tests for three surviving mutants, restart on a new first fragment) was checked by Opus.
+- `spihid-ctrl` PASS (2026-12-14), `spihid-pin` PASS; its last commit a72261e read by Opus.
+- `make -C drivers/spi-hid test` green on the merged tree, ASan+UBSan, fuzz included (Opus).
+- Open: everything on the wire comes from the Linux driver, not measured (G2); in discovery a packet with a bad CRC fails the run (the source ignores it), fail-closed on purpose; MSVC never tried (N-6).
 
 ### 2026-12-16 04:05 · N-2 [x]
 - d33cf12, b15cfef, f36aee7, 25a6568: independent review PASS, 4 low findings. Fixed (07dd43e, 4f7e988): the power check refuses when the ADT gives no SPI3 address; `--spi irq` and `--gate G5` refusals tested; host test that no SPI window shares a 16 KB page with a USB window. Left open: R-6, `poll` gives the guest every AP pin in the page (already a documented risk).
