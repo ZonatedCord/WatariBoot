@@ -90,6 +90,12 @@ typedef struct fake {
     unsigned fast_pct;                    /* the host clock runs this many percent fast against the device's */
     uint64_t enable_at; bool enable_seen; unsigned viol_enable;
     unsigned viol_setup, viol_hold, viol_inactive, viol_status_delay, viol_no_cs;
+    /* the waits the host asks for (stall_us arguments), each against its literal minimum + 10 % margin: setup 65 -> 72, hold 65 -> 72,
+     * write-to-status 200 -> 220, enable levels 5000/5000/50000 -> 5500/5500/55000 */
+    uint32_t last_stall, en_wait[4];
+    int en_pending;                       /* index of the enable event whose wait is not seen yet, -1 none */
+    bool setup_pending;
+    unsigned n_setup, bad_setup, n_hold, bad_hold, n_status, bad_status;
 } fake;
 
 static void q_push(fake *f, const uint8_t *p) { if (f->qn < QMAX) memcpy(f->q[f->qn++], p, 256); }
@@ -109,6 +115,8 @@ static wsh_err fb_enable(void *c, bool level)
 {
     fake *f = c;
 
+    if (f->enable_events < 4)
+        f->en_pending = (int)f->enable_events;
     f->enable_events++;
     if (f->enable_seen && !f->stuck_clock && f->now - f->enable_at < 5000)   /* every enable level before the last holds at least 5 ms */
         f->viol_enable++;
@@ -141,11 +149,16 @@ static wsh_err fb_cs(void *c, bool on)
         if (!f->stuck_clock && f->had_off && f->now - f->last_off_at < 250)
             f->viol_inactive++;
         f->cs_on_at = f->now;
+        f->setup_pending = true;
         f->xfer_in_cs = false;
         f->cs_on_calls++;
     } else {
         if (!f->stuck_clock && f->cs && f->xfer_in_cs && f->now - f->last_xfer_end < 65)
             f->viol_hold++;
+        if (f->cs && f->xfer_in_cs) {
+            f->n_hold++;
+            f->bad_hold += f->last_stall != 72;
+        }
         f->last_off_at = f->now;
         f->had_off = true;
         f->cs_off_calls++;
@@ -206,6 +219,10 @@ static wsh_err fb_xfer(void *c, const uint8_t *tx, uint8_t *rx, uint32_t len, ui
         f->viol_status_delay++;
         return WSH_E_TIMEOUT;
     }
+    if (rx && !tx && len == 4) {
+        f->n_status++;
+        f->bad_status += f->last_stall != 220;
+    }
     f->xfer_in_cs = true;
     f->last_xfer_end = f->now;
     if (tx && len == 256)
@@ -232,7 +249,22 @@ static wsh_err fb_xfer(void *c, const uint8_t *tx, uint8_t *rx, uint32_t len, ui
 }
 
 static uint64_t fb_now(void *c) { fake *f = c; return f->now * (100 + f->fast_pct) / 100; }
-static void fb_stall(void *c, uint32_t us) { fake *f = c; if (!f->stuck_clock) f->now += (uint64_t)us * 100 / (100 + f->fast_pct); }
+static void fb_stall(void *c, uint32_t us)
+{
+    fake *f = c;
+
+    f->last_stall = us;
+    if (f->en_pending >= 0) {
+        f->en_wait[f->en_pending] = us;
+        f->en_pending = -1;
+    }
+    if (f->setup_pending) {
+        f->setup_pending = false;
+        f->n_setup++;
+        f->bad_setup += us != 72;
+    }
+    if (!f->stuck_clock)         f->now += (uint64_t)us * 100 / (100 + f->fast_pct);
+}
 
 static spk_bus fake_bus(fake *f)
 {
@@ -243,6 +275,7 @@ static spk_bus fake_bus(fake *f)
 static void fake_init(fake *f)
 {
     memset(f, 0, sizeof *f);
+    f->en_pending = -1;
     f->kdesc = KBD_DESC;
     f->kdesc_len = sizeof KBD_DESC;
 }
@@ -642,6 +675,39 @@ static void t_no_layout_is_raw_only(void)
     CHECK(has(&k, "SPIKBD: report "));
 }
 
+/* The exact waits: each minimum of the wire profile plus its 10 % margin reaches the bus (mutants: no margin, wrong percent). */
+static void t_waits_carry_the_margin(void)
+{
+    static const uint8_t keys[][2] = { { 0, 0x04 } };
+    cap k = { .n = 0 };
+    spk_bus b;
+
+    typing_setup(&TY, keys, 1);
+    b = T_bus(&TY);
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_session(&RUN, &b, 200000) == WSH_OK);
+    CHECK(TY.f.en_wait[0] == 5500 && TY.f.en_wait[1] == 5500 && TY.f.en_wait[2] == 55000);
+    CHECK(TY.f.n_setup > 12 && TY.f.bad_setup == 0);
+    CHECK(TY.f.n_hold > 12 && TY.f.bad_hold == 0);
+    CHECK(TY.f.n_status >= 6 && TY.f.bad_status == 0);
+}
+
+/* Key codes 0x01..0x03 (rollover, POST fail, undefined error) are errors, not keys, wherever they sit in the array. */
+static void t_error_codes_are_not_keys(void)
+{
+    static const uint8_t keys[][2] = { { 0, 0x01 }, { 0, 0x02 }, { 0, 0x03 }, { 0, 0x04 } };
+    cap k = { .n = 0 };
+    spk_bus b;
+
+    typing_setup(&TY, keys, 4);
+    b = T_bus(&TY);
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_session(&RUN, &b, 200000) == WSH_OK);
+    CHECK(RUN.nkeys == 1 && !strcmp(RUN.typed, "a"));
+    CHECK(!has(&k, "SPIKBD: key 0x01") && !has(&k, "SPIKBD: key 0x02") && !has(&k, "SPIKBD: key 0x03"));
+    CHECK(has(&k, "SPIKBD: key 0x04 a"));
+}
+
 static void t_split_report(void)
 {
     wsh_hid_kbd_layout kl = { .report_id = 1, .mod_off = 8, .mod_count = 8, .key_off = 24, .key_size = 8, .key_count = 6, .report_len = 10 };
@@ -655,6 +721,35 @@ static void t_split_report(void)
     kl.key_count = 7;
     CHECK(!spk_split_report(&kl, r, 10, &m, ks));
     CHECK(!spk_split_report(NULL, r, 10, &m, ks) && !spk_split_report(&kl, NULL, 10, &m, ks));
+
+    /* wrong report id, wrong length (shorter and longer), modifier byte at offset 8, key array at offset 24 */
+    kl.key_count = 6;
+    uint8_t w[10] = { 1, 0x05, 0, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0 };
+    memset(ks, 0xEE, sizeof ks);
+    CHECK(spk_split_report(&kl, w, 10, &m, ks) && m == 0x05 && ks[0] == 0x0a && ks[5] == 0x0f);
+    w[0] = 0;
+    CHECK(!spk_split_report(&kl, w, 10, &m, ks));
+    w[0] = 3;
+    CHECK(!spk_split_report(&kl, w, 10, &m, ks));
+    w[0] = 1;
+    CHECK(!spk_split_report(&kl, w, 11, &m, ks) && !spk_split_report(&kl, w, 9, &m, ks));
+    kl.report_id = 0;                    /* no Report ID: the first byte is data, any value */
+    kl.mod_off = 0;
+    kl.key_off = 16;
+    kl.report_len = 8;
+    const uint8_t nb[8] = { 0x81, 0, 4, 5, 6, 7, 8, 9 };
+    CHECK(spk_split_report(&kl, nb, 8, &m, ks) && m == 0x81 && ks[0] == 4 && ks[5] == 9);
+    kl.key_count = 2;                    /* fewer keys than six: the rest reads as none */
+    CHECK(spk_split_report(&kl, nb, 8, &m, ks) && ks[1] == 5 && ks[2] == 0 && ks[5] == 0);
+    kl.mod_off = 64;                     /* modifier byte outside the report */
+    CHECK(!spk_split_report(&kl, nb, 8, &m, ks));
+
+    /* the error codes pass through the split untouched (the decoder discards them) */
+    kl = (wsh_hid_kbd_layout){ .report_id = 1, .mod_off = 8, .mod_count = 8, .key_off = 24, .key_size = 8, .key_count = 6, .report_len = 10 };
+    const uint8_t er[10] = { 1, 0, 0, 1, 2, 3, 4, 0, 0, 0 };
+    uint8_t ks8[8] = { 0 }, prev[6] = { 0 }, out[6];
+    CHECK(spk_split_report(&kl, er, 10, &m, ks8 + 2) && ks8[2] == 1 && ks8[3] == 2 && ks8[4] == 3 && ks8[5] == 4);
+    CHECK(spk_new_keys(prev, ks8, 8, out) == 1 && out[0] == 4);
 }
 
 static void t_no_ready_times_out_in_bounded_time(void)
@@ -787,6 +882,18 @@ static void t_decoder(void)
     CHECK(spk_new_keys(prev, r1, 8, out) == 0);                      /* held keys are not new */
     CHECK(spk_new_keys(prev, r2, 8, out) == 1 && out[0] == 6);
     CHECK(spk_new_keys(prev, rr, 8, out) == 0);                      /* rollover error ignored */
+    for (uint8_t e = 1; e <= 3; e++) {                               /* rollover, POST fail, undefined error */
+        const uint8_t er[8] = { 0, 0, e, 0, 0, 0, 0, 0 };
+        uint8_t pv[6] = { 0 };
+
+        CHECK(spk_new_keys(pv, er, 8, out) == 0);
+    }
+    {
+        const uint8_t e4[8] = { 0, 0, 1, 2, 3, 4, 0, 0 };
+        uint8_t pv[6] = { 0 };
+
+        CHECK(spk_new_keys(pv, e4, 8, out) == 1 && out[0] == 4);
+    }
     CHECK(spk_new_keys(prev, r1, 7, out) == 0);                      /* too short: nothing, state reset */
     CHECK(spk_new_keys(prev, NULL, 0, out) == 0);
 }
@@ -954,6 +1061,8 @@ int main(void)
     RUNT(t_report_id_vendor_bits_and_other_reports);
     RUNT(t_no_layout_is_raw_only);
     RUNT(t_split_report);
+    RUNT(t_waits_carry_the_margin);
+    RUNT(t_error_codes_are_not_keys);
     RUNT(t_no_ready_times_out_in_bounded_time);
     RUNT(t_bad_crc);
     RUNT(t_all_ones_bus);

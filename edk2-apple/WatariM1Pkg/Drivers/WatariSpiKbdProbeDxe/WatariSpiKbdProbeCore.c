@@ -739,7 +739,7 @@ unsigned spk_new_keys(uint8_t prev[6], const uint8_t *rep, uint32_t len, uint8_t
         uint8_t u = rep[2 + i];
         bool was = false;
 
-        if (u <= 1)                      /* 0 = none, 1 = rollover error */
+        if (u <= 3)                      /* 0 = none, 1 = rollover, 2 = POST fail, 3 = undefined error (HID Usage Tables, keyboard page) */
             continue;
         for (unsigned k = 0; k < 6; k++)
             if (prev[k] == u)
