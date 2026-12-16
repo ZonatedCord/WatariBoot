@@ -1,0 +1,75 @@
+## @file
+#  Watari Boot, watari-spi-kbd K-8: the EDK2 test driver of the internal keyboard. Mode probe (gate G1b): READ-ONLY reader of the pin
+#  levels and the controller whitelist. Mode poll (gates G2, G3): reset pulse, discovery over the PIO engine, key echo; the register rows
+#  are unmeasured, so this only runs in a build with -D WATARI_M1_SPIKBD_G2 (tools/build-edk2-m1.sh --spikbd-g2).
+#  TEST BUILD ONLY: part of the firmware only with `-D WATARI_M1_SPIKBD=TRUE` (tools/build-edk2-m1.sh --spikbd); the production build does not
+#  contain it and the build script's forbidden-module check enforces that.
+#  The libraries are the SAME sources as the Windows driver's: drivers/spi-hid/src/*.c, compiled from where they are (no copies), like the
+#  acpigen sources of WatariM1AcpiDxe; WATARI_SPIHID (the include directory's parent) is exported by tools/build-edk2-m1.sh.
+#  Design: docs/design/watari-spi-kbd/ (TASKS K-8, K-16, K-18).
+#
+#  Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WatariSpiKbdProbeDxe
+  FILE_GUID                      = 6e3a9c15-d0b7-4a82-b4f1-2c7e58a90d36
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = WatariSpiKbdProbeEntry
+
+[Sources]
+  WatariSpiKbdProbeDxe.c
+  WatariSpiKbdProbeCore.c
+  WatariSpiKbdProbeCore.h
+  ../WatariUsbProbeDxe/WatariUsbProbeBlock.c
+  ../WatariUsbProbeDxe/WatariUsbProbeBlock.h
+  ../WatariUsbProbeDxe/WatariUsbProbeCore.h
+  ../WatariUsbProbeDxe/WatariUsbProbeFont.h
+  ../../../../drivers/spi-hid/src/core_disc.c
+  ../../../../drivers/spi-hid/src/core_input.c
+  ../../../../drivers/spi-hid/src/core_msg.c
+  ../../../../drivers/spi-hid/src/core_tables.c
+  ../../../../drivers/spi-hid/src/core_wire.c
+  ../../../../drivers/spi-hid/src/ctrl.c
+  ../../../../drivers/spi-hid/src/ctrl_regmap.c
+  ../../../../drivers/spi-hid/src/hid_desc.c
+  ../../../../drivers/spi-hid/src/pin.c
+  ../../../../drivers/spi-hid/src/pin_map.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  ArmPkg/ArmPkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  WatariM1Pkg/WatariM1Pkg.dec
+
+[LibraryClasses]
+  ArmLib
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  IoLib
+  MemoryAllocationLib
+  PrintLib
+  TimerLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+  WatariSpiKbdPlatformLib
+
+[Protocols]
+  gEfiGraphicsOutputProtocolGuid                ## CONSUMES
+  gFdtClientProtocolGuid                        ## CONSUMES
+
+[Guids]
+  gEfiEventReadyToBootGuid                      ## CONSUMES
+  gEfiEventExitBootServicesGuid                 ## CONSUMES
+
+[BuildOptions]
+  # WATARI_SPIHID: drivers/spi-hid, outside the package path; exported by tools/build-edk2-m1.sh.
+  GCC:*_*_*_CC_FLAGS = -I$(WATARI_SPIHID)/include
+
+[Depex]
+  gFdtClientProtocolGuid

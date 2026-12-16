@@ -149,6 +149,7 @@ READ_LOCK_STATUS   = TRUE
 !endif
 !if $(WATARI_M1_SPIKBD) == TRUE
   INF WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe/WatariSpiKbdSsdtDxe.inf
+  INF WatariM1Pkg/Drivers/WatariSpiKbdProbeDxe/WatariSpiKbdProbeDxe.inf
 !endif
 
 [FV.FVMAIN_COMPACT]

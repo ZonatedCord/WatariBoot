@@ -24,6 +24,11 @@
 #   --spikbd   watari-spi-kbd K-7, TEST BUILD ONLY: -D WATARI_M1_SPIKBD=TRUE adds WatariSpiKbdSsdtDxe (edk2-apple/WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe), which installs the
 #              internal keyboard's SSDT at EndOfDxe when the /watari-spi-kbd node says poll or irq (and nothing otherwise). Not together with --usbprobe or --usbhost.
 #              Output name gets "-spikbd", separate WORKSPACE. A build WITHOUT the flag must not contain WatariSpiKbd* (check 2); a build WITH it must contain the driver.
+#              It also adds WatariSpiKbdProbeDxe (K-8): in a plain --spikbd build only the READ-ONLY probe of gate G1b (pin levels; a guard refuses every write).
+#   --spikbd-words  (implies --spikbd) the G1b probe also reads the 13 whitelist words of the controller; without it, pin levels only (first run). Suffix "-words".
+#   --spikbd-g2     (implies --spikbd) DELIBERATE G2 build: the probe driver makes a local usable copy of the UNMEASURED v1 tables and WRITES (enable pin, SPI3):
+#              reset pulse, discovery, key echo. Marco's G2 scope decision. Needs WATARI_M1_SPIKBD_REFCLK_HZ and WATARI_M1_SPIKBD_BUS_HZ (decimal Hz,
+#              G1 A5), no default. Suffix "-g2"; manifest spikbd_g2=1; tools/m3a/build-m1-payload.sh refuses it without WATARI_M1_SPIKBD_G2_OK=1.
 #   --bgr8     -D WATARI_FB_REPORT_BGR8=TRUE (E11): the 10-bit panel is reported as 8-bit BGR GOP (untruthful,
 #              DESIGN 8.5 stage 2). Output name gets "-bgr8", separate WORKSPACE.
 #   --model m  override the acpigen model.
@@ -54,6 +59,8 @@ RAMDISK=0
 USBPROBE=0
 USBHOST=0
 SPIKBD=0
+SPIKBD_G2=0
+SPIKBD_WORDS=0
 MODEL=""
 TARGET="DEBUG"
 while [ $# -gt 0 ]; do
@@ -64,14 +71,21 @@ while [ $# -gt 0 ]; do
         --usbprobe) USBPROBE=1 ;;
         --usbhost) USBHOST=1 ;;
         --spikbd) SPIKBD=1 ;;
+        --spikbd-g2) SPIKBD=1; SPIKBD_G2=1 ;;
+        --spikbd-words) SPIKBD=1; SPIKBD_WORDS=1 ;;
         --model) MODEL="$2"; shift ;;
         DEBUG|RELEASE|NOOPT) TARGET="$1" ;;
-        *) echo "usage: $0 [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--spikbd] [--model <name>] [DEBUG|RELEASE]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--spikbd [--spikbd-g2] [--spikbd-words]] [--model <name>] [DEBUG|RELEASE]" >&2; exit 2 ;;
     esac
     shift
 done
 if [ "$USBPROBE" = 1 ] && [ "$USBHOST" = 1 ]; then echo "ERROR: --usbprobe and --usbhost are mutually exclusive (one test firmware per gate)" >&2; exit 2; fi
 if [ "$SPIKBD" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ]; }; then echo "ERROR: --spikbd cannot be combined with --usbprobe or --usbhost (one test firmware per gate)" >&2; exit 2; fi
+if [ "$SPIKBD_G2" = 1 ]; then
+    # G2 writes to the enable pin and SPI3 with UNMEASURED rows: the clock rates must come from G1 (A5), never from this script.
+    case "${WATARI_M1_SPIKBD_REFCLK_HZ:-}" in ''|*[!0-9]*|0) echo "ERROR: --spikbd-g2 needs WATARI_M1_SPIKBD_REFCLK_HZ=<decimal Hz, the G1 A5 reference clock>" >&2; exit 2 ;; esac
+    case "${WATARI_M1_SPIKBD_BUS_HZ:-}" in ''|*[!0-9]*|0) echo "ERROR: --spikbd-g2 needs WATARI_M1_SPIKBD_BUS_HZ=<decimal Hz, the bus rate>" >&2; exit 2 ;; esac
+fi
 if [ "$BENCH" = 1 ]; then
     SUFFIX="-bench"; MODEL="${MODEL:-qemu-virt}"
 else
@@ -82,6 +96,8 @@ fi
 [ "$USBPROBE" = 1 ] && SUFFIX="${SUFFIX}-usbprobe"
 [ "$USBHOST" = 1 ] && SUFFIX="${SUFFIX}-usbhost"
 [ "$SPIKBD" = 1 ] && SUFFIX="${SUFFIX}-spikbd"
+[ "$SPIKBD_G2" = 1 ] && SUFFIX="${SUFFIX}-g2"
+[ "$SPIKBD_WORDS" = 1 ] && SUFFIX="${SUFFIX}-words"
 case "$MODEL" in j293|j293-e4|j293-e1|qemu-virt|qemu-virt-bench) ;; *) echo "ERROR: --model must be j293, j293-e4, j293-e1, qemu-virt or qemu-virt-bench (got '$MODEL')" >&2; exit 2 ;; esac
 TAGSUF=""
 if [ -n "${WATARI_M1_BUILD_TAG:-}" ]; then
@@ -119,6 +135,7 @@ done
 export CONF_PATH="$WATARI_EDK2/Conf"
 export PACKAGES_PATH="$WATARI_EDK2:$LINK/edk2-apple"
 export WATARI_ACPIGEN="$LINK/tools/acpigen"
+export WATARI_SPIHID="$LINK/drivers/spi-hid"    # sources and headers of WatariSpiKbdProbeDxe (compiled from here, not copied)
 export PYTHON_COMMAND="${PYTHON_COMMAND:-python3}"
 # VirtualRealTimeClockLib starts its clock from the build time (BUILD_EPOCH = $(SOURCE_DATE_EPOCH)).
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$REPO" log -1 --format=%ct 2>/dev/null || date +%s)}"
@@ -139,6 +156,8 @@ fi
 [ "$USBPROBE" = 1 ] && DEFS+=(-D WATARI_M1_USBPROBE=TRUE)
 [ "$USBHOST" = 1 ] && DEFS+=(-D WATARI_M1_USBHOST=TRUE)
 [ "$SPIKBD" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD=TRUE)
+[ "$SPIKBD_G2" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD_G2=TRUE -D WATARI_M1_SPIKBD_REFCLK_HZ="$WATARI_M1_SPIKBD_REFCLK_HZ" -D WATARI_M1_SPIKBD_BUS_HZ="$WATARI_M1_SPIKBD_BUS_HZ")
+[ "$SPIKBD_WORDS" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD_WORDS_ALL=TRUE)
 # T22 experiments: WATARI_M1_BUILD_PCD="gWatariM1TokenSpaceGuid.PcdWatariRamDiskType=0" (RAM disk as Reserved, NFIT published)
 [ -n "${WATARI_M1_BUILD_PCD:-}" ] && DEFS+=(--pcd "$WATARI_M1_BUILD_PCD")
 
@@ -172,9 +191,10 @@ if [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ]; then BUILT="$(echo "$BUILT" | grep
 # watari-spi-kbd K-7: the keyboard SSDT driver and its platform library exist only in a --spikbd build, and a --spikbd build must really contain the driver.
 if [ "$SPIKBD" = 0 ]; then
     FORBID="$FORBID|WatariSpiKbd"
-elif ! echo "$BUILT" | grep -q 'WatariSpiKbdSsdtDxe'; then
-    echo "ERROR: --spikbd build does not contain WatariSpiKbdSsdtDxe" >&2
-    exit 1
+else
+    for m in WatariSpiKbdSsdtDxe WatariSpiKbdProbeDxe; do
+        echo "$BUILT" | grep -q "$m" || { echo "ERROR: --spikbd build does not contain $m" >&2; exit 1; }
+    done
 fi
 if echo "$BUILT" | grep -E "$FORBID"; then
     echo "ERROR: forbidden module(s) listed above are part of this build (bench=$BENCH)" >&2
@@ -212,6 +232,10 @@ cp "$FD" "$DEST"
     echo "usbprobe=$USBPROBE"
     echo "usbhost=$USBHOST"
     echo "spikbd=$SPIKBD"
+    echo "spikbd_g2=$SPIKBD_G2"
+    echo "spikbd_words=$SPIKBD_WORDS"
+    echo "spikbd_refclk_hz=$([ "$SPIKBD_G2" = 1 ] && echo "$WATARI_M1_SPIKBD_REFCLK_HZ")"
+    echo "spikbd_bus_hz=$([ "$SPIKBD_G2" = 1 ] && echo "$WATARI_M1_SPIKBD_BUS_HZ")"
     echo "bgr8=$BGR8"
     echo "target=$TARGET"
     echo "build_tag=${WATARI_M1_BUILD_TAG:-}"
