@@ -56,7 +56,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
  }
  
  /* The S5L UART takes the first -serial; the watchdog maps "reboot" to a guest reset (HF-36, HF-37). */
-@@ -3155,6 +3172,39 @@
+@@ -3155,6 +3172,40 @@
      sysbus_connect_irq(SYS_BUS_DEVICE(dwc3), 0, qdev_get_gpio_in(vms->aic_dev, WM1_DWC3_IRQ));
  }
  
@@ -86,6 +86,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
 +    }
 +    WM1_FACT("HF-64");
 +    spi = qdev_new(TYPE_WM1_SPI);
++    qdev_prop_set_bit(spi, "stress", vms->wm1_spi_stress);
 +    object_property_set_link(OBJECT(spi), "pin-ap", OBJECT(pin[0]), &error_fatal);
 +    object_property_set_link(OBJECT(spi), "pin-nub", OBJECT(pin[1]), &error_fatal);
 +    sysbus_realize_and_unref(SYS_BUS_DEVICE(spi), &error_fatal);
@@ -96,7 +97,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
  static void machvirt_init(MachineState *machine)
  {
      VirtMachineState *vms = VIRT_MACHINE(machine);
-@@ -3492,6 +3542,9 @@
+@@ -3492,6 +3543,9 @@
          if (vms->wm1_usb) {
              wm1_create_usb(vms);
          }
@@ -106,7 +107,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
      } else {
          create_uart(vms, VIRT_UART0, sysmem, serial_hd(0), false);
      }
-@@ -4046,6 +4099,16 @@
+@@ -4046,6 +4100,26 @@
      VIRT_MACHINE(obj)->wm1_usb = value;
  }
  
@@ -120,14 +121,26 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
 +    VIRT_MACHINE(obj)->wm1_spi = value;
 +}
 +
++static bool virt_get_wm1_spi_stress(Object *obj, Error **errp)
++{
++    return VIRT_MACHINE(obj)->wm1_spi_stress;
++}
++
++static void virt_set_wm1_spi_stress(Object *obj, bool value, Error **errp)
++{
++    VIRT_MACHINE(obj)->wm1_spi_stress = value;
++}
++
  static bool virt_get_aic(Object *obj, Error **errp)
  {
      VirtMachineState *vms = VIRT_MACHINE(obj);
-@@ -4745,6 +4808,8 @@
+@@ -4745,6 +4819,10 @@
      object_class_property_set_description(oc, "wm1-trace", "Watari: print WM1-TRACE lines");
      object_class_property_add_bool(oc, "wm1-usb", virt_get_wm1_usb, virt_set_wm1_usb);
      object_class_property_set_description(oc, "wm1-usb", "Watari: the DARTs and the DWC3/xHCI of USB controller 0 (m1-like only)");
 +    object_class_property_add_bool(oc, "wm1-spi", virt_get_wm1_spi, virt_set_wm1_spi);
++    object_class_property_add_bool(oc, "wm1-spi-stress", virt_get_wm1_spi_stress, virt_set_wm1_spi_stress);
++    object_class_property_set_description(oc, "wm1-spi-stress", "Watari: drive the SPI3 line and group line 0 of both pin controllers 10000 times, then hold them high (S8)");
 +    object_class_property_set_description(oc, "wm1-spi", "Watari: SPI3, the two GPIO pin controllers and a fake SPI HID keyboard (m1-like only)");
  
      object_class_property_add_bool(oc, "aic", virt_get_aic, virt_set_aic);
@@ -135,7 +148,7 @@ diff -urN a/hw/arm/virt.c b/hw/arm/virt.c
 diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 --- a/hw/arm/watari_m1_spi.c
 +++ b/hw/arm/watari_m1_spi.c
-@@ -0,0 +1,1351 @@
+@@ -0,0 +1,1391 @@
 +/*
 + * Watari m1-like bench: wm1-spi (patch 0012). Three devices of the t8103 (j293):
 + *  - watari-spi3: the Apple SPI controller at 0x2_3510_c000 (window 0x4000, AIC line 617, level high) (HF-64 to HF-69), and
@@ -1212,10 +1225,20 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +    return (s->tx_len == s->depth ? 1u << 4 : 0) | (s->tx_len << 8) | (s->rx_len == 0 ? 1u << 20 : 0) | (s->rx_len << 24);
 +}
 +
++/* the stress starts 50 ms after the guest's first access to SPI3 (so the layer and the guest are up) */
++static void stress_kick(WM1SpiState *s)
++{
++    if (s->stress && !s->stress_armed) {
++        s->stress_armed = true;
++        timer_mod(s->stress_timer, vnow() + 50 * MS);
++    }
++}
++
 +static uint32_t spi_read32(WM1SpiState *s, hwaddr off)
 +{
 +    uint32_t v;
 +
++    stress_kick(s);
 +    WM1_FACT("HF-64");
 +    if (off >= R_RXDATA && off < R_RXDATA + 0x10) {
 +        WM1_FACT("HF-67");
@@ -1288,6 +1311,7 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +    uint32_t v = val;
 +
 +    s->n_write++;
++    stress_kick(s);
 +    if (wm1_trace_enabled()) {
 +        fprintf(stderr, "WM1-SPI3 W off=0x%04" PRIx64 " val=0x%08x\n", (uint64_t)off, v);
 +    }
@@ -1384,6 +1408,26 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +    .impl = { .min_access_size = 1, .max_access_size = 4 },
 +};
 +
++static void stress_cb(void *opaque)
++{
++    WM1SpiState *s = opaque;
++
++    /* the raw lines are driven here, bypassing the registers: the guest never enabled these interrupts */
++    if (s->stress_held) {
++        return;
++    }
++    s->stress_high = !s->stress_high;
++    qemu_set_irq(s->irq, s->stress_high);
++    qemu_set_irq(s->pin_nub->irq[0], s->stress_high);
++    qemu_set_irq(s->pin_ap->irq[0], s->stress_high);
++    if (s->stress_high && ++s->n_stress_pulses >= 10000) {
++        s->stress_held = true;                     /* leave all three lines high */
++        ev("stress: %" PRIu64 " pulses done, lines held high", s->n_stress_pulses);
++        return;
++    }
++    timer_mod(s->stress_timer, vnow() + 25000);
++}
++
 +static void wm1_spi_print_counters(void)
 +{
 +    WM1SpiState *s = wm1_spi_exit_dev;
@@ -1395,6 +1439,9 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +            " rx_underrun=%" PRIu64 " tx_stall=%" PRIu64 " irq_rises=%" PRIu64 " no_cs_xfers=%" PRIu64 " wide_words=%" PRIu64 "\n",
 +            s->n_write, s->n_xfer, s->n_tx_words, s->n_rx_words, s->n_tx_overflow, s->n_rx_underrun, s->n_tx_stall, s->n_irq_rise,
 +            s->n_nocs_xfer, s->n_wide_words);
++    if (s->stress) {
++        fprintf(stderr, "WM1-SPI3 stress pulses=%" PRIu64 " held=%d\n", s->n_stress_pulses, s->stress_held);
++    }
 +    fprintf(stderr, "WM1-SPI3 cs_viol_setup=%" PRIu64 " cs_viol_hold=%" PRIu64 " cs_viol_inactive=%" PRIu64 " viol_rwchg=%" PRIu64
 +            " strict=%d\n", s->n_viol_setup, s->n_viol_hold, s->n_viol_inactive, s->n_viol_rwchg, wm1_var("HF-69") == 1);
 +    fprintf(stderr, "WM1-SPIDEV power_on=%" PRIu64 " power_off=%" PRIu64 " boot=%" PRIu64 " requests=%" PRIu64 " replies=%" PRIu64
@@ -1426,6 +1473,10 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +    dev_reset_script(s);
 +    s->irq_level = false;
 +    qemu_set_irq(s->irq, 0);
++    s->n_stress_pulses = 0;
++    s->stress_high = s->stress_held = false;
++    timer_del(s->stress_timer);
++    s->stress_armed = false;
 +    s->n_write = s->n_xfer = s->n_tx_words = s->n_rx_words = s->n_tx_overflow = s->n_rx_underrun = s->n_tx_stall = 0;
 +    s->n_viol_setup = s->n_viol_hold = s->n_viol_inactive = s->n_viol_rwchg = s->n_irq_rise = s->n_nocs_xfer = 0;
 +    s->n_power_on = s->n_power_off = s->n_boot = s->n_req = s->n_reply = s->n_bad_crc_rx = s->n_unhandled = s->n_keys = 0;
@@ -1447,6 +1498,7 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +    s->boot_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, boot_cb, s);
 +    s->ready_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, ready_cb, s);
 +    s->type_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, type_cb, s);
++    s->stress_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, stress_cb, s);
 +    build_phrase(s);
 +    memory_region_init_io(&s->iomem, OBJECT(dev), &wm1_spi_ops, s, "watari-spi3", WM1_SPI_SIZE);
 +    sysbus_init_mmio(sbd, &s->iomem);
@@ -1460,6 +1512,7 @@ diff -urN a/hw/arm/watari_m1_spi.c b/hw/arm/watari_m1_spi.c
 +static const Property wm1_spi_properties[] = {
 +    DEFINE_PROP_LINK("pin-ap", WM1SpiState, pin_ap, TYPE_WM1_PIN, WM1PinState *),
 +    DEFINE_PROP_LINK("pin-nub", WM1SpiState, pin_nub, TYPE_WM1_PIN, WM1PinState *),
++    DEFINE_PROP_BOOL("stress", WM1SpiState, stress, false),
 +};
 +
 +static void wm1_spi_class_init(ObjectClass *klass, const void *data)
@@ -1519,18 +1572,19 @@ diff -urN a/hw/arm/watari_m1_var.c b/hw/arm/watari_m1_var.c
 diff -urN a/include/hw/arm/virt.h b/include/hw/arm/virt.h
 --- a/include/hw/arm/virt.h
 +++ b/include/hw/arm/virt.h
-@@ -183,6 +183,7 @@
+@@ -183,6 +183,8 @@
      char *wm1_var;          /* Watari: variant assignments "HF-17=gate-ignored+..." */
      bool wm1_trace;         /* Watari: wm1-trace=on */
      bool wm1_usb;           /* Watari: DARTs and DWC3 of USB controller 0 (wm1-usb=on) */
 +    bool wm1_spi;           /* Watari: SPI3, two pin controllers and the fake SPI keyboard (wm1-spi=on) */
++    bool wm1_spi_stress;    /* Watari: wm1-spi-stress=on, S8 line stress */
      struct WM1FiqHub *wm1_hub;
      bool ras;
      bool mte;
 diff -urN a/include/hw/arm/watari_m1_spi.h b/include/hw/arm/watari_m1_spi.h
 --- a/include/hw/arm/watari_m1_spi.h
 +++ b/include/hw/arm/watari_m1_spi.h
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,112 @@
 +/*
 + * Watari m1-like bench: the SPI3 controller, the two GPIO pin controllers and the fake SPI HID keyboard behind SPI3 CS 0
 + * of the t8103 (j293) (patch 0012). Written for the Watari Boot project from the fact ledger
@@ -1628,6 +1682,12 @@ diff -urN a/include/hw/arm/watari_m1_spi.h b/include/hw/arm/watari_m1_spi.h
 +    uint8_t type_ev[64][9];
 +    QEMUTimer *boot_timer, *ready_timer, *type_timer;
 +    uint8_t out_id;
++
++    /* S8 stress (HF-64, HF-70): property 'stress' drives the SPI3 line and group line 0 of both pin controllers high and low 10000 times, then holds them high */
++    bool stress;
++    QEMUTimer *stress_timer;
++    uint64_t n_stress_pulses;
++    bool stress_high, stress_held, stress_armed;
 +
 +    /* counters, printed at exit (always) */
 +    uint64_t n_write, n_xfer, n_tx_words, n_rx_words, n_tx_overflow, n_rx_underrun, n_tx_stall;
