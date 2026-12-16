@@ -240,12 +240,90 @@ static void fuzz_disc_hostile(void)
     }
 }
 
+/* The input parser and the pump against random bytes; exact-size heap blocks for ASan. */
+static void fuzz_input(void)
+{
+    static wsh_input in;
+    uint32_t s = TEST_SEED, reports = 0, pumped = 0;
+    uint8_t *pkt = malloc(WSH_PKT_SIZE);
+    const uint8_t *r;
+    uint32_t len;
+
+    CHECK(pkt && wsh_input_init(&in) == WSH_OK);
+    for (int i = 0; i < 200000; i++) {          /* the pure parser on a message of random size */
+        uint32_t total = rnd(&s) % 40;
+        uint8_t *m = malloc(total ? total : 1);
+        CHECK(m);
+        for (uint32_t k = 0; k < total; k++)
+            m[k] = (uint8_t)rnd(&s);
+        if (total >= 10 && rnd(&s) % 2) {       /* a plausible header, a correct CRC */
+            m[0] = 0x10;
+            m[6] = (uint8_t)(rnd(&s) % (total - 9));
+            m[7] = 0;
+            uint16_t c = wsh_crc16_calc(&W->crc, m, total - 2);
+            m[total - 2] = (uint8_t)c;
+            m[total - 1] = (uint8_t)(c >> 8);
+        }
+        wsh_err e = wsh_input_report(W, W->flag[WSH_FLAG_READ], W->dev[WSH_DEV_KEYBOARD], m,
+                                     total, &r, &len);
+        CHECK(e == WSH_OK || e == WSH_E_UNSUPPORTED || e == WSH_E_FRAME || e == WSH_E_CRC);
+        if (e == WSH_OK) {
+            CHECK(len > 0 && r >= m + 8 && r + len <= m + total - 2);
+            reports++;
+        } else {
+            CHECK(r == NULL && len == 0);
+        }
+        free(m);
+    }
+    CHECK(reports > 1000);
+    for (int i = 0; i < 300000; i++) {          /* the pump on random packets */
+        for (unsigned k = 0; k < WSH_PKT_SIZE; k++)
+            pkt[k] = (uint8_t)rnd(&s);
+        if (rnd(&s) % 4) {
+            pkt[W->flags_off] = W->flag[WSH_FLAG_READ];
+            pkt[W->dev_off] = W->dev[WSH_DEV_KEYBOARD];
+            for (unsigned k = 1; k < 6; k += 2)  /* offset, remaining, length: small */
+                pkt[2 + k] = 0;
+            pkt[W->offset_off] = (uint8_t)(rnd(&s) % 3 ? 0 : rnd(&s) % 64);
+            pkt[W->remaining_off] = (uint8_t)(rnd(&s) % 2 ? 0 : rnd(&s) % 64);
+            pkt[W->length_off] = (uint8_t)(rnd(&s) % 8 ? 10 + rnd(&s) % 30 : rnd(&s));
+            if (rnd(&s) % 2) {                   /* a message that is valid inside */
+                uint32_t n = pkt[W->length_off];
+                if (n > 246) n = 246;
+                if (n >= 10) {
+                    uint8_t *m = pkt + W->data_off;
+                    m[0] = 0x10;
+                    m[6] = (uint8_t)(n - 10);
+                    m[7] = 0;
+                    uint16_t c = wsh_crc16_calc(&W->crc, m, n - 2);
+                    m[n - 2] = (uint8_t)c;
+                    m[n - 1] = (uint8_t)(c >> 8);
+                }
+            }
+            seal(pkt);
+        }
+        wsh_err e = wsh_input_feed(&in, W, pkt, &r, &len);
+        CHECK(e == WSH_OK || e == WSH_E_CRC || e == WSH_E_FRAME || e == WSH_E_PROTO);
+        if (e == WSH_OK && r) {
+            bool in_pkt = r >= pkt && r + len <= pkt + WSH_PKT_SIZE;
+            bool in_buf = r >= in.buf && r + len <= in.buf + sizeof in.buf;
+            CHECK(len > 0 && (in_pkt || in_buf));
+            pumped++;
+        } else {
+            CHECK(!r && len == 0);
+        }
+    }
+    CHECK(pumped > 500);
+    free(pkt);
+}
+
 int main(void)
 {
     fuzz_decode();
     fuzz_msg();
     fuzz_disc();
     fuzz_disc_hostile();
+    fuzz_input();
     printf("test_core_fuzz: ok\n");
     return 0;
 }

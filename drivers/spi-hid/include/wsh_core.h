@@ -152,6 +152,41 @@ wsh_err wsh_msg_init(wsh_msg *m, uint8_t *buf, uint32_t cap);
  */
 wsh_err wsh_msg_feed(wsh_msg *m, const wsh_pkt_hdr *h, const uint8_t *data, bool *complete);
 
+/* ---- input reports ------------------------------------------------------------------ */
+
+/*
+ * The HID input report inside a complete message from the keyboard, after discovery
+ * [verified: Asahi spihid_process_message + spihid_process_input_report: packet flag 0x20,
+ * message type0 0x10, a payload of at least one byte, the payload is the HID report].
+ * `pkt_flags` and `pkt_device` are those of the packet(s) that carried the message.
+ * WSH_OK: `*rep` points inside `msg`, `*len` > 0 bytes, both bounds-checked against `total`.
+ * WSH_E_UNSUPPORTED: not a keyboard input report (another flag, device or type0, a status
+ * message, or no payload) - a caller ignores it. WSH_E_FRAME / WSH_E_CRC: the message is
+ * malformed (see wsh_msg_parse). WSH_E_PARAM: null pointer. On every error `*rep` is NULL and
+ * `*len` 0 (once the pointers are known to be usable).
+ */
+wsh_err wsh_input_report(const wsh_wire *w, uint8_t pkt_flags, uint8_t pkt_device,
+                         const uint8_t *msg, uint32_t total, const uint8_t **rep, uint32_t *len);
+
+/* Caller-owned pump state: reassembly of a keyboard message that spans several packets. */
+typedef struct wsh_input {
+    wsh_msg msg;
+    uint8_t buf[WSH_MSG_MAX];
+} wsh_input;
+
+wsh_err wsh_input_init(wsh_input *in);
+/*
+ * One received packet in, at most one keyboard report out. WSH_OK with `*rep` NULL: nothing
+ * to deliver (another device, a reply, a status or boot packet, a fragment that is not the
+ * last). WSH_OK with `*rep` set: a report of `*len` bytes inside `pkt` or `in->buf`, valid
+ * until the next call. Errors: WSH_E_CRC / WSH_E_FRAME (packet or message), WSH_E_PROTO
+ * (reassembly; the partial message is dropped), WSH_E_PARAM; the pump stays usable.
+ * Only keyboard fragments are reassembled; whole-message packets of any device never touch
+ * a partial message, as in the source.
+ */
+wsh_err wsh_input_feed(wsh_input *in, const wsh_wire *w, const uint8_t pkt[WSH_PKT_SIZE],
+                       const uint8_t **rep, uint32_t *len);
+
 /* ---- discovery ---------------------------------------------------------------------- */
 
 #define WSH_ROW_SEND      0x01u   /* send the request */
