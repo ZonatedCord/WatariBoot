@@ -378,7 +378,7 @@ int wel2_s2_map_fb(struct wel2_pt *pt, uint64_t base, uint64_t size)
  * an unhandled data abort and halts on. The range is rounded outward to the granule; pages already mapped there are REPLACED,
  * but only when they are not RAM-like: a window that is already mapped Normal (inside the RAM map) is refused (-1), so a
  * misplaced window can never turn guest RAM read-only. */
-int wel2_s2_map_dev_ro(struct wel2_pt *pt, uint64_t base, uint64_t size)
+static int s2_map_dev(struct wel2_pt *pt, uint64_t base, uint64_t size, uint64_t s2ap)
 {
 	uint64_t g = 1ULL << pt->gshift, lo, hi;
 
@@ -396,5 +396,17 @@ int wel2_s2_map_dev_ro(struct wel2_pt *pt, uint64_t base, uint64_t size)
 	}
 	if (wel2_pt_unmap(pt, lo, hi - lo))
 		return -1;
-	return wel2_pt_map(pt, lo, lo, hi - lo, S2_AF | S2_S2AP_RO | S2_ATTR_DEV | S2_XN);
+	return wel2_pt_map(pt, lo, lo, hi - lo, S2_AF | s2ap | S2_ATTR_DEV | S2_XN);
+}
+
+int wel2_s2_map_dev_ro(struct wel2_pt *pt, uint64_t base, uint64_t size)
+{
+	return s2_map_dev(pt, base, size, S2_S2AP_RO);
+}
+
+/* G2 (watari-usb, mode host): the same window, read/write (S2AP 0b11 [verified: Arm ARM D8.3]), still Device-nGnRnE and never
+ * executable, and refused over RAM-like pages for the same reason. Only the DWC3 window of mode host uses it. */
+int wel2_s2_map_dev_rw(struct wel2_pt *pt, uint64_t base, uint64_t size)
+{
+	return s2_map_dev(pt, base, size, S2_S2AP_RW);
 }

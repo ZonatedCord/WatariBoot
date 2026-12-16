@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Builds QEMU 11.1.2 (aarch64-softmmu only) with the Watari patch series (issue #42).
 #   tools/qemu-watari/build.sh [--clean]   unpack, patch, configure, build
+#   WATARI_QEMU_IMG=$WATARI_DATA/qemu-watari/work-g2.sparseimage WATARI_QEMU_WORK=/private/tmp/watari-qemu-g2 tools/qemu-watari/build.sh
+#                                          the same in a SEPARATE image and mount (the default build is not touched)
 #
 # Layout (all on the data disk, the Homebrew QEMU is never touched):
 #   $WATARI_DATA/qemu-watari/dl/qemu-11.1.2.tar.xz   the tarball (downloaded by hand, see README.md)
@@ -19,8 +21,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 source "$HERE/../env.sh"
 VER=11.1.2
 Q="$WATARI_DATA/qemu-watari"
-IMG="$Q/work.sparseimage"
-W=/private/tmp/watari-qemu
+# Optional second build area (a build next to the one in use, e.g. for G2): WATARI_QEMU_IMG=<image file> WATARI_QEMU_WORK=<mount point without spaces>
+IMG="${WATARI_QEMU_IMG:-$Q/work.sparseimage}"
+W="${WATARI_QEMU_WORK:-/private/tmp/watari-qemu}"
 TARBALL="$Q/dl/qemu-$VER.tar.xz"
 SHA256=731b5681e4bb18be313231579b8efd0296c5b015fa36dc533874b639ba838016
 SRC="$W/src/qemu-$VER"

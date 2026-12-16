@@ -20,6 +20,8 @@
 Build/
 build/
 build-chain/
+build-canary/
+build-canary-chain/
 out/
 *.o
 *.obj
