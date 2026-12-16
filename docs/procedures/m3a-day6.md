@@ -23,7 +23,9 @@ Photos rule (applies to every row): the photos of the previous step are listed o
 
 Between jumps: power off (hold about 10 s), boot macOS once, boot m1n1 again. **One change per power cycle.** Plan a full day. Steps 1, 3 and 4 each need their own jump go.
 
-**Not on this day:** G3 (`--usb dma`; the loader refuses it anyway), any DART write, any PHY or PMGR write, any `USBCMD` write (Run/Stop, HCRST, INTE), no ring, no xHCI registered with the guest, no Windows install, no disk access (NVMe, ANS, USB stick), no internal-keyboard work, no RAM post-mortem (DRAM is not retained, memory `m1-dram-not-retained`), no `m1n1.setup`, no downloads or installs on any Mac.
+**Keyboard (optional, Marco decides on the day):** `docs/procedures/m3a-day6-keyboard.md` says where its steps fit in this day, with its own bundles and stop rules; nothing in it changes steps 1 to 4 above.
+
+**Not on this day:** G3 (`--usb dma`; the loader refuses it anyway), any DART write, any PHY or PMGR write, any `USBCMD` write (Run/Stop, HCRST, INTE), no ring, no xHCI registered with the guest, no Windows install, no disk access (NVMe, ANS, USB stick), no internal-keyboard work **unless Marco adds the optional keyboard blocks of `m3a-day6-keyboard.md` to the day** (keyboard G1 read-only, then G1b first run; **never keyboard G2/G3**), no RAM post-mortem (DRAM is not retained, memory `m1-dram-not-retained`), no `m1n1.setup`, no downloads or installs on any Mac.
 
 ## 0. Before (nothing starts until all are true)
 
