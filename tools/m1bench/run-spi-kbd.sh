@@ -129,7 +129,7 @@ GUESTBIN="${FD:-$FWDEF}"
 [ -f "$GUESTBIN" ] || { echo "ERROR: $GUESTBIN missing (the --spikbd test firmware is built by tools/build-edk2-m1.sh, not by this script)" >&2; exit 2; }
 VERDICT_RE="Watari EL2: halted|Watari EL2: FATAL|SPIKBD:.*(poll done|probe done|timeout|crc |FAIL)"
 
-pgrep -f qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time)" >&2; exit 2; }
+pgrep -f qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time): $(pgrep -fl qemu-system | cut -c1-100 | head -3 | tr '\n' '|')" >&2; exit 2; }
 RUNS="${WM1_RUNS:-$WATARI_DATA/run/spi-kbd}"
 LOCK="$WATARI_DATA/run/m1like.lock"
 mkdir -p "$RUNS"

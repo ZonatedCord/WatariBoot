@@ -53,6 +53,19 @@ if [[ "$(mount)" == *" on $QW2 "* ]]; then
 else
     echo "QEMU G2 work image: not mounted."
 fi
+# Third work image (N-5, 2026-12-16, series 0001-0012): mounted at /private/tmp/watari-qemu-n5, the image file is /private/tmp/work-n5.sparseimage (internal disk, not the data disk).
+QW3=/private/tmp/watari-qemu-n5
+if [[ "$(mount)" == *" on $QW3 "* ]]; then
+    echo "QEMU N-5 work image mounted at $QW3 ($(du -sh "$QW3" 2>/dev/null | cut -f1))"
+    if [ "$DO" = 1 ]; then
+        hdiutil detach "$QW3" && echo "QEMU N-5 work image detached."
+    else
+        echo "  (dry-run) hdiutil detach $QW3"
+    fi
+else
+    echo "QEMU N-5 work image: not mounted."
+fi
+[ -f /private/tmp/work-n5.sparseimage ] && echo "Note: /private/tmp/work-n5.sparseimage is the N-5 image file; delete it by hand after detaching (it is not removed by this script)."
 [ -d "$HOME/.gnupg" ] && echo "Note: ~/.gnupg was created by 'gpg --verify' on 2026-11-03 (empty keyring); not removed by this script, delete it by hand if you want."
 
 if [ ! -f "$BEFORE" ]; then
