@@ -518,6 +518,12 @@ static void test_skips(void)
         expect_skip(noise, "device-info");
         status_msg(noise);
         expect_skip(noise, "device-info");
+        /* a whole-message packet with the awaited flag (a reply to something else) */
+        mk(noise, WSH_FLAG_WRITE, WSH_DEV_INFO, 0x02, 0, body, 24);
+        expect_skip(noise, "device-info");
+        /* a fragment of another device with the awaited flag */
+        raw(noise, WSH_FLAG_WRITE, WSH_DEV_KEYBOARD, 20, 0, m + 20, (uint16_t)(total - 20));
+        expect_skip(noise, "device-info");
         CHECK(step(&disc, WSH_EV_PACKET_RX, second, &a) == WSH_OK && a.type == WSH_ACT_SEND_PACKET);
         CHECK(strcmp(a.step, "iface-info") == 0 && disc.res.n_iface == 3);
     }

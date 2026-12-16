@@ -63,7 +63,6 @@ static void test_errors(void)
     wsh_pkt_hdr h;
 
     CHECK(wsh_msg_init(&m, buf, sizeof buf) == WSH_OK);
-    CHECK(second(&m, hdr(0, 200, 200)) == WSH_E_PROTO);   /* repeated */
     CHECK(second(&m, hdr(300, 0, 100)) == WSH_E_PROTO);   /* gap */
     CHECK(second(&m, hdr(100, 200, 100)) == WSH_E_PROTO); /* overlap */
     CHECK(second(&m, hdr(200, 1, 200)) == WSH_E_PROTO);   /* total changed (401) */
@@ -73,6 +72,18 @@ static void test_errors(void)
     h = hdr(200, 0, 200); h.flags = 3;
     CHECK(second(&m, h) == WSH_E_PROTO);                  /* flags mismatch resets */
     CHECK(second(&m, hdr(200, 200, 0)) == WSH_E_FRAME);   /* no progress */
+
+    /* a new first fragment during a partial message drops it and starts again with itself */
+    {
+        wsh_pkt_hdr h1 = hdr(0, 200, 200), h2 = hdr(0, 50, 100);
+        uint8_t a[246], b[246];
+        memset(a, 0xA1, sizeof a); memset(b, 0xB2, sizeof b);
+        CHECK(wsh_msg_feed(&m, &h1, a, &done) == WSH_OK && !done && m.got == 200);
+        CHECK(wsh_msg_feed(&m, &h2, b, &done) == WSH_OK && !done && m.active);
+        CHECK(m.got == 100 && m.total == 150 && buf[0] == 0xB2 && buf[99] == 0xB2);
+        h2 = hdr(100, 0, 50);
+        CHECK(wsh_msg_feed(&m, &h2, b, &done) == WSH_OK && done && m.total == 150);
+    }
 
     /* after a reset the next message starts clean */
     CHECK(second(&m, hdr(100, 200, 100)) == WSH_E_PROTO);

@@ -145,7 +145,8 @@ typedef struct wsh_msg {
 
 wsh_err wsh_msg_init(wsh_msg *m, uint8_t *buf, uint32_t cap);
 /*
- * The first fragment fixes total = length + remaining. WSH_E_FRAME: message larger than the
+ * The first fragment (offset 0, also while a message is unfinished: that one is dropped)
+ * fixes total = length + remaining. WSH_E_FRAME: message larger than the
  * buffer or than 0xFFFF, or a fragment that makes no progress. WSH_E_PROTO: first fragment
  * with offset over 0, repeated or out-of-order fragment, or flags/device/total changed.
  * Every error drops the partial message.

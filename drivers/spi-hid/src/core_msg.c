@@ -91,7 +91,9 @@ wsh_err wsh_msg_feed(wsh_msg *m, const wsh_pkt_hdr *h, const uint8_t *data, bool
     *complete = false;
 
     uint32_t span = (uint32_t)h->offset + h->length + h->remaining;
-    if (m->active) {
+    /* A first fragment (offset 0) always starts a message; an unfinished one is dropped
+     * [verified: S1 spihid_assemble_message: offset 0 restarts, with a warning]. */
+    if (m->active && h->offset != 0) {
         /* mismatched flags, device, position or declared size reset the state [verified: S1] */
         if (h->flags != m->flags || h->device != m->device
             || h->offset != m->got || span != m->total)
