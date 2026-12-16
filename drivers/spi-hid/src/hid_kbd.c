@@ -24,9 +24,9 @@ struct kglobals {
 struct kparser {
     struct kglobals g, stack[WSH_HID_PUSH_MAX];
     uint32_t n_push;
-    uint32_t n_usage, usage[LOCAL_USAGES], usage_page[LOCAL_USAGES];
+    uint32_t n_usage, usage[LOCAL_USAGES], usage_n[LOCAL_USAGES];  /* raw value and item size */
     bool     has_min, has_max;
-    uint32_t umin, umax, umin_page, umax_page;
+    uint32_t umin, umax, umin_n, umax_n;      /* raw value and item size, resolved at the Main item */
     uint32_t n_ids;
     struct { uint32_t id, pos; } rep[WSH_HID_IDS_MAX];  /* pos: bits used so far, ID byte included */
     unsigned n_mod, n_key;
@@ -40,11 +40,16 @@ static void locals_clear(struct kparser *p)
     p->has_min = p->has_max = false;
 }
 
-/* a 4-byte usage item carries its page in the high half (6.2.2.8) */
-static void set_usage(struct kparser *p, uint32_t v, uint32_t n, uint32_t *val, uint32_t *page)
+/* A 4-byte usage item carries its page in the high half; a 1 or 2-byte one takes the Usage Page in force at the
+ * Main item, wherever the Usage Page item sits among the locals (6.2.2.8). */
+static uint32_t usage_page_of(const struct kparser *p, uint32_t v, uint32_t n)
 {
-    *val = n == 4 ? (v & 0xFFFFu) : v;
-    *page = n == 4 ? v >> 16 : p->g.page;
+    return n == 4 ? v >> 16 : p->g.page;
+}
+
+static uint32_t usage_id_of(uint32_t v, uint32_t n)
+{
+    return n == 4 ? (v & 0xFFFFu) : v;
 }
 
 static void input_item(struct kparser *p, uint32_t flags)
@@ -52,6 +57,8 @@ static void input_item(struct kparser *p, uint32_t flags)
     uint32_t i, pos;
     uint64_t bits = (uint64_t)p->g.size * p->g.count;
     bool constant = (flags & 1u) != 0, variable = (flags & 2u) != 0;
+    uint32_t umin_page = usage_page_of(p, p->umin, p->umin_n), umax_page = usage_page_of(p, p->umax, p->umax_n);
+    uint32_t umin = usage_id_of(p->umin, p->umin_n), umax = usage_id_of(p->umax, p->umax_n);
 
     for (i = 0; i < p->n_ids && p->rep[i].id != p->g.id; i++)
         ;
@@ -65,19 +72,19 @@ static void input_item(struct kparser *p, uint32_t flags)
 
     if (constant)
         return;
-    if (variable && p->has_min && p->has_max && p->umin_page == PAGE_KEYBOARD
-        && p->umax_page == PAGE_KEYBOARD && p->umin == USAGE_MOD_MIN && p->umax == USAGE_MOD_MAX) {
+    if (variable && p->has_min && p->has_max && umin_page == PAGE_KEYBOARD
+        && umax_page == PAGE_KEYBOARD && umin == USAGE_MOD_MIN && umax == USAGE_MOD_MAX) {
         if (p->g.size != 1 || p->g.count != 8 || (pos & 7u))
             p->bad = true;
         p->n_mod++;
         p->mod_id = p->g.id;
         p->mod_off = pos;
-    } else if (!variable && p->has_min && p->has_max && p->umin_page == PAGE_KEYBOARD
-               && p->umax_page == PAGE_KEYBOARD) {
+    } else if (!variable && p->has_min && p->has_max && umin_page == PAGE_KEYBOARD
+               && umax_page == PAGE_KEYBOARD) {
         /* array item on the keyboard page */
-        if (p->g.size != 8 || p->g.count == 0 || (pos & 7u) || p->umin > p->umax
-            || p->umax > 0xFFu || p->umin > 0x04u || p->umax < 0x1Du
-            || p->g.lmin != (int32_t)p->umin)
+        if (p->g.size != 8 || p->g.count == 0 || (pos & 7u) || umin > umax
+            || umax > 0xFFu || umin > 0x04u || umax < 0x1Du
+            || p->g.lmin != (int32_t)umin)
             p->bad = true;
         p->n_key++;
         p->key_id = p->g.id;
@@ -142,13 +149,16 @@ static wsh_err kparse(struct kparser *p, const uint8_t *d, uint32_t len)
             }
         } else if (type == 2) {                     /* local */
             if (tag == 0x0 && p->n_usage < LOCAL_USAGES) {
-                set_usage(p, v, n, &p->usage[p->n_usage], &p->usage_page[p->n_usage]);
+                p->usage[p->n_usage] = v;
+                p->usage_n[p->n_usage] = n;
                 p->n_usage++;
             } else if (tag == 0x1) {
-                set_usage(p, v, n, &p->umin, &p->umin_page);
+                p->umin = v;
+                p->umin_n = n;
                 p->has_min = true;
             } else if (tag == 0x2) {
-                set_usage(p, v, n, &p->umax, &p->umax_page);
+                p->umax = v;
+                p->umax_n = n;
                 p->has_max = true;
             }
         } else {
