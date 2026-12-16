@@ -147,6 +147,9 @@ READ_LOCK_STATUS   = TRUE
 !if $(WATARI_M1_USBHOST) == TRUE
   INF WatariM1Pkg/Drivers/WatariDwc3HostDxe/WatariDwc3HostDxe.inf
 !endif
+!if $(WATARI_M1_SPIKBD) == TRUE
+  INF WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe/WatariSpiKbdSsdtDxe.inf
+!endif
 
 [FV.FVMAIN_COMPACT]
 FvAlignment        = 16
