@@ -33,6 +33,7 @@
 #   s6-xmodem         poll   HF-75=xmodem                   the firmware (built for the Linux crc16) fails closed: `crc boot`, no echo
 #   s6-modbus         poll   HF-75=modbus                   the same
 #   s7-ready-high     poll   HF-73=active-high              NOT CLAIMED (the line idles low): the run must end without a hang
+#   s7-enable-pulse   poll   -                              the enable pin is held low at least 5 ms before the last rise (viol_enable=0). KNOWN FINDING: the poll firmware holds it low 4950 us (1% short of the driver's msleep(5)); this case FAILS until the firmware is fixed
 #   s7-ready-ro       poll   -                              as s5-normal and the firmware never writes pinctrl_nub (WM1-PINNUB writes=0): the ready pin is read only in poll
 #   s8-masked         poll   -                              as s5-normal, the SPI3 line was never raised (irq_rises=0): the poll firmware enables no interrupt. AIC 617 mask state of the layer is NOT observable from outside
 #   s9-echo           poll   -                              as s5-normal, with the key echo equal to the phrase `watari boot` and a panel screenshot
@@ -87,7 +88,7 @@ if [ -z "${WM1_CLEAN:-}" ]; then
     exec env -i "${PASS[@]}" bash "$0" "$@"
 fi
 
-ALL="s1-off s2-probe s2-fw-mode s2-nogate s4-stuck s4-depth8 s5-normal s5-silent-boot s5-silent-info s5-silent-desc s5-silent-all s5-unrelated s5-mismatch s5-badcrc-boot s5-badcrc-once s5-trunc s5-oversize s5-early-rx s5-strict s6-xmodem s6-modbus s7-ready-high s7-ready-ro s8-masked s9-echo s9-id1"
+ALL="s1-off s2-probe s2-fw-mode s2-nogate s4-stuck s4-depth8 s5-normal s5-silent-boot s5-silent-info s5-silent-desc s5-silent-all s5-unrelated s5-mismatch s5-badcrc-boot s5-badcrc-once s5-trunc s5-oversize s5-early-rx s5-strict s6-xmodem s6-modbus s7-ready-high s7-enable-pulse s7-ready-ro s8-masked s9-echo s9-id1"
 GUESTCASES="g-probe-spi3-w g-probe-pinap-w g-probe-nub-w g-poll-nub-w g-poll-spi3-w g-poll-pinap-w g-irq-all g-fdt-off g-fdt-probe g-fdt-poll g-stress"
 SELF="self-default self-depth8 self-depth32 self-nopop self-stuck self-xmodem self-modbus self-ready-high self-silent-boot self-strict self-slow self-boot8"
 CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,6p "$0"; exit 2; }
@@ -145,6 +146,7 @@ case "$CASE" in
     s6-xmodem)      VAR="HF-75=xmodem"; JUDGE=crcboot ;;
     s6-modbus)      VAR="HF-75=modbus"; JUDGE=crcboot ;;
     s7-ready-high)  VAR="HF-73=active-high"; JUDGE=ends ;;
+    s7-enable-pulse) JUDGE=enablepulse ;;
     s7-ready-ro)    JUDGE=normal_nubro ;;
     s8-masked)      JUDGE=normal_irq0 ;;
     s9-echo)        JUDGE=echo ;;
@@ -337,7 +339,7 @@ normal_checks() {
     [ "$(dev boot)" -ge 1 ] 2>/dev/null || verdict FAIL "no boot packet was sent"
     [ "$(dev requests)" -ge 3 ] 2>/dev/null || verdict FAIL "fewer than 3 requests reached the device (requests=$(dev requests))"
     # a correct driver never overflows, underruns, reads short, writes short, loses a write, sends a bad crc, clocks without CS or reads an empty queue, and obeys every contract and time of the DTS/driver
-    for k in tx_overflow rx_underrun no_cs_xfers cs_viol_setup cs_viol_hold cs_viol_inactive viol_rwchg viol_cfg viol_clk viol_notready viol_req viol_enable; do
+    for k in tx_overflow rx_underrun no_cs_xfers cs_viol_setup cs_viol_hold cs_viol_inactive viol_rwchg viol_cfg viol_clk viol_notready viol_req; do
         [ "$(spi $k)" = 0 ] || verdict FAIL "$k=$(spi $k), expected 0 ($SUMMARY)"
     done
     for k in short_reads short_writes dropped bad_crc_rx empty_reads; do
@@ -396,7 +398,7 @@ case "$JUDGE" in
         [ "$JUDGE" = normal_nubro ] && { [ "$(pinnub)" = 0 ] || verdict FAIL "the firmware wrote pinctrl_nub $(pinnub) times (the ready pin must be read only)"; }
         [ "$JUDGE" = normal_irq0 ] && { [ "$(spi irq_rises)" = 0 ] || verdict FAIL "the SPI3 line rose $(spi irq_rises) times in poll mode"; }
         [ "$JUDGE" = echo ] && [ "$SHOT" = 1 ] && { [ -s "$RUN/screen-hold.png" ] || verdict FAIL "no screenshot (see $RUN/shot.log)"; }
-        N=" (all contract and chip select violation counters 0; ready pin reads without INPUT_ENABLE: $(grep -a "^WM1-PINNUB " "$ERR" | tail -1 | sed -n "s/.*reads_without_input_enable=\([0-9]*\).*/\1/p"), report only)"
+        N=" (enable pulse violations viol_enable=$(spi viol_enable): judged only by s7-enable-pulse; all other contract and chip select violation counters 0; ready pin reads without INPUT_ENABLE: $(grep -a "^WM1-PINNUB " "$ERR" | tail -1 | sed -n "s/.*reads_without_input_enable=\([0-9]*\).*/\1/p"), report only)"
         verdict PASS "poll run complete, echo '$(echo_letters)'; $SUMMARY$N" ;;
     finding_id1)
         common; reached
@@ -484,6 +486,10 @@ case "$JUDGE" in
         has "crc boot" || verdict FAIL "no 'crc boot' line (see $LOG); firmware lines: $(grep -a 'SPIKBD:' "$LOG" | head -3 | tr '\n' '|')"
         [ -z "$(echo_letters)" ] || verdict FAIL "key echo '$(echo_letters)' although the crc failed"
         verdict PASS "$(grep -aF 'crc boot' "$LOG" | head -1 | sed 's/^.*SPIKBD: //')" ;;
+    enablepulse)
+        common; reached
+        [ "$(spi viol_enable)" = 0 ] || verdict FAIL "FINDING: viol_enable=$(spi viol_enable): $(grep -a 'violation: enable low' "$ERR" | head -1 | sed 's/^WM1-SPIDEV //') (the firmware's low pulse of the power-on sequence, the writes at pinctrl_ap 0x30c are in qemu.err)"
+        verdict PASS "enable pin held low at least 5 ms" ;;
     timeout:*)
         W="${JUDGE#timeout:}"
         common; reached
