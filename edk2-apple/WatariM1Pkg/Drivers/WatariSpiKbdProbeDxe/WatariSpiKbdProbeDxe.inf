@@ -36,6 +36,7 @@
   ../../../../drivers/spi-hid/src/ctrl.c
   ../../../../drivers/spi-hid/src/ctrl_regmap.c
   ../../../../drivers/spi-hid/src/hid_desc.c
+  ../../../../drivers/spi-hid/src/hid_kbd.c
   ../../../../drivers/spi-hid/src/pin.c
   ../../../../drivers/spi-hid/src/pin_map.c
 
