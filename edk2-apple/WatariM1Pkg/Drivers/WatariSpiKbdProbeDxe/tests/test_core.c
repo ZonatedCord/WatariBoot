@@ -50,10 +50,17 @@ static const uint8_t KBD_DESC[] = {
     0x05,0x01,0x09,0x06,0xA1,0x01,0x05,0x07,0x19,0xE0,0x29,0xE7,0x15,0x00,0x25,0x01,0x75,0x01,0x95,0x08,0x81,0x02,0x95,0x01,0x75,0x08,
     0x81,0x01,0x95,0x05,0x75,0x01,0x05,0x08,0x19,0x01,0x29,0x05,0x91,0x02,0x95,0x01,0x75,0x03,0x91,0x01,0x95,0x06,0x75,0x08,0x15,0x00,
     0x25,0x65,0x05,0x07,0x19,0x00,0x29,0x65,0x81,0x00,0xC0 };
-/* the same keyboard with a Report ID: the boot layout is NOT confirmed */
+/* the same keyboard with Report ID 1: a 9-byte report, the layout comes from the descriptor */
 static const uint8_t KBD_DESC_ID[] = {
     0x05,0x01,0x09,0x06,0xA1,0x01,0x85,0x01,0x05,0x07,0x19,0xE0,0x29,0xE7,0x15,0x00,0x25,0x01,0x75,0x01,0x95,0x08,0x81,0x02,0x95,0x01,0x75,0x08,
     0x81,0x01,0x95,0x06,0x75,0x08,0x15,0x00,0x25,0x65,0x05,0x07,0x19,0x00,0x29,0x65,0x81,0x00,0xC0 };
+/* Report ID 1 plus an 8-bit vendor field after the keys (Apple-style extra bits such as Fn): 10 bytes */
+static const uint8_t KBD_DESC_ID_FN[] = {
+    0x05,0x01,0x09,0x06,0xA1,0x01,0x85,0x01,0x05,0x07,0x19,0xE0,0x29,0xE7,0x15,0x00,0x25,0x01,0x75,0x01,0x95,0x08,0x81,0x02,0x95,0x01,0x75,0x08,
+    0x81,0x01,0x95,0x06,0x75,0x08,0x15,0x00,0x25,0x65,0x05,0x07,0x19,0x00,0x29,0x65,0x81,0x00,0x06,0x00,0xFF,0x09,0x03,0x75,0x01,0x95,0x08,0x81,0x02,0xC0 };
+/* a keyboard collection that has modifiers but no key array: no layout */
+static const uint8_t KBD_DESC_NOARR[] = {
+    0x05,0x01,0x09,0x06,0xA1,0x01,0x05,0x07,0x19,0xE0,0x29,0xE7,0x15,0x00,0x25,0x01,0x75,0x01,0x95,0x08,0x81,0x02,0xC0 };
 static const uint8_t PTR_DESC[] = {
     0x05,0x01,0x09,0x02,0xA1,0x01,0x09,0x01,0xA1,0x00,0x05,0x09,0x19,0x01,0x29,0x03,0x15,0x00,0x25,0x01,0x95,0x03,0x75,0x01,0x81,0x02,
     0x95,0x01,0x75,0x05,0x81,0x03,0x05,0x01,0x09,0x30,0x09,0x31,0x15,0x81,0x25,0x7F,0x75,0x08,0x95,0x02,0x81,0x06,0xC0,0xC0 };
@@ -79,7 +86,16 @@ typedef struct fake {
      * the 200 us write-to-status delay is the wire profile's] */
     uint64_t cs_on_at, last_off_at, last_xfer_end, last_write_end;
     bool had_off, xfer_in_cs;
+    unsigned kid, kextra, noise;          /* key reports: Report ID (0 none), trailing bytes, other-ID report before each */
+    unsigned fast_pct;                    /* the host clock runs this many percent fast against the device's */
+    uint64_t enable_at; bool enable_seen; unsigned viol_enable;
     unsigned viol_setup, viol_hold, viol_inactive, viol_status_delay, viol_no_cs;
+    /* the waits the host asks for (stall_us arguments), each against its literal minimum + 10 % margin: setup 65 -> 72, hold 65 -> 72,
+     * write-to-status 200 -> 220, enable levels 5000/5000/50000 -> 5500/5500/55000 */
+    uint32_t last_stall, en_wait[4];
+    int en_pending;                       /* index of the enable event whose wait is not seen yet, -1 none */
+    bool setup_pending;
+    unsigned n_setup, bad_setup, n_hold, bad_hold, n_status, bad_status;
 } fake;
 
 static void q_push(fake *f, const uint8_t *p) { if (f->qn < QMAX) memcpy(f->q[f->qn++], p, 256); }
@@ -99,7 +115,13 @@ static wsh_err fb_enable(void *c, bool level)
 {
     fake *f = c;
 
+    if (f->enable_events < 4)
+        f->en_pending = (int)f->enable_events;
     f->enable_events++;
+    if (f->enable_seen && !f->stuck_clock && f->now - f->enable_at < 5000)   /* every enable level before the last holds at least 5 ms */
+        f->viol_enable++;
+    f->enable_seen = true;
+    f->enable_at = f->now;
     if (!level)
         f->was_low = true;
     if (level && f->was_low) {            /* rising edge after a low pulse: the device restarts and sends its boot packet */
@@ -127,11 +149,16 @@ static wsh_err fb_cs(void *c, bool on)
         if (!f->stuck_clock && f->had_off && f->now - f->last_off_at < 250)
             f->viol_inactive++;
         f->cs_on_at = f->now;
+        f->setup_pending = true;
         f->xfer_in_cs = false;
         f->cs_on_calls++;
     } else {
         if (!f->stuck_clock && f->cs && f->xfer_in_cs && f->now - f->last_xfer_end < 65)
             f->viol_hold++;
+        if (f->cs && f->xfer_in_cs) {
+            f->n_hold++;
+            f->bad_hold += f->last_stall != 72;
+        }
         f->last_off_at = f->now;
         f->had_off = true;
         f->cs_off_calls++;
@@ -192,6 +219,10 @@ static wsh_err fb_xfer(void *c, const uint8_t *tx, uint8_t *rx, uint32_t len, ui
         f->viol_status_delay++;
         return WSH_E_TIMEOUT;
     }
+    if (rx && !tx && len == 4) {
+        f->n_status++;
+        f->bad_status += f->last_stall != 220;
+    }
     f->xfer_in_cs = true;
     f->last_xfer_end = f->now;
     if (tx && len == 256)
@@ -217,8 +248,23 @@ static wsh_err fb_xfer(void *c, const uint8_t *tx, uint8_t *rx, uint32_t len, ui
     return WSH_OK;
 }
 
-static uint64_t fb_now(void *c) { return ((fake *)c)->now; }
-static void fb_stall(void *c, uint32_t us) { fake *f = c; if (!f->stuck_clock) f->now += us; }
+static uint64_t fb_now(void *c) { fake *f = c; return f->now * (100 + f->fast_pct) / 100; }
+static void fb_stall(void *c, uint32_t us)
+{
+    fake *f = c;
+
+    f->last_stall = us;
+    if (f->en_pending >= 0) {
+        f->en_wait[f->en_pending] = us;
+        f->en_pending = -1;
+    }
+    if (f->setup_pending) {
+        f->setup_pending = false;
+        f->n_setup++;
+        f->bad_setup += us != 72;
+    }
+    if (!f->stuck_clock)         f->now += (uint64_t)us * 100 / (100 + f->fast_pct);
+}
 
 static spk_bus fake_bus(fake *f)
 {
@@ -229,15 +275,29 @@ static spk_bus fake_bus(fake *f)
 static void fake_init(fake *f)
 {
     memset(f, 0, sizeof *f);
+    f->en_pending = -1;
     f->kdesc = KBD_DESC;
     f->kdesc_len = sizeof KBD_DESC;
 }
 
 static void key_report(fake *f, uint8_t mod, uint8_t k0)
 {
-    uint8_t rep[8] = { mod, 0, k0, 0, 0, 0, 0, 0 }, m[64], p[256];
-    unsigned n = mk_msg(m, 0x10, 0, 0, rep, 8);
+    uint8_t rep[16] = { 0 }, m[64], p[256];
+    unsigned n, o = 0;
 
+    if (f->noise) {                                    /* a report of another ID: must be shown raw and never decoded */
+        uint8_t other[3] = { 2, 0x00, 0x04 };
+
+        n = mk_msg(m, 0x10, 0, 0, other, 3);
+        mk_packet(p, 0x20, 0x01, m, n);
+        q_push(f, p);
+    }
+    if (f->kid)
+        rep[o++] = (uint8_t)f->kid;
+    rep[o] = mod;
+    rep[o + 2] = k0;
+    o += 8 + f->kextra;
+    n = mk_msg(m, 0x10, 0, 0, rep, o);
     mk_packet(p, 0x20, 0x01, m, n);
     q_push(f, p);
 }
@@ -454,7 +514,7 @@ static void t_full_discovery_and_typing(void)
     CHECK(has(&k, "SPIKBD: rx boot"));
     CHECK(idx(&k, "reset ok") < idx(&k, "disc boot ok") && idx(&k, "disc boot ok") < idx(&k, "desc kbd"));
     CHECK(f.cs == false && RUN.idle);
-    CHECK(f.viol_setup + f.viol_hold + f.viol_inactive + f.viol_status_delay + f.viol_no_cs == 0);
+    CHECK(f.viol_setup + f.viol_hold + f.viol_inactive + f.viol_status_delay + f.viol_no_cs + f.viol_enable == 0);
     CHECK(f.cs_on_calls >= 8);                         /* boot read + requests: many back-to-back transactions */
 }
 
@@ -531,24 +591,165 @@ static void t_typed_text(void)
     CHECK(RUN.rep[0] != 0);
 }
 
-static void t_report_id_descriptor_is_raw_only(void)
+/* The margin: a host clock 2 % fast (stalls and now_us both measured by it) must leave every minimum intact, enable pulses included. */
+static void t_fast_clock_no_violation(void)
 {
-    static const uint8_t keys[][2] = { { 0, 0x04 } };
+    static const uint8_t keys[][2] = { { 0, 0x04 }, { 0, 0x05 }, { 0, 0x29 } };
     cap k = { .n = 0 };
     spk_bus b;
     wsh_err e;
 
-    typing_setup(&TY, keys, 1);
-    TY.f.kdesc = KBD_DESC_ID;
-    TY.f.kdesc_len = sizeof KBD_DESC_ID;
+    CHECK(wsh_wait_min_us(5000) >= 5500 && wsh_wait_min_us(65) >= 72 && wsh_wait_min_us(0) == 0 && wsh_wait_min_us(3) == 4);
+    CHECK(wsh_wait_min_us(0xFFFFFFFFu) == 0xFFFFFFFFu);
+    typing_setup(&TY, keys, 3);
+    TY.f.fast_pct = 2;
     b = T_bus(&TY);
     spk_run_init(&RUN, sink, &k);
-    e = spk_session(&RUN, &b, 200000);
-    CHECK(e == WSH_OK);
+    e = spk_session(&RUN, &b, 2000000);
+    CHECK(e == WSH_OK && RUN.kbd_layout && RUN.nkeys == 3);
+    CHECK(TY.f.cs_on_calls > 12);
+    CHECK(TY.f.viol_setup + TY.f.viol_hold + TY.f.viol_inactive + TY.f.viol_status_delay + TY.f.viol_no_cs + TY.f.viol_enable == 0);
+}
+
+/* Report ID keyboards: the layout comes from the descriptor, the keys are decoded, other reports stay raw. */
+static void run_id_keyboard(const uint8_t *desc, unsigned dlen, unsigned extra, bool noise, cap *k)
+{
+    static const uint8_t keys[][2] = { { 0x02, 0x04 }, { 0, 0x05 }, { 0, 0x2c }, { 0, 0x29 }, { 0, 0x06 } };
+    spk_bus b;
+
+    typing_setup(&TY, keys, 5);
+    TY.f.kdesc = desc;
+    TY.f.kdesc_len = dlen;
+    TY.f.kid = 1;
+    TY.f.kextra = extra;
+    TY.f.noise = noise;
+    b = T_bus(&TY);
+    spk_run_init(&RUN, sink, k);
+    CHECK(spk_session(&RUN, &b, 5000000) == WSH_OK);
+}
+
+static void t_report_id_descriptor_decodes(void)
+{
+    cap k = { .n = 0 };
+
+    run_id_keyboard(KBD_DESC_ID, sizeof KBD_DESC_ID, 0, false, &k);
+    CHECK(RUN.kbd_layout && RUN.kl.report_id == 1 && RUN.kl.report_len == 9 && RUN.kl.key_off == 24);
+    CHECK(has(&k, "SPIKBD: key echo: layout from the descriptor: report id 1, length 9"));
+    CHECK(!has(&k, "raw bytes only"));
+    CHECK(!strcmp(RUN.typed, "Ab "));                          /* shift+a, b, space; Esc ends, 'c' is not read */
+    CHECK(RUN.nkeys == 4 && has(&k, "SPIKBD: key 0x04 A") && has(&k, "SPIKBD: key 0x29"));
+    CHECK(has(&k, "SPIKBD: report 01 02 00 04"));              /* the raw bytes are still printed */
+    CHECK(TY.f.viol_setup + TY.f.viol_hold + TY.f.viol_inactive + TY.f.viol_status_delay + TY.f.viol_no_cs + TY.f.viol_enable == 0);
+}
+
+static void t_report_id_vendor_bits_and_other_reports(void)
+{
+    cap k = { .n = 0 };
+
+    run_id_keyboard(KBD_DESC_ID_FN, sizeof KBD_DESC_ID_FN, 1, true, &k);   /* 10-byte reports, an ID 2 report before each */
+    CHECK(RUN.kbd_layout && RUN.kl.report_len == 10 && RUN.kl.key_count == 6);
+    CHECK(!strcmp(RUN.typed, "Ab ") && RUN.nkeys == 4);
+    CHECK(has(&k, "SPIKBD: report 02 00 04"));                 /* the other report is shown raw only: its 0x04 is not a key */
+    CHECK(RUN.nreports > 10);
+
+    /* a report of the right ID but a wrong length is ignored too (and stays raw) */
+    run_id_keyboard(KBD_DESC_ID_FN, sizeof KBD_DESC_ID_FN, 0, false, &k);   /* the device sends 9-byte reports against a 10-byte layout */
+    CHECK(RUN.kbd_layout && RUN.nkeys == 0 && RUN.typed[0] == 0 && RUN.nreports >= 1);
+}
+
+static void t_no_layout_is_raw_only(void)
+{
+    static const uint8_t keys[][2] = { { 0, 0x04 } };
+    cap k = { .n = 0 };
+    spk_bus b;
+
+    typing_setup(&TY, keys, 1);
+    TY.f.kdesc = KBD_DESC_NOARR;
+    TY.f.kdesc_len = sizeof KBD_DESC_NOARR;
+    b = T_bus(&TY);
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_session(&RUN, &b, 200000) == WSH_OK);
     CHECK(!RUN.kbd_layout);
     CHECK(has(&k, "layout not confirmed, raw bytes only"));
     CHECK(RUN.nreports >= 1 && RUN.nkeys == 0 && RUN.typed[0] == 0 && !has(&k, "SPIKBD: key 0x"));
     CHECK(has(&k, "SPIKBD: report "));
+}
+
+/* The exact waits: each minimum of the wire profile plus its 10 % margin reaches the bus (mutants: no margin, wrong percent). */
+static void t_waits_carry_the_margin(void)
+{
+    static const uint8_t keys[][2] = { { 0, 0x04 } };
+    cap k = { .n = 0 };
+    spk_bus b;
+
+    typing_setup(&TY, keys, 1);
+    b = T_bus(&TY);
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_session(&RUN, &b, 200000) == WSH_OK);
+    CHECK(TY.f.en_wait[0] == 5500 && TY.f.en_wait[1] == 5500 && TY.f.en_wait[2] == 55000);
+    CHECK(TY.f.n_setup > 12 && TY.f.bad_setup == 0);
+    CHECK(TY.f.n_hold > 12 && TY.f.bad_hold == 0);
+    CHECK(TY.f.n_status >= 6 && TY.f.bad_status == 0);
+}
+
+/* Key codes 0x01..0x03 (rollover, POST fail, undefined error) are errors, not keys, wherever they sit in the array. */
+static void t_error_codes_are_not_keys(void)
+{
+    static const uint8_t keys[][2] = { { 0, 0x01 }, { 0, 0x02 }, { 0, 0x03 }, { 0, 0x04 } };
+    cap k = { .n = 0 };
+    spk_bus b;
+
+    typing_setup(&TY, keys, 4);
+    b = T_bus(&TY);
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_session(&RUN, &b, 200000) == WSH_OK);
+    CHECK(RUN.nkeys == 1 && !strcmp(RUN.typed, "a"));
+    CHECK(!has(&k, "SPIKBD: key 0x01") && !has(&k, "SPIKBD: key 0x02") && !has(&k, "SPIKBD: key 0x03"));
+    CHECK(has(&k, "SPIKBD: key 0x04 a"));
+}
+
+static void t_split_report(void)
+{
+    wsh_hid_kbd_layout kl = { .report_id = 1, .mod_off = 8, .mod_count = 8, .key_off = 24, .key_size = 8, .key_count = 6, .report_len = 10 };
+    const uint8_t r[10] = { 1, 0x22, 0, 4, 5, 0, 0, 0, 0, 0x80 };
+    uint8_t m = 0, ks[6];
+
+    CHECK(spk_split_report(&kl, r, 10, &m, ks) && m == 0x22 && ks[0] == 4 && ks[1] == 5 && ks[5] == 0);
+    CHECK(!spk_split_report(&kl, r, 9, &m, ks));
+    uint8_t o[10] = { 2, 0x22, 0, 4, 5, 0, 0, 0, 0, 0 };
+    CHECK(!spk_split_report(&kl, o, 10, &m, ks));
+    kl.key_count = 7;
+    CHECK(!spk_split_report(&kl, r, 10, &m, ks));
+    CHECK(!spk_split_report(NULL, r, 10, &m, ks) && !spk_split_report(&kl, NULL, 10, &m, ks));
+
+    /* wrong report id, wrong length (shorter and longer), modifier byte at offset 8, key array at offset 24 */
+    kl.key_count = 6;
+    uint8_t w[10] = { 1, 0x05, 0, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0 };
+    memset(ks, 0xEE, sizeof ks);
+    CHECK(spk_split_report(&kl, w, 10, &m, ks) && m == 0x05 && ks[0] == 0x0a && ks[5] == 0x0f);
+    w[0] = 0;
+    CHECK(!spk_split_report(&kl, w, 10, &m, ks));
+    w[0] = 3;
+    CHECK(!spk_split_report(&kl, w, 10, &m, ks));
+    w[0] = 1;
+    CHECK(!spk_split_report(&kl, w, 11, &m, ks) && !spk_split_report(&kl, w, 9, &m, ks));
+    kl.report_id = 0;                    /* no Report ID: the first byte is data, any value */
+    kl.mod_off = 0;
+    kl.key_off = 16;
+    kl.report_len = 8;
+    const uint8_t nb[8] = { 0x81, 0, 4, 5, 6, 7, 8, 9 };
+    CHECK(spk_split_report(&kl, nb, 8, &m, ks) && m == 0x81 && ks[0] == 4 && ks[5] == 9);
+    kl.key_count = 2;                    /* fewer keys than six: the rest reads as none */
+    CHECK(spk_split_report(&kl, nb, 8, &m, ks) && ks[1] == 5 && ks[2] == 0 && ks[5] == 0);
+    kl.mod_off = 64;                     /* modifier byte outside the report */
+    CHECK(!spk_split_report(&kl, nb, 8, &m, ks));
+
+    /* the error codes pass through the split untouched (the decoder discards them) */
+    kl = (wsh_hid_kbd_layout){ .report_id = 1, .mod_off = 8, .mod_count = 8, .key_off = 24, .key_size = 8, .key_count = 6, .report_len = 10 };
+    const uint8_t er[10] = { 1, 0, 0, 1, 2, 3, 4, 0, 0, 0 };
+    uint8_t ks8[8] = { 0 }, prev[6] = { 0 }, out[6];
+    CHECK(spk_split_report(&kl, er, 10, &m, ks8 + 2) && ks8[2] == 1 && ks8[3] == 2 && ks8[4] == 3 && ks8[5] == 4);
+    CHECK(spk_new_keys(prev, ks8, 8, out) == 1 && out[0] == 4);
 }
 
 static void t_no_ready_times_out_in_bounded_time(void)
@@ -681,6 +882,18 @@ static void t_decoder(void)
     CHECK(spk_new_keys(prev, r1, 8, out) == 0);                      /* held keys are not new */
     CHECK(spk_new_keys(prev, r2, 8, out) == 1 && out[0] == 6);
     CHECK(spk_new_keys(prev, rr, 8, out) == 0);                      /* rollover error ignored */
+    for (uint8_t e = 1; e <= 3; e++) {                               /* rollover, POST fail, undefined error */
+        const uint8_t er[8] = { 0, 0, e, 0, 0, 0, 0, 0 };
+        uint8_t pv[6] = { 0 };
+
+        CHECK(spk_new_keys(pv, er, 8, out) == 0);
+    }
+    {
+        const uint8_t e4[8] = { 0, 0, 1, 2, 3, 4, 0, 0 };
+        uint8_t pv[6] = { 0 };
+
+        CHECK(spk_new_keys(pv, e4, 8, out) == 1 && out[0] == 4);
+    }
     CHECK(spk_new_keys(prev, r1, 7, out) == 0);                      /* too short: nothing, state reset */
     CHECK(spk_new_keys(prev, NULL, 0, out) == 0);
 }
@@ -843,7 +1056,13 @@ int main(void)
     RUNT(t_poll_real_libs_no_ready);
     RUNT(t_full_discovery_and_typing);
     RUNT(t_typed_text);
-    RUNT(t_report_id_descriptor_is_raw_only);
+    RUNT(t_fast_clock_no_violation);
+    RUNT(t_report_id_descriptor_decodes);
+    RUNT(t_report_id_vendor_bits_and_other_reports);
+    RUNT(t_no_layout_is_raw_only);
+    RUNT(t_split_report);
+    RUNT(t_waits_carry_the_margin);
+    RUNT(t_error_codes_are_not_keys);
     RUNT(t_no_ready_times_out_in_bounded_time);
     RUNT(t_bad_crc);
     RUNT(t_all_ones_bus);

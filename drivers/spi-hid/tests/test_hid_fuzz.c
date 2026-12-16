@@ -5,7 +5,7 @@
 #include "test_core_util.h"
 #include "wsh_hid.h"
 
-static uint32_t n_ok, n_bad;
+static uint32_t n_ok, n_bad, n_lay, n_unsup;
 
 /* The input sits in a buffer of exactly its size, so ASan sees any read past `len`. */
 static void one(const uint8_t *src, uint32_t len)
@@ -15,7 +15,29 @@ static void one(const uint8_t *src, uint32_t len)
 
     CHECK(d);
     memcpy(d, src, len);
+    wsh_hid_kbd_layout l;
     wsh_err e = wsh_hid_desc_check(d, len, &s);
+    wsh_err el;
+
+    memset(&l, 0xAA, sizeof l);
+    el = wsh_hid_kbd_layout_find(d, len, &l);
+    if (el == WSH_OK) {                    /* every offset inside the report, byte aligned, id byte first */
+        uint32_t bits = l.report_len * 8u;
+
+        CHECK(e == WSH_OK && l.report_len >= 1 && l.report_len <= 0xFFFFu);
+        CHECK(l.mod_count == 8 && l.key_size == 8 && l.key_count >= 1);
+        CHECK(l.mod_off % 8 == 0 && l.key_off % 8 == 0);
+        CHECK(l.mod_off <= bits - 8 && l.key_off <= bits && l.key_count <= (bits - l.key_off) / 8);
+        CHECK(l.report_id == 0 || (l.mod_off >= 8 && l.key_off >= 8));
+        CHECK(l.mod_off + 8 <= l.key_off || l.key_off + 8 * l.key_count <= l.mod_off);   /* no overlap */
+        n_lay++;
+    } else {
+        CHECK((el == WSH_E_DESC) == (e == WSH_E_DESC) && (el == WSH_E_DESC || el == WSH_E_UNSUPPORTED));
+        CHECK(l.report_id == 0 && l.mod_off == 0 && l.mod_count == 0 && l.key_off == 0
+              && l.key_size == 0 && l.key_count == 0 && l.report_len == 0);
+        if (el == WSH_E_UNSUPPORTED)
+            n_unsup++;
+    }
     CHECK(e == WSH_OK || e == WSH_E_DESC);
     if (e == WSH_OK) {
         CHECK(s.n_top >= 1 && s.n_top <= WSH_HID_TOP_MAX);
@@ -68,7 +90,33 @@ int main(void)
         }
         one(d, len);
     }
-    CHECK(n_ok > 1000 && n_bad > 1000);
+    /* mutated keyboard descriptors: a layout must survive or fail closed, with offsets inside the report */
+    static const uint8_t base[2][64] = {
+        { 0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01,
+          0x95, 0x08, 0x81, 0x02, 0x95, 0x01, 0x75, 0x08, 0x81, 0x01, 0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x65,
+          0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00, 0xC0 },
+        { 0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, 0x01, 0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01,
+          0x75, 0x01, 0x95, 0x08, 0x81, 0x02, 0x95, 0x01, 0x75, 0x08, 0x81, 0x01, 0x95, 0x06, 0x75, 0x08, 0x15, 0x00,
+          0x25, 0x65, 0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00, 0xC0 },
+    };
+    static const uint32_t base_len[2] = { 45, 47 };
+    for (int i = 0; i < 300000; i++) {
+        uint32_t w = rnd(&s) & 1, len = base_len[w];
+        uint8_t m[64 + 16];
+
+        memcpy(m, base[w], len);
+        for (uint32_t k = rnd(&s) % 4; k; k--) {
+            uint32_t at = rnd(&s) % len;
+            if (rnd(&s) & 1)
+                m[at] ^= (uint8_t)(1u << (rnd(&s) % 8));
+            else
+                m[at] = (uint8_t)rnd(&s);
+        }
+        if (rnd(&s) % 8 == 0)
+            len = rnd(&s) % (len + 1);
+        one(m, len);
+    }
+    CHECK(n_ok > 1000 && n_bad > 1000 && n_lay > 1000 && n_unsup > 1000);
     printf("test_hid_fuzz: ok\n");
     return 0;
 }

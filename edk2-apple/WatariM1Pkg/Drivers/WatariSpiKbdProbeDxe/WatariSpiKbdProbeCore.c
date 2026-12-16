@@ -479,7 +479,7 @@ static wsh_err reset_pulse(spk_run *r, const spk_bus *b)
             fail(r, "reset", e);
             return e;
         }
-        b->stall_us(b->ctx, t->pwr[i].wait_us);
+        b->stall_us(b->ctx, wsh_wait_min_us(t->pwr[i].wait_us));   /* minimum plus margin */
     }
     spk_say(r, "reset ok");
     return WSH_OK;
@@ -519,12 +519,14 @@ static wsh_err cs_assert(spk_run *r, const spk_bus *b)
     if (r->cs_off_valid) {
         uint64_t since = b->now_us(b->ctx) - r->cs_off_at;
 
-        if (since < t->cs_inactive_us)
-            b->stall_us(b->ctx, (uint32_t)(t->cs_inactive_us - since));
+        uint32_t need = wsh_wait_min_us(t->cs_inactive_us);
+
+        if (since < need)
+            b->stall_us(b->ctx, (uint32_t)(need - since));
     }
     e = b->cs(b->ctx, true);
     if (e == WSH_OK)
-        b->stall_us(b->ctx, t->cs_setup_us);
+        b->stall_us(b->ctx, wsh_wait_min_us(t->cs_setup_us));
     return e;
 }
 
@@ -532,7 +534,7 @@ static wsh_err cs_release(spk_run *r, const spk_bus *b)
 {
     wsh_err e;
 
-    b->stall_us(b->ctx, wsh_wire_apple.timing.cs_hold_us);
+    b->stall_us(b->ctx, wsh_wait_min_us(wsh_wire_apple.timing.cs_hold_us));
     e = b->cs(b->ctx, false);
     r->cs_off_at = b->now_us(b->ctx);
     r->cs_off_valid = true;
@@ -548,7 +550,7 @@ static wsh_err send_packet(spk_run *r, const spk_bus *b, const wsh_action *a, ui
     if (e == WSH_OK)
         e = b->xfer(b->ctx, a->pkt, 0, wsh_wire_apple.pkt_size, SPK_XFER_TIMEOUT_US);
     if (e == WSH_OK) {
-        b->stall_us(b->ctx, wsh_wire_apple.timing.change_delay_us);
+        b->stall_us(b->ctx, wsh_wait_min_us(wsh_wire_apple.timing.change_delay_us));
         e = b->xfer(b->ctx, 0, status, 4, SPK_XFER_TIMEOUT_US);
     }
     e2 = cs_release(r, b);
@@ -664,8 +666,9 @@ static wsh_err discover(spk_run *r, const spk_bus *b, bool *have_kbd)
                 if (!*have_kbd && f->summary.n_top && f->summary.top[0].page == WSH_HID_PAGE_GENERIC_DESKTOP &&
                     f->summary.top[0].usage == WSH_HID_USAGE_KEYBOARD) {
                     *have_kbd = true;
-                    /* the 8-byte boot layout is assumed only when the descriptor says: no Report IDs, 8-byte input report */
-                    r->kbd_layout = !f->summary.uses_report_ids && f->summary.max_input_bytes == 8;
+                    /* the layout is taken from the descriptor (modifier bitmap + key array, report id, length): no guess */
+                    r->kbd_layout = wsh_hid_kbd_layout_find(f->desc, f->desc_len, &r->kl) == WSH_OK &&
+                                    r->kl.key_count <= SPK_KEYS_MAX;
                 }
             }
             if (act.result->status_bad) {
@@ -709,6 +712,20 @@ char spk_usage_char(uint8_t u, bool shift)
     return 0;
 }
 
+bool spk_split_report(const wsh_hid_kbd_layout *kl, const uint8_t *rep, uint32_t len, uint8_t *mods, uint8_t keys[6])
+{
+    if (!kl || !rep || !mods || !keys || kl->key_count > SPK_KEYS_MAX || len != kl->report_len)
+        return false;
+    if (kl->report_id != 0 && rep[0] != kl->report_id)
+        return false;
+    if (kl->mod_off / 8 >= len || kl->key_off / 8 + kl->key_count > len)
+        return false;
+    *mods = rep[kl->mod_off / 8];
+    for (unsigned i = 0; i < SPK_KEYS_MAX; i++)
+        keys[i] = i < kl->key_count ? rep[kl->key_off / 8 + i] : 0;
+    return true;
+}
+
 unsigned spk_new_keys(uint8_t prev[6], const uint8_t *rep, uint32_t len, uint8_t out[6])
 {
     unsigned n = 0;
@@ -722,7 +739,7 @@ unsigned spk_new_keys(uint8_t prev[6], const uint8_t *rep, uint32_t len, uint8_t
         uint8_t u = rep[2 + i];
         bool was = false;
 
-        if (u <= 1)                      /* 0 = none, 1 = rollover error */
+        if (u <= 3)                      /* 0 = none, 1 = rollover, 2 = POST fail, 3 = undefined error (HID Usage Tables, keyboard page) */
             continue;
         for (unsigned k = 0; k < 6; k++)
             if (prev[k] == u)
@@ -798,8 +815,22 @@ static wsh_err echo(spk_run *r, const spk_bus *b, uint32_t echo_us)
         fail(r, "input-init", e);
         return e;
     }
-    spk_say(r, r->kbd_layout ? "key echo: 8-byte boot layout confirmed by the descriptor"
-                             : "key echo: layout not confirmed, raw bytes only");
+    if (r->kbd_layout) {
+        ln_init(&l);
+        ln_s(&l, "key echo: layout from the descriptor: report id ");
+        ln_d(&l, r->kl.report_id);
+        ln_s(&l, ", length ");
+        ln_d(&l, r->kl.report_len);
+        ln_s(&l, ", modifiers at bit ");
+        ln_d(&l, r->kl.mod_off);
+        ln_s(&l, ", ");
+        ln_d(&l, r->kl.key_count);
+        ln_s(&l, " keys at bit ");
+        ln_d(&l, r->kl.key_off);
+        emit(r, &l);
+    } else {
+        spk_say(r, "key echo: layout not confirmed, raw bytes only");
+    }
     for (unsigned it = 0; it < SPK_ECHO_ITER_MAX && !esc; it++) {
         uint64_t now = b->now_us(b->ctx);
         bool a = false;
@@ -857,10 +888,12 @@ static wsh_err echo(spk_run *r, const spk_bus *b, uint32_t echo_us)
             }
             emit(r, &l);
         }
-        if (r->kbd_layout) {
+        uint8_t mods = 0, ks[8] = { 0 };
+
+        if (r->kbd_layout && spk_split_report(&r->kl, rep, len, &mods, ks + 2)) {   /* other reports: raw only */
             uint8_t nk[6];
-            bool shift = (rep[0] & 0x22) != 0;
-            unsigned n = spk_new_keys(prev, rep, len, nk);
+            bool shift = (mods & 0x22) != 0;
+            unsigned n = spk_new_keys(prev, ks, 8, nk);
 
             for (unsigned i = 0; i < n; i++) {
                 char c = spk_usage_char(nk[i], shift);

@@ -41,6 +41,31 @@ typedef struct wsh_hid_summary {
 wsh_err wsh_hid_desc_check(const uint8_t *d, uint32_t len, wsh_hid_summary *out);
 
 /*
+ * Keyboard input layout of one report descriptor. All offsets are in bits from the first byte of the
+ * report AS RECEIVED: when `report_id` is not 0, byte 0 is the Report ID and the fields start after it.
+ * mod: the modifier bitmap, usages E0..E7 of page 7 (1 bit each, `mod_count` = 8).
+ * key: the key array, usage page 7, `key_size` = 8 bits each, `key_count` entries.
+ * `report_len`: total bytes of the input report with that ID, the ID byte included when there is one.
+ */
+typedef struct wsh_hid_kbd_layout {
+    uint8_t  report_id;                  /* 0: the descriptor uses no Report ID */
+    uint32_t mod_off, mod_count;
+    uint32_t key_off, key_size, key_count;
+    uint32_t report_len;
+} wsh_hid_kbd_layout;
+
+/*
+ * Extract the keyboard input layout: exactly one modifier bitmap (page 7, usage range E0..E7, 8 x 1
+ * bit) and exactly one key array (page 7, array item, 8-bit elements, usage range covering 04..1D, logical
+ * minimum equal to the usage minimum), both in the input report of the same Report ID, both byte aligned
+ * and inside the report. HID 1.11, 6.2.2.4 (Input item flags), 6.2.2.7, 6.2.2.8; Appendix B.1.
+ * WSH_OK: `out` is filled. WSH_E_PARAM: null pointer. WSH_E_DESC: the descriptor is malformed
+ * (wsh_hid_desc_check fails). WSH_E_UNSUPPORTED: well formed but no unique layout as above (fail closed).
+ * On any error `out` is zeroed.
+ */
+wsh_err wsh_hid_kbd_layout_find(const uint8_t *d, uint32_t len, wsh_hid_kbd_layout *out);
+
+/*
  * Copy an input report for the virtual HID child. The report is unchanged; the byte `id` is
  * put in front when and only when the descriptor uses no Report IDs and the child needs one.
  * WSH_E_PARAM: null pointer, empty report, or `cap` too small (nothing written).
