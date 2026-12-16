@@ -3,7 +3,7 @@
 
 ## HANDOFF
 Session: end 08:50, last: no (session A of 2026-12-16, started 03:30; no lock was left by the previous one).
-**Now:** N-2 closing: independent review of d33cf12 + b15cfef running (only the nub row had been reviewed before). Next: N-1 core review (`origin/ralph/kbd-night-n1-core`), then N-4, N-5, N-9 keyboard part, N-6, N-7, N-8.
+**Now:** N-2 closing: independent review of d33cf12 + b15cfef **PASS** (no high/medium, 4 low). A Sonnet agent fixes the lows on branch `n2-close` and adds `el2/boot/run-spi-off.sh` (stage 2 byte-equal with `wel2.spi=off`); then merge, tick N-2. Next: N-1 core review (`origin/ralph/kbd-night-n1-core`), then N-4, N-5, N-9 keyboard part, N-6, N-7, N-8.
 
 **USB stick "BARTO" (Marco, 2026-12-15 evening):** plugged into the Mac for tests. Marco: it is empty, "puoi scriverci e fare quello che vuoi su BARTO", so writing, formatting and repartitioning it are allowed. Only BARTO: right before every write to a raw device, resolve the disk again from the volume name (`diskutil info /Volumes/BARTO`, external, USB, size as expected) and never reuse an old disk number, because Arthur and the Time Machine disk are plugged in too. If the name is gone after a format, stop unless the disk is identified beyond doubt. The keyboard tasks do not need it; track order is unchanged.
 
@@ -30,7 +30,7 @@ EULA: yes. Marco, 2026-12-14, in his session: "Sì, autorizzo" to accepting the 
 
 ## Log
 
-### 2026-12-16 03:45 · N-0, B-1, N-0b [x] (P-1b ticked in TASKS-g3prep)
+### 2026-12-16 03:32 · N-0, B-1, N-0b [x] (P-1b ticked in TASKS-g3prep)
 - N-0 (10dfcb4, review PASS on 2026-12-14): measured by Opus on 2bf056a, `build-chain` `__layer_end` = 0x15c000, limit 0x180000, **headroom 144 KB** with N-2 in the tree. A scratch copy with a 192 KB extra array fails to link with the headroom message. `make -C el2 test` green, `run-all.sh` 47/47 in both configs on 6cdce53. Two low review notes stay open: `stage1.c:635-641` (framebuffer map failure continues) and a stale count in `wel2_maps.h:27`. Re-check the headroom after B-3.
 - B-1: bundle `$WATARI_DATA/day6-usbhost-p1b/bundle` re-checked (`shasum -c` all OK, SHA256SUMS sha 42f2fb37...e6ce1), procedure `m3a-day6.md` names it and marks the old one "do not use"; bench G2 ALL PASS was on 2026-12-14.
 
