@@ -3,7 +3,7 @@
 
 ## HANDOFF
 Session: end 08:50, last: no (session A of 2026-12-16, started 03:30; no lock was left by the previous one).
-**Now:** N-0, N-0b, B-1, N-1, N-2 done. **N-4 started**, in two steps on branch `n4-edk2` (pushed as `ralph/kbd-night-n4`): step a = K-7 (platform lib, SSDT, checker), step b = K-8 (probe/reset/echo driver, `--spikbd` build flag, bundler guard). Then N-5, N-9 keyboard part, N-6, N-7, N-8.
+**Now:** N-0, N-0b, B-1, N-1, N-2 done. **N-4**: step a (K-7: platform lib, SSDT, checker, `--spikbd` flag) written, host tests and builds pass per its author, pushed as `ralph/kbd-night-n4` (3eb7684), not reviewed yet; step b (K-8: probe/reset/echo driver, bundler guard) in progress by the same author; then one review of both, merge, tick. Then N-5, N-9 keyboard part, N-6, N-7, N-8.
 
 **USB stick "BARTO" (Marco, 2026-12-15 evening):** plugged into the Mac for tests. Marco: it is empty, "puoi scriverci e fare quello che vuoi su BARTO", so writing, formatting and repartitioning it are allowed. Only BARTO: right before every write to a raw device, resolve the disk again from the volume name (`diskutil info /Volumes/BARTO`, external, USB, size as expected) and never reuse an old disk number, because Arthur and the Time Machine disk are plugged in too. If the name is gone after a format, stop unless the disk is identified beyond doubt. The keyboard tasks do not need it; track order is unchanged.
 
