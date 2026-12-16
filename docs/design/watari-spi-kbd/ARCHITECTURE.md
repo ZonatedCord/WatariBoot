@@ -187,7 +187,7 @@ sequenceDiagram
   alt ready asserted
     D->>C: cs(on), xfer(packet-size, tx idle bytes), cs(off)
     C-->>D: bytes or WSH_E_*
-    D->>K: wsh_pkt_decode, wsh_msg_feed
+    D->>K: wsh_input_feed (decode, reassemble keyboard fragments, wsh_input_report)
     K-->>D: input report {iface, id, bytes} or error
     D->>V: VhfReadReportSubmit(keyboard child)
   else not ready
