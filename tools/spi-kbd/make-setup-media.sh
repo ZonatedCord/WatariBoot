@@ -53,13 +53,22 @@ done
 [ -f "$IMAGE" ] || die "winram image not found: $IMAGE (tools/m3a/build-winram-image.sh)"
 IMAGE="$(cd "$(dirname "$IMAGE")" && pwd -P)/$(basename "$IMAGE")"
 if [ -n "$BCD" ]; then [ -f "$BCD" ] || die "--bcd file not found: $BCD"; fi
-case "$OUT" in /dev/*) die "--out must be a folder" ;; esac
-mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd -P)"
+# Validate --out lexically BEFORE creating anything (no symlink or ".." tricks, nothing is made outside the data folder).
+case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
+OUT="${OUT%/}"
+case "/$OUT/" in */../*|*/./*) die "--out must not contain . or .. components" ;; esac
 case "$OUT/" in "$WATARI_DATA"/*) ;; *) die "--out must be under \$WATARI_DATA ($WATARI_DATA)" ;; esac
+[ "$OUT" != "$WATARI_DATA" ] || die "--out must not be \$WATARI_DATA itself"
+case "$(basename "$OUT")" in setup-media*) ;; *) die "the last component of --out must start with 'setup-media' (e.g. \$WATARI_DATA/setup-media-n8)" ;; esac
 case "$OUT/" in "$REPO_ROOT"/*) die "refusing output inside the repo (Microsoft files must never land there)" ;; esac
 [ "$OUT/" != "$(dirname "$IMAGE")/" ] || die "--out is the folder of the original image; use a separate folder"
 COPY="$OUT/winram-spihid.img"
-if [ -n "$(ls -A "$OUT" 2>/dev/null)" ] && [ "$FORCE" != 1 ]; then die "$OUT is not empty (use --force)"; fi
+[ "$IMAGE" != "$COPY" ] || die "--image is the output copy path; use the original image"
+if [ "$DRY" != 1 ]; then
+    mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd -P)"; COPY="$OUT/winram-spihid.img"
+    case "$OUT/" in "$WATARI_DATA"/*) ;; *) die "--out resolves outside \$WATARI_DATA" ;; esac
+    if [ -n "$(ls -A "$OUT" 2>/dev/null)" ] && [ "$FORCE" != 1 ]; then die "$OUT is not empty (use --force)"; fi
+fi
 
 DRVNAME="WatariSpiHid"
 DRVDIR_ON_IMG="watari-drivers/$DRVNAME"
@@ -74,7 +83,7 @@ fi
 
 # ---- the answer-file fragment and the DISM fallback script (text we write ourselves) -----------------------------
 # The drive letter of the RAM disk inside WinPE is not known in advance [hypothesis]: list the usual candidates.
-mkfrag() {  # args: indent
+mkfrag() {  # no arguments; prints the windowsPE fragment
     local letters p
     echo '<settings pass="windowsPE">'
     echo '  <component name="Microsoft-Windows-PnpCustomizationsWinPE" processorArchitecture="arm64"'
@@ -99,7 +108,7 @@ cleanup() {
     if [ -n "$IMG_DEV" ]; then diskutil unmount "$MNT" >/dev/null 2>&1; hdiutil detach "$IMG_DEV" -force -quiet 2>/dev/null; fi
     rmdir "$MNT" 2>/dev/null
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 
 dev_of_image() {  # the /dev/diskN that hdiutil lists for exactly this file
     hdiutil info | awk -v want="$1" '
@@ -109,11 +118,13 @@ dev_of_image() {  # the /dev/diskN that hdiutil lists for exactly this file
 }
 out="$(hdiutil attach -imagekey diskimage-class=CRawDiskImage -nobrowse -nomount "$COPY")"
 dev="$(printf '%s\n' "$out" | awk 'NR==1{print $1}')"
+[[ "$dev" =~ ^/dev/disk[0-9]+$ ]] && IMG_DEV="$dev"   # from now on a failed check still detaches it
 real="$(dev_of_image "$COPY")"
 [[ "$real" =~ ^/dev/disk[0-9]+$ ]] || die "hdiutil does not list the copy as attached (attach said '$dev'); detach by hand"
 if [ "$dev" != "$real" ]; then hdiutil detach "$real" -force -quiet 2>/dev/null || true; die "device mismatch ($dev vs $real)"; fi
 diskutil info "$real" | grep -q "Protocol: *Disk Image" || { hdiutil detach "$real" -force -quiet 2>/dev/null || true; die "$real is not a disk image"; }
 IMG_DEV="$real"
+# last slice of the disk = the single FAT32 partition of a winram image (GPT/MBR); superfloppy has none
 part="$(diskutil list "$IMG_DEV" | awk -v d="${IMG_DEV#/dev/}" '$NF ~ "^"d"s[0-9]+$" {p=$NF} END{print p}')"
 [ -n "$part" ] || part="${IMG_DEV#/dev/}"      # superfloppy: the whole disk
 diskutil mount -mountPoint "$MNT" "/dev/$part" >/dev/null || die "cannot mount /dev/$part"
