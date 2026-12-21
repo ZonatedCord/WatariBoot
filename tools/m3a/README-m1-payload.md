@@ -24,8 +24,8 @@ Claims are marked **[verified: source]** or **[hypothesis]**; everything not yet
 | `monday.py` | the Monday runner for the Claude session on the host Mac (T16i): `preflight`, `rung <ID>` (the procedures' exact loader commands, automatic pre-jump checks, photo checklist, results file), `next`, `verdict`, `confirm`; see `docs/procedures/m3a-monday-runbook.md` |
 | `WATARI_M1_EFI.fd` | EDK2 for the M1 (`tools/build-edk2-m1.sh`, copied from `$WATARI_DATA/build-m1/`), the guest of rungs D0 and D2 (day 3) |
 | `WATARI_M1_EFI.fd.build.txt` | the firmware's build manifest (written by `tools/build-edk2-m1.sh`: model, bench, ramdisk stand-in, bgr8, tag, PCD, commit, SHA-256); `build-m1-payload.sh` refuses a bench, tagged, non-j293 or manifest-less firmware (`WATARI_M1_EFI_ALLOW_BENCH=1` for a bench bundle) |
-| `fdt_m1_dump` | prebuilt arm64 host tool (the layer's FDT parser), covered by `SHA256SUMS`; no compiler needed on the host |
-| `gfdt_dump` | prebuilt arm64 host tool (day 3): the layer's own guest-FDT builder (`el2/vgic/fdt_build.c`, E5) compiled for the host; from m1n1's prepared FDT it prints the guest FDT the layer would build (see "Day 3" below) |
+| `fdt_m1_dump` | prebuilt universal (arm64 + x86_64) host tool (the layer's FDT parser), covered by `SHA256SUMS`; no compiler needed on the host |
+| `gfdt_dump` | prebuilt universal (arm64 + x86_64) host tool (day 3): the layer's own guest-FDT builder (`el2/vgic/fdt_build.c`, E5) compiled for the host; from m1n1's prepared FDT it prints the guest FDT the layer would build (see "Day 3" below) |
 | `fdt-dump-src/` | the sources of both tools plus `build.sh`; the loader builds from it only if `xcode-select -p` succeeds, never otherwise (the `cc` shim can open the Command Line Tools installer) |
 | `winram/<image>`, `.sha256`, `.manifest.txt` | **only if built with `--winram`** (day 4, rung W1): the Windows RAM-disk image of `tools/m3a/build-winram-image.sh` and its sidecar. **Not in `SHA256SUMS`** (about 700 MiB): the loader hashes the image itself and compares it with the sidecar before any proxy call. May also be copied to the host separately (any path works for `--ramdisk`) |
 | `SHA256SUMS` | the loader refuses to run if any file differs (the `winram/` folder is outside it) |
@@ -35,6 +35,8 @@ repository, no network, nothing downloaded: Homebrew LLVM, `dtc` and the host `c
 picks another EDK2 image, `WATARI_NO_EDK2=1` builds a day-2 bundle without one. **BGR8 variant (H7, optional):** `tools/build-edk2-m1.sh --bgr8` builds `WATARI_M1_EFI-bgr8.fd`; it is not in the default bundle: build a second bundle with `WATARI_M1_EFI=<that file> build-m1-payload.sh <other DIR>` (the bundle lands in `<DIR>/bundle/`). **Windows image (T23b):** `build-m1-payload.sh --winram default <DIR>` (or `--winram <file>`; `default` = `$WATARI_DATA/winram/winram.img`) also copies the image and its sidecar into `<DIR>/bundle/winram/` and re-checks the copy against the sidecar; an image from inside the repository is refused.
 
 ## On the host Mac (zero footprint)
+
+The host may be an Apple Silicon or an Intel Mac: the two prebuilt tools are universal (arm64 + x86_64; minimum macOS 11.0 on arm64, 10.13 on x86_64), everything else is Python 3 (stdlib, plus m1n1's venv) and data. `python3 monday.py preflight` prints the host architecture and fails if a tool lacks it. Images and firmware "arm64" below are for the M1 target, not the host.
 
 Nothing is installed. The bundle lives in a temporary folder inside `~/WatariBoot-host/` (the day-1 folder, see
 `docs/procedures/m3a-day1-hardware.md` section 0) and is removed afterwards with `rm -rf`. The loader needs only the day-1

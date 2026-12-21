@@ -2,8 +2,16 @@
 # Keyboard night (2026-12-14/15): progress
 
 ## HANDOFF
-Session: end 13:40, last: yes (session B of 2026-12-16, started 08:55; session A was cut at 06:44, its stale lock was removed).
-**Now:** N-0 to N-5, B-1, N-0b done and merged. **Open: N-9, keyboard part** (bundles for G1b and G2 from a clean tree, G2/G3 procedure, keyboard block of the day plan), branch `n9-kbd`, pushed as `ralph/kbd-night-n9` if cut. Then N-6, N-7, N-8. QEMU with the keyboard model: `$WATARI_DATA/qemu-watari/work-n5.sparseimage`, after a reboot attach it at `/private/tmp/watari-qemu-n5`.
+Restarts: session 2 at 20:25 (end 01:15, not last; task watari-night-21dic-2), session 3 at 01:30 on 12-22 (end 07:30, last; watari-night-21dic-3). Session 1 started ~15:05 on 12-21, ends 20:15, not last. H-1 done. **Working now: N-9 keyboard part.** Weekly use at start: 17 %.
+**Night 2026-12-21/22 (planned by Opus on 2026-12-21 10:30, Marco's request):** session 1 is started by Marco (maybe before dinner); it schedules the restarts itself and notifies Marco (PROMPT, "Night 2026-12-21/22"). Night end: 07:30 on 2026-12-22. Order: A = H-1 (Intel host tools), N-9 keyboard part (exact next step below), N-9 USB part (rebuild/re-hash the day-6 USB bundles with the fixed bundler), H-2; B = U-1, H-3; C = N-6..N-8; D = U-3; Backlog. Weekly use at planning time: 16 %; stop restarting at 60 %. Tomorrow's host Mac: sister's Intel MacBook Air.
+Downloads 2026-12-21: yes. Marco, 2026-12-21: "Si autorizzo" (VS Build Tools and the WDK from Microsoft, in the build VM on Arthur, after the Time Machine check). Night end 07:30 confirmed for now ("poi vediamo alle 7:30 o più tardi").
+Session: closed early on 2026-12-16 at 09:40 at Marco's request (weekly usage 98 %). No `## Final summary` on purpose: the work resumes from here. The next session states its own end time.
+**Now:** N-0 to N-5, B-1, N-0b done and merged. **Open: N-9, keyboard part**, branch `ralph/kbd-night-n9` (c365c9c; local branch `n9-kbd`, worktree `.claude/worktrees/n9-kbd`), **not reviewed, not merged, not ticked**. Written there: the payload ships `ehw4.py` and preflight checks the keyboard tools; G1b procedure with the S2/S3 commands; new `m3a-spikbd-g2.md` (G2/G3, draft); new `m3a-day6-keyboard.md`; new place of the N-5 image in INSTALLED/uninstall (WIP). The author was stopped, its test results are unknown.
+
+**Next step, exactly:** (1) in that worktree: `python3 -I tools/m3a/test_*.py` one by one, uninstall dry-run (never `--yes`); (2) from the clean commit build the untagged firmwares `tools/build-edk2-m1.sh --bgr8 --spikbd`, `--bgr8 --spikbd --spikbd-words`, and `--bgr8 --spikbd-g2` with `WATARI_M1_SPIKBD_REFCLK_HZ=120000000 WATARI_M1_SPIKBD_BUS_HZ=8000000`; (3) bundles `$WATARI_DATA/day6-spikbd-g1b`, `-g1b-words`, `-g2` with `build-m1-payload.sh`, `shasum -c`, preflight (only HOSTDIR may fail), loader `--dry-run`; none of these builds or bundles exists yet; (4) hashes into `m3a-day6-keyboard.md`; (5) independent review of every command, then merge (N-9 is ticked only when its USB part is done too). Then N-6, N-7, N-8.
+
+**For N-6:** backup check passed on 2026-12-16 (Time Machine snapshot 08:40); repeat it before the first download. Nothing was downloaded.
+**QEMU with the keyboard model:** `$WATARI_DATA/qemu-watari/work-n5.sparseimage`, after a reboot `hdiutil attach` it at `/private/tmp/watari-qemu-n5`.
 
 **USB stick "BARTO" (Marco, 2026-12-15 evening):** plugged into the Mac for tests. Marco: it is empty, "puoi scriverci e fare quello che vuoi su BARTO", so writing, formatting and repartitioning it are allowed. Only BARTO: right before every write to a raw device, resolve the disk again from the volume name (`diskutil info /Volumes/BARTO`, external, USB, size as expected) and never reuse an old disk number, because Arthur and the Time Machine disk are plugged in too. If the name is gone after a format, stop unless the disk is identified beyond doubt. The keyboard tasks do not need it; track order is unchanged.
 
@@ -29,8 +37,9 @@ Note: `drivers/spi-hid` tests need the Homebrew clang (Apple cc + ASan hangs; th
 EULA: yes. Marco, 2026-12-14, in his session: "Sì, autorizzo" to accepting the licence terms of Visual Studio Build Tools and the WDK, to install them in the build VM on Arthur (only those, only from Microsoft, after the backup check).
 
 ## Log
+- 2026-12-21 15:23, H-1 done: f31099b (universal host tools, minos 10.13/11.0, preflight host-architecture line) + two doc fixes from review. Reviewer PASS; I re-ran tools/m3a tests after merge (all pass, fallback guard 38/38). Not tested: a real Intel Mac, m1n1/venv on x86_64. Every bundle built before today is arm64-only, minos 26.0: unusable on the Intel Air.
 
-### 2026-12-16 09:45 · N-5 [x]
+### 2026-12-16 09:29 · N-5 [x]
 - Firmware follow-up merged (4ce240f, 2f42cc1, d6fa8eb, on top of the reviewed 0082477): the missing tests and the small review fixes; diff read by Opus, 16 mutants killed per its author.
 - Run by Opus on the merged tree: `make -C drivers/spi-hid test`, probe tests 177, platform library 109, SSDT tests; `WM1_FW_TAG=n5g run-spi-kbd.sh all`: 50 cases, ALL PASS (`$WATARI_DATA/logs/kbd-n5g-all.log`), panel screenshot read: key codes, `typed watari boot`, `idle ok`, hold.
 - `run-usb-g2.sh all` ALL PASS with the G2 QEMU and with the N-5 QEMU (`kbd-n5g-usbg2*.log`). One earlier run stopped with "SOME FAILED" and no case: not explained for certain, probably its "one QEMU at a time" `pgrep -f` matching the shell that launched it with the QEMU path in the command line; the same run started from a plain shell passed.

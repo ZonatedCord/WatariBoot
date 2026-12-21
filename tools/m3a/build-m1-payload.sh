@@ -32,8 +32,8 @@
 #   hacr_probe.py        HACR_EL2[56] readback probe (writes only HACR_EL2 and restores it), rung HACR0 (docs/procedures/m3a-monday-runbook.md)
 #   monday.py            Monday runner (T16i): rung commands, automatic checks, results, gates (docs/procedures/m3a-monday-runbook.md)
 #   WATARI_M1_EFI.fd     EDK2 for the M1 (tools/build-edk2-m1.sh), copied from $WATARI_DATA/build-m1 (day 3: rungs D0, D2)
-#   fdt_m1_dump          prebuilt arm64 host tool (no cc needed on the host)
-#   gfdt_dump            prebuilt arm64 host tool: the guest FDT the layer would build from m1n1's prepared FDT (rung D0)
+#   fdt_m1_dump          prebuilt universal (arm64 + x86_64) host tool: Apple Silicon or Intel host, no cc needed on it
+#   gfdt_dump            prebuilt universal host tool: the guest FDT the layer would build from m1n1's prepared FDT (rung D0)
 #   fdt-dump-src/        the sources of both + build.sh (used only if the host has the Command Line Tools)
 # BGR8 variant: tools/build-edk2-m1.sh --bgr8 builds WATARI_M1_EFI-bgr8.fd; for a second bundle run this script with
 # WATARI_M1_EFI=<that file> and another DIR (it is copied under the name WATARI_M1_EFI.fd; the bundle lands in DIR/bundle).
@@ -49,6 +49,18 @@ LLVM="${LLVM:-/opt/homebrew/opt/llvm/bin}"
 BLOCK=$((32 * 1024 * 1024))
 
 die() { echo "build-m1-payload: $*" >&2; exit 1; }
+
+# The host Mac of the hardware day may be Intel or Apple Silicon, on an older macOS than this one. Without an explicit
+# minimum version cc targets this Mac's macOS, and dyld on an older host refuses to start the tool.
+HOST_ARCH_FLAGS=(-arch arm64 -arch x86_64 -Xarch_arm64 -mmacosx-version-min=11.0 -Xarch_x86_64 -mmacosx-version-min=10.13)
+# Fails unless the Mach-O file $1 has both slices.
+check_universal() {
+    local a
+    a=" $(lipo -archs "$1") " || die "lipo cannot read $1"
+    case "$a" in *" x86_64 "*) ;; *) die "$1 has no x86_64 slice (archs:$a)" ;; esac
+    case "$a" in *" arm64 "*) ;; *) die "$1 has no arm64 slice (archs:$a)" ;; esac
+    echo "  $(basename "$1"): archs$a"
+}
 
 DIR=""
 WINRAM=""
@@ -270,14 +282,16 @@ GFDT_SRCS="gfdt_dump.c fdt_m1.c fdt.c fb.c ram_map.c fdt_build.c maps.c pt.c"
     || die "fdt_m1_dump does not build from the bundle sources"
 (cd "$SRC" && cc -std=c11 -Wall -Wextra -O1 -I. $GFDT_SRCS -o "$WORK/gfdt_dump") \
     || die "gfdt_dump does not build from the bundle sources"
-(cd "$SRC" && cc -arch arm64 -std=c11 -O1 -I. $GFDT_SRCS -o "$OUT/gfdt_dump") \
-    || die "prebuilt gfdt_dump (arm64) does not build"
+(cd "$SRC" && cc "${HOST_ARCH_FLAGS[@]}" -std=c11 -O1 -I. $GFDT_SRCS -o "$OUT/gfdt_dump") \
+    || die "prebuilt gfdt_dump (universal) does not build"
 chmod 755 "$OUT/gfdt_dump"
+check_universal "$OUT/gfdt_dump"
 "$WORK/fdt_m1_dump" "$OUT/j293-minimal.dtb" > "$WORK/dtb-dump.txt"
-# prebuilt for the host (arm64 macOS): the host never has to run cc (the cc shim can open the CLT installer)
-(cd "$SRC" && cc -arch arm64 -std=c11 -O1 -I. $DUMP_SRCS -o "$OUT/fdt_m1_dump") \
-    || die "prebuilt fdt_m1_dump (arm64) does not build"
+# prebuilt for the host (universal macOS binary): the host never has to run cc (the cc shim can open the CLT installer)
+(cd "$SRC" && cc "${HOST_ARCH_FLAGS[@]}" -std=c11 -O1 -I. $DUMP_SRCS -o "$OUT/fdt_m1_dump") \
+    || die "prebuilt fdt_m1_dump (universal) does not build"
 chmod 755 "$OUT/fdt_m1_dump"
+check_universal "$OUT/fdt_m1_dump"
 grep -q '^platform m1' "$WORK/dtb-dump.txt" || die "the DTB is not recognised as an M1 tree"
 [ "$(grep -c '^cpu [0-9]' "$WORK/dtb-dump.txt")" = 8 ] || die "the DTB does not give 8 cpus"
 grep -q '^aic 0 base=0x23b100000' "$WORK/dtb-dump.txt" || die "AIC missing"
@@ -321,9 +335,9 @@ cat <<EOF
 
 Bundle ready: $OUT
 Manual steps for the hardware day (docs/procedures/m3a-day2-hardware.md, README-m1-payload.md):
-  1. Copy the bundle folder to the host Mac (Ciani's) into a temp folder inside ~/WatariBoot-host/ (zero footprint).
+  1. Copy the bundle folder to the host Mac into a temp folder inside ~/WatariBoot-host/ (zero footprint).
   2. The m1n1 checkout of day 1 must be there; point the loader at it: --m1n1 <m1n1>/proxyclient or env M1N1_DIR.
-  3. fdt_m1_dump is prebuilt (arm64) in the bundle; never run cc on the host without the Command Line Tools.
+  3. fdt_m1_dump and gfdt_dump are prebuilt (arm64 + x86_64) in the bundle; never run cc on the host without the Command Line Tools.
   4. python3 watari-load.py --rung L0 --dry-run first; then L1 ... L5, one rung at a time.
      Day 3 (EDK2): --rung D0 --edk2 WATARI_M1_EFI.fd (prepares, previews the guest FDT with gfdt_dump, no jump), then
      --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --go (docs/design/watari-edk2-m1/PLAN.md T13 H2-H8).
