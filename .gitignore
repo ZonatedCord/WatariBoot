@@ -27,6 +27,7 @@ build/
 build-chain/
 build-canary/
 build-canary-chain/
+build-usbg3-chain/
 out/
 *.o
 *.obj

@@ -706,8 +706,43 @@ static void t_fdt_bad_usb_input(void)
 	CHECK_EQ(usb_windows_gfdt_fill(&in.usb, NULL), -1);
 }
 
+/* watari-usb U-1: THIS binary is the production build (no WEL2_USB_G3_TEST). dma must be impossible in it, by every route. */
+static void t_production_refuses_dma(void)
+{
+	static const char *const lines[] = {
+		"wel2.usb=dma wel2.usb.gate=G3 wel2.usb.powered=0x7",
+		"wel2.usb.gate=G3 wel2.usb.powered=0x7 wel2.usb.ctl=1 wel2.usb=dma",
+		"wel2.usb=dma wel2.usb.gate=G3 wel2.usb.ctl=0 wel2.usb.powered=0x7 wel2.usb.dmatype=noncoherent",
+		"wel2.usb=dma", "wel2.usb.gate=G3",
+	};
+	struct wel2_usb_cfg c;
+	struct wel2_pt pt;
+	struct wel2_gfdt_usb out;
+
+	CHECK(!usb_windows_g3_build());
+	CHECK(usb_windows_g3_marker() == NULL);
+	for (unsigned i = 0; i < sizeof(lines) / sizeof(lines[0]); i++)
+		CHECK(usb_windows_parse(lines[i], &c) != NULL);
+	/* even a configuration that bypassed the parser maps nothing and gets no window read/write */
+	c = parse_ok("wel2.usb=probe wel2.usb.powered=0x7");
+	c.mode = WEL2_USB_DMA;
+	c.gate_g3 = true;
+	m1_tables(&pt, POOL);
+	CHECK_EQ(usb_windows_map(&pt, &c, NULL, NULL), WEL2_USB_E_MODE);
+	for (unsigned i = 0; i < WEL2_USB_NWIN; i++) {
+		CHECK(!usb_windows_is_rw(&c, usb_windows_table(0, i)));
+		CHECK(!wel2_pt_walk(&pt, usb_windows_table(0, i)->base, 0, NULL, 0));
+	}
+	/* host and probe carry no DMA type: their guest FDT blobs are unchanged */
+	c = parse_ok("wel2.usb=host wel2.usb.gate=G2 wel2.usb.powered=0x7");
+	CHECK_EQ(usb_windows_gfdt_fill(&out, &c), 0);
+	CHECK(out.dma_type == NULL);
+	parse_err("wel2.usb=host wel2.usb.gate=G2 wel2.usb.powered=0x7 wel2.usb.dmatype=coherent");
+}
+
 int main(void)
 {
+	RUN(t_production_refuses_dma);
 	RUN(t_parse_default_off);
 	RUN(t_parse_probe);
 	RUN(t_parse_host);

@@ -585,6 +585,13 @@ static void stage2_init(void)
         } else if (urc) {
             fatal_msg("wel2.usb: a window could not be mapped (alignment, inside guest RAM or beyond the IPA range)");
         }
+        if (usb_windows_g3_marker()) {          /* test build only: says so on every USB boot */
+            puts_("Watari EL2: ");
+            puts_(usb_windows_g3_marker());
+            puts_("\n");
+        }
+        if (g_usb.mode == WEL2_USB_DMA)
+            puts_("Watari EL2: USB dma mode: bypass, layer RAM reachable by DMA\n");
         puts_("Watari EL2: wel2.usb = ");
         puts_(usb_windows_mode_name(g_usb.mode));
         put_kv(", controller ", g_usb.ctl);

@@ -34,6 +34,11 @@ all: build/wel2.bin
 chain:
 	$(MAKE) OUT=build-chain XFLAGS=-DWEL2_CHAIN=1 PAYLOAD_OBJS= build-chain/wel2.bin
 
+# watari-usb G3 TEST image: the only build in which wel2.usb=dma (with wel2.usb.gate=G3) is accepted. Separate OUT (objects do not
+# depend on XFLAGS). Never the default, never part of a production bundle.
+chain-usbg3:
+	$(MAKE) OUT=build-usbg3-chain XFLAGS="-DWEL2_CHAIN=1 -DWEL2_USB_G3_TEST=1" PAYLOAD_OBJS= build-usbg3-chain/wel2.bin
+
 # U-22 bench image (wel2.canary.test=flip, el2/include/wel2_canary.h): the chain image plus the rodata bit-flip hook. Separate OUT:
 # objects do not depend on XFLAGS, so never mix it with build-chain/.
 chain-canary:
