@@ -119,7 +119,13 @@ Beyond 4.1, the classifier should decide on (the Python reference `wtag.py` does
 ### U-35 overlap test, host part (2026-12-21)
 - `el2/tests/test_usb_windows.c` (`t_windows_clear_of_ans_sart`, `t_overlap_checker_detects`) and `test_usb_windows_g3.c` (`t_g3_clear_of_ans_sart`): every window of the table (both controllers) and every selection in modes off/probe/host/dma (G3), all powered masks, is checked against the t8103 `ans`/`sart` ranges of the fixture `el2/tests/fx_t8103_adt.h`. The negative self-test feeds deliberately overlapping fake windows (exact, edge, straddling, a table row moved onto sart) and requires detection.
 - Fixture values (ans ASC 0x277400000/0x4000, ans NVMe 0x27bcc0000/0x40000, sart 0x27bc50000/0x10000) come from `tools/m3a/ehw2.py` and `test_ehw2.py` [verified: repo]; the cross-check against Asahi's t8103.dtsi was **not re-read** in this task [hypothesis].
-- Not done: the `wel2.usb.gate=G5` part of U-35 (needs the QEMU matrix); no layer code changed.
+- Not done: the QEMU matrix for the `wel2.usb.gate=G5` part (see below).
+
+### U-35 layer part: `wel2.usb.gate=G5` (2026-12-21): host tests pass, QEMU matrix pending
+- `el2/boot/usb_windows.c`: new token `wel2.usb.gate=G5`, new field `gate_g5` (`el2/include/wel2_usb.h`). It is accepted only in the G3 test build (`WEL2_USB_G3_TEST`), only with `wel2.usb=dma` and `wel2.usb.powered=0x7`; one gate token only; refused with host, probe, off or no mode. G5 gets the same windows as G3 (`dma_allowed()` covers both) [verified: source; the design gives G5 no other windows]. Every production build refuses `wel2.usb=dma` and `gate=G5` exactly as G3.
+- Tests: `test_usb_windows.c` (production: G5 lines refused, a G5 cfg that bypasses the parser maps nothing), `test_usb_windows_g3.c` `t_g5_parse_and_windows` (bad lines, same rw verdict and leaf attributes as G3 for every window, both controllers clear of the ans/sart fixture). `make -C el2 test` passes.
+- Image: `wel2.bin` 262248 bytes before and after, `__bss_end` 0x143ab0 before and after (no bss growth; the new bool sits in padding or an existing object) [verified: `make -C el2`].
+- Pending: `run-all.sh` QEMU matrix (Opus, later). `off` unchanged by construction (the off path returns before any gate is looked at) [hypothesis until the matrix runs].
 
 ## U-37: `tools/usb-install/write-image.py` (2026-12-21), host only, never run on a disk
 - Files: `tools/usb-install/write-image.py`, `test_write_image.py` (35 tests, `python3 -I`, pass; `test_make_scratch_image.py` 24 pass). `wtag.py` got one small refactor: `classify_fileobj(f, size)` (same logic as `classify(path)`, which now calls it) so the verdict is reused for an opened target, not duplicated.

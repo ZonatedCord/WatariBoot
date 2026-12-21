@@ -60,6 +60,7 @@ struct wel2_usb_cfg {
 	bool have_powered;
 	bool gate_g2;                      /* wel2.usb.gate=G2 was given (accepted only with mode host) */
 	bool gate_g3;                      /* wel2.usb.gate=G3 was given (test build only, accepted only with mode dma) */
+	bool gate_g5;                      /* wel2.usb.gate=G5 was given (test build only, accepted only with mode dma; same windows as G3) */
 	bool noncoherent;                  /* wel2.usb.dmatype=noncoherent (mode dma only) */
 };
 
