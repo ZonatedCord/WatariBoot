@@ -107,6 +107,19 @@ FIRM="$T/g3.fd" WATARI_M1_USBG3_OK=1 run
 WATARI_M1_USBG3_OK=1 run
 [ "$RC" = 0 ] && ! grep -qa "WEL2-USB-G3-TEST-BUILD" "$OUT/bundle/wel2-chain.bin" && ok "production firmware, even with the switch: production layer (no G3 marker)" || { bad "production bundle carries the G3 layer"; echo "$OUTTXT" | tail -3; }
 
+# 3d. watari-usb G5 U-33: the --usbboot firmware needs its own switch, is never a fallback, and its manifest (usbboot=1) reaches the bundle
+# unchanged (U-36 reads it there); a production manifest with usbboot=0 is bundled with usbboot=0.
+mkfd "$T/ub.fd" 13; mkman "$T/ub.fd" j293 0 0 1 "" "" 0 $C; echo "usbboot=1" >> "$T/ub.fd.build.txt"
+FIRM="$T/ub.fd" refuse "--usbboot firmware without WATARI_M1_USBBOOT_OK" "is a --usbboot TEST build"
+FIRM="$T/ub.fd" WATARI_M1_USBG3_OK=1 WATARI_M1_SPIKBD_OK=1 refuse "--usbboot firmware with other gates' switches" "is a --usbboot TEST build"
+mkfd "$T/fbub.fd" 14; mkman "$T/fbub.fd" j293-e4 0 0 1 e4 "" 0 $C; echo "usbboot=1" >> "$T/fbub.fd.build.txt"
+refuse "a --usbboot build as a fallback" "a --usbboot test build cannot be a fallback" --fallback-efi "e4=$T/fbub.fd"
+FIRM="$T/ub.fd" WATARI_M1_USBBOOT_OK=1 run
+[ "$RC" = 0 ] && echo "$OUTTXT" | grep -q "NOTE: --usbboot test firmware" && grep -qx "usbboot=1" "$OUT/bundle/WATARI_M1_EFI.fd.build.txt" && ! grep -qa "WEL2-USB-G3-TEST-BUILD" "$OUT/bundle/wel2-chain.bin" && ok "--usbboot firmware with the switch: bundled, manifest carries usbboot=1, production layer" || { bad "--usbboot bundle"; echo "$OUTTXT" | tail -3; }
+mkfd "$T/ub0.fd" 15; mkman "$T/ub0.fd" j293 0 0 1 "" "" 0 $C; echo "usbboot=0" >> "$T/ub0.fd.build.txt"
+FIRM="$T/ub0.fd" run
+[ "$RC" = 0 ] && grep -qx "usbboot=0" "$OUT/bundle/WATARI_M1_EFI.fd.build.txt" && ok "usbboot=0 firmware: bundled without any switch, manifest keeps usbboot=0" || { bad "usbboot=0 bundle"; echo "$OUTTXT" | tail -3; }
+
 # 4. the accepting run: both fallbacks declared; a full bundle
 run --fallback-efi "e4=$T/e4.fd" --fallback-efi "e1=$T/e1.fd"
 B="$OUT/bundle"

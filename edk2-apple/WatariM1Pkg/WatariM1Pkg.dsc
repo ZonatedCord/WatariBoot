@@ -25,6 +25,9 @@
 #                                    reader of the USB windows that `wel2.usb=probe` gives the guest (/watari-usb node). Reads only; never in production.
 #    -D WATARI_M1_USBHOST=TRUE       watari-usb gate G2 (TEST BUILD ONLY, tools/build-edk2-m1.sh --usbhost; not together with WATARI_M1_USBPROBE): add
 #                                    WatariDwc3HostDxe, WatariDwc3HostInit: DWC3 reset, PRTCAPDIR = host, wait HCH/CNR, read xHCI + ports. Never writes USBCMD.
+#    -D WATARI_M1_USBBOOT=TRUE       watari-usb G5 U-33 (TEST BUILD ONLY, tools/build-edk2-m1.sh --usbboot; not together with another test flag): add the disk guard
+#                                    WatariUsbDiskGuardDxe, the guarded mass-storage driver WatariUsbMassStorageDxe and the library class WatariDiskClassifyLib.
+#                                    The stock UsbMassStorageDxe is in no flavour. The USB stack and bring-up drivers of G5-PRD FR-3 come with U-34 and later.
 #    -D WATARI_M1_SPIKBD=TRUE        watari-spi-kbd K-7 (TEST BUILD ONLY, tools/build-edk2-m1.sh --spikbd; not together with WATARI_M1_USBPROBE / WATARI_M1_USBHOST): add
 #                                    WatariSpiKbdSsdtDxe, which installs the internal keyboard's SSDT when the /watari-spi-kbd node says poll or irq, and
 #                                    WatariSpiKbdProbeDxe (G1b read-only probe; with the G2 define also reset + discovery + key echo). Never in production yet.
@@ -56,6 +59,7 @@
   DEFINE WATARI_M1_USBPROBE      = FALSE
   DEFINE WATARI_M1_USBHOST       = FALSE
   DEFINE WATARI_M1_USB           = FALSE
+  DEFINE WATARI_M1_USBBOOT       = FALSE
   DEFINE WATARI_M1_SPIKBD        = FALSE
   DEFINE WATARI_M1_SPIKBD_G2     = FALSE
   DEFINE WATARI_M1_SPIKBD_WORDS_ALL = FALSE
@@ -112,6 +116,9 @@
 #
 ################################################################################
 [LibraryClasses.common]
+!if $(WATARI_M1_USBBOOT) == TRUE
+  WatariDiskClassifyLib|WatariM1Pkg/Library/WatariDiskClassifyLib/WatariDiskClassifyLib.inf
+!endif
   GptLib|MdeModulePkg/Library/GptLib/GptLib.inf
   DebugPrintErrorLevelLib|MdePkg/Library/BaseDebugPrintErrorLevelLib/BaseDebugPrintErrorLevelLib.inf
 
@@ -617,6 +624,10 @@
   MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf
   MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf
   WatariM1Pkg/Drivers/WatariUsbRoReadDxe/WatariUsbRoReadDxe.inf
+!endif
+!if $(WATARI_M1_USBBOOT) == TRUE
+  WatariM1Pkg/Drivers/WatariUsbDiskGuardDxe/WatariUsbDiskGuardDxe.inf
+  WatariM1Pkg/Drivers/WatariUsbMassStorageDxe/WatariUsbMassStorageDxe.inf
 !endif
 !if $(WATARI_M1_SPIKBD) == TRUE
   WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe/WatariSpiKbdSsdtDxe.inf

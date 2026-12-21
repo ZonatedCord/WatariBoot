@@ -145,6 +145,13 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
             LAYER_G3=" -DWEL2_USB_G3_TEST=1"
             echo "  NOTE: --usbg3 test firmware (gate G3: DART bypass, xHCI Run/Stop, reads the stick, no write command); the chain layer is the G3 test build"
         fi
+        # watari-usb G5 U-33: a --usbboot build (the disk guard and the guarded mass-storage driver) is a TEST firmware: only for the G5 gate, only on purpose.
+        # Its manifest (usbboot=1) is copied into the bundle as WATARI_M1_EFI.fd.build.txt; the loader reads that field (U-36: --gate G5 needs usbboot=1).
+        # An old manifest without the field counts as usbboot=0.
+        if [ "$(mval usbboot)" = 1 ]; then
+            [ "${WATARI_M1_USBBOOT_OK:-0}" = 1 ] || die "firmware is a --usbboot TEST build ($MANIFEST): it is for the G5 gate only (it carries the USB disk guard and a mass-storage driver); set WATARI_M1_USBBOOT_OK=1 to bundle it on purpose"
+            echo "  NOTE: --usbboot test firmware (gate G5: USB disk guard + guarded mass storage; manifest usbboot=1)"
+        fi
         # watari-spi-kbd K-8: a --spikbd build (WatariSpiKbdSsdtDxe + WatariSpiKbdProbeDxe) is a TEST firmware: only on a keyboard gate day, only on purpose.
         # A --spikbd-g2 build also WRITES to the enable pin and SPI3 with unmeasured register rows: it needs its own, second switch.
         if [ "$(mval spikbd)" = 1 ]; then
@@ -181,6 +188,7 @@ if [ "${#FALLBACKS[@]}" -gt 0 ]; then
         [ "$(fval usbprobe)" != 1 ] || die "--fallback-efi $fbn: a --usbprobe test build cannot be a fallback ($fbm)"
         [ "$(fval usbhost)" != 1 ] || die "--fallback-efi $fbn: a --usbhost test build cannot be a fallback ($fbm)"
         [ "$(fval usbg3)" != 1 ] || die "--fallback-efi $fbn: a --usbg3 test build cannot be a fallback ($fbm)"
+        [ "$(fval usbboot)" != 1 ] || die "--fallback-efi $fbn: a --usbboot test build cannot be a fallback ($fbm)"
         [ "$(fval spikbd)" != 1 ] || die "--fallback-efi $fbn: a --spikbd test build cannot be a fallback ($fbm)"
         [ "$(fval spikbd_g2)" != 1 ] || die "--fallback-efi $fbn: a --spikbd-g2 test build cannot be a fallback ($fbm)"
         [ "$(fval build_tag)" = "$fbn" ] || die "--fallback-efi $fbn: build tag is '$(fval build_tag)', expected '$fbn' ($fbm)"
