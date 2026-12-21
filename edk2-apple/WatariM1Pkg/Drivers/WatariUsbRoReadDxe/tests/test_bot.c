@@ -168,6 +168,12 @@ main (void)
   Sha ("", 0, 1, Hex);
   CHECK (!strcmp (Hex, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
 
+  CHECK (!strcmp (WubCoherencyVerdict (512, 512, 512, 512), "PASS"));
+  CHECK (!strcmp (WubCoherencyVerdict (512, 512, 448, 512), "FAIL"));
+  CHECK (!strcmp (WubCoherencyVerdict (512, 512, 512, 0), "FAIL"));
+  CHECK (!strcmp (WubCoherencyVerdict (512, 3, 2, 2), "NO-PATTERN"));      /* a stick without the pattern, random bytes */
+  CHECK (!strcmp (WubCoherencyVerdict (512, 0, 0, 0), "NO-PATTERN"));
+
   /* the opcode list: of all 256 operation codes exactly the five read ones build a CBW; every SCSI write opcode is refused */
   Allowed = 0;
   for (Op = 0; Op < 256; Op++) {

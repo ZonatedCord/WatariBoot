@@ -449,7 +449,7 @@ CoherencyProbe (
   IN UINT32   LastLba
   )
 {
-  UINTN  Cached55, CachedAa, Inval55, InvalAa;
+  UINTN  Reference55, Cached55, CachedAa, Inval55, InvalAa;
   int    Rc;
 
   if (LastLba < PATTERN_LBA) {
@@ -457,9 +457,20 @@ CoherencyProbe (
     return;
   }
 
-  SetMem (Buffer, BlockSize, 0xAA);
-  MemoryFence ();
+  //
+  // What the block holds, from a clean buffer: without the 0x55 pattern the probe says nothing.
+  //
+  ZeroMem (Buffer, BlockSize);
+  WriteBackInvalidateDataCacheRange (Buffer, BlockSize);
   Rc = WubRead10 (Dev, PATTERN_LBA, 1, BlockSize, Buffer);
+  InvalidateDataCacheRange (Buffer, BlockSize);
+  Reference55 = CountByte (Buffer, BlockSize, 0x55);
+  if (Rc == WUB_OK) {
+    SetMem (Buffer, BlockSize, 0xAA);
+    MemoryFence ();
+    Rc = WubRead10 (Dev, PATTERN_LBA, 1, BlockSize, Buffer);
+  }
+
   if (Rc != WUB_OK) {
     Line ("USB: coherency FAIL read rc=%d", Rc);
     return;
@@ -477,7 +488,7 @@ CoherencyProbe (
     (INT32)CachedAa,
     (INT32)Inval55,
     (INT32)InvalAa,
-    ((Cached55 == BlockSize) && (Inval55 == BlockSize)) ? "PASS" : ((Cached55 + CachedAa + Inval55 == 0) ? "NO-PATTERN" : "FAIL")
+    WubCoherencyVerdict (BlockSize, (UINT32)Reference55, (UINT32)Cached55, (UINT32)Inval55)
     );
 }
 

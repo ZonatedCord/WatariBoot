@@ -266,6 +266,21 @@ WubRead10 (
   return WubCommand (Dev, Cdb, 10, Data, Blocks * BlockSize);
 }
 
+const char *
+WubCoherencyVerdict (
+  WUB_U32  BlockSize,
+  WUB_U32  Reference55,
+  WUB_U32  Cached55,
+  WUB_U32  Invalidated55
+  )
+{
+  if (Reference55 != BlockSize) {
+    return "NO-PATTERN";
+  }
+
+  return ((Cached55 == BlockSize) && (Invalidated55 == BlockSize)) ? "PASS" : "FAIL";
+}
+
 WUB_U32
 WubCrc32 (
   WUB_U32     Crc,

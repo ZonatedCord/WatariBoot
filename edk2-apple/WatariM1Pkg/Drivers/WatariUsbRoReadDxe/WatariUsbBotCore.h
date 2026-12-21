@@ -91,6 +91,10 @@ int WubReadCapacity (WUB_DEV *Dev, WUB_U32 *LastLba, WUB_U32 *BlockSize);
 /* READ(10) of Blocks blocks at Lba into Data (Blocks <= 65535). */
 int WubRead10 (WUB_DEV *Dev, WUB_U32 Lba, WUB_U32 Blocks, WUB_U32 BlockSize, void *Data);
 
+/* Coherency probe verdict (TEST-STRATEGY 8). Reference55 = 0x55 bytes of a plain read of the block; Cached55 / Invalidated55 = those of
+ * the probe read into a dirty buffer. A block that is not all 0x55 says nothing: NO-PATTERN, never FAIL. */
+const char *WubCoherencyVerdict (WUB_U32 BlockSize, WUB_U32 Reference55, WUB_U32 Cached55, WUB_U32 Invalidated55);
+
 WUB_U32 WubCrc32 (WUB_U32 Crc, const void *Data, WUB_U64 Length);   /* start with 0 */
 
 typedef struct {
