@@ -11,7 +11,7 @@ Sources: `m3a-day5-ciani.md` (sections 0, 1, 2, 4), `m3a-usb-g1b.md`, `docs/sess
 |---|---|---|
 | A | Time Machine backup finished **today**, confirmed by Marco in chat | 0 |
 | B | Marco's explicit **go of the day** for this procedure, and a separate go for **each jump** (steps 1, 3, 4) | 0 |
-| C | Bundles `day6b-j293`, `day6b-usbprobe`, `day6b-usbhost-p1b` (no `day6-*` folder without the `b`), `shasum -a 256 -c SHA256SUMS` OK on both Macs, `monday.py preflight` PASS on the host Mac, hashes equal to the table in section 0.4 | 20 min |
+| C | Bundles `day6b-j293`, `day6b-usbprobe`, `day6b-usbhost-p1b` (plus `day6b-usbg3` only if the optional G3 runs) (no `day6-*` folder without the `b`), `shasum -a 256 -c SHA256SUMS` OK on both Macs, `monday.py preflight` PASS on the host Mac, hashes equal to the table in section 0.4 | 20 min |
 | D | Disk "Arthur Fonzarelli" NOT connected to the M1; macOS booted once since the last forced power-off; brightness at maximum; camera ready; rung E PASS | 15 min |
 | 1 | The soak again: W2, 8 cores, 20 min | 1 h 15 |
 | 2 | G1 again: `ehw3.py --ctl 1`, then `--ctl 0` (read-only, no jump) | 40 min |
@@ -242,7 +242,7 @@ On the M1 read: GSNPSID `0x33313130` (day-5 value), `HCH=1 CNR=0`, `usbcmd=00000
 
 **What it does.** Reads the two DARTs; runs the G2 host init; sets the DART bypass; lets EDK2's xHCI and USB bus drivers run the controller (first `USBCMD` Run/Stop on the M1); waits up to 30 s for a mass-storage interface, also behind hubs; reads block 0, block 2048 and the first 64 MiB three times; disconnects the controller; holds the result 60 s; then the self-test **resets the Mac (expected, like G2)**. It sends no SCSI write command (opcodes `00 03 12 25 28` only) [verified: `WatariUsbRoReadDxe`; bench]. **Bench only:** the released firmware passed `g3-ok`, `g3-hubs`, `g3-noncoherent` and `g3-setbypass` on the QEMU M1-like model on 2026-12-21 with the G3 layer of the same sources (the bench build of the layer, not the bundle's binary). QEMU has no caches, only full-speed hubs and a model DART: nothing here is verified on the M1.
 
-**The device.** Marco's SanDisk Cruzer Blade 8 GB in the dock (two hubs in front of it), the dock in the **controller-1 port** used for G2, plugged before macOS and m1n1 boot and left there. Instead of the receiver, not together with it. **Take any SD card out of the dock** and plug nothing else into it. Whether the port powers the dock without the PD controller is [hypothesis].
+**The device.** Marco's SanDisk Cruzer Blade 8 GB in the dock (two hubs in front of it), the dock in the **controller-1 port** used for G2, plugged before macOS and m1n1 boot and left there. If macOS says at that boot that the disk is not readable (a prepared stick), choose **Ignore**, never Initialize. **macOS may mount an unprepared stick at that boot and write to it** (Spotlight and the like), so its bytes can then differ from a reference taken earlier: with an unprepared stick a mismatch with the Mac reference is **not** by itself a DMA failure; only a prepared stick gives a reliable comparison. Instead of the receiver, not together with it. **Take any SD card out of the dock** and plug nothing else into it. Whether the port powers the dock without the PD controller is [hypothesis].
 
 ```sh
 cd "$HOSTDIR/work/day6b-usbg3"
@@ -286,7 +286,7 @@ Dry run expected: `boot arguments: "... wel2.usb=dma wel2.usb.gate=G3 wel2.usb.c
 | `stop … NOT HALTED: POWER OFF` | it may still be doing DMA: see abort |
 | `g3 done` | the end; the 60 s hold follows |
 
-**PASS:** verdict `can-set-bypass` or `already-bypass`, vendor `0781`, `h1` = `h2` = `h3`, **equal to the Mac's reference**, `coherency PASS`, `err=00000000` pre and post, `stop … halted`, `g3 done`. Without the reference and the pattern (below) the most it can show is: DMA works through the bypass, the dock's hubs enumerate, three reads of 64 MiB agree with each other. It does **not** show that the bytes are right (an error that repeats identically stays hidden) nor anything about coherency (`NO-PATTERN`); G3c is then not passed. Unequal `h1`/`h2`/`h3`, or a difference from the Mac: stop; a second run with `--usb-dma-type noncoherent` only on a new power cycle with Marco's go.
+**PASS:** verdict `can-set-bypass` or `already-bypass`, vendor `0781`, `h1` = `h2` = `h3`, **equal to the Mac's reference**, `coherency PASS`, `err=00000000` pre and post, `stop … halted`, `g3 done`. Without the reference and the pattern (below) the most it can show is: DMA works through the bypass, the dock's hubs enumerate, three reads of 64 MiB agree with each other. It does **not** show that the bytes are right (an error that repeats identically stays hidden) nor anything about coherency (`NO-PATTERN`); G3c is then not passed. With a prepared stick `coherency NO-PATTERN` means block 2048 did not read back as written: investigate it. Unequal `h1`/`h2`/`h3`, or a difference from the Mac (prepared stick): stop; a second run with `--usb-dma-type noncoherent` only on a new power cycle with Marco's go.
 
 **Abort (in addition to section 5).**
 - `NOT HALTED`, or `bypass set` on screen and the `stop` line never appears, or the screen freezes: photograph, then **power off at once** (hold about 10 s). Do not wait for the reset.
