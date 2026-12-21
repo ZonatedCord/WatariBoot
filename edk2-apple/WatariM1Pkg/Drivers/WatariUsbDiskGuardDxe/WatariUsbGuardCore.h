@@ -100,6 +100,9 @@ void WgcGuardPrune (WGC_GUARD *G, const WDC_U64 *Keys, WDC_U32 N);
    decision already taken is returned unchanged. */
 WGC_STATE WgcGuardDecide (WGC_GUARD *G, int Settled);
 
+/* Latch a refusal now (e.g. the bus never settled); also revokes an approval. */
+void WgcGuardRefuse (WGC_GUARD *G, WGC_REASON R);
+
 /* True only in WgcApproved and only for exactly the approved identity. */
 int WgcGuardIsApproved (const WGC_GUARD *G, const WGC_IDENT *Ident);
 

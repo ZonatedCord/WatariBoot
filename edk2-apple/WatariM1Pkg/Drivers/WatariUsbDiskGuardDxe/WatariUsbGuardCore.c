@@ -265,6 +265,11 @@ WGC_STATE WgcGuardDecide (WGC_GUARD *G, int Settled)
   return G->State;
 }
 
+void WgcGuardRefuse (WGC_GUARD *G, WGC_REASON R)
+{
+  Late (G, R);
+}
+
 int WgcGuardIsApproved (const WGC_GUARD *G, const WGC_IDENT *Ident)
 {
   return G != 0 && G->State == WgcApproved && WgcIdentEqual (&G->Approved, Ident);

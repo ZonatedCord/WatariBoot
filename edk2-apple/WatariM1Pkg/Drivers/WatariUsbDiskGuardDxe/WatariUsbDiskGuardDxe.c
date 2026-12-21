@@ -223,15 +223,11 @@ Decide (
     Waited    += STEP_MS;
   }
 
-  S = WgcGuardDecide (&mGuard, mSettleMs >= SETTLE_MS);
-  if (S == WgcCollecting) {
-    WgcGuardDecide (&mGuard, 1);   /* never settled: take the decision on what is there, which refuses on any doubt */
-    S = mGuard.State == WgcApproved ? WgcRefused : mGuard.State;
-    if (mGuard.State == WgcApproved) {
-      WgcGuardRevoke (&mGuard, &mGuard.Approved);   /* an approval reached without a settled bus is not given */
-    }
+  if (mSettleMs < SETTLE_MS) {
+    WgcGuardRefuse (&mGuard, WgcrNotSettled);   /* the bus never settled: latch a refusal, never an approval */
   }
 
+  S = WgcGuardDecide (&mGuard, mSettleMs >= SETTLE_MS);
   if (S != WgcApproved) {
     Print (L"USB: disk REFUSED (%a)\n", WgcReasonName (mGuard.Reason));
     DEBUG ((DEBUG_ERROR, "USB: disk REFUSED (%a)\n", WgcReasonName (mGuard.Reason)));

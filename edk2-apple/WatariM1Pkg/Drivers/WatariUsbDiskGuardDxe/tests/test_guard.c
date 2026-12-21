@@ -200,6 +200,20 @@ static void t_zero_two_late (const char *Dir)
   CHECK (TryWrite (&A, 100) == WgcWriteProtected && A.Dev.Writes == 0);
   Free (&A);
 
+  /* the bus never settled: a latched refusal, also over an approved unit */
+  RigOpen (&A, Dir, "good.img");
+  Report (&A, 1);
+  WgcGuardRefuse (&A.G, WgcrNotSettled);
+  CHECK (WgcGuardDecide (&A.G, 1) == WgcRefused && A.G.Reason == WgcrNotSettled);
+  CHECK (TryWrite (&A, 100) == WgcWriteProtected && A.Dev.Writes == 0);
+  Free (&A);
+  RigOpen (&A, Dir, "good.img");
+  Report (&A, 1);
+  WgcGuardDecide (&A.G, 1);
+  WgcGuardRefuse (&A.G, WgcrNotSettled);
+  CHECK (A.G.State == WgcRefused && TryWrite (&A, 100) == WgcWriteProtected && A.Dev.Writes == 0);
+  Free (&A);
+
   /* five devices: table full */
   RigOpen (&A, Dir, "good.img");
   { WDC_U64 K; for (K = 1; K <= 5; K++) WgcGuardInterface (&A.G, K, 0, WgcIfMass); }
