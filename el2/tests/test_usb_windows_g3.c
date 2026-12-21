@@ -231,11 +231,59 @@ static void t_g3_clear_of_ans_sart(void)
 	CHECK(fx_hits_ans_sart(0x27bcc0000ULL + 0x4000, 0x4000));       /* negative: an overlapping window is detected */
 }
 
+/* U-35: wel2.usb.gate=G5 in the test build: accepted only with dma + powered 0x7, same windows as G3, refused elsewhere. */
+static void t_g5_parse_and_windows(void)
+{
+	static const char *const bad[] = {
+		"wel2.usb=dma wel2.usb.gate=G5",                                    /* no power mask */
+		"wel2.usb=dma wel2.usb.gate=G5 wel2.usb.powered=0x6",
+		"wel2.usb=dma wel2.usb.gate=G5 wel2.usb.gate=G5 wel2.usb.powered=0x7",
+		"wel2.usb=dma wel2.usb.gate=G3 wel2.usb.gate=G5 wel2.usb.powered=0x7", /* two gates */
+		"wel2.usb=dma wel2.usb.gate=g5 wel2.usb.powered=0x7",
+		"wel2.usb=host wel2.usb.gate=G5 wel2.usb.powered=0x7",              /* G5 does not open host */
+		"wel2.usb=probe wel2.usb.gate=G5 wel2.usb.powered=0x7",
+		"wel2.usb=off wel2.usb.gate=G5", "wel2.usb.gate=G5",
+		"wel2.usb=dma wel2.usb.powered=0x7",
+	};
+	struct wel2_usb_cfg c3, c5;
+	struct wel2_pt pt3, pt5;
+	static uint8_t pool5[NTAB * 16384u] __attribute__((aligned(16384)));
+
+	for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+		parse_err(bad[i]);
+	c5 = parse_ok("wel2.usb=dma wel2.usb.gate=G5 wel2.usb.powered=0x7");
+	CHECK_EQ(c5.mode, WEL2_USB_DMA);
+	CHECK(c5.gate_g5 && !c5.gate_g3 && !c5.gate_g2);
+	c3 = parse_ok(G3);
+	CHECK(c3.gate_g3 && !c3.gate_g5);
+	/* same windows as G3: every window has the same read/write verdict and the same leaf attributes */
+	m1_tables(&pt3, POOL);
+	m1_tables(&pt5, pool5);
+	CHECK_EQ(usb_windows_map(&pt3, &c3, NULL, NULL), 0);
+	CHECK_EQ(usb_windows_map(&pt5, &c5, NULL, NULL), 0);
+	for (unsigned i = 0; i < WEL2_USB_NWIN; i++) {
+		const struct wel2_usb_win *w = usb_windows_table(0, i);
+
+		CHECK_EQ(usb_windows_is_rw(&c5, w), usb_windows_is_rw(&c3, w));
+		CHECK_EQ(leaf(&pt5, w->base), leaf(&pt3, w->base));
+	}
+	/* U-35: the G5 selection (both controllers) is clear of the ans/sart fixture ranges, as G3 */
+	for (unsigned c = 0; c < 2; c++) {
+		char buf[128];
+		struct wel2_usb_cfg cfg;
+
+		snprintf(buf, sizeof(buf), "wel2.usb=dma wel2.usb.gate=G5 wel2.usb.ctl=%u wel2.usb.powered=0x7", c);
+		CHECK(usb_windows_parse(buf, &cfg) == NULL);
+		CHECK(!fx_cfg_hits(&cfg));
+	}
+}
+
 int main(void)
 {
 	RUN(t_g3_build_parse);
 	RUN(t_g3_maps_rw);
 	RUN(t_g3_fdt);
 	RUN(t_g3_clear_of_ans_sart);
+	RUN(t_g5_parse_and_windows);
 	TESTS_DONE();
 }

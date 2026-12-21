@@ -715,6 +715,9 @@ static void t_production_refuses_dma(void)
 		"wel2.usb.gate=G3 wel2.usb.powered=0x7 wel2.usb.ctl=1 wel2.usb=dma",
 		"wel2.usb=dma wel2.usb.gate=G3 wel2.usb.ctl=0 wel2.usb.powered=0x7 wel2.usb.dmatype=noncoherent",
 		"wel2.usb=dma", "wel2.usb.gate=G3",
+		"wel2.usb=dma wel2.usb.gate=G5 wel2.usb.powered=0x7",                 /* U-35: G5 is refused exactly like G3 */
+		"wel2.usb.gate=G5 wel2.usb.powered=0x7 wel2.usb.ctl=1 wel2.usb=dma",
+		"wel2.usb=host wel2.usb.gate=G5 wel2.usb.powered=0x7", "wel2.usb.gate=G5",
 	};
 	struct wel2_usb_cfg c;
 	struct wel2_pt pt;
@@ -730,6 +733,11 @@ static void t_production_refuses_dma(void)
 	c.gate_g3 = true;
 	m1_tables(&pt, POOL);
 	CHECK_EQ(usb_windows_map(&pt, &c, NULL, NULL), WEL2_USB_E_MODE);
+	c.gate_g3 = false;
+	c.gate_g5 = true;                                     /* U-35: same for a G5 cfg that bypassed the parser */
+	m1_tables(&pt, POOL);
+	CHECK_EQ(usb_windows_map(&pt, &c, NULL, NULL), WEL2_USB_E_MODE);
+	CHECK(strstr(parse_err("wel2.usb.gate=G5"), "G5"));
 	for (unsigned i = 0; i < WEL2_USB_NWIN; i++) {
 		CHECK(!usb_windows_is_rw(&c, usb_windows_table(0, i)));
 		CHECK(!wel2_pt_walk(&pt, usb_windows_table(0, i)->base, 0, NULL, 0));
