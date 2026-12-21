@@ -4,7 +4,7 @@
 # bench base win11.qcow2. The base and its firmware files are never written.
 # Usage: tools/spi-kbd/build-vm.sh create|start|stop|status
 # start: headless, HVF, user-mode network, monitor on $WATARI_DATA/run/build-vm-mon.sock
-# Env: BUILD_VM_MEM (default 4G), BUILD_VM_ISO (optional CD image to attach).
+# Env: BUILD_VM_MEM (default 4G), BUILD_VM_ISO, BUILD_VM_ISO2 (optional CD images to attach).
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../env.sh
@@ -33,10 +33,14 @@ start)
     [ -f "$DISK" ] || { echo "run 'create' first" >&2; exit 1; }
     rm -f "$MON"
     CD=()
-    if [ -n "${BUILD_VM_ISO:-}" ]; then
-        CD=(-drive if=none,id=cd1,format=raw,media=cdrom,readonly=on,file="$BUILD_VM_ISO"
-            -device usb-storage,bus=xhci.0,drive=cd1)
-    fi
+    n=0
+    for iso in "${BUILD_VM_ISO:-}" "${BUILD_VM_ISO2:-}"; do
+        n=$((n + 1))
+        [ -n "$iso" ] || continue
+        [ -f "$iso" ] || { echo "no such image: $iso" >&2; exit 1; }
+        CD+=(-drive if=none,id=cd$n,format=raw,media=cdrom,readonly=on,file="$iso"
+             -device usb-storage,bus=xhci.0,drive=cd$n)
+    done
     # NIC: which model Windows ARM64 drives with an inbox driver; see BUILD-ENV.md
     NIC="${BUILD_VM_NIC:--netdev user,id=n0 -device usb-net,netdev=n0,bus=xhci.0}"
     # shellcheck disable=SC2086
