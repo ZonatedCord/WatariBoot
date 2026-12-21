@@ -59,7 +59,9 @@ typedef struct _DEVICE_CONTEXT {
     UCHAR             Frame[WSH_MSG_MAX];      // report as submitted (bus lock)
 
     // ---- polling ----
-    WDFWAITLOCK       BusLock;                 // controller access: work item and (later) feature reports; never a DPC
+    // BusLock: controller access (work item, later feature reports); never a DPC. It is held across VhfDelete(.., TRUE) in D0Exit,
+    // so NO VHF callback may take it (deadlock).
+    WDFWAITLOCK       BusLock;
     WDFTIMER          PollTimer;               // DISPATCH level, only enqueues the work item
     WDFWORKITEM       PollWork;
     volatile LONG     Running;

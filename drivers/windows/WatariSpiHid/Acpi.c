@@ -72,6 +72,8 @@ static BOOLEAN AsProperty(_In_ PACPI_METHOD_ARGUMENT Pkg, _In_ PUCHAR End, _Inou
     val = ACPI_METHOD_NEXT_ARGUMENT(name);
     if (!ArgFits(val, dataEnd) || (PUCHAR)ACPI_METHOD_NEXT_ARGUMENT(val) != dataEnd)
         return FALSE;                                   // not exactly two elements
+    if (name->DataLength >= sizeof nameBuf)
+        return FALSE;                                   // a name that does not fit is rejected, never truncated
     CopyString(name, nameBuf, sizeof nameBuf);
     if (val->Type == ACPI_METHOD_ARGUMENT_STRING) {
         CopyString(val, strBuf, sizeof strBuf);

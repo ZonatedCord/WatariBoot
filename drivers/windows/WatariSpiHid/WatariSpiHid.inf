@@ -36,8 +36,8 @@ WatariSpiHid.sys
 AddReg=WatariSpiHid_Filter_AddReg
 
 [WatariSpiHid_Filter_AddReg]
-; REG_MULTI_SZ (0x00010000): vhf sits below this driver in the device stack
-HKR,,"LowerFilters",0x00010000,"vhf"
+; REG_MULTI_SZ append (0x00010008): vhf sits below this driver in the device stack
+HKR,,"LowerFilters",0x00010008,"vhf"
 
 [WatariSpiHid_Device.NT.Services]
 AddService=WatariSpiHid,%SPSVCINST_ASSOCSERVICE%,WatariSpiHid_Service

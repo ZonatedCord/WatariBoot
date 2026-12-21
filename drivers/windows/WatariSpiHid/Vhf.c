@@ -34,7 +34,7 @@ NTSTATUS WatariVhfStart(_In_ WDFDEVICE Device, _In_ PDEVICE_CONTEXT Ctx)
 
     VHF_CONFIG_INIT(&cfg, WdfDeviceWdmGetDeviceObject(Device), (USHORT)Ctx->KbdDescLen, Ctx->KbdDesc);
     cfg.VhfClientContext = Ctx;
-    cfg.VersionNumber = 1;
+    // VendorID and ProductID stay 0: placeholders, to be set when our own IDs are decided (never another company's vendor ID).
     cfg.EvtVhfAsyncOperationWriteReport = WatariEvtVhfRefuse;
     cfg.EvtVhfAsyncOperationGetFeature = WatariEvtVhfRefuse;
     cfg.EvtVhfAsyncOperationSetFeature = WatariEvtVhfRefuse;
@@ -101,7 +101,6 @@ NTSTATUS WatariPollCreate(_In_ WDFDEVICE Device, _In_ PDEVICE_CONTEXT Ctx)
     WDF_TIMER_CONFIG_INIT_PERIODIC(&tcfg, WatariEvtPollTimer, WSH_POLL_PERIOD_MS);
     tcfg.AutomaticSerialization = FALSE;
     tcfg.TolerableDelay = 0;
-    tcfg.UseHighResolutionTimer = TRUE;                        // [hypothesis: lets the 8 ms period hold; measured at G4]
     WDF_OBJECT_ATTRIBUTES_INIT(&attrs);
     attrs.ParentObject = Device;
     return WdfTimerCreate(&tcfg, &attrs, &Ctx->PollTimer);

@@ -13,7 +13,7 @@ static uint32_t IoRd32(void *c, uint64_t off)
 {
     const WSH_WINDOW *w = (const WSH_WINDOW *)c;
 
-    if (w == NULL || w->Base == NULL || (off & 3u) != 0 || off + 4u > (uint64_t)w->Length)
+    if (w == NULL || w->Base == NULL || (off & 3u) != 0 || w->Length < 4u || off > (uint64_t)w->Length - 4u)
         return 0xffffffffu;                                  // the libraries read all ones as "no answer"
     return READ_REGISTER_ULONG((PULONG)(w->Base + (SIZE_T)off));
 }
@@ -22,7 +22,7 @@ static void IoWr32(void *c, uint64_t off, uint32_t v)
 {
     const WSH_WINDOW *w = (const WSH_WINDOW *)c;
 
-    if (w == NULL || w->Base == NULL || (off & 3u) != 0 || off + 4u > (uint64_t)w->Length)
+    if (w == NULL || w->Base == NULL || (off & 3u) != 0 || w->Length < 4u || off > (uint64_t)w->Length - 4u)
         return;                                              // never written outside the mapped window
     WRITE_REGISTER_ULONG((PULONG)(w->Base + (SIZE_T)off), v);
 #if defined(_M_ARM64)
@@ -107,9 +107,8 @@ NTSTATUS WatariMapResources(_In_ PDEVICE_CONTEXT Ctx, _In_ WDFCMRESLIST Translat
                 WSH_LOG("resources: more than %u memory windows\n", WSH_NUM_WINDOWS);
                 return STATUS_DEVICE_CONFIGURATION_ERROR;
             }
-            if ((d->Flags & (CM_RESOURCE_MEMORY_LARGE_40 | CM_RESOURCE_MEMORY_LARGE_48 | CM_RESOURCE_MEMORY_LARGE_64)) != 0 ||
-                d->u.Memory.Length == 0) {
-                WSH_LOG("resources: window %lu has a large or empty length\n", Ctx->MemoryResources);
+            if (d->u.Memory.Length == 0) {
+                WSH_LOG("resources: window %lu has an empty length\n", Ctx->MemoryResources);
                 return STATUS_DEVICE_CONFIGURATION_ERROR;
             }
             Ctx->Win[Ctx->MemoryResources].Pa = d->u.Memory.Start;

@@ -46,6 +46,7 @@
     <ClCompile Include="Vhf.c" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The library list below must match drivers/spi-hid/src/*.c (make check-list in this folder compares them). -->
     <!-- portable code (glue and the three libraries; host-tested with clang -Wall -Wextra -Werror): MSVC warnings are shown, not fatal,
          until the first build shows which ones appear [hypothesis] -->
     <ClCompile Include="wshdrv_glue.c"><TreatWarningAsError>false</TreatWarningAsError></ClCompile>
