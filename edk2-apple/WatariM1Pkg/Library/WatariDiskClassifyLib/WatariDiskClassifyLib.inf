@@ -1,0 +1,22 @@
+## @file
+#  Watari Boot, watari-usb U-32: the pure disk classifier (library class WatariDiskClassifyLib). No allocation, no I/O of its own: it reads
+#  through a callback and has no write callback. Host tests: make -C Library/WatariDiskClassifyLib/tests test.
+#
+#  Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
+#  SPDX-License-Identifier: MIT
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WatariDiskClassifyLib
+  FILE_GUID                      = 5e8b3d14-92a7-4c60-b1f9-0d46e7a2c835
+  MODULE_TYPE                    = BASE
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = WatariDiskClassifyLib
+
+[Sources]
+  WatariDiskClassify.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  WatariM1Pkg/WatariM1Pkg.dec

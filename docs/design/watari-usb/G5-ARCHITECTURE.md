@@ -157,6 +157,7 @@ So the check is inside the mass-storage driver, **before Block I/O is installed*
 2. `WatariDiskClassify` decides. Any verdict but approved: **no Block I/O is installed**, so no disk, partition or file-system driver can bind.
 3. An approved disk gets Block I/O whose `WriteBlocks` and `WriteBlocksEx` return `EFI_WRITE_PROTECTED` until the final decision below. Both GPT copies are already valid, so `PartitionDxe` has nothing to repair.
 4. Final decision, by `WatariUsbDiskGuardDxe` before the SSDT and the boot: the xHCI is connected, the root ports are stable for a settle time (value from the bench, [hypothesis: 5 s or more]), and there is **exactly one USB device, a mass-storage device with exactly one unit, approved**. The RAM disk is not a USB device and is not counted. Zero, two or more, a hub, a unit with another verdict, or a device that appears after the decision: no SSDT, writes stay refused, no boot, one panel line `USB: disk REFUSED (<reason>)`, halt. There is no override.
+4a. **Write rule (U-32b review):** the unit gate re-reads LBA 1 (disk GUID) and checks size and block size before every write and revokes the approval on any difference. Firmware-side writes after approval (the U-38 write test) must therefore never touch GPT LBA 1 or the last LBA; there is no exemption.
 5. After `ExitBootServices` nothing checks a newly plugged device: hot-plug stays forbidden by the gate rules.
 
 ```c
