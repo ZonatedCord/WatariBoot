@@ -105,8 +105,8 @@ command -v ld.lld >/dev/null 2>&1 || export PATH="$LLVM:$PATH"
 command -v ld.lld >/dev/null 2>&1 || die "ld.lld not found"
 if command -v sha256sum >/dev/null 2>&1; then SHA() { sha256sum "$@"; }; else SHA() { shasum -a 256 "$@"; }; fi
 
-# watari-usb G3: set only by the guard below, when the firmware is a --usbg3 TEST build and WATARI_M1_USBG3_OK=1: then the chain layer
-# is built as the G3 test build (the only layer that accepts wel2.usb=dma). Every other bundle has the production layer.
+# watari-usb G3: set only by the guard below, when the firmware is a --usbg3 TEST build and WATARI_M1_USBG3_OK=1, or a --usbboot TEST
+# build and WATARI_M1_USBBOOT_OK=1 (issue 114: the G5 gate needs wel2.usb=dma): then the chain layer is built as the G3 test build (the only layer that accepts wel2.usb=dma). Every other bundle has the production layer.
 LAYER_G3=""
 # Hardware-firmware guard (T16e), run before any build so a wrong file fails at once.
 if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
@@ -150,7 +150,9 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
         # An old manifest without the field counts as usbboot=0.
         if [ "$(mval usbboot)" = 1 ]; then
             [ "${WATARI_M1_USBBOOT_OK:-0}" = 1 ] || die "firmware is a --usbboot TEST build ($MANIFEST): it is for the G5 gate only (it carries the USB disk guard and a mass-storage driver); set WATARI_M1_USBBOOT_OK=1 to bundle it on purpose"
-            echo "  NOTE: --usbboot test firmware (gate G5: USB disk guard + guarded mass storage; manifest usbboot=1)"
+            # Issue 114: the G5 gate runs the loader with --usb dma, which only the G3 test layer accepts; same layer as --usbg3.
+            LAYER_G3=" -DWEL2_USB_G3_TEST=1"
+            echo "  NOTE: --usbboot test firmware (gate G5: USB disk guard + guarded mass storage; manifest usbboot=1); the chain layer is the G3 test build"
         fi
         # watari-spi-kbd K-8: a --spikbd build (WatariSpiKbdSsdtDxe + WatariSpiKbdProbeDxe) is a TEST firmware: only on a keyboard gate day, only on purpose.
         # A --spikbd-g2 build also WRITES to the enable pin and SPI3 with unmeasured register rows: it needs its own, second switch.

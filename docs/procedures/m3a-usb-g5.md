@@ -16,7 +16,7 @@ Sources: `docs/design/watari-usb/G5-ARCHITECTURE.md` (4.1 guard, 4.2 tag, 4.3 wr
 | Needed | State | Blocks |
 |---|---|---|
 | Layer gate `wel2.usb.gate=G5` (U-35) | the loader already passes it and the test layer accepts it on branch `ralph/kbd-night-u35g5`; **pending its QEMU matrix** [verified: `tools/m3a/README.md`] | every `--gate G5` jump |
-| **A bundle with the G5-capable layer** | the bundler switches the chain layer to the test build (marker `WEL2-USB-G3-TEST-BUILD`) **only** for a `--usbg3` firmware; a `--usbboot` firmware gets the production layer [verified: `tools/m3a/build-m1-payload.sh` lines 141-153], so the loader would refuse `--usb dma` with it | step 6 on; **blocked until U-35 is merged and the bundler is changed** |
+| **A bundle with the G5-capable layer** | the bundler switches the chain layer to the test build (marker `WEL2-USB-G3-TEST-BUILD`) for a `--usbg3` firmware **and**, since issue 114, for a `--usbboot` firmware bundled with `WATARI_M1_USBBOOT_OK=1`; production firmware keeps the production layer [verified: `tools/m3a/build-m1-payload.sh`, `tools/m3a/test_fallback_guard.sh` section 3d] | step 6 on; **fixed (issue 114); blocked only until U-35 is merged** |
 | Boot-source policy (U-34), USB stack in the `--usbboot` build | the build today carries the guard and the guarded mass-storage driver only; "the USB stack and bring-up drivers follow with U-34 and later" [verified: `tools/build-edk2-m1.sh` header] | G5a, G5b firmware |
 | Write-test driver and coherency probe (U-38) | not done | **G5a** (also the Mac-side checksum recipe: no read-back command is given here; U-38 adds the reviewed one) |
 | Bench B guard cases (U-39), SSDT consuming the approval (U-40), interrupt rate (U-41) | not done | G5b |
@@ -35,7 +35,7 @@ What **can** be done today, with no device: sections 3 and 4 (build the scratch 
 6. Photos and videos: the rules of `m3a-day6.md` section 0b apply unchanged (one folder on the host, name with the time, list and hash before any power-off). Step names: `g5a`, `g5b`.
 7. No RAM post-mortem (`m1-dram-not-retained`): the evidence is the screen, the stopwatch video and the UART if present.
 
-## 3. Build (Marco's Mac, before the day) -- blocked until U-34, U-35 and the bundler change
+## 3. Build (Marco's Mac, before the day) -- blocked until U-34 and U-35
 ```sh
 source tools/env.sh
 tools/build-edk2-m1.sh --usbboot          # --usbboot: no other test flag, no --bench, no --ramdisk; writes ...-usbboot.fd with usbboot=1 in its manifest
@@ -89,7 +89,7 @@ python3 -I tools/usb-install/write-image.py "$WATARI_DATA/usb-g5/scratch.img" /d
 
 **Step 5.4: eject** the target (`diskutil eject` on the target, by hand), delete the image copy from the writing Mac, plug the stick into the M1's dock/port **before** the boot. If macOS on the M1 says the disk is not readable at that boot, choose **Ignore**, never Initialize [as `m3a-day6.md` 4b].
 
-## 6. G5a: write proof on the tagged scratch stick -- blocked until U-34, U-35, U-38 and the bundler change
+## 6. G5a: write proof on the tagged scratch stick -- blocked until U-34, U-35 and U-38
 Prerequisites: G2, G3 and G4 passed on the M1 on earlier days with Marco's yes, the DMA type and `_CCA`/`_CID` decided (U-50); Q5-7 and Q5-10 answered (**if Marco answers Q5-10 that G5a comes before G4, the prerequisites change: G4 drops out of this list and G5a runs right after G3; record his answer**); sections 2 to 5 done; a **fresh power cycle** (power off, macOS once, m1n1 again).
 
 **Copy the bundle to the host first:** `bundle/` of `$WATARI_DATA/m3a-payload-g5` goes (AirDrop or stick) to `$HOSTDIR/work/m3a-payload-g5` (as `m3a-day6.md` section 0.4), then `shasum -a 256 -c SHA256SUMS` again there.
