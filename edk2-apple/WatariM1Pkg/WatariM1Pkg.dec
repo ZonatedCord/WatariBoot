@@ -20,6 +20,9 @@
   WatariUsbPlatformLib|Include/Library/WatariUsbPlatformLib.h
 
   ## watari-usb U-32 (G5-ARCHITECTURE 4.1): the pure disk classifier (verdicts, tag, GPT checks); reads through a callback, cannot write.
+  ## watari-usb G5-FR-7: DART bypass + DWC3 host init + xHCI registration, shared by WatariUsbRoReadDxe (G3) and WatariDartDxe (--usbboot).
+  WatariUsbDmaBringupLib|Include/Library/WatariUsbDmaBringupLib.h
+
   WatariDiskClassifyLib|Include/Library/WatariDiskClassifyLib.h
 
   ## watari-spi-kbd K-7 (docs/design/watari-spi-kbd/ARCHITECTURE.md 3): node parser, MMIO ops, window mapper.

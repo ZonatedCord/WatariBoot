@@ -327,6 +327,8 @@
 [LibraryClasses.common.DXE_DRIVER]
   # watari-usb P-4c: built only when a module lists it in [LibraryClasses] (the --usbprobe / --usbhost test builds); a production build never does.
   WatariUsbPlatformLib|WatariM1Pkg/Library/WatariUsbPlatformLib/WatariUsbPlatformLib.inf
+  # watari-usb G5-FR-7: linked only by WatariUsbRoReadDxe (--usbg3) and WatariDartDxe (--usbboot).
+  WatariUsbDmaBringupLib|WatariM1Pkg/Library/WatariUsbDmaBringupLib/WatariUsbDmaBringupLib.inf
   # watari-usb G3 (--usbg3 test build only: nothing else lists these).
   NonDiscoverableDeviceRegistrationLib|MdeModulePkg/Library/NonDiscoverableDeviceRegistrationLib/NonDiscoverableDeviceRegistrationLib.inf
   UefiUsbLib|MdePkg/Library/UefiUsbLib/UefiUsbLib.inf
@@ -635,6 +637,8 @@
   WatariM1Pkg/Drivers/WatariUsbRoReadDxe/WatariUsbRoReadDxe.inf
 !endif
 !if $(WATARI_M1_USBBOOT) == TRUE
+  # G5-FR-7: DART bypass + DWC3 host init + xHCI registration (the G3 bring-up, shared lib); only with the layer's dma node.
+  WatariM1Pkg/Drivers/WatariDartDxe/WatariDartDxe.inf
   WatariM1Pkg/Drivers/WatariUsbDiskGuardDxe/WatariUsbDiskGuardDxe.inf
   WatariM1Pkg/Drivers/WatariUsbMassStorageDxe/WatariUsbMassStorageDxe.inf
   # U-40: the xHCI SSDT, installed only after the guard approved a disk. _CID (Q-3) and _CCA (Q-4) are REQUIRED build inputs: no default, the build stops without them.

@@ -1,0 +1,42 @@
+## @file
+#  Watari Boot, watari-usb G5-FR-7: WatariDartDxe, the `--usbboot` bring-up driver: DART bypass on both DARTs of the controller, DWC3
+#  host init, then the xHCI window registered as a NonDiscoverable device so that EDK2's XhciDxe / UsbBusDxe (same firmware) enumerate.
+#  Part of the firmware only with `-D WATARI_M1_USBBOOT=TRUE` (tools/build-edk2-m1.sh --usbboot). The code is the G3 bring-up, now in
+#  WatariUsbDmaBringupLib (shared with WatariUsbRoReadDxe). It acts only when the layer's node says `watari,mode` = "dma" (the layer
+#  emits it only with `wel2.usb=dma` + a gate token, `gate=G5` for this flavour); otherwise nothing is touched, no xHCI is registered.
+#
+#  Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WatariDartDxe
+  FILE_GUID                      = 9e4a17d3-b268-4f0c-85a1-3d7c20e6b9f8
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = WatariDartEntry
+
+[Sources]
+  WatariDartDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  WatariM1Pkg/WatariM1Pkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  WatariUsbDmaBringupLib
+  WatariUsbPlatformLib
+
+[Protocols]
+  gEdkiiNonDiscoverableDeviceProtocolGuid       ## PRODUCES
+  gFdtClientProtocolGuid                        ## CONSUMES
+
+[Depex]
+  gFdtClientProtocolGuid
