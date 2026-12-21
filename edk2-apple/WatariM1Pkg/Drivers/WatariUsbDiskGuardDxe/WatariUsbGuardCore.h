@@ -56,7 +56,9 @@ typedef enum {
   WgcrUnitVerdict,
   WgcrLateDevice,       /* a device (or interface) appeared after the decision */
   WgcrDeviceRemoved,
-  WgcrDeviceChanged     /* a unit found that its disk changed after the approval */
+  WgcrDeviceChanged,    /* a unit found that its disk changed after the approval */
+  WgcrMalformedPath,    /* a USB handle whose device path could not be parsed: never treated as the root hub */
+  WgcrKeyCollision      /* same 64-bit key, different path bytes */
 } WGC_REASON;
 
 typedef enum {
@@ -68,6 +70,8 @@ typedef enum {
 typedef struct {
   WDC_U8               Used;
   WDC_U64              Key;          /* opaque device key from the glue (device path without the interface node) */
+  WDC_U32              KeyPathLen;   /* the path bytes the key was made from (compared in full), 0 = none given */
+  WDC_U8               KeyPath[WGC_PATH_MAX];
   WDC_U32              MassMask;     /* interface numbers seen, by class */
   WDC_U32              HubMask;
   WDC_U32              OtherMask;
@@ -89,9 +93,13 @@ void WgcGuardInit (WGC_GUARD *G);
    revokes the approval (WgcrLateDevice). A full table refuses (WgcrTooManyDevices). */
 void WgcGuardInterface (WGC_GUARD *G, WDC_U64 Key, WDC_U32 IfNum, WGC_IF_CLASS Class);
 
+/* Same, with the path bytes the Key was made from: a known Key with other bytes (or a path longer than WGC_PATH_MAX) refuses. */
+void WgcGuardInterfaceP (WGC_GUARD *G, WDC_U64 Key, const WDC_U8 *KeyPath, WDC_U32 KeyPathLen, WDC_U32 IfNum, WGC_IF_CLASS Class);
+
 /* One disk unit of device Key was classified (called by the unit gate's owner). Units beyond the first only bump UnitCount. A unit
    that appears after the decision revokes the approval. Ident is read only when Verdict is DiskApproved. */
 void WgcGuardUnit (WGC_GUARD *G, WDC_U64 Key, WATARI_DISK_VERDICT Verdict, const WGC_IDENT *Ident);
+void WgcGuardUnitP (WGC_GUARD *G, WDC_U64 Key, const WDC_U8 *KeyPath, WDC_U32 KeyPathLen, WATARI_DISK_VERDICT Verdict, const WGC_IDENT *Ident);
 
 /* The caller scanned the bus: only the Keys[0..N-1] are present. A device that is gone is removed; after the decision that revokes. */
 void WgcGuardPrune (WGC_GUARD *G, const WDC_U64 *Keys, WDC_U32 N);
@@ -162,11 +170,13 @@ WgcUnitInit (
 /* May Block I/O be installed for this unit? Only an approved, not invalidated one. */
 int WgcUnitMayExpose (const WGC_UNIT *U);
 
-/* The only path to the device's write callback. CurTotalLba is what the device reports now (media size). */
+/* The only path to the device's write callback. CurTotalLba and CurBlockSize are what the device reports now; any difference from the
+   approved unit (size, or a block size other than the recorded one) invalidates the unit and the approval before anything is read. */
 WGC_WRITE_STATUS
 WgcUnitWrite (
   WGC_UNIT     *U,
   WDC_U64      CurTotalLba,
+  WDC_U32      CurBlockSize,
   WDC_U64      Lba,
   WDC_U32      Count,
   const void   *Buf

@@ -144,7 +144,7 @@ UsbMassGuardWrite (
     return EFI_INVALID_PARAMETER;
   }
 
-  switch (WgcUnitWrite (&UsbMass->GuardUnit, UsbMass->BlockIoMedia.LastBlock + 1, Lba, (UINT32)TotalBlock, Buffer)) {
+  switch (WgcUnitWrite (&UsbMass->GuardUnit, UsbMass->BlockIoMedia.LastBlock + 1, UsbMass->BlockIoMedia.BlockSize, Lba, (UINT32)TotalBlock, Buffer)) {
     case WgcWriteOk:
       return EFI_SUCCESS;
     case WgcWriteBadRange:

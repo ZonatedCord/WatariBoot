@@ -101,7 +101,7 @@ static void Report (RIG *R, WDC_U64 Key)
 static WGC_WRITE_STATUS TryWrite (RIG *R, WDC_U64 Lba)
 {
   memset (Block, 0xA5, sizeof Block);
-  return WgcUnitWrite (&R->Unit, R->Dev.Total, Lba, 2, Block);
+  return WgcUnitWrite (&R->Unit, R->Dev.Total, 512, Lba, 2, Block);
 }
 
 static void Free (RIG *R) { free (R->Dev.Data); }
@@ -129,9 +129,9 @@ static void t_no_write_before_approval (const char *Dir)
   CHECK (R.Dev.Writes == 1 && R.Dev.WLba[0] == 100 && R.Dev.WCount[0] == 2);
   CHECK (R.Dev.Data[100 * 512] == 0xA5 && R.Dev.Data[101 * 512 + 511] == 0xA5);
   /* range */
-  CHECK (WgcUnitWrite (&R.Unit, R.Dev.Total, R.Dev.Total - 1, 2, Block) == WgcWriteBadRange);
-  CHECK (WgcUnitWrite (&R.Unit, R.Dev.Total, 0xFFFFFFFFFFFFFFFFull, 1, Block) == WgcWriteBadRange);
-  CHECK (WgcUnitWrite (&R.Unit, R.Dev.Total, 5, 0, Block) == WgcWriteBadRange);
+  CHECK (WgcUnitWrite (&R.Unit, R.Dev.Total, 512, R.Dev.Total - 1, 2, Block) == WgcWriteBadRange);
+  CHECK (WgcUnitWrite (&R.Unit, R.Dev.Total, 512, 0xFFFFFFFFFFFFFFFFull, 1, Block) == WgcWriteBadRange);
+  CHECK (WgcUnitWrite (&R.Unit, R.Dev.Total, 512, 5, 0, Block) == WgcWriteBadRange);
   CHECK (R.Dev.Writes == 1);
   R.Dev.FailWrite = 1;
   CHECK (TryWrite (&R, 200) == WgcWriteDeviceError);
@@ -187,7 +187,7 @@ static void t_zero_two_late (const char *Dir)
   WgcGuardUnit (&A.G, 2, B.Unit.Verdict, &B.Unit.Ident);
   CHECK (WgcGuardDecide (&A.G, 1) == WgcRefused && A.G.Reason == WgcrTooManyDevices);
   CHECK (TryWrite (&A, 100) == WgcWriteProtected);
-  CHECK (WgcUnitWrite (&B.Unit, B.Dev.Total, 100, 2, Block) == WgcWriteProtected);
+  CHECK (WgcUnitWrite (&B.Unit, B.Dev.Total, 512, 100, 2, Block) == WgcWriteProtected);
   CHECK (A.Dev.Writes == 0 && B.Dev.Writes == 0);
   Free (&A); free (B.Dev.Data);
 
@@ -339,11 +339,11 @@ static void t_identity (const char *Dir)
   FakeOpen (&Other.Dev, Dir, "good.img");
   WgcUnitInit (&Other.Unit, FRead, FWrite, &Other.Dev, Other.Dev.Total, 512, PathB, sizeof PathB, ApproveGuard, RevokeGuard, &R.G, &gWork);
   CHECK (Other.Unit.Verdict == DiskApproved && !WgcGuardIsApproved (&R.G, &Other.Unit.Ident));
-  CHECK (WgcUnitWrite (&Other.Unit, Other.Dev.Total, 100, 2, Block) == WgcWriteProtected && Other.Dev.Writes == 0);
+  CHECK (WgcUnitWrite (&Other.Unit, Other.Dev.Total, 512, 100, 2, Block) == WgcWriteProtected && Other.Dev.Writes == 0);
   free (Other.Dev.Data);
 
   /* the size reported by the device changes: invalidated, guard revoked, and it stays so */
-  CHECK (WgcUnitWrite (&R.Unit, R.Dev.Total + 1, 100, 2, Block) == WgcWriteProtected);
+  CHECK (WgcUnitWrite (&R.Unit, R.Dev.Total + 1, 512, 100, 2, Block) == WgcWriteProtected);
   CHECK (R.Unit.Invalidated && !WgcUnitMayExpose (&R.Unit));
   CHECK (R.G.State == WgcRefused && R.G.Reason == WgcrDeviceChanged);
   CHECK (TryWrite (&R, 100) == WgcWriteProtected && R.Dev.Writes == 0);
@@ -375,6 +375,56 @@ static void t_identity (const char *Dir)
   Free (&R);
 }
 
+static void t_block_size_and_path (const char *Dir)
+{
+  RIG  R;
+  WDC_U64 K = 1;
+  static const WDC_U8 P1[] = { 1, 2, 3 }, P2[] = { 1, 2, 4 };
+
+  /* same LBA count, other block size: protected, invalidated, guard revoked, nothing read or written */
+  RigOpen (&R, Dir, "good.img");
+  Report (&R, 1);
+  WgcGuardDecide (&R.G, 1);
+  { int Reads = R.Dev.Reads;
+    CHECK (WgcUnitWrite (&R.Unit, R.Dev.Total, 4096, 100, 2, Block) == WgcWriteProtected);
+    CHECK (R.Dev.Reads == Reads); }
+  CHECK (R.Unit.Invalidated && R.G.State == WgcRefused && R.G.Reason == WgcrDeviceChanged);
+  CHECK (TryWrite (&R, 100) == WgcWriteProtected && R.Dev.Writes == 0);
+  Free (&R);
+  RigOpen (&R, Dir, "good.img");
+  Report (&R, 1);
+  WgcGuardDecide (&R.G, 1);
+  CHECK (WgcUnitWrite (&R.Unit, R.Dev.Total, 0, 100, 2, Block) == WgcWriteProtected && R.Dev.Writes == 0);
+  Free (&R);
+
+  /* key collision: same key, other path bytes; and malformed path arguments */
+  RigOpen (&R, Dir, "good.img");
+  WgcGuardInterfaceP (&R.G, K, P1, 3, 0, WgcIfMass);
+  WgcGuardInterfaceP (&R.G, K, P1, 3, 0, WgcIfMass);
+  CHECK (R.G.State == WgcCollecting);
+  WgcGuardInterfaceP (&R.G, K, P2, 3, 0, WgcIfMass);
+  CHECK (R.G.State == WgcRefused && R.G.Reason == WgcrKeyCollision);
+  Free (&R);
+  RigOpen (&R, Dir, "good.img");
+  WgcGuardInterfaceP (&R.G, K, P1, 3, 0, WgcIfMass);
+  WgcGuardUnitP (&R.G, K, P2, 3, DiskApproved, &R.Unit.Ident);
+  CHECK (R.G.State == WgcRefused && R.G.Reason == WgcrKeyCollision);
+  Free (&R);
+  RigOpen (&R, Dir, "good.img");
+  WgcGuardInterfaceP (&R.G, K, NULL, 5, 0, WgcIfMass);
+  CHECK (R.G.State == WgcRefused && R.G.Reason == WgcrMalformedPath);
+  Free (&R);
+  RigOpen (&R, Dir, "good.img");
+  WgcGuardInterfaceP (&R.G, K, P1, WGC_PATH_MAX + 1, 0, WgcIfMass);
+  CHECK (R.G.State == WgcRefused);
+  Free (&R);
+  RigOpen (&R, Dir, "good.img");
+  WgcGuardInterfaceP (&R.G, K, P1, 3, 0, WgcIfMass);
+  WgcGuardUnitP (&R.G, K, P1, 3, DiskApproved, &R.Unit.Ident);
+  CHECK (WgcGuardDecide (&R.G, 1) == WgcApproved);
+  Free (&R);
+}
+
 static void t_init_args (const char *Dir)
 {
   FAKE      D;
@@ -390,9 +440,9 @@ static void t_init_args (const char *Dir)
   CHECK (WgcUnitInit (&U, FRead, FWrite, &D, D.Total, 512, Long, 1, ApproveYes, NULL, NULL, NULL) != DiskApproved);
   /* a unit without a write callback or without an approval callback never writes */
   WgcUnitInit (&U, FRead, NULL, &D, D.Total, 512, Long, 1, ApproveYes, NULL, NULL, &gWork);
-  CHECK (WgcUnitWrite (&U, D.Total, 100, 1, Block) == WgcWriteProtected);
+  CHECK (WgcUnitWrite (&U, D.Total, 512, 100, 1, Block) == WgcWriteProtected);
   WgcUnitInit (&U, FRead, FWrite, &D, D.Total, 512, Long, 1, NULL, NULL, NULL, &gWork);
-  CHECK (WgcUnitWrite (&U, D.Total, 100, 1, Block) == WgcWriteProtected);
+  CHECK (WgcUnitWrite (&U, D.Total, 512, 100, 1, Block) == WgcWriteProtected);
   CHECK (D.Writes == 0 && D.OobReads == 0);
   /* read faults in classification: never approved */
   { int L; int Bad = 0;
@@ -416,6 +466,7 @@ int main (int Argc, char **Argv)
   t_zero_two_late (Dir);
   t_shapes (Dir);
   t_identity (Dir);
+  t_block_size_and_path (Dir);
   t_init_args (Dir);
   printf ("%d checks, %d failed\n", gChecks, gFail);
   return gFail ? 1 : 0;

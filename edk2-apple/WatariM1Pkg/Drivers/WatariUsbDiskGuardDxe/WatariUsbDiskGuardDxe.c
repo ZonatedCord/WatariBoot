@@ -42,48 +42,65 @@ STATIC BOOLEAN                            mApprovedInstalled;
 STATIC UINT64                             mSignature;
 STATIC UINTN                              mSettleMs;   /* ms the census has been unchanged (counted by Decide) */   /* census signature: changes whenever a device or interface appears or goes */
 
-/* FNV-1a over the device path up to the logical-unit node, interface numbers zeroed. Returns the interface number of the last USB node,
-   or -1 when the path has no USB node. */
+/* The device identity: the device path bytes up to the logical-unit node, interface numbers zeroed, copied to Bytes; Key is FNV-1a of
+   them (the core also compares the bytes in full). Returns the interface number of the last USB node, -1 for a well-formed path with no
+   USB node (the root hub), -2 for a malformed or oversize path: the caller must refuse, never treat that as the root hub. */
 STATIC
 INTN
 DeviceKey (
   IN  EFI_DEVICE_PATH_PROTOCOL  *Path,
-  OUT UINT64                    *Key
+  OUT UINT64                    *Key,
+  OUT UINT8                     *Bytes,
+  OUT UINT32                    *BytesLen
   )
 {
   UINT64  H = 0xcbf29ce484222325ULL;
   INTN    If = -1;
-  UINTN   I, Len;
-  UINT8   Node[256];
+  UINTN   I, Len, Total = 0, Nodes = 0;
 
-  while (Path != NULL && !IsDevicePathEnd (Path)) {
+  *BytesLen = 0;
+  if (Path == NULL) {
+    return -2;
+  }
+
+  while (!IsDevicePathEnd (Path)) {
     Len = DevicePathNodeLength (Path);
+    if (Len < sizeof (EFI_DEVICE_PATH_PROTOCOL) || ++Nodes > 64) {
+      return -2;
+    }
+
     if (DevicePathType (Path) == MESSAGING_DEVICE_PATH && DevicePathSubType (Path) == MSG_DEVICE_LOGICAL_UNIT_DP) {
       break;
     }
 
-    if (Len > sizeof Node) {
-      return -1;
+    if (Total + Len > WATARI_USB_DISK_PATH_MAX) {
+      return -2;
     }
 
-    CopyMem (Node, Path, Len);
-    if (DevicePathType (Path) == MESSAGING_DEVICE_PATH && DevicePathSubType (Path) == MSG_USB_DP && Len == sizeof (USB_DEVICE_PATH)) {
+    CopyMem (Bytes + Total, Path, Len);
+    if (DevicePathType (Path) == MESSAGING_DEVICE_PATH && DevicePathSubType (Path) == MSG_USB_DP) {
+      if (Len != sizeof (USB_DEVICE_PATH)) {
+        return -2;
+      }
+
       If = ((USB_DEVICE_PATH *)Path)->InterfaceNumber;
-      ((USB_DEVICE_PATH *)Node)->InterfaceNumber = 0;
+      ((USB_DEVICE_PATH *)(Bytes + Total))->InterfaceNumber = 0;
     }
 
-    for (I = 0; I < Len; I++) {
-      H = (H ^ Node[I]) * 0x100000001b3ULL;
-    }
-
-    Path = NextDevicePathNode (Path);
+    Total += Len;
+    Path   = NextDevicePathNode (Path);
   }
 
-  *Key = H;
+  for (I = 0; I < Total; I++) {
+    H = (H ^ Bytes[I]) * 0x100000001b3ULL;
+  }
+
+  *Key      = H;
+  *BytesLen = (UINT32)Total;
   return If;
 }
 
-/* Walk every UsbIo handle: record its interface, and tell the core which devices are still there. */
+/* Walk every UsbIo handle: record its interface, and tell the core which devices are still there. Call at TPL_CALLBACK. */
 STATIC
 VOID
 Scan (
@@ -93,6 +110,8 @@ Scan (
   EFI_HANDLE                 *H = NULL;
   UINTN                      N = 0, I, K = 0;
   UINT64                     Keys[MAX_HANDLES], Sig = 0, Key;
+  UINT8                      Bytes[WATARI_USB_DISK_PATH_MAX];
+  UINT32                     BytesLen;
   EFI_USB_IO_PROTOCOL        *UsbIo;
   EFI_DEVICE_PATH_PROTOCOL   *Path;
   EFI_USB_INTERFACE_DESCRIPTOR  Desc;
@@ -103,16 +122,29 @@ Scan (
     N = 0;
   }
 
+  if (N > MAX_HANDLES) {
+    WgcGuardRefuse (&mGuard, WgcrTooManyDevices);   /* never drop handles silently */
+    N = MAX_HANDLES;
+  }
+
   for (I = 0; I < N; I++) {
-    if (EFI_ERROR (gBS->HandleProtocol (H[I], &gEfiDevicePathProtocolGuid, (VOID **)&Path)) ||
-        EFI_ERROR (gBS->HandleProtocol (H[I], &gEfiUsbIoProtocolGuid, (VOID **)&UsbIo)))
-    {
+    if (EFI_ERROR (gBS->HandleProtocol (H[I], &gEfiUsbIoProtocolGuid, (VOID **)&UsbIo))) {
       continue;
     }
 
-    If = DeviceKey (Path, &Key);
+    if (EFI_ERROR (gBS->HandleProtocol (H[I], &gEfiDevicePathProtocolGuid, (VOID **)&Path))) {
+      WgcGuardRefuse (&mGuard, WgcrMalformedPath);   /* a USB interface without a device path: cannot be placed */
+      continue;
+    }
+
+    If = DeviceKey (Path, &Key, Bytes, &BytesLen);
+    if (If == -2) {
+      WgcGuardRefuse (&mGuard, WgcrMalformedPath);
+      continue;
+    }
+
     if (If < 0) {
-      continue;   /* the root hub */
+      continue;   /* the root hub: well-formed path, no USB node */
     }
 
     if (EFI_ERROR (UsbIo->UsbGetInterfaceDescriptor (UsbIo, &Desc))) {
@@ -121,11 +153,8 @@ Scan (
       Class = (Desc.InterfaceClass == USB_MASS_STORE_CLASS) ? WgcIfMass : (Desc.InterfaceClass == USB_HUB_CLASS_CODE) ? WgcIfHub : WgcIfOther;
     }
 
-    WgcGuardInterface (&mGuard, Key, (UINT32)If, Class);
-    if (K < MAX_HANDLES) {
-      Keys[K++] = Key;
-    }
-
+    WgcGuardInterfaceP (&mGuard, Key, Bytes, BytesLen, (UINT32)If, Class);
+    Keys[K++] = Key;
     Sig += (Key ^ ((UINT64)If << 56) ^ ((UINT64)Class << 52)) * 0x9e3779b97f4a7c15ULL;
   }
 
@@ -161,13 +190,20 @@ ReportUnit (
   IN CONST WATARI_USB_DISK_IDENT     *Ident OPTIONAL
   )
 {
-  UINT64  Key;
+  UINT64   Key;
+  UINT8    Bytes[WATARI_USB_DISK_PATH_MAX];
+  UINT32   BytesLen;
+  EFI_TPL  Tpl;
 
-  if (UnitPath == NULL || DeviceKey (UnitPath, &Key) < 0) {
+  Tpl = gBS->RaiseTPL (TPL_CALLBACK);   // serialize with the timer scan and Decide
+  if (UnitPath == NULL || DeviceKey (UnitPath, &Key, Bytes, &BytesLen) < 0) {
+    WgcGuardRefuse (&mGuard, WgcrMalformedPath);
+    gBS->RestoreTPL (Tpl);
     return EFI_INVALID_PARAMETER;
   }
 
-  WgcGuardUnit (&mGuard, Key, Approved ? DiskApproved : DiskUnreadable, Approved ? (CONST WGC_IDENT *)Ident : NULL);
+  WgcGuardUnitP (&mGuard, Key, Bytes, BytesLen, Approved ? DiskApproved : DiskUnreadable, Approved ? (CONST WGC_IDENT *)Ident : NULL);
+  gBS->RestoreTPL (Tpl);
   return EFI_SUCCESS;
 }
 
@@ -179,7 +215,12 @@ IsApproved (
   IN CONST WATARI_USB_DISK_IDENT     *Ident
   )
 {
-  return WgcGuardIsApproved (&mGuard, (CONST WGC_IDENT *)Ident) ? TRUE : FALSE;
+  BOOLEAN  R;
+  EFI_TPL  Tpl = gBS->RaiseTPL (TPL_CALLBACK);
+
+  R = WgcGuardIsApproved (&mGuard, (CONST WGC_IDENT *)Ident) ? TRUE : FALSE;
+  gBS->RestoreTPL (Tpl);
+  return R;
 }
 
 STATIC
@@ -190,7 +231,10 @@ Revoke (
   IN CONST WATARI_USB_DISK_IDENT     *Ident
   )
 {
+  EFI_TPL  Tpl = gBS->RaiseTPL (TPL_CALLBACK);
+
   WgcGuardRevoke (&mGuard, (CONST WGC_IDENT *)Ident);
+  gBS->RestoreTPL (Tpl);
 }
 
 STATIC
@@ -200,7 +244,12 @@ StillApproved (
   IN WATARI_USB_DISK_APPROVED_PROTOCOL  *This
   )
 {
-  return WgcGuardIsApproved (&mGuard, (CONST WGC_IDENT *)&This->Ident) ? TRUE : FALSE;
+  BOOLEAN  R;
+  EFI_TPL  Tpl = gBS->RaiseTPL (TPL_CALLBACK);
+
+  R = WgcGuardIsApproved (&mGuard, (CONST WGC_IDENT *)&This->Ident) ? TRUE : FALSE;
+  gBS->RestoreTPL (Tpl);
+  return R;
 }
 
 STATIC
@@ -211,24 +260,42 @@ Decide (
   )
 {
   UINTN       Waited = 0;
+  EFI_TPL     Tpl;
+  BOOLEAN     Done;
   WGC_STATE   S;
   EFI_HANDLE  Handle = NULL;
 
   /* Wait until the census has not changed for SETTLE_MS (the timer scan resets mSettleMs), or MAX_WAIT_MS passed: then the bus never
      settled and Decide(not settled) cannot approve; the second call below latches the refusal. */
+  Tpl = gBS->RaiseTPL (TPL_CALLBACK);
   mSettleMs = 0;
-  while (mSettleMs < SETTLE_MS && Waited < MAX_WAIT_MS) {
+  gBS->RestoreTPL (Tpl);
+  while (Waited < MAX_WAIT_MS) {
+    Tpl = gBS->RaiseTPL (TPL_CALLBACK);   // Scan and the counter are shared with the timer and ReportUnit
     Scan ();
-    gBS->Stall (STEP_MS * 1000);
+    Done = (mSettleMs >= SETTLE_MS) || (mGuard.State != WgcCollecting);   // a latched refusal ends the wait
+    gBS->RestoreTPL (Tpl);
+    if (Done) {
+      break;
+    }
+
+    gBS->Stall (STEP_MS * 1000);          // at application TPL, so the timers and the USB stack run
+    Tpl = gBS->RaiseTPL (TPL_CALLBACK);
     mSettleMs += STEP_MS;
+    gBS->RestoreTPL (Tpl);
     Waited    += STEP_MS;
   }
 
-  if (mSettleMs < SETTLE_MS) {
+  // The final census and the decision are one step at TPL_CALLBACK: the timer and ReportUnit cannot interleave.
+  Tpl = gBS->RaiseTPL (TPL_CALLBACK);
+  Scan ();
+  Done = (mSettleMs >= SETTLE_MS);
+  if (!Done) {
     WgcGuardRefuse (&mGuard, WgcrNotSettled);   /* the bus never settled: latch a refusal, never an approval */
   }
 
-  S = WgcGuardDecide (&mGuard, mSettleMs >= SETTLE_MS);
+  S = WgcGuardDecide (&mGuard, Done);
+  gBS->RestoreTPL (Tpl);
   if (S != WgcApproved) {
     Print (L"USB: disk REFUSED (%a)\n", WgcReasonName (mGuard.Reason));
     DEBUG ((DEBUG_ERROR, "USB: disk REFUSED (%a)\n", WgcReasonName (mGuard.Reason)));

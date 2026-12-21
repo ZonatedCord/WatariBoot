@@ -111,11 +111,42 @@ static WGC_DEV *Add (WGC_GUARD *G, WDC_U64 Key)
   return 0;
 }
 
+/* Returns 0 if the path bytes disagree with the ones stored for the key (the caller refuses). Stores them on first sight. */
+static int PathOk (WGC_DEV *D, const WDC_U8 *P, WDC_U32 N, int Fresh)
+{
+  WDC_U32  I;
+
+  if (N > WGC_PATH_MAX) {
+    return 0;
+  }
+
+  if (Fresh) {
+    D->KeyPathLen = N;
+    for (I = 0; I < N; I++) {
+      D->KeyPath[I] = P[I];
+    }
+
+    return 1;
+  }
+
+  return D->KeyPathLen == N && (N == 0 || Same (D->KeyPath, P, N));
+}
+
 void WgcGuardInterface (WGC_GUARD *G, WDC_U64 Key, WDC_U32 IfNum, WGC_IF_CLASS Class)
+{
+  WgcGuardInterfaceP (G, Key, 0, 0, IfNum, Class);
+}
+
+void WgcGuardInterfaceP (WGC_GUARD *G, WDC_U64 Key, const WDC_U8 *KeyPath, WDC_U32 KeyPathLen, WDC_U32 IfNum, WGC_IF_CLASS Class)
 {
   WGC_DEV  *D;
   WDC_U32  *Mask;
   WDC_U32  Bit;
+
+  if ((KeyPath == 0 && KeyPathLen != 0) || KeyPathLen > WGC_PATH_MAX) {
+    Late (G, WgcrMalformedPath);
+    return;
+  }
 
   D = Find (G, Key);
   if (D == 0) {
@@ -129,6 +160,11 @@ void WgcGuardInterface (WGC_GUARD *G, WDC_U64 Key, WDC_U32 IfNum, WGC_IF_CLASS C
       Refuse (G, WgcrTooManyDevices);   /* the table is full: more than one device anyway */
       return;
     }
+
+    PathOk (D, KeyPath, KeyPathLen, 1);
+  } else if (!PathOk (D, KeyPath, KeyPathLen, 0)) {
+    Late (G, WgcrKeyCollision);
+    return;
   }
 
   /* An interface number that does not fit the masks cannot be tracked: count it as foreign (fail closed). */
@@ -151,7 +187,22 @@ void WgcGuardInterface (WGC_GUARD *G, WDC_U64 Key, WDC_U32 IfNum, WGC_IF_CLASS C
 
 void WgcGuardUnit (WGC_GUARD *G, WDC_U64 Key, WATARI_DISK_VERDICT Verdict, const WGC_IDENT *Ident)
 {
+  WgcGuardUnitP (G, Key, 0, 0, Verdict, Ident);
+}
+
+void WgcGuardUnitP (WGC_GUARD *G, WDC_U64 Key, const WDC_U8 *KeyPath, WDC_U32 KeyPathLen, WATARI_DISK_VERDICT Verdict, const WGC_IDENT *Ident)
+{
   WGC_DEV  *D = Find (G, Key);
+
+  if ((KeyPath == 0 && KeyPathLen != 0) || KeyPathLen > WGC_PATH_MAX) {
+    Late (G, WgcrMalformedPath);
+    return;
+  }
+
+  if (D != 0 && !PathOk (D, KeyPath, KeyPathLen, 0)) {
+    Late (G, WgcrKeyCollision);
+    return;
+  }
 
   if (D == 0) {
     if (G->State == WgcCollecting) {
@@ -160,6 +211,8 @@ void WgcGuardUnit (WGC_GUARD *G, WDC_U64 Key, WATARI_DISK_VERDICT Verdict, const
         Refuse (G, WgcrTooManyDevices);
         return;
       }
+
+      PathOk (D, KeyPath, KeyPathLen, 1);
     } else {
       Late (G, WgcrLateDevice);
       return;
@@ -302,6 +355,8 @@ const char *WgcReasonName (WGC_REASON R)
     case WgcrLateDevice:       return "device appeared after the decision";
     case WgcrDeviceRemoved:    return "device removed after the decision";
     case WgcrDeviceChanged:    return "disk changed after approval";
+    case WgcrMalformedPath:    return "unparsable USB device path";
+    case WgcrKeyCollision:     return "device key collision";
     default:                   return "?";
   }
 }
@@ -407,6 +462,7 @@ WGC_WRITE_STATUS
 WgcUnitWrite (
   WGC_UNIT     *U,
   WDC_U64      CurTotalLba,
+  WDC_U32      CurBlockSize,
   WDC_U64      Lba,
   WDC_U32      Count,
   const void   *Buf
@@ -419,8 +475,8 @@ WgcUnitWrite (
     return WgcWriteProtected;
   }
 
-  /* The disk is not the one that was approved: the size changed. */
-  if (CurTotalLba != U->Ident.TotalLba) {
+  /* The disk is not the one that was approved: the size or the block size changed (checked before any read: Sec is 512 bytes). */
+  if (CurTotalLba != U->Ident.TotalLba || CurBlockSize != U->BlockSize || CurBlockSize != WDC_SECTOR_SIZE) {
     Invalidate (U);
     return WgcWriteProtected;
   }
