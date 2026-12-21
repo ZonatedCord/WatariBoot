@@ -65,7 +65,7 @@ Between jumps: power off (hold about 10 s), boot macOS once, boot m1n1 again. **
 
    **On the host** each `bundle/` folder is copied (AirDrop or stick) to a folder named like its source: `$HOSTDIR/work/day6b-j293`, `day6b-usbprobe`, `day6b-usbhost-p1b`, `day6b-spikbd-g1b` (`mv ~/Downloads/bundle "$HOSTDIR/work/day6b-..."`; move each away before receiving the next). Copy `day6b-j293` with its `winram/` folder (about 700 MB). If it came by AirDrop or a browser, macOS may kill the two dump tools (quarantine): with the host owner's OK only, `xattr -d com.apple.quarantine gfdt_dump fdt_m1_dump` in that folder, then `shasum -c` again [verified on a day-2 bundle, `m3a-day2-hardware.md` 2.2].
 
-   **Host precondition:** `~/WatariBoot-host` (env.sh, venv with `serial` and `construct`, `work/m1n1-main`) must already exist on the Intel Air. Building it downloads software: that is the backup rule of `CLAUDE.md` and Marco's and the owner's decision **before** the day (`m3a-day1-hardware.md` section 2). Without it nothing here runs.
+   **Host precondition:** `~/WatariBoot-host` (env.sh, venv with `serial` and `construct`, `work/m1n1-main`) must already exist on the Intel Air. Building it downloads software: that is the backup rule of `CLAUDE.md` and Marco's and the owner's decision **before** the day (`m3a-day1-hardware.md` section 2). Without it nothing here runs. A Mac that was never a host (the Intel Air): set it up the evening before with `m3a-host-setup.md`.
 5. **Per bundle, on the host:** `shasum -a 256 -c SHA256SUMS` all OK, then
    ```sh
    source ~/WatariBoot-host/env.sh                       # or Marco's own env on his Mac: source tools/env.sh
