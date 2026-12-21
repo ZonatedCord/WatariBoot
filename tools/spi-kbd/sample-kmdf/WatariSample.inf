@@ -1,0 +1,55 @@
+; SPDX-License-Identifier: MIT
+; Watari sample KMDF driver (N-6 build check). Root-enumerated, no hardware.
+[Version]
+Signature="$WINDOWS NT$"
+Class=System
+ClassGuid={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%ProviderName%
+CatalogFile=WatariSample.cat
+DriverVer=
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+WatariSample.sys = 1,,
+
+[Manufacturer]
+%ManufacturerName%=Standard,NTarm64
+
+[Standard.NTarm64]
+%DeviceDesc%=WatariSample_Device, Root\WatariSample
+
+[WatariSample_Device.NT]
+CopyFiles=Drivers_Dir
+
+[Drivers_Dir]
+WatariSample.sys
+
+[WatariSample_Device.NT.Services]
+AddService=WatariSample,%SPSVCINST_ASSOCSERVICE%,WatariSample_Service
+
+[WatariSample_Service]
+DisplayName    = %ServiceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %13%\WatariSample.sys
+
+[WatariSample_Device.NT.Wdf]
+KmdfService = WatariSample, WatariSample_wdfsect
+
+[WatariSample_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+ProviderName = "Watari Boot"
+ManufacturerName = "Watari Boot"
+DiskName = "Watari Sample Installation Disk"
+DeviceDesc = "Watari Sample KMDF Device"
+ServiceDesc = "Watari Sample KMDF Service"

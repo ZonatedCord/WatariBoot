@@ -77,6 +77,22 @@ for N5IMG in "$WATARI_DATA/qemu-watari/work-n5.sparseimage" /private/tmp/work-n5
         fi
     fi
 done
+# N-6 Windows driver build VM (docs/design/watari-spi-kbd/BUILD-ENV.md): EWDK ISO, source ISOs, the VM overlay
+# with its own efi/vars copies (the in-guest test certificate lives only inside the overlay). The base
+# win11.qcow2 is NOT touched here (it is the bench disk). All of it is also inside the data folder removed below.
+N6_FILES=("$WATARI_DATA/ewdk/EWDK_26H2_28000.iso" "$WATARI_DATA/ewdk/watari-src.iso"
+          "$WATARI_DATA/vm/build-vm.qcow2" "$WATARI_DATA/vm/build-vm-efi.img" "$WATARI_DATA/vm/build-vm-vars.img")
+if [ -f "$WATARI_DATA/run/build-vm.pid" ] && kill -0 "$(cat "$WATARI_DATA/run/build-vm.pid")" 2>/dev/null; then
+    echo "N-6 build VM is RUNNING: stop it first (tools/spi-kbd/build-vm.sh stop)."
+else
+    for F in "${N6_FILES[@]}"; do
+        if [ -f "$F" ]; then
+            if [ "$DO" = 1 ]; then rm -f "$F" && echo "N-6 file removed: $F"
+            else echo "N-6 build VM file: $F ($(du -h "$F" 2>/dev/null | cut -f1))"; echo "  (dry-run) rm -f \"$F\""; fi
+        fi
+    done
+    [ -d "$WATARI_DATA/ewdk" ] && [ "$DO" = 1 ] && rmdir "$WATARI_DATA/ewdk" 2>/dev/null || true
+fi
 [ -d "$HOME/.gnupg" ] && echo "Note: ~/.gnupg was created by 'gpg --verify' on 2026-11-03 (empty keyring); not removed by this script, delete it by hand if you want."
 
 if [ ! -f "$BEFORE" ]; then

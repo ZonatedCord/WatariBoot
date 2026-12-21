@@ -95,3 +95,15 @@ Time Machine backup confirmed by Marco on 2026-11-02, who authorized exactly the
 
 Integrity: sha256 of the tarball `731b5681e4bb18be313231579b8efd0296c5b015fa36dc533874b639ba838016` (pinned in `tools/qemu-watari/build.sh`, checked on every build; `xz -t` ok). **The GPG signature was NOT verified**: the QEMU release key is not on this Mac and importing it would be one more download. Side effect: `gpg --verify` created an empty `~/.gnupg` (keyring only, no keys) on 2026-11-03; harmless, `rm -r ~/.gnupg` removes it (the uninstall script only reminds about it).
 Not touched: the Homebrew QEMU (`/opt/homebrew/bin/qemu-system-aarch64`). Our binary is `/private/tmp/watari-qemu/build/qemu-system-aarch64`, used by explicit path (`QEMU=`). Details: `tools/qemu-watari/README.md`.
+
+## N-6 (2026-12-21): Windows ARM64 driver build VM
+The project owner accepted the Enterprise WDK licence and authorized this one download. Nothing was installed on the Mac (the toolchain lives only inside the VM, mounted from a CD image). Details: `docs/design/watari-spi-kbd/BUILD-ENV.md`.
+
+| What | Size | Where | Remove |
+|---|---|---|---|
+| Enterprise WDK ISO `EWDK_26H2_28000.iso` (VS 2026 Build Tools 18.8.3 + Windows SDK + WDK), from `https://download.microsoft.com/download/42228203-843f-451a-ad05-6d00871ce61f/EWDK_br_release_svc_prod1_28000_261009-2239.iso` | 19,560,370,176 bytes (18.2 GB) | `$WATARI_DATA/ewdk/` | `tools/uninstall-watari.sh --yes` or delete the file |
+| Source ISO `watari-src.iso` (the sample KMDF driver, built by `tools/spi-kbd/make-src-iso.sh`) | < 1 MB | `$WATARI_DATA/ewdk/` | same |
+| VM overlay `build-vm.qcow2` (backing `win11.qcow2`, which is never written) plus its own `build-vm-efi.img` and `build-vm-vars.img`. The WDK test certificate and the build output exist only inside this overlay | grows with use (about 1-3 GB) | `$WATARI_DATA/vm/` | same |
+| Run state: `build-vm.pid`, monitor socket; logs `n6-*.log`, screenshots `screens/` | small | `$WATARI_DATA/run/`, `$WATARI_LOGS` | with the data folder |
+
+Not installed: no brew, pip or npm package, no driver samples from the web (the sample driver is our own code).
