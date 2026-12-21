@@ -618,7 +618,7 @@ StopController (
 {
   CONST WATARI_MMIO_OPS  *Ops = WatariUsbRealOps ();
   UINTN                  Base = (UINTN)mDwc3Base;
-  UINT32                 CapLength, Usbcmd;
+  UINT32                 CapLength, Usbcmd, Usbsts;
   EFI_STATUS             Status;
   VOID                   *Device;
 
@@ -631,12 +631,13 @@ StopController (
 
   CapLength = Ops->Read32 (Base) & 0xff;
   Usbcmd    = Ops->Read32 (Base + CapLength);
+  Usbsts    = Ops->Read32 (Base + CapLength + 4);
   Line (
     "USB: stop %r usbcmd=%x usbsts=%x %a",
     Status,
     Usbcmd,
-    Ops->Read32 (Base + CapLength + 4),
-    (!EFI_ERROR (Status) && ((Usbcmd & WUH_USBCMD_RS) == 0)) ? "halted" : "NOT HALTED: POWER OFF"
+    Usbsts,
+    (!EFI_ERROR (Status) && ((Usbcmd & WUH_USBCMD_RS) == 0) && ((Usbsts & WUH_USBSTS_HCH) != 0)) ? "halted" : "NOT HALTED: POWER OFF"
     );
 }
 
@@ -740,7 +741,8 @@ RunG3 (
 {
   STATIC BOOLEAN  Ran;
   STICK           Sticks[MAX_CANDIDATES];
-  UINTN           NumSticks;
+  UINTN           NumSticks, Count, Hubs;
+  EFI_TPL         OldTpl;
   UINTN           I;
   CHAR8           Footer[LINE_SIZE];
 
@@ -754,7 +756,13 @@ RunG3 (
   Print (L"USB: G3 reading the stick (read only)\n");
   if (mRegistered) {
     Paint ("USB: LOOKING FOR THE STICK");
-    NumSticks = WaitForSticks (Sticks);
+    WaitForSticks (Sticks);
+    //
+    // From here to the end of the reads at TPL_CALLBACK: the hub timers cannot run, so a hub dropping and re-enumerating cannot
+    // free the UsbIo we hold. Scan once more under that TPL: these are the pointers used.
+    //
+    OldTpl = gBS->RaiseTPL (TPL_CALLBACK);
+    ScanUsb (&Count, &Hubs, Sticks, &NumSticks);
     if (NumSticks == 0) {
       Line ("USB: stick FAIL no mass storage found");
     }
@@ -767,6 +775,7 @@ RunG3 (
     }
 
     RingLines ();                              /* before the stop: XhciDxe frees the rings */
+    gBS->RestoreTPL (OldTpl);
     StopController ();
   }
 
