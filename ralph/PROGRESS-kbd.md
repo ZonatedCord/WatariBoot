@@ -37,7 +37,7 @@ Note: `drivers/spi-hid` tests need the Homebrew clang (Apple cc + ASan hangs; th
 EULA: yes. Marco, 2026-12-14, in his session: "Sì, autorizzo" to accepting the licence terms of Visual Studio Build Tools and the WDK, to install them in the build VM on Arthur (only those, only from Microsoft, after the backup check).
 
 ## Decisions for Marco
-- Which year and macOS is the Intel Air? DFU revive needs macOS 14+ (Air 2018 or later); both cases are covered in `m3a-host-setup.md`. **Answered (Marco, 2026-12-21): probably 2019 or 2020**, so macOS 14+ is possible; step 1 of the setup procedure checks the installed version on the machine.
+- Which year and macOS is the Intel Air? DFU revive needs macOS 14+ (Air 2018 or later); both cases are covered in `m3a-host-setup.md`. **Answered (Marco, 2026-12-21): probably 2019 or 2020, likely the early-2020 one (the last Intel model, up to macOS 15)**, so macOS 14+ is possible; step 1 of the setup procedure checks the installed version on the machine.
 - Does your sister have a drive for the Time Machine backup of the Air? The first backup can take hours; start it early.
 
 ## Log
