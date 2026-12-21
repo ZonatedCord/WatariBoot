@@ -34,6 +34,8 @@ picks another EDK2 image, `WATARI_NO_EDK2=1` builds a day-2 bundle without one. 
 
 ## On the host Mac (zero footprint)
 
+The host may be an Apple Silicon or an Intel Mac: the two prebuilt tools are universal (arm64 + x86_64; minimum macOS 11.0 on arm64, 10.13 on x86_64), everything else is Python 3 (stdlib, plus m1n1's venv) and data. `python3 monday.py preflight` prints the host architecture and fails if a tool lacks it. Images and firmware "arm64" below are for the M1 target, not the host.
+
 Nothing is installed. The bundle lives in a temporary folder inside `~/WatariBoot-host/` (the day-1 folder, see
 `docs/procedures/m3a-day1-hardware.md` section 0) and is removed afterwards with `rm -rf`. The loader needs only the day-1
 m1n1 checkout (`--m1n1 <checkout or its proxyclient>` or env `M1N1_DIR`) and its venv Python (pyserial, construct).
