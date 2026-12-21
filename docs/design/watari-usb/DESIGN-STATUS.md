@@ -115,3 +115,8 @@ Beyond 4.1, the classifier should decide on (the Python reference `wtag.py` does
 ### U-32a review fixes (2026-12-21)
 - The entry-array bound is now compared before any addition (`EntLba > Total - 1 - 32`), so an untrusted `EntLba` such as 2^64-10 cannot wrap; every other LBA sum is on values already bounded by `Total`. The array may not cover LBA 1 or the last LBA. The backup header must have `AlternateLBA == 1` and its own entry array (not the primary's). Mirrored in `wtag.py`; new C and cross-check fixtures.
 - **Contract for U-32b:** the read callback must bounds-check (`lba <= TotalLba && count <= TotalLba - lba`, else nonzero); the library only asks for LBAs below `TotalLba`, but the callback is the last line of defence. The host test callback does this and counts violations. Stated in `WatariDiskClassifyLib.h`.
+
+### U-35 overlap test, host part (2026-12-21)
+- `el2/tests/test_usb_windows.c` (`t_windows_clear_of_ans_sart`, `t_overlap_checker_detects`) and `test_usb_windows_g3.c` (`t_g3_clear_of_ans_sart`): every window of the table (both controllers) and every selection in modes off/probe/host/dma (G3), all powered masks, is checked against the t8103 `ans`/`sart` ranges of the fixture `el2/tests/fx_t8103_adt.h`. The negative self-test feeds deliberately overlapping fake windows (exact, edge, straddling, a table row moved onto sart) and requires detection.
+- Fixture values (ans ASC 0x277400000/0x4000, ans NVMe 0x27bcc0000/0x40000, sart 0x27bc50000/0x10000) come from `tools/m3a/ehw2.py` and `test_ehw2.py` [verified: repo]; the cross-check against Asahi's t8103.dtsi was **not re-read** in this task [hypothesis].
+- Not done: the `wel2.usb.gate=G5` part of U-35 (needs the QEMU matrix); no layer code changed.

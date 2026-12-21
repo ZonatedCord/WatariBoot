@@ -11,6 +11,7 @@
 #include "wel2_maps.h"
 #include "wel2_pt.h"
 #include "wel2_fdt_build.h"
+#include "fx_t8103_adt.h"
 
 #define GRAN WEL2_GRAN_16K
 #define NTAB 24u
@@ -740,6 +741,54 @@ static void t_production_refuses_dma(void)
 	parse_err("wel2.usb=host wel2.usb.gate=G2 wel2.usb.powered=0x7 wel2.usb.dmatype=coherent");
 }
 
+/* U-35 (G5-ARCHITECTURE): no window of the table, for either controller, overlaps the ans/sart ranges of the t8103 fixture ADT;
+ * and neither does any mapped selection in the modes this build accepts (off/probe/host, every powered mask). */
+static void t_windows_clear_of_ans_sart(void)
+{
+	static const char *const modes[] = { "", "wel2.usb=probe", "wel2.usb=host wel2.usb.gate=G2" };
+
+	for (unsigned c = 0; c < 2; c++)
+		for (unsigned i = 0; i < WEL2_USB_NWIN; i++) {
+			const struct wel2_usb_win *w = usb_windows_table(c, i);
+
+			CHECK(!fx_hits_ans_sart(w->base, w->size));
+		}
+	for (unsigned m = 0; m < 3; m++)
+		for (unsigned c = 0; c < 2; c++)
+			for (unsigned mask = 1; mask <= WEL2_USB_POWERED_ALL; mask++) {
+				char buf[128];
+				struct wel2_usb_cfg cfg;
+
+				if (m == 2 && mask != WEL2_USB_POWERED_ALL)
+					continue;                      /* host requires 0x7 */
+				snprintf(buf, sizeof(buf), "%s wel2.usb.ctl=%u wel2.usb.powered=0x%x", modes[m], c, mask);
+				if (m == 0)
+					snprintf(buf, sizeof(buf), "wel2.usb=off");
+				if (usb_windows_parse(buf, &cfg) != NULL)
+					continue;
+				CHECK(!fx_cfg_hits(&cfg));
+			}
+}
+
+/* Negative self-test: the checker is not vacuous. Deliberately overlapping fake windows must be detected. */
+static void t_overlap_checker_detects(void)
+{
+	for (unsigned i = 0; i < FX_T8103_N; i++) {
+		const struct fx_adt_range *r = &FX_T8103_ANS_SART[i];
+
+		CHECK(fx_hits_ans_sart(r->base, r->size));               /* exact */
+		CHECK(fx_hits_ans_sart(r->base + r->size - 1, 0x4000));  /* last byte inside */
+		CHECK(fx_hits_ans_sart(r->base - 0x4000, 0x8000));       /* straddles the start */
+	}
+	CHECK(fx_hits_ans_sart(0x27bc58000ULL, 0x4000));                 /* inside sart */
+	CHECK(!fx_hits_ans_sart(0x382280000ULL, 0x10000));               /* the real DWC3 window: clear */
+	/* a table row moved onto sart would be caught: same predicate as the table test */
+	struct wel2_usb_win fake = *usb_windows_table(0, 0);
+
+	fake.base = 0x27bc50000ULL;
+	CHECK(fx_hits_ans_sart(fake.base, fake.size));
+}
+
 int main(void)
 {
 	RUN(t_production_refuses_dma);
@@ -752,6 +801,8 @@ int main(void)
 	RUN(t_probe_maps_read_only);
 	RUN(t_host_maps);
 	RUN(t_windows_clear_of_ram);
+	RUN(t_windows_clear_of_ans_sart);
+	RUN(t_overlap_checker_detects);
 	RUN(t_probe_ctl1_and_masks);
 	RUN(t_probe_pool_and_ram_guards);
 	RUN(t_fdt_off_identical);

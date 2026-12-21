@@ -9,6 +9,7 @@
 #include "wel2_maps.h"
 #include "wel2_pt.h"
 #include "wel2_fdt_build.h"
+#include "fx_t8103_adt.h"
 
 #define GRAN WEL2_GRAN_16K
 #define NTAB 24u
@@ -215,10 +216,26 @@ static void t_g3_fdt(void)
 	}
 }
 
+/* U-35: the G3 (dma) windows, both controllers, every powered mask, clear of the ans/sart fixture ranges. */
+static void t_g3_clear_of_ans_sart(void)
+{
+	for (unsigned c = 0; c < 2; c++) {
+		char buf[128];
+		struct wel2_usb_cfg cfg;
+
+		snprintf(buf, sizeof(buf), "wel2.usb=dma wel2.usb.gate=G3 wel2.usb.ctl=%u wel2.usb.powered=0x7", c);
+		CHECK(usb_windows_parse(buf, &cfg) == NULL);
+		CHECK(cfg.mode == WEL2_USB_DMA);
+		CHECK(!fx_cfg_hits(&cfg));
+	}
+	CHECK(fx_hits_ans_sart(0x27bcc0000ULL + 0x4000, 0x4000));       /* negative: an overlapping window is detected */
+}
+
 int main(void)
 {
 	RUN(t_g3_build_parse);
 	RUN(t_g3_maps_rw);
 	RUN(t_g3_fdt);
+	RUN(t_g3_clear_of_ans_sart);
 	TESTS_DONE();
 }
