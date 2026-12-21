@@ -141,28 +141,34 @@ def classify(path):
     if os.path.realpath(path).startswith("/dev/"):
         raise ValueError("refusing a device path")
     size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        return classify_fileobj(f, size)
+
+
+def classify_fileobj(f, size):
+    """(verdict, reason) for an already opened, seekable file object of `size` bytes (read only).
+    Used by write-image.py for a device opened by its own guarded code."""
     if size % SECTOR or size < 70 * SECTOR:
         return UNREADABLE, "bad size"
-    with open(path, "rb") as f:
-        try:
-            hdr, ents = read_gpt(f, size // SECTOR)
-        except (ValueError, OSError) as e:
-            return UNREADABLE, str(e)
-        if not ents:
-            return UNTAGGED, "zero partitions"
-        for e in ents:
-            if e["type"] not in ALLOWED:
-                return FOREIGN, "partition type " + e["type"]
-        tags = [e for e in ents if e["type"] == TYPE_TAG]
-        if len(tags) != 1:
-            return UNTAGGED, "%d tag partitions" % len(tags)
-        t = tags[0]
-        if t["end"] - t["start"] + 1 != TAG_SECTORS:
-            return UNTAGGED, "tag partition is not 1 MiB"
-        try:
-            sec = _read(f, t["start"])
-        except (ValueError, OSError) as e:
-            return UNREADABLE, str(e)
-        if not tag_ok(sec, guid_text(hdr["guid"])):
-            return UNTAGGED, "tag line wrong or names another disk"
+    try:
+        hdr, ents = read_gpt(f, size // SECTOR)
+    except (ValueError, OSError) as e:
+        return UNREADABLE, str(e)
+    if not ents:
+        return UNTAGGED, "zero partitions"
+    for e in ents:
+        if e["type"] not in ALLOWED:
+            return FOREIGN, "partition type " + e["type"]
+    tags = [e for e in ents if e["type"] == TYPE_TAG]
+    if len(tags) != 1:
+        return UNTAGGED, "%d tag partitions" % len(tags)
+    t = tags[0]
+    if t["end"] - t["start"] + 1 != TAG_SECTORS:
+        return UNTAGGED, "tag partition is not 1 MiB"
+    try:
+        sec = _read(f, t["start"])
+    except (ValueError, OSError) as e:
+        return UNREADABLE, str(e)
+    if not tag_ok(sec, guid_text(hdr["guid"])):
+        return UNTAGGED, "tag line wrong or names another disk"
     return APPROVED, "ok"
