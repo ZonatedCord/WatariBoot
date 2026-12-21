@@ -14,6 +14,9 @@ OBJS    := $(OUT)/start.o $(OUT)/main.o $(OUT)/gic.o
 
 all: $(OUT)/m1guest.bin
 
+# P-6 / B-3: the storm guest of el2/boot/run-storm.sh (same start.S and linker script, its own main).
+storm: $(OUT)/stormguest.bin
+
 $(OUT)/%.o: %.c guest.h ../include/wel2_hvc.h ../include/wel2_guest_info.h | $(OUT)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -27,6 +30,13 @@ $(OUT)/m1guest.elf: $(OBJS) linker.ld
 	@if $(LLVM)/llvm-readelf -S $@ | grep -qE '\.got|\.rela|\.dynamic'; then echo "m1guest: GOT/dynamic sections present"; exit 1; fi
 	@if $(LLVM)/llvm-nm $@ | grep -E ' U (memcpy|memset|memcmp|strlen)$$'; then echo "m1guest: needs libc"; exit 1; fi
 
+$(OUT)/stormguest.elf: $(OUT)/start.o $(OUT)/storm.o linker.ld
+	$(LD) -T linker.ld -static -nostdlib -z norelro --no-dynamic-linker -z max-page-size=4096 --no-rosegment -o $@ $(OUT)/start.o $(OUT)/storm.o
+	@if $(LLVM)/llvm-readelf -r $@ | grep -q 'R_AARCH64'; then echo "stormguest: relocations in a position-independent flat image"; exit 1; fi
+
+$(OUT)/stormguest.bin: $(OUT)/stormguest.elf
+	$(OBJCOPY) -O binary $< $@
+
 $(OUT)/m1guest.bin: $(OUT)/m1guest.elf
 	$(OBJCOPY) -O binary $< $@
 	@echo "m1guest: $$(wc -c < $@) bytes (image_size in the header covers .bss and the stacks)"
@@ -37,4 +47,4 @@ $(OUT):
 clean:
 	rm -rf build
 
-.PHONY: all clean
+.PHONY: all clean storm
