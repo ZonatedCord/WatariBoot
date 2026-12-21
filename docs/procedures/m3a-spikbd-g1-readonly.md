@@ -25,7 +25,7 @@ mkdir -p "$WATARI_DATA/spikbd-g1"
 cp tools/m3a/ehw2.py tools/m3a/ehw3.py tools/m3a/ehw4.py "$WATARI_DATA/spikbd-g1/"
 ( cd "$WATARI_DATA/spikbd-g1" && shasum -a 256 ehw2.py ehw3.py ehw4.py > SHA256SUMS && python3 -I ehw4.py --dry-run )
 ```
-The three files must travel together: `ehw4.py` loads `ehw3.py`, which loads `ehw2.py`. The payload bundler copies `ehw4.py` since 2026-12-16 [verified: `tools/m3a/build-m1-payload.sh`, `test_monday.py`], so a keyboard bundle (`m3a-day6-keyboard.md`) carries it and the commands below also work from its folder; this standalone folder stays valid. Copy the folder to `$HOSTDIR/work/spikbd-g1` on the host.
+The three files must travel together: `ehw4.py` loads `ehw3.py`, which loads `ehw2.py`. The payload bundler copies `ehw4.py` since 2026-12-16 [verified: `tools/m3a/build-m1-payload.sh`, `test_monday.py`], so a keyboard bundle (`m3a-day6-keyboard.md`) carries it and the commands below also work from its folder; this standalone folder stays valid. Copy the folder to `$HOSTDIR/work/spikbd-g1` on the host. **On the day-6 plan of 2026-12-22 skip this block:** use the bundle folder `$HOSTDIR/work/day6b-spikbd-g1b` and write it wherever the commands below say `$HOSTDIR/work/spikbd-g1`.
 
 ## Checklist
 | # | Item |

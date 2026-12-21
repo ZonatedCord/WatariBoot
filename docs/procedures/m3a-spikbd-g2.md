@@ -27,7 +27,7 @@ G3 (key echo) is the same firmware and the same jump as G2: the driver does rese
 | 2 | Time Machine backup finished **today**, confirmed by Marco in chat; nothing is downloaded or installed on any Mac | `CLAUDE.md` rule; `python3 monday.py confirm backup ...` as in `m3a-day6.md` section 0.1 |
 | 3 | **G1 passed and was graded**: window table, pin numbers and roles (A3), the nub address, the reference-clock candidate (A5), all four power states | `re/m3a-spikbd-measurements.md` (to be written from the G1 day; **does not exist yet**) |
 | 4 | **G1b passed and was graded**, including the later run with the 13 words if Marco accepted it (Q-5): every value read compared with **each unmeasured register row** it can confirm: CTRL 0x000, CFG 0x004, PIN 0x00c, CLKDIV 0x030, FIFO status 0x10c, interrupt words 0x130..0x13c, SHIFT 0x150, PIN_CFG 0x154, delays 0x160/0x168, and the two pin registers read with their levels (H-1, H-5, H-7). A row a measured value contradicts is a **stop**, not a footnote | the graded table of the G1b day; rows are `HW` only when a measured value confirms them |
-| 5 | **The reference clock and the bus clock are confirmed**: the G2 firmware has `WATARI_M1_SPIKBD_REFCLK_HZ` and `WATARI_M1_SPIKBD_BUS_HZ` compiled in; the bundle of 2026-12-16 was built with **120000000** and **8000000**, both **[hypothesis: H-2, a round number of the 120 MHz class and about 8 MHz]**, not measurements. They stand only if G1 A5 and the G1b divider word (0x030) agree. If not, **rebuild the firmware with the measured values and make a new bundle**; never use a bundle whose manifest (`spikbd_refclk_hz=`, `spikbd_bus_hz=`) disagrees with the measurement | manifest in the bundle: `WATARI_M1_EFI.fd.build.txt` |
+| 5 | **The reference clock and the bus clock are confirmed**: the G2 firmware has `WATARI_M1_SPIKBD_REFCLK_HZ` and `WATARI_M1_SPIKBD_BUS_HZ` compiled in; the bundle of 2026-12-21 (`day6b-spikbd-g2`) was built with **120000000** and **8000000**, both **[hypothesis: H-2, a round number of the 120 MHz class and about 8 MHz]**, not measurements. They stand only if G1 A5 and the G1b divider word (0x030) agree. If not, **rebuild the firmware with the measured values and make a new bundle**; never use a bundle whose manifest (`spikbd_refclk_hz=`, `spikbd_bus_hz=`) disagrees with the measurement | manifest in the bundle: `WATARI_M1_EFI.fd.build.txt` |
 | 6 | The power state is ACTIVE for all four blocks **again on the day** (the loader checks it, exit 2 before anything is sent) | S1 of `m3a-spikbd-g1b.md` and the loader's `SPI power check` |
 | 7 | The bundle is the G2 bundle, `shasum -a 256 -c SHA256SUMS` OK on the host, `monday.py preflight` PASS, firmware manifest `spikbd_g2=1`, `dirty=0`, no tag | `m3a-day6-keyboard.md` bundle table |
 | 8 | The photos and the host files of the previous step are listed on the host (`m3a-day6.md` section 0b) | host |
@@ -41,9 +41,9 @@ G3 (key echo) is the same firmware and the same jump as G2: the driver does rese
 6. No RAM post-mortem (`m1-dram-not-retained`): the screen and the photos are the evidence. Never copy the serial device name or any serial number into notes or the repository.
 7. Typing during the run: **only the fixed test phrase** (below), never a password or any private text: the echo prints every key on the panel and into the layer ticker.
 
-## Commands (on the host; bundle folder `$HOSTDIR/work/day6-spikbd-g2`)
+## Commands (on the host; bundle folder `$HOSTDIR/work/day6b-spikbd-g2`)
 ```sh
-cd "$HOSTDIR/work/day6-spikbd-g2"
+cd "$HOSTDIR/work/day6b-spikbd-g2"
 shasum -a 256 -c SHA256SUMS
 # S1 (own power cycle): the PMGR state of the four blocks, reads only.
 PATH="$HOSTDIR/venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" PYTHONPATH="$HOSTDIR/work/m1n1-main/proxyclient" \

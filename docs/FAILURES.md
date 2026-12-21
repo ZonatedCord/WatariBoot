@@ -320,3 +320,11 @@ Context: `docs/sessions/2026-12-11-ciani-01.md`, rung G1. Two defects [verified:
 In band mode the `USB:` lines appear only on the one-line ticker, each for about one video frame. During the 20 s hold the panel shows just `USB: PROBE DONE, HOLDING 20 S` and the area below is black [verified: photos, video]. The verdict was read from a single 60 fps frame, after a second jump.
 - **Fixed 2026-12-11** (`docs/sessions/2026-12-11-marco-01.md`): cause [verified: `el2/vgic/fb.c` `ticker_putc`] the band-mode ticker is one row that every console line wipes. `WatariUsbProbeDxe` now paints its result block (all `USB:` lines and a countdown footer) into the bottom rows of the guest GOP framebuffer and repaints it ten times a second for the whole 20 s hold. Host test `tests/test_block.c`. Not yet seen on the real panel.
 - **Lesson:** a key line must stay on screen during the hold that exists to photograph it.
+
+## F-47 · Day-6 bundles could not run on the hardware-day host, and `day6-j293` had no RAM-disk image (2026-12-21; renumber at merge if the number is taken)
+Context: preparing the day of 2026-12-22, when the host is an Intel MacBook Air.
+- `gfdt_dump` and `fdt_m1_dump` in every bundle built before 2026-12-21 are arm64-only with minimum macOS 26.0 [verified: H-1, `ralph/PROGRESS-kbd.md` log]; an Intel host cannot start them.
+- `$WATARI_DATA/day6-j293/bundle` has no `winram/` folder, although `m3a-day6.md` said "with `winram/`"; the soak loads `winram/winram.img` [verified: `find`, 2026-12-21].
+- **Fixed 2026-12-21:** new `day6b-*` bundles (universal tools, `--winram default` for `day6b-j293`); the old folders are marked do-not-use in the procedures and kept. Not tried on a real Intel Mac [hypothesis].
+- **Lesson:** check a bundle against the procedure's own commands (dry run from the bundle folder), not only its checksums.
+

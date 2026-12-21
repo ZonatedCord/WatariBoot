@@ -39,7 +39,7 @@ Even a pin level rests on an assumed pin register layout [hypothesis H-5]. The l
 ## S1: power state again (runnable with the G1 files)
 On the host, run the "Host setup" block of the G1 procedure (again after every boot of the target; `cd` into the bundle folder of this day instead of `work/spikbd-g1`: the bundle carries `ehw4.py`, `ehw3.py` and `ehw2.py` together), then:
 ```sh
-cd "$HOSTDIR/work/day6-spikbd-g1b"          # the same folder for every step of this day
+cd "$HOSTDIR/work/day6b-spikbd-g1b"          # the same folder for every step of this day
 PATH="$HOSTDIR/venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" PYTHONPATH="$HOSTDIR/work/m1n1-main/proxyclient" \
   python3 ehw4.py --step A1 2>&1 | tee "$HOSTDIR/work/photos/ehw4-g1b-pmgr-$(date +%H%M%S).txt"
 echo "exit=${pipestatus[1]}"
@@ -47,10 +47,10 @@ echo "exit=${pipestatus[1]}"
 Go on only with `exit=0` and `powered mask ... | 0xf`. Anything else: stop; powering a domain is Q-4's gate, not this day's.
 
 ## S2 and S3: preview and run
-Bundle folder on the host: `$HOSTDIR/work/day6-spikbd-g1b` for the **first run (pin levels only)**, `$HOSTDIR/work/day6-spikbd-g1b-words` for the **later run (13 words)**; the inside of each is a `bundle/` folder copied as described in `m3a-day6-keyboard.md`. Firmware inside: `WATARI_M1_EFI.fd`. Never run the later run from the first run's folder or the other way round: the word list is compiled into the firmware.
+Bundle folder on the host: `$HOSTDIR/work/day6b-spikbd-g1b` for the **first run (pin levels only)**, `$HOSTDIR/work/day6b-spikbd-g1b-words` for the **later run (13 words)**; the inside of each is a `bundle/` folder copied as described in `m3a-day6-keyboard.md`. Firmware inside: `WATARI_M1_EFI.fd`. Never run the later run from the first run's folder or the other way round: the word list is compiled into the firmware.
 
 ```sh
-cd "$HOSTDIR/work/day6-spikbd-g1b"
+cd "$HOSTDIR/work/day6b-spikbd-g1b"
 shasum -a 256 -c SHA256SUMS
 # S2a: no device. Prints every proxy call and the boot arguments; the PMGR gates are all reported ACTIVE in a dry run.
 python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --spi probe --gate G1b --dry-run --args wel2.hold=1 | grep -E 'boot arguments|SPI power'
