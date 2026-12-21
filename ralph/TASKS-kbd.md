@@ -32,7 +32,7 @@ Macro features one at a time: **A** H-1, N-9 (keyboard part, then USB part), H-2
 
 - [x] **B-1. P-1b on the merged tree.** Rebuild the usbhost firmware from BRANCH, `run-usb-g2.sh all --shot` ALL PASS, review of the day-6 G2 section (ed4b3f4), then rebuild the untagged day-6 usbhost bundle (the 2026-12-14 01:00 bundle has the old reset). Tick P-1b in `ralph/TASKS-g3prep.md` with a pointer here.
 - [x] **B-2. P-3 finish:** `WEL2_ARGS="wel2.e2h=0 wel2.gran=4k" el2/boot/run-all.sh` 47/47, then tick P-3.
-- [ ] **B-3. P-6 pirq-guard** (`origin/ralph/g3-prep-p6`, 3365a43): independent review, merge into BRANCH after N-0 (bss; re-check headroom), budgets stay under "Decisions for Marco", `run-all.sh` both configs with the guard on and off, a QEMU storm case, `run-m2.sh` once (Windows desktop).
+- [x] **B-3. P-6 pirq-guard** (`origin/ralph/g3-prep-p6`, 3365a43): independent review, merge into BRANCH after N-0 (bss; re-check headroom), budgets stay under "Decisions for Marco", `run-all.sh` both configs with the guard on and off, a QEMU storm case, `run-m2.sh` once (Windows desktop).
 - [ ] **B-4. P-5b** `WatariUsbSsdtDxe` in a test build only (see `ralph/TASKS-g3prep.md`).
 - [ ] **B-5. B-3 of g3-prep: F-39 on the bench** (bootmgr ESR 0x02000000), dump readable on the panel or a written negative result.
 - [x] **B-6. (superseded by U-1; tick when U-1 is done) G3 USB preparation:** read the USB design G3 rows and the DART brief; write and host-test what G3 needs that does not require Marco's DART decision (e.g. xHCI ring structures and the read-only stick probe in a test build), with the layer still refusing `wel2.usb=dma`. Criterion: host tests, reviewer, no path enables DMA.
