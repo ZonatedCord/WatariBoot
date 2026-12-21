@@ -148,6 +148,16 @@ EmitLine (
   Line ("%a", Text);
 }
 
+STATIC
+VOID
+CoreDelay (
+  IN VOID      *Ctx,
+  IN unsigned  Us
+  )
+{
+  gBS->Stall (Us);
+}
+
 STATIC WATARI_DMA_BRINGUP  mBring;
 
 STATIC
