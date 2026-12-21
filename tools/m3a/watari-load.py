@@ -197,12 +197,7 @@ def build_bootargs(step, cpuif, guest_addr, extra, edk2=False, fb="layer", ramdi
     if edk2 or (fb and fb != "layer"):
         parts.append("wel2.fb=%s" % fb)
     if usb is not None:
-        # watari-usb: usb = (ctl, powered mask from the ADT power check[, mode, gate]); mode defaults to probe (G1b), host adds the G2 gate token
-        parts.append("wel2.usb=%s" % (usb[2] if len(usb) > 2 else "probe"))
-        if len(usb) > 3 and usb[3]:
-            parts.append("wel2.usb.gate=%s" % usb[3])
-        parts.append("wel2.usb.ctl=%d" % usb[0])
-        parts.append("wel2.usb.powered=0x%x" % usb[1])
+        parts.extend(usb_tokens(usb))
     if spi is not None:
         parts.extend(spi_tokens(spi))
     if extra:
@@ -217,6 +212,23 @@ def build_bootargs(step, cpuif, guest_addr, extra, edk2=False, fb="layer", ramdi
 BOOTARGS_MAX = 250        # the layer reads /chosen/bootargs into a 256-byte buffer (el2/boot/main.c parse_bootargs) and silently cuts the rest
 
 
+# The string only a G3 test build of the layer carries (el2/boot/usb_windows.c usb_windows_g3_marker, `make -C el2/boot chain-usbg3`).
+USB_G3_MARKER = b"WEL2-USB-G3-TEST-BUILD"
+
+
+def usb_tokens(usb):
+    """usb = (ctl, powered mask from the ADT power check[, mode, gate[, dma type]]) -> the wel2.usb* tokens. Mode defaults to probe
+    (G1b); host carries the G2 gate token, dma (test build only) the G3 one."""
+    out = ["wel2.usb=%s" % (usb[2] if len(usb) > 2 else "probe")]
+    if len(usb) > 3 and usb[3]:
+        out.append("wel2.usb.gate=%s" % usb[3])
+    out.append("wel2.usb.ctl=%d" % usb[0])
+    out.append("wel2.usb.powered=0x%x" % usb[1])
+    if len(usb) > 4 and usb[4]:
+        out.append("wel2.usb.dmatype=%s" % usb[4])
+    return out
+
+
 def usb_arg_tokens(bootargs):
     """Every token of the boot-argument string that begins with wel2.usb (the key `wel2.usb`, `wel2.usb.ctl`, ... or a typo of them)."""
     return [t for t in bootargs.split() if t.startswith("wel2.usb")]
@@ -224,18 +236,19 @@ def usb_arg_tokens(bootargs):
 
 def check_usb_args(args, bootargs, expect):
     """Scan the WHOLE boot-argument string (the generated part and the raw --args) before anything is sent. `expect` is the list of
-    tokens this loader itself generated (empty without --usb probe|host). Refuses: wel2.usb=host|dma and wel2.usb.gate= unless the
-    loader generated them (only `--usb host --gate G2` does; G3/dma is not implemented); any other wel2.usb* token that did not come
-    from --usb (a hand-written wel2.usb=probe would skip the power check); a string the layer's buffer would cut."""
+    tokens this loader itself generated (empty without --usb probe|host|dma). Refuses: wel2.usb=host|dma and wel2.usb.gate= unless the
+    loader generated them (only `--usb host --gate G2` and, with a G3 test layer in the bundle, `--usb dma --gate G3` do); any other
+    wel2.usb* token that did not come from --usb (a hand-written wel2.usb=probe would skip the power check); a string the layer's
+    buffer would cut."""
     toks = usb_arg_tokens(bootargs)
     for t in toks:
         if (t in ("wel2.usb=host", "wel2.usb=dma") or t.startswith("wel2.usb.gate")) and t not in expect:
-            raise LoadError("%s: write modes need their gate and are set only by the loader (--usb host --gate G2; G3 dma is not "
-                            "implemented): remove it from --args" % t, 2)
+            raise LoadError("%s: write modes need their gate and are set only by the loader (--usb host --gate G2, --usb dma "
+                            "--gate G3): remove it from --args" % t, 2)
     if sorted(toks) != sorted(expect):
         extra = [t for t in toks if t not in expect]
-        raise LoadError("boot argument(s) %s: wel2.usb* is set only by --usb probe|host (it runs the ADT power check first); remove them "
-                        "from --args" % " ".join(extra or toks), 2)
+        raise LoadError("boot argument(s) %s: wel2.usb* is set only by --usb probe|host|dma (it runs the ADT power check first); "
+                        "remove them from --args" % " ".join(extra or toks), 2)
     if expect and len(bootargs) > BOOTARGS_MAX:
         raise LoadError("the boot arguments are %d characters: the layer reads at most 255 and would cut a wel2.usb token; shorten --args "
                         "(limit %d)" % (len(bootargs), BOOTARGS_MAX), 2)
@@ -1005,6 +1018,8 @@ def run(args, target):
     if pm_size is None:
         pm_size = check_pmlog_args(args)
     required = [x for x in (layer_name, guest_name, edk2_name) if x]
+    if args.usb == "dma" and "wel2-chain.bin" not in required:
+        required.append("wel2-chain.bin")             # the G3 test-build marker is looked for in it, preview included
     if not args.dtb:
         required.append("j293-minimal.dtb")
     verified = verify_bundle(bundle, required)
@@ -1060,7 +1075,17 @@ def run(args, target):
     # power-state registers (nothing is written) and also precedes the first write of the run.
     usb = None
     if args.usb == "dma":
-        raise LoadError("--usb dma: gate G3 is not implemented (wel2.usb=dma is always refused)", 2)
+        # gate G3: only with a G3 TEST layer in the bundle. A production bundle is refused here, before anything is sent.
+        if USB_G3_MARKER not in load("wel2-chain.bin"):
+            raise LoadError("--usb dma: gate G3 is not implemented in this bundle: its wel2-chain.bin is not a G3 test build "
+                            "(wel2.usb=dma is refused by every other layer)", 2)
+        if args.gate != "G3":
+            raise LoadError("--usb dma needs --gate G3 (the deliberate gate token; the loader adds wel2.usb.gate=G3 itself)", 2)
+        if args.ramdisk:
+            raise LoadError("--usb dma with --ramdisk is refused: with DART bypass the controller reaches all RAM, the RAM disk "
+                            "included (one hardware experiment per run)", 2)
+    elif args.usb_dma_type:
+        raise LoadError("--usb-dma-type is only for --usb dma", 2)
     if args.gate == "G5":
         raise LoadError("--gate G5 is not yet usable: the interrupt route (AIC) is not in this build, so --spi irq and the "
                         "G5 gate are refused for now", 2)
@@ -1075,10 +1100,10 @@ def run(args, target):
                         (args.spi, spi_gate, spi_gate), 2)
     if args.usb == "host" and args.gate != "G2":
         raise LoadError("--usb host needs --gate G2 (the deliberate gate token; the loader adds wel2.usb.gate=G2 itself)", 2)
-    if args.gate and args.usb != "host" and not spi_gate:
-        raise LoadError("--gate %s is only for --usb host or --spi probe|poll (got --usb %s --spi %s)" %
+    if args.gate and args.usb not in ("host", "dma") and not spi_gate:
+        raise LoadError("--gate %s is only for --usb host|dma or --spi probe|poll (got --usb %s --spi %s)" %
                         (args.gate, args.usb, args.spi), 2)
-    if args.usb in ("probe", "host"):
+    if args.usb in ("probe", "host", "dma"):
         if usb_power is None:
             raise LoadError("--usb %s needs tools/m3a/usb_power.py next to this script (and ehw2.py)" % args.usb, 2)
         if not edk2_name:
@@ -1090,12 +1115,13 @@ def run(args, target):
             raise LoadError("--spi %s needs --edk2 (rung D0 preview or D2): /watari-spi-kbd is in the layer-built guest FDT" % args.spi, 2)
     check_usb_args(args, args.args, [])                  # the raw --args alone: no wel2.usb* in it, whatever --usb says
     check_spi_args(args.args, [])                        # the same for wel2.spi*
-    if args.usb in ("probe", "host"):
+    if args.usb in ("probe", "host", "dma"):
         say("== USB power check (read-only): controller %d, the blocks the layer would map ==" % args.usb_ctl)
         if target.dry_run:
             say("(dry run: no PMGR is read; every gate is reported ACTIVE, the mask is only an example)")
         try:
-            usb = (args.usb_ctl, usb_power.require_all(target, args.usb_ctl, say), args.usb, args.gate if args.usb == "host" else None)
+            usb = (args.usb_ctl, usb_power.require_all(target, args.usb_ctl, say), args.usb,
+                   args.gate if args.usb in ("host", "dma") else None, args.usb_dma_type)
         except usb_power.PowerError as e:
             raise LoadError(str(e), 2)
         say("USB power check: PASS, wel2.usb.powered=0x%x" % usb[1])
@@ -1194,8 +1220,7 @@ def run(args, target):
                               pmlog=(pm_addr, pm_size) if pm_size and not preview else None,
                               usb=usb if not preview else None,           # D0/L0 preview: the check ran, no wel2 argument is sent
                               spi=spi if not preview else None)
-    check_usb_args(args, bootargs, ["wel2.usb=%s" % usb[2], "wel2.usb.ctl=%d" % usb[0], "wel2.usb.powered=0x%x" % usb[1]]
-                   + (["wel2.usb.gate=%s" % usb[3]] if usb[3] else []) if usb and not preview else [])
+    check_usb_args(args, bootargs, usb_tokens(usb) if usb and not preview else [])
     check_spi_args(bootargs, spi_tokens(spi) if spi and not preview else [])
     if bootargs:
         say('boot arguments: "%s"' % bootargs)
@@ -1390,8 +1415,9 @@ def parse_args(argv):
     ap.add_argument("--pmlog-size", type=int, default=None, metavar="KIB", help="ring size in KiB (default 2048: EDK2's range stays 2 MB aligned; a multiple of 16)")
     ap.add_argument("--pmlog-base", type=lambda s: int(s, 0), default=None, metavar="ADDR",
                     help="fixed 16 KB aligned base instead of an allocated block (with --pmlog)")
-    ap.add_argument("--gate", choices=("G1b", "G2", "G5"), default=None,
-                    help="the deliberate gate token: G2 with --usb host (watari-usb); G1b with --spi probe, G2 with --spi poll "
+    ap.add_argument("--gate", choices=("G1b", "G2", "G3", "G5"), default=None,
+                    help="the deliberate gate token: G2 with --usb host (watari-usb); G3 with --usb dma (test bundle only); "
+                    "G1b with --spi probe, G2 with --spi poll "
                     "(watari-spi-kbd); refused otherwise. The loader then also passes wel2.usb.gate= or wel2.spi.gate=")
     ap.add_argument("--spi", choices=("off", "probe", "poll", "irq"), default="off",
                     help="internal keyboard: probe (--gate G1b) = read-only SPI3 and pin-controller windows; poll (--gate G2) = SPI3 and "
@@ -1403,7 +1429,10 @@ def parse_args(argv):
                     "power check of the blocks (every one must be ACTIVE, else exit 2 before anything is sent); the layer then maps the "
                     "DWC3 and DART windows READ-ONLY and describes them in the guest FDT. Needs --edk2. host (gate G2) = the same power check, then "
                     "wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=<--usb-ctl> wel2.usb.powered=<mask>; it needs --gate G2 and never sets USBCMD Run/Stop. "
-                    "dma is always refused (gate G3 is not implemented). wel2.usb* in --args is refused: use this flag")
+                    "dma (gate G3) is refused unless the bundle's layer is a G3 test build; then it needs --gate G3 and runs the controller "
+                    "with DART bypass (all RAM reachable by DMA). wel2.usb* in --args is refused: use this flag")
+    ap.add_argument("--usb-dma-type", choices=("coherent", "noncoherent"), default=None,
+                    help="with --usb dma: the DMA type the EDK2 test driver uses (default: the layer's, coherent)")
     ap.add_argument("--usb-ctl", type=int, choices=(0, 1), default=0, help="USB controller for --usb probe|host (default 0)")
     ap.add_argument("--boot-timeout", type=float, default=40.0, help="seconds to wait for kboot_boot's reply (default 40, as linux.py)")
     ap.add_argument("--dry-run", action="store_true", help="no device: print every proxy call (the 'prepared' FDT is the DTB itself)")
