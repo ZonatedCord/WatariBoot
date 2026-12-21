@@ -832,7 +832,7 @@ def run_dump(dump_tool, blob_path):
 
 
 def ensure_dump_tool(bundle, given, name="fdt_m1_dump"):
-    """Prefer the prebuilt arm64 tool of the bundle (covered by SHA256SUMS). Never run `cc` blind: on a Mac
+    """Prefer the prebuilt (universal) tool of the bundle (covered by SHA256SUMS). Never run `cc` blind: on a Mac
     without the Command Line Tools /usr/bin/cc can open the installer (an install on a zero-footprint host)."""
     for tool in (given, os.path.join(bundle, name)):
         if not tool:
