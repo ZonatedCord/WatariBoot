@@ -192,10 +192,10 @@ const char *usb_windows_parse(const char *cmdline, struct wel2_usb_cfg *cfg)
 				cfg->gate_g3 = true;
 			} else if (tok_eq(t + k, n - k, "G5")) {
 				if (!G3_BUILD)
-					return "wel2.usb.gate=G5 refused: gate G5 (DART bypass, internal-disk boot) is not implemented in this build";
+					return "wel2.usb.gate=G5 refused: gate G5 (DART bypass, USB install target) is not implemented in this build";
 				cfg->gate_g5 = true;
 			} else {
-				return "wel2.usb.gate: bad value (G2 with wel2.usb=host)";
+				return "wel2.usb.gate: bad value (G2 with wel2.usb=host, G3|G5 with wel2.usb=dma)";
 			}
 		} else if ((k = tok_key(t, n, "wel2.usb.dmatype="))) {
 			if (seen_dmatype)

@@ -267,6 +267,9 @@ static void t_g5_parse_and_windows(void)
 		CHECK_EQ(usb_windows_is_rw(&c5, w), usb_windows_is_rw(&c3, w));
 		CHECK_EQ(leaf(&pt5, w->base), leaf(&pt3, w->base));
 	}
+	/* reparse into the same struct: off clears gate_g5 */
+	CHECK(usb_windows_parse("wel2.usb=off", &c5) == NULL);
+	CHECK(!c5.gate_g5 && c5.mode == WEL2_USB_OFF);
 	/* U-35: the G5 selection (both controllers) is clear of the ans/sart fixture ranges, as G3 */
 	for (unsigned c = 0; c < 2; c++) {
 		char buf[128];
