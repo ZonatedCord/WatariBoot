@@ -141,6 +141,13 @@ void guest_main(const struct wel2_guest_info *info)
         fail("interrupts continue after the device was cleared");
     if (g_other || g_bad)
         fail("unexpected interrupt or exception");
+    // One interrupt clears the device. A second storm would be masked silently (the layer logs STORM once per source),
+    // so the count is the only evidence of a second trip.
+    if (g_n34 - n_trip > 2) {
+        line("STORM-GUEST: FAIL ", g_n34 - n_trip, " interrupts after the re-arm (a second storm)");
+        hvc4(PSCI_SYSTEM_OFF, 0, 0, 0);
+        for (;;) { }
+    }
     line("STORM-GUEST: device quiet, ", g_n34 - n_trip, " interrupts after the re-arm");
     puts_("STORM-GUEST: PASS\r\n");
     hvc4(PSCI_SYSTEM_OFF, 0, 0, 0);
