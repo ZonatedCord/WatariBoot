@@ -18,7 +18,8 @@ WatariM1Pkg/Drivers/WatariSimpleFbDxe
 MdeModulePkg/Universal/SmbiosDxe'
 USB3='WatariM1Pkg/Drivers/WatariUsbDiskGuardDxe
 WatariM1Pkg/Drivers/WatariUsbMassStorageDxe
-WatariM1Pkg/Library/WatariDiskClassifyLib'
+WatariM1Pkg/Library/WatariDiskClassifyLib
+WatariM1Pkg/Drivers/WatariUsbSsdtDxe'
 want() {   # $1 label, $2 expected rc, $3 list text, $4 flag
     printf '%s\n' "$3" > "$T/l.txt"; "$CHK" "$T/l.txt" "$4" >/dev/null 2>"$T/err"; local rc=$?
     [ "$rc" = "$2" ] && ok "$1" || { bad "$1 (rc=$rc, wanted $2)"; cat "$T/err"; }
@@ -33,7 +34,14 @@ WatariM1Pkg/Drivers/WatariUsbDiskGuardDxe" 0
 want "NEGATIVE: usbboot=1 without the guard modules: refused" 1 "$BASE" 1
 want "NEGATIVE: usbboot=1 missing the classifier: refused" 1 "$BASE
 WatariM1Pkg/Drivers/WatariUsbDiskGuardDxe
-WatariM1Pkg/Drivers/WatariUsbMassStorageDxe" 1
+WatariM1Pkg/Drivers/WatariUsbMassStorageDxe
+WatariM1Pkg/Drivers/WatariUsbSsdtDxe" 1
+want "NEGATIVE (U-40): usbboot=1 without the SSDT driver: refused" 1 "$BASE
+WatariM1Pkg/Drivers/WatariUsbDiskGuardDxe
+WatariM1Pkg/Drivers/WatariUsbMassStorageDxe
+WatariM1Pkg/Library/WatariDiskClassifyLib" 1
+want "NEGATIVE (U-40): production carrying only the SSDT driver: refused" 1 "$BASE
+WatariM1Pkg/Drivers/WatariUsbSsdtDxe" 0
 want "NEGATIVE: stock UsbMassStorageDxe in a usbboot build: refused" 1 "$BASE
 $USB3
 MdeModulePkg/Bus/Usb/UsbMassStorageDxe" 1
@@ -43,6 +51,11 @@ MdeModulePkg/Bus/Usb/UsbMassStorageDxe" 0
 
 # build script: exclusivity is checked before anything else happens
 B="$HERE/build-edk2-m1.sh"
+# U-40: _CID/_CCA are required build inputs, never defaulted: refused with exit 2 before any work
+for v in "" "WATARI_M1_USB_CID=PNP0D10" "WATARI_M1_USB_CCA=1" "WATARI_M1_USB_CID=PNP0D11 WATARI_M1_USB_CCA=1" "WATARI_M1_USB_CID=PNP0D10 WATARI_M1_USB_CCA=2"; do
+    out="$(env -u WATARI_M1_USB_CID -u WATARI_M1_USB_CCA $v "$HERE/build-edk2-m1.sh" --usbboot 2>&1)"; rc=$?
+    [ "$rc" = 2 ] && echo "$out" | grep -q "no default" && ok "NEGATIVE: --usbboot with inputs [$v]: refused (exit 2, no default)" || { bad "--usbboot with inputs [$v] (rc=$rc)"; echo "$out" | tail -2; }
+done
 for other in --usbprobe --usbhost --usbg3 --spikbd --bench --ramdisk; do
     out="$("$B" --usbboot "$other" 2>&1)"; rc=$?
     [ "$rc" = 2 ] && echo "$out" | grep -q "usbboot cannot be combined" && ok "--usbboot with $other: refused (exit 2)" || { bad "--usbboot with $other (rc=$rc)"; echo "$out" | tail -2; }
@@ -61,12 +74,22 @@ for p in sys.argv[1:]:
         elif t.startswith("!endif"): stack.pop()
         if t.startswith("#"): continue
         assert "UsbMassStorageDxe" not in t.replace("WatariUsbMassStorageDxe", ""), (p, t)
-        for m in ("WatariUsbDiskGuardDxe", "WatariUsbMassStorageDxe", "WatariDiskClassifyLib"):
+        for m in ("WatariUsbDiskGuardDxe", "WatariUsbMassStorageDxe", "WatariDiskClassifyLib", "WatariUsbSsdtDxe"):
             if m in t:
                 assert any("WATARI_M1_USBBOOT" in x for x in stack), (p, t)
                 seen.add(m)
-    if p.endswith(".dsc"): assert len(seen) == 3, seen
-    else: assert seen == {"WatariUsbDiskGuardDxe", "WatariUsbMassStorageDxe"}, seen
+    if p.endswith(".dsc"): assert len(seen) == 4, seen
+    else: assert seen == {"WatariUsbDiskGuardDxe", "WatariUsbMassStorageDxe", "WatariUsbSsdtDxe"}, seen
 PY
+# U-40: the dsc stops (!error) without CID/CCA, the SSDT driver has no #ifndef-default, the fill tool has no defaults
+grep -q '!error "WATARI_M1_USB_CID is required' "$D.dsc" && grep -q '!error "WATARI_M1_USB_CCA is required' "$D.dsc" && ok "dsc: !error without WATARI_M1_USB_CID / WATARI_M1_USB_CCA" || bad "dsc !error lines"
+S="$REPO/edk2-apple/WatariM1Pkg/Drivers/WatariUsbSsdtDxe/WatariUsbSsdtDxe.c"
+grep -q '^#error "WATARI_USB_CID' "$S" && grep -q '^#error "WATARI_USB_CCA' "$S" && ok "ssdt driver: #error without the build inputs" || bad "ssdt driver #error"
+python3 -I "$HERE/fill-usb-ssdt.py" >/dev/null 2>&1; [ "$?" = 2 ] && ok "NEGATIVE: fill-usb-ssdt.py without --cid/--cca: usage error" || bad "fill tool without inputs"
+python3 -I "$HERE/fill-usb-ssdt.py" --cid PNP0D10 --cca 1 -o "$T/f.asl" && python3 -I "$HERE/check-dsdt-usb.py" "$T/f.asl" --filled --base 0x382280000 --len 0x8000 --gsiv 809 --uid 0 >/dev/null && ok "filled template passes check-dsdt-usb.py --filled" || bad "check-dsdt-usb --filled"
+# U-40b: the manifest says whether CID/CCA are decided; the usbboot test path needs iasl (compare_aml.py fails without it)
+grep -q 'usb_inputs=\$(\[ "\$USBBOOT" = 1 \]' "$B" && grep -q 'WATARI_M1_USB_INPUTS_DECIDED:-}" = 1 \] && echo decided || echo placeholder' "$B" && ok "build script: manifest usb_inputs=decided only with WATARI_M1_USB_INPUTS_DECIDED=1, else placeholder" || bad "manifest usb_inputs"
+if command -v iasl >/dev/null; then PATH_NOIASL="/usr/bin:/bin"; else PATH_NOIASL="$PATH"; fi
+mkdir -p "$T/aml"; PATH="$PATH_NOIASL" python3 -I "$REPO/edk2-apple/WatariM1Pkg/Drivers/WatariUsbSsdtDxe/tests/compare_aml.py" "$T/aml" "$T/ref" >/dev/null 2>&1; [ "$?" = 1 ] && ok "NEGATIVE: compare_aml.py without iasl fails (not skipped)" || bad "compare_aml.py without iasl"
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

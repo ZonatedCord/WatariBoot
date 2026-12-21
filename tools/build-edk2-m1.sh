@@ -30,6 +30,11 @@
 #              WITHOUT the flag must contain none of the three (tools/check-m1-usbboot.sh). The USB stack and bring-up drivers of G5-PRD FR-3 follow with U-34 and later.
 #              Not together with another test flag. Output name gets "-usbboot", separate WORKSPACE. Manifest: usbboot=1 here, usbboot=0 in EVERY other build (U-36 reads it);
 #              tools/m3a/build-m1-payload.sh refuses it without WATARI_M1_USBBOOT_OK=1.
+#              U-40: a --usbboot build ALSO contains WatariUsbSsdtDxe (the xHCI SSDT, installed only when the guard approved a disk). It needs two REQUIRED
+#              build inputs, no defaults: WATARI_M1_USB_CID=PNP0D10|PNP0D15 (Q-3) and WATARI_M1_USB_CCA=0|1 (Q-4); without them the script stops (exit 2) before
+#              any work. The script fills the template (tools/fill-usb-ssdt.py), runs tools/check-dsdt-usb.py --filled and iasl on it, and records usb_cid/usb_cca
+#              and usb_inputs=decided (only with WATARI_M1_USB_INPUTS_DECIDED=1, i.e. Q-3/Q-4 are Marco's decisions) or usb_inputs=placeholder
+#              in the manifest. No other flavour contains the module (the guard exists only here).
 #   --spikbd   watari-spi-kbd K-7, TEST BUILD ONLY: -D WATARI_M1_SPIKBD=TRUE adds WatariSpiKbdSsdtDxe (edk2-apple/WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe), which installs the
 #              internal keyboard's SSDT at EndOfDxe when the /watari-spi-kbd node says poll or irq (and nothing otherwise). Not together with --usbprobe or --usbhost.
 #              Output name gets "-spikbd", separate WORKSPACE. A build WITHOUT the flag must not contain WatariSpiKbd* (check 2); a build WITH it must contain the driver.
@@ -96,6 +101,15 @@ if [ "$USBPROBE" = 1 ] && [ "$USBHOST" = 1 ]; then echo "ERROR: --usbprobe and -
 if [ "$USBG3" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ] || [ "$SPIKBD" = 1 ]; }; then echo "ERROR: --usbg3 cannot be combined with another test firmware flag (one test firmware per gate)" >&2; exit 2; fi
 if [ "$SPIKBD" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ]; }; then echo "ERROR: --spikbd cannot be combined with --usbprobe or --usbhost (one test firmware per gate)" >&2; exit 2; fi
 if [ "$USBBOOT" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ] || [ "$USBG3" = 1 ] || [ "$SPIKBD" = 1 ] || [ "$BENCH" = 1 ] || [ "$RAMDISK" = 1 ]; }; then echo "ERROR: --usbboot cannot be combined with another test flag, --bench or --ramdisk (one test firmware per gate)" >&2; exit 2; fi
+if [ "$USBBOOT" = 1 ]; then
+    # U-40: _CID and _CCA are required inputs, never defaulted (Q-3, Q-4 are Marco's decisions; a wrong _CCA corrupts silently, R-4).
+    case "${WATARI_M1_USB_CID:-}" in PNP0D10|PNP0D15) ;; *) echo "ERROR: --usbboot needs WATARI_M1_USB_CID=PNP0D10 or PNP0D15 (Q-3), no default" >&2; exit 2 ;; esac
+    case "${WATARI_M1_USB_CCA:-}" in 0|1) ;; *) echo "ERROR: --usbboot needs WATARI_M1_USB_CCA=0 or 1 (Q-4), no default" >&2; exit 2 ;; esac
+    FILLED="$(mktemp -d)/WatariUsb0.asl"
+    python3 -I "$HERE/fill-usb-ssdt.py" --cid "$WATARI_M1_USB_CID" --cca "$WATARI_M1_USB_CCA" -o "$FILLED"
+    python3 -I "$HERE/check-dsdt-usb.py" "$FILLED" --filled --base 0x382280000 --len 0x8000 --gsiv 809 --uid 0
+    ( cd "$(dirname "$FILLED")" && iasl -p WatariUsb0 "$FILLED" >/dev/null ) || { echo "ERROR: iasl rejects the filled USB SSDT" >&2; exit 1; }
+fi
 if [ "$SPIKBD_G2" = 1 ]; then
     # G2 writes to the enable pin and SPI3 with UNMEASURED rows: the clock rates must come from G1 (A5), never from this script.
     case "${WATARI_M1_SPIKBD_REFCLK_HZ:-}" in ''|*[!0-9]*|0) echo "ERROR: --spikbd-g2 needs WATARI_M1_SPIKBD_REFCLK_HZ=<decimal Hz, the G1 A5 reference clock>" >&2; exit 2 ;; esac
@@ -173,7 +187,7 @@ fi
 [ "$USBPROBE" = 1 ] && DEFS+=(-D WATARI_M1_USBPROBE=TRUE)
 [ "$USBHOST" = 1 ] && DEFS+=(-D WATARI_M1_USBHOST=TRUE)
 [ "$USBG3" = 1 ] && DEFS+=(-D WATARI_M1_USB=TRUE)
-[ "$USBBOOT" = 1 ] && DEFS+=(-D WATARI_M1_USBBOOT=TRUE)
+[ "$USBBOOT" = 1 ] && DEFS+=(-D WATARI_M1_USBBOOT=TRUE -D WATARI_M1_USB_CID="$WATARI_M1_USB_CID" -D WATARI_M1_USB_CCA="$WATARI_M1_USB_CCA")
 [ "$SPIKBD" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD=TRUE)
 [ "$SPIKBD_G2" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD_G2=TRUE -D WATARI_M1_SPIKBD_REFCLK_HZ="$WATARI_M1_SPIKBD_REFCLK_HZ" -D WATARI_M1_SPIKBD_BUS_HZ="$WATARI_M1_SPIKBD_BUS_HZ")
 [ "$SPIKBD_WORDS" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD_WORDS_ALL=TRUE)
@@ -230,7 +244,7 @@ fi
 # the stock UsbMassStorageDxe is in no flavour. Done by tools/check-m1-usbboot.sh (host-tested: tools/test-usbboot-flavour.sh), on the list BEFORE the
 # exact names are let through the unanchored `Usb` pattern below.
 "$HERE/check-m1-usbboot.sh" "$WORKSPACE/built-modules.txt" "$USBBOOT"
-if [ "$USBBOOT" = 1 ]; then BUILT="$(echo "$BUILT" | grep -vE '(^|/)(WatariUsbDiskGuardDxe|WatariUsbMassStorageDxe|WatariDiskClassifyLib)$' || true)"; fi
+if [ "$USBBOOT" = 1 ]; then BUILT="$(echo "$BUILT" | grep -vE '(^|/)(WatariUsbDiskGuardDxe|WatariUsbMassStorageDxe|WatariDiskClassifyLib|WatariUsbSsdtDxe)$' || true)"; fi
 if echo "$BUILT" | grep -E "$FORBID"; then
     echo "ERROR: forbidden module(s) listed above are part of this build (bench=$BENCH)" >&2
     exit 1
@@ -268,6 +282,9 @@ cp "$FD" "$DEST"
     echo "usbhost=$USBHOST"
     echo "usbg3=$USBG3"
     echo "usbboot=$USBBOOT"
+    echo "usb_cid=$([ "$USBBOOT" = 1 ] && echo "$WATARI_M1_USB_CID")"
+    echo "usb_cca=$([ "$USBBOOT" = 1 ] && echo "$WATARI_M1_USB_CCA")"
+    echo "usb_inputs=$([ "$USBBOOT" = 1 ] && { [ "${WATARI_M1_USB_INPUTS_DECIDED:-}" = 1 ] && echo decided || echo placeholder; })"
     echo "spikbd=$SPIKBD"
     echo "spikbd_g2=$SPIKBD_G2"
     echo "spikbd_words=$SPIKBD_WORDS"

@@ -60,6 +60,8 @@
   DEFINE WATARI_M1_USBHOST       = FALSE
   DEFINE WATARI_M1_USB           = FALSE
   DEFINE WATARI_M1_USBBOOT       = FALSE
+  DEFINE WATARI_M1_USB_CID       = UNSET
+  DEFINE WATARI_M1_USB_CCA       = UNSET
   DEFINE WATARI_M1_SPIKBD        = FALSE
   DEFINE WATARI_M1_SPIKBD_G2     = FALSE
   DEFINE WATARI_M1_SPIKBD_WORDS_ALL = FALSE
@@ -632,6 +634,24 @@
 !if $(WATARI_M1_USBBOOT) == TRUE
   WatariM1Pkg/Drivers/WatariUsbDiskGuardDxe/WatariUsbDiskGuardDxe.inf
   WatariM1Pkg/Drivers/WatariUsbMassStorageDxe/WatariUsbMassStorageDxe.inf
+  # U-40: the xHCI SSDT, installed only after the guard approved a disk. _CID (Q-3) and _CCA (Q-4) are REQUIRED build inputs: no default, the build stops without them.
+  WatariM1Pkg/Drivers/WatariUsbSsdtDxe/WatariUsbSsdtDxe.inf {
+    <BuildOptions>
+!if $(WATARI_M1_USB_CID) == PNP0D10
+      GCC:*_*_*_CC_FLAGS = -DWATARI_USB_CID=0x10
+!elseif $(WATARI_M1_USB_CID) == PNP0D15
+      GCC:*_*_*_CC_FLAGS = -DWATARI_USB_CID=0x15
+!else
+!error "WATARI_M1_USB_CID is required for a usbboot build: -D WATARI_M1_USB_CID=PNP0D10 or PNP0D15 (Q-3)"
+!endif
+!if $(WATARI_M1_USB_CCA) == 0
+      GCC:*_*_*_CC_FLAGS = -DWATARI_USB_CCA=0
+!elseif $(WATARI_M1_USB_CCA) == 1
+      GCC:*_*_*_CC_FLAGS = -DWATARI_USB_CCA=1
+!else
+!error "WATARI_M1_USB_CCA is required for a usbboot build: -D WATARI_M1_USB_CCA=0 or 1 (Q-4)"
+!endif
+  }
 !endif
 !if $(WATARI_M1_SPIKBD) == TRUE
   WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe/WatariSpiKbdSsdtDxe.inf

@@ -152,6 +152,10 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
             [ "${WATARI_M1_USBBOOT_OK:-0}" = 1 ] || die "firmware is a --usbboot TEST build ($MANIFEST): it is for the G5 gate only (it carries the USB disk guard and a mass-storage driver); set WATARI_M1_USBBOOT_OK=1 to bundle it on purpose"
             # Issue 114: the G5 gate runs the loader with --usb dma, which only the G3 test layer accepts; same layer as --usbg3.
             LAYER_G3=" -DWEL2_USB_G3_TEST=1"
+            # U-40: _CID/_CCA of the xHCI SSDT are Marco's open decisions (Q-3, Q-4). Not refused (a bench run with placeholders is legitimate), but loud.
+            if [ "$(mval usb_inputs)" != decided ]; then
+                echo "  NOTE: !!! USB SSDT _CID/_CCA are PLACEHOLDERS (manifest usb_inputs='$(mval usb_inputs)', usb_cid='$(mval usb_cid)', usb_cca='$(mval usb_cca)'): Q-3/Q-4 are not decided; a wrong _CCA corrupts DMA silently. Not for an install run. !!!"
+            fi
             echo "  NOTE: --usbboot test firmware (gate G5: USB disk guard + guarded mass storage; manifest usbboot=1); the chain layer is the G3 test build"
         fi
         # watari-spi-kbd K-8: a --spikbd build (WatariSpiKbdSsdtDxe + WatariSpiKbdProbeDxe) is a TEST firmware: only on a keyboard gate day, only on purpose.
