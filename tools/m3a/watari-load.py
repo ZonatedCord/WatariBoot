@@ -214,6 +214,19 @@ BOOTARGS_MAX = 250        # the layer reads /chosen/bootargs into a 256-byte buf
 
 # The string only a G3 test build of the layer carries (el2/boot/usb_windows.c usb_windows_g3_marker, `make -C el2/boot chain-usbg3`).
 USB_G3_MARKER = b"WEL2-USB-G3-TEST-BUILD"
+# Gate G5 (U-36) is carried by the same test build of the layer: `wel2.usb.gate=G5` is accepted only there, with `dma`, and the G5
+# build has the same marker [verified: source: ralph/kbd-night-u35g5, el2/boot/usb_windows.c usb_windows_g3_marker]. So the loader
+# looks for USB_G3_MARKER for G5 too.
+USB_DMA_GATES = ("G3", "G5")
+REPEAT_MAX = 5                # --repeat N: 1..5 pushes of the same payload (G5b-2 needs two or three; a soak is not a loader loop)
+
+
+def manifest_usbboot(data):
+    """The `usbboot=` field of a firmware build manifest (WATARI_M1_EFI.fd.build.txt, written by tools/build-edk2-m1.sh and copied
+    into the bundle by build-m1-payload.sh, U-33). STRICT: True only if a line is exactly `usbboot=1`; a manifest without the field
+    (an old build) or with any other value or a repeated/conflicting field is False."""
+    vals = [l.strip()[len("usbboot="):] for l in data.decode("utf-8", "replace").splitlines() if l.strip().startswith("usbboot=")]
+    return vals == ["1"]
 
 
 def usb_tokens(usb):
@@ -1020,6 +1033,9 @@ def run(args, target):
     required = [x for x in (layer_name, guest_name, edk2_name) if x]
     if args.usb == "dma" and "wel2-chain.bin" not in required:
         required.append("wel2-chain.bin")             # the G3 test-build marker is looked for in it, preview included
+    g5_manifest = (edk2_name + ".build.txt") if (args.gate == "G5" and args.usb == "dma" and edk2_name) else None
+    if g5_manifest:
+        required.append(g5_manifest)                  # G5: the firmware manifest must be a verified file of the bundle
     if not args.dtb:
         required.append("j293-minimal.dtb")
     verified = verify_bundle(bundle, required)
@@ -1079,14 +1095,21 @@ def run(args, target):
         if USB_G3_MARKER not in load("wel2-chain.bin"):
             raise LoadError("--usb dma: gate G3 is not implemented in this bundle: its wel2-chain.bin is not a G3 test build "
                             "(wel2.usb=dma is refused by every other layer)", 2)
-        if args.gate != "G3":
-            raise LoadError("--usb dma needs --gate G3 (the deliberate gate token; the loader adds wel2.usb.gate=G3 itself)", 2)
+        if args.gate not in USB_DMA_GATES:
+            raise LoadError("--usb dma needs --gate G3 or --gate G5 (the deliberate gate token; the loader adds wel2.usb.gate= itself)", 2)
+        if args.gate == "G5":
+            # The layer cannot tell a usbboot firmware from another (G5-ARCHITECTURE 2.8): the loader is the only check.
+            if not g5_manifest:
+                raise LoadError("--gate G5 needs --edk2 (the firmware's manifest is read from the bundle)", 2)
+            if not manifest_usbboot(load(g5_manifest)):
+                raise LoadError("--gate G5 is refused: %s does not say usbboot=1 (a production or older firmware, or a manifest without "
+                                "the field, is not the guarded --usbboot build)" % g5_manifest, 2)
         if args.ramdisk:
             raise LoadError("--usb dma with --ramdisk is refused: with DART bypass the controller reaches all RAM, the RAM disk "
                             "included (one hardware experiment per run)", 2)
     elif args.usb_dma_type:
         raise LoadError("--usb-dma-type is only for --usb dma", 2)
-    if args.gate == "G5":
+    if args.gate == "G5" and args.usb != "dma":
         raise LoadError("--gate G5 is not yet usable: the interrupt route (AIC) is not in this build, so --spi irq and the "
                         "G5 gate are refused for now", 2)
     if args.spi == "irq":
@@ -1221,6 +1244,14 @@ def run(args, target):
                               usb=usb if not preview else None,           # D0/L0 preview: the check ran, no wel2 argument is sent
                               spi=spi if not preview else None)
     check_usb_args(args, bootargs, usb_tokens(usb) if usb and not preview else [])
+    # What identifies "the same payload" across --repeat pushes: the verified bytes of every file sent and the wel2.usb* tokens
+    # (not the m1n1 heap addresses inside the boot arguments, which are the target's choice).
+    h = hashlib.sha256()
+    for part in (layer_name, guest_name, edk2_name, dtb_name):
+        if part:
+            h.update(part.encode() + b"\0" + sha256(dtb if part == dtb_name else load(part)).encode() + b"\0")
+    h.update(" ".join(usb_arg_tokens(bootargs)).encode())
+    args._payload_digest = h.hexdigest()
     check_spi_args(bootargs, spi_tokens(spi) if spi and not preview else [])
     if bootargs:
         say('boot arguments: "%s"' % bootargs)
@@ -1416,9 +1447,14 @@ def parse_args(argv):
     ap.add_argument("--pmlog-base", type=lambda s: int(s, 0), default=None, metavar="ADDR",
                     help="fixed 16 KB aligned base instead of an allocated block (with --pmlog)")
     ap.add_argument("--gate", choices=("G1b", "G2", "G3", "G5"), default=None,
-                    help="the deliberate gate token: G2 with --usb host (watari-usb); G3 with --usb dma (test bundle only); "
+                    help="the deliberate gate token: G2 with --usb host (watari-usb); G3 or G5 with --usb dma (test bundle only; G5 also "
+                    "needs the bundle's firmware manifest to say usbboot=1, and passes wel2.usb=dma wel2.usb.gate=G5 wel2.usb.ctl wel2.usb.powered); "
                     "G1b with --spi probe, G2 with --spi poll "
                     "(watari-spi-kbd); refused otherwise. The loader then also passes wel2.usb.gate= or wel2.spi.gate=")
+    ap.add_argument("--repeat", type=int, default=1, metavar="N",
+                    help="push the same payload N times (1..%d, default 1), as G5b-2 needs; N > 1 needs --gate G5 and rung D2. Every push "
+                    "must carry an identical payload (same file hashes and wel2.usb tokens) and the first failure stops the run. "
+                    "On a real device each push reconnects to m1n1 first (the layer is gone after a jump)" % REPEAT_MAX)
     ap.add_argument("--spi", choices=("off", "probe", "poll", "irq"), default="off",
                     help="internal keyboard: probe (--gate G1b) = read-only SPI3 and pin-controller windows; poll (--gate G2) = SPI3 and "
                     "pinctrl_ap writable; the nub window (ready pin, pin 13) is read-only in probe and poll. Both after a read-only PMGR power check (spi3, sio, sio_cpu, spi_p, gpio all ACTIVE, else exit "
@@ -1449,9 +1485,35 @@ def parse_args(argv):
     return a
 
 
-def main(argv=None, target=None):
+def run_repeat(args, make_target):
+    """--repeat N: N pushes of the same payload. make_target() gives a fresh target for each push. Stops at the first failure (exit
+    code of that push) and when a push's payload digest differs from the first (exit 1)."""
+    first = None
+    for i in range(1, args.repeat + 1):
+        say("== push %d of %d ==" % (i, args.repeat))
+        rc = run(args, make_target(i))
+        if rc != 0:
+            say("push %d of %d failed (exit %d): stopping, no further push" % (i, args.repeat, rc))
+            return rc
+        digest = args._payload_digest
+        if first is None:
+            first = digest
+        elif digest != first:
+            say("ERROR: push %d carries a different payload than push 1 (%s vs %s): stopping" % (i, digest[:16], first[:16]))
+            return 1
+        say("push %d of %d done, payload %s" % (i, args.repeat, digest[:16]))
+    if args.repeat > 1:
+        say("%d identical pushes done" % args.repeat)
+    return 0
+
+
+def main(argv=None, target=None, target_factory=None):
     args = parse_args(argv if argv is not None else sys.argv[1:])
     try:
+        if not 1 <= args.repeat <= REPEAT_MAX:
+            raise LoadError("--repeat must be 1..%d" % REPEAT_MAX, 2)
+        if args.repeat > 1 and (args.gate != "G5" or args.usb != "dma" or args.rung != "D2"):
+            raise LoadError("--repeat N > 1 needs --usb dma --gate G5 and rung D2 (the push that jumps)", 2)
         args._pm_size = check_pmlog_args(args)          # static checks first, before any device is opened
         if target is None:
             if args.dry_run:
@@ -1465,7 +1527,22 @@ def main(argv=None, target=None):
                     raise LoadError("no m1n1 proxyclient: pass --m1n1 <checkout> or set M1N1_DIR", 2)
                 prevalidate(args)                       # the ramdisk sidecar check comes BEFORE the first proxy request
                 target = connect(args.m1n1, args.device)
-        return run_ramdisk_test(args, target) if args.ramdisk_test is not None else run(args, target)
+        if args.ramdisk_test is not None:
+            return run_ramdisk_test(args, target)
+        if args.repeat > 1:
+            if target_factory is None:
+                first_target = target
+
+                def target_factory(i):
+                    if i == 1:
+                        return first_target
+                    if args.dry_run:
+                        t = DryTarget()
+                        t.store_limit = 4 * MIB
+                        return t
+                    return connect(args.m1n1, args.device)
+            return run_repeat(args, target_factory)
+        return run(args, target)
     except LoadError as e:
         say("ERROR: %s" % e)
         return e.code
