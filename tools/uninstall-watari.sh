@@ -93,6 +93,13 @@ else
     done
     [ -d "$WATARI_DATA/ewdk" ] && [ "$DO" = 1 ] && rmdir "$WATARI_DATA/ewdk" 2>/dev/null || true
 fi
+# N-8 setup media (tools/spi-kbd/make-setup-media.sh): copy of the winram image with the driver, answer file, BCD copies.
+# Default output folder; the script only accepts folders under $WATARI_DATA. Also inside the data folder removed below.
+N8DIR="$WATARI_DATA/setup-media-n8"
+if [ -d "$N8DIR" ]; then
+    if [ "$DO" = 1 ]; then rm -rf "$N8DIR" && echo "N-8 folder removed: $N8DIR"
+    else echo "N-8 setup media folder: $N8DIR ($(du -sh "$N8DIR" 2>/dev/null | cut -f1))"; echo "  (dry-run) rm -rf \"$N8DIR\""; fi
+fi
 [ -d "$HOME/.gnupg" ] && echo "Note: ~/.gnupg was created by 'gpg --verify' on 2026-11-03 (empty keyring); not removed by this script, delete it by hand if you want."
 
 if [ ! -f "$BEFORE" ]; then

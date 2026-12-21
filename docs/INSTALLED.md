@@ -107,3 +107,10 @@ The project owner accepted the Enterprise WDK licence and authorized this one do
 | Run state: `build-vm.pid`, monitor socket; logs `n6-*.log`, screenshots `screens/` | small | `$WATARI_DATA/run/`, `$WATARI_LOGS` | with the data folder |
 
 Not installed: no brew, pip or npm package, no driver samples from the web (the sample driver is our own code).
+
+## N-8 (2026-12-21): Windows setup media with the keyboard driver
+Nothing downloaded or installed. `tools/spi-kbd/make-setup-media.sh --out $WATARI_DATA/setup-media-n8` writes a COPY of the winram image (about 700 MB, contains Microsoft boot files, so it stays on the data disk and never in the repo) plus the answer-file fragment, `dism-fallback.cmd` and BCD copies. Details: `tools/spi-kbd/README.md`.
+
+| What | Size | Where | Remove |
+|---|---|---|---|
+| `winram-spihid.img` (+ `.sha256`), `autounattend.xml`, fragment, `bcd-from-image/`, `dism-fallback.cmd`, `NEXT-STEPS.txt` | about 700 MB | `$WATARI_DATA/setup-media-n8/` | `tools/uninstall-watari.sh --yes` or `rm -rf` the folder |
