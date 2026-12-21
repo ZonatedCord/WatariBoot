@@ -38,7 +38,7 @@ OnEndOfDxe (
   WATARI_USB_DISK_APPROVED_PROTOCOL  *Approved;
   EFI_ACPI_TABLE_PROTOCOL            *AcpiTable;
   UINT8                              Table[WUS_SSDT_LEN];
-  UINTN                              Len;
+  unsigned long                      Len;
   UINTN                              Key;
   WUS_DECISION                       Decision;
 
@@ -74,7 +74,7 @@ OnEndOfDxe (
   }
 
   Key    = 0;
-  Status = AcpiTable->InstallAcpiTable (AcpiTable, Table, Len, &Key);
+  Status = AcpiTable->InstallAcpiTable (AcpiTable, Table, (UINTN)Len, &Key);
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "USB: ssdt install FAIL %r\n", Status));
     return;
