@@ -25,9 +25,11 @@ import datetime
 import glob
 import hashlib
 import os
+import platform
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -894,6 +896,79 @@ def image_info(bundle, rel):
     return size, sha
 
 
+HOST_TOOLS = ("fdt_m1_dump", "gfdt_dump")          # the Mach-O binaries the bundle ships; they run on the host Mac
+CPU_ARCHS = {0x01000007: "x86_64", 0x0100000C: "arm64"}
+
+
+def _ver(v):
+    return (v >> 16, (v >> 8) & 0xFF)
+
+
+def _thin_minos(f, off):
+    """(arch, minimum macOS or None) of the 64-bit Mach-O that starts at `off`, or None if there is none there."""
+    f.seek(off)
+    h = f.read(32)
+    if len(h) < 32 or h[:4] != b"\xcf\xfa\xed\xfe":
+        return None
+    cputype, ncmds, size = struct.unpack_from("<I", h, 4)[0], *struct.unpack_from("<II", h, 16)
+    cmds, p, minos = f.read(min(size, MIB)), 0, None
+    for _ in range(ncmds):
+        if p + 16 > len(cmds):
+            break
+        cmd, clen = struct.unpack_from("<II", cmds, p)
+        if cmd == 0x32:                                 # LC_BUILD_VERSION: platform, minos
+            minos = _ver(struct.unpack_from("<I", cmds, p + 12)[0])
+        elif cmd == 0x24:                               # LC_VERSION_MIN_MACOSX: version
+            minos = _ver(struct.unpack_from("<I", cmds, p + 8)[0])
+        if clen < 8:
+            break
+        p += clen
+    return CPU_ARCHS.get(cputype, hex(cputype)), minos
+
+
+def macho_slices(path):
+    """{arch: minimum macOS or None} of a Mach-O file, thin or universal; {} when it is not one. Read here with stdlib
+    only: on a Mac without the Command Line Tools /usr/bin/lipo and vtool are shims that open the installer."""
+    out = {}
+    with open(path, "rb") as f:
+        head = f.read(8)
+        offs = [0]
+        if len(head) == 8 and head[:4] == b"\xca\xfe\xba\xbe":          # universal header: big endian, 20-byte entries
+            n = struct.unpack_from(">I", head, 4)[0]
+            table = f.read(20 * min(n, 16))
+            offs = [struct.unpack_from(">I", table, i + 8)[0] for i in range(0, len(table) - 19, 20)]
+        for off in offs:
+            r = _thin_minos(f, off)
+            if r:
+                out[r[0]] = r[1]
+    return out
+
+
+def check_host_tools(bundle, arch=None, macos=None):
+    """(ok, detail) of the preflight line: the host architecture, and every shipped binary must have that slice and a
+    minimum macOS the host meets. Absent files are left to the "bundle files" line."""
+    arch = arch or platform.machine()
+    macos = platform.mac_ver()[0] if macos is None else macos
+    m = re.match(r"(\d+)(?:\.(\d+))?", macos)
+    host = (int(m.group(1)), int(m.group(2) or 0)) if m else None
+    good, bad = [], []
+    for tool in HOST_TOOLS:
+        p = os.path.join(bundle, tool)
+        if not os.path.isfile(p):
+            continue
+        sl = macho_slices(p)
+        if arch not in sl:
+            bad.append("%s has no %s slice (%s)" % (tool, arch, "has %s" % " ".join(sorted(sl)) if sl else "not a Mach-O binary"))
+        elif host and sl[arch] and sl[arch] > host:
+            bad.append("%s needs macOS %d.%d or newer" % ((tool,) + sl[arch]))
+        else:
+            good.append("%s [%s]" % (tool, " ".join(sorted(sl))))
+    head = "%s, macOS %s" % (arch, macos or "unknown")
+    if bad:
+        return False, "%s: %s: rebuild the bundle with tools/m3a/build-m1-payload.sh" % (head, "; ".join(bad))
+    return True, "%s: %s" % (head, ", ".join(good) or "no host binaries in this folder")
+
+
 def host_env():
     host = os.environ.get("HOSTDIR")
     venv_py = os.path.join(host, "venv", "bin", "python3") if host else None
@@ -997,6 +1072,8 @@ def cmd_preflight(a, bundle, outdir):
         else:
             got = sha256_file(img)
             add(got == want, "winram image equals its sidecar", "%s %d bytes, sha256 %s" % (os.path.basename(img), size, got[:16]))
+    ok, detail = check_host_tools(bundle)
+    add(ok, "host architecture", detail)
     # tools run (Gatekeeper kills them with -9 when they arrived by AirDrop)
     for tool, extra in (("fdt_m1_dump", ["j293-minimal.dtb"]), ("gfdt_dump", ["j293-minimal.dtb", "--layer", "0x800000000", "--entry", "0x840000000", "--image-size", "0x300000"])):
         p = os.path.join(bundle, tool)
@@ -1004,7 +1081,7 @@ def cmd_preflight(a, bundle, outdir):
             try:
                 pr = subprocess.run([p] + extra, cwd=bundle, capture_output=True, text=True, timeout=30)
                 add(pr.returncode == 0, "%s runs" % tool, "exit %d%s" % (pr.returncode, " (killed: Gatekeeper? day 3 section 2.2: xattr -d com.apple.quarantine on this file only, with Ciani's OK)" if pr.returncode == -9 else ""))
-            except Exception as e:
+            except Exception as e:                  # wrong architecture: OSError "Bad CPU type"
                 add(False, "%s runs" % tool, "%s: %s" % (type(e).__name__, e))
     host, py, env = host_env()
     add(None, "python", "%s %s" % (py, sys.version.split()[0]))
