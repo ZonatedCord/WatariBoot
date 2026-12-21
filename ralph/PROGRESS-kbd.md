@@ -2,6 +2,8 @@
 # Keyboard night (2026-12-14/15): progress
 
 ## HANDOFF
+**Night 2026-12-21/22 (planned by Opus on 2026-12-21 10:30, Marco's request):** session 1 is started by Marco (maybe before dinner); it schedules the restarts itself and notifies Marco (PROMPT, "Night 2026-12-21/22"). Night end: 07:30 on 2026-12-22. Order: A = H-1 (Intel host tools), N-9 keyboard part (exact next step below), N-9 USB part (rebuild/re-hash the day-6 USB bundles with the fixed bundler), H-2; B = U-1, H-3; C = N-6..N-8; D = U-3; Backlog. Weekly use at planning time: 16 %; stop restarting at 60 %. Tomorrow's host Mac: sister's Intel MacBook Air.
+Downloads 2026-12-21: not asked yet (Marco's answer goes here; without "yes", N-6 waits).
 Session: closed early on 2026-12-16 at 09:40 at Marco's request (weekly usage 98 %). No `## Final summary` on purpose: the work resumes from here. The next session states its own end time.
 **Now:** N-0 to N-5, B-1, N-0b done and merged. **Open: N-9, keyboard part**, branch `ralph/kbd-night-n9` (c365c9c; local branch `n9-kbd`, worktree `.claude/worktrees/n9-kbd`), **not reviewed, not merged, not ticked**. Written there: the payload ships `ehw4.py` and preflight checks the keyboard tools; G1b procedure with the S2/S3 commands; new `m3a-spikbd-g2.md` (G2/G3, draft); new `m3a-day6-keyboard.md`; new place of the N-5 image in INSTALLED/uninstall (WIP). The author was stopped, its test results are unknown.
 
