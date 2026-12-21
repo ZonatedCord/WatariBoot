@@ -47,7 +47,7 @@
 #include "WatariUsbBotCore.h"
 #include "WatariXhciRingCore.h"
 
-#define LINES_MAX         24u
+#define LINES_MAX         28u                      /* a clean run uses 24: room for failure lines */
 #define LINE_SIZE         80u
 #define HOLD_SECONDS      60
 #define BLOCK_MAX_SCALE   3
