@@ -1,0 +1,339 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * Host test of the portable glue of WatariSpiHid.sys: mode gate, property store, error mapping, reset pulse, chip select
+ * timing, ready wait, discovery against a silent device, poll step with a scripted keyboard packet. Virtual time, fixed
+ * data. The Windows calls (WDF, VHF, MMIO) are not covered here: they are not compiled on the host.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "wshdrv_glue.h"
+
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
+
+static const wsh_wire *W = &wsh_wire_apple;
+
+/* ---- fake platform ---- */
+typedef struct fake {
+    uint64_t now;
+    bool     ready_level;            /* what the ready pin reads */
+    uint8_t  next_pkt[WSH_PKT_SIZE]; /* what an RX transaction clocks in */
+    bool     xfer_fail;
+    bool     cs_state;
+    uint32_t n_cs_on, n_cs_off, n_xfer;
+    uint64_t cs_on_at, cs_off_at, last_off_at;
+    uint64_t min_gap;                /* smallest observed (cs on) - (previous cs off) */
+    uint64_t min_setup;              /* smallest (first xfer) - (cs on) */
+    uint64_t on_at_xfer;
+    bool     enable_log[8];
+    uint32_t n_enable;
+    uint64_t enable_at[8];
+    uint32_t tx_len_seen;
+} fake;
+
+static wsh_err f_enable(void *c, bool lvl) { fake *f = c; f->enable_log[f->n_enable % 8] = lvl; f->enable_at[f->n_enable % 8] = f->now; f->n_enable++; return WSH_OK; }
+static wsh_err f_ready(void *c, bool *lvl) { fake *f = c; *lvl = f->ready_level; return WSH_OK; }
+static wsh_err f_cs(void *c, bool a)
+{
+    fake *f = c;
+    if (a) {
+        CHECK(!f->cs_state);
+        if (f->n_cs_off && f->now - f->last_off_at < f->min_gap)
+            f->min_gap = f->now - f->last_off_at;
+        f->cs_on_at = f->now;
+        f->n_cs_on++;
+    } else {
+        CHECK(f->cs_state);
+        f->last_off_at = f->now;
+        f->cs_off_at = f->now;
+        f->n_cs_off++;
+    }
+    f->cs_state = a;
+    return WSH_OK;
+}
+static wsh_err f_xfer(void *c, const uint8_t *tx, uint8_t *rx, uint32_t len, uint32_t to)
+{
+    fake *f = c;
+    (void)to;
+    CHECK(f->cs_state);
+    if (f->now - f->cs_on_at < f->min_setup)
+        f->min_setup = f->now - f->cs_on_at;
+    f->n_xfer++;
+    if (f->xfer_fail)
+        return WSH_E_TIMEOUT;
+    if (tx)
+        f->tx_len_seen = len;
+    if (rx)
+        memcpy(rx, f->next_pkt, len < WSH_PKT_SIZE ? len : WSH_PKT_SIZE);
+    f->now += len;                       /* 1 us per byte: a bus around 8 MHz */
+    return WSH_OK;
+}
+static uint64_t f_now(void *c) { return ((fake *)c)->now; }
+static void f_stall(void *c, uint32_t us) { ((fake *)c)->now += us; }
+
+static fake fk;
+static const wshdrv_ops OPS = { &fk, f_enable, f_ready, f_cs, f_xfer, f_now, f_stall };
+
+static void fake_reset(void)
+{
+    memset(&fk, 0, sizeof fk);
+    fk.min_gap = UINT64_MAX;
+    fk.min_setup = UINT64_MAX;
+}
+
+static void build_kbd_packet(uint8_t pkt[WSH_PKT_SIZE], const uint8_t *rep, uint16_t n)
+{
+    uint8_t m[64];
+    uint32_t total;
+    wsh_msg_hdr mh = { .type0 = 0x10, .type1 = 0x01, .type2 = 0, .id = 1, .length = n };
+    wsh_pkt_hdr ph = { .flags = W->flag[WSH_FLAG_READ], .device = W->dev[WSH_DEV_KEYBOARD], .length = 0 };
+
+    CHECK(wsh_msg_build(W, &mh, rep, m, sizeof m, &total) == WSH_OK);
+    ph.length = (uint16_t)total;
+    CHECK(wsh_pkt_encode(W, &ph, m, pkt) == WSH_OK);
+}
+
+/* ---- tests ---- */
+static void good_props(wshdrv_props *p, const char *mode)
+{
+    wshdrv_props_init(p);
+    CHECK(wshdrv_props_set(p, "wsh,mode", mode, 0) == 1);
+    CHECK(wshdrv_props_set(p, "wsh,regmap", "v1", 0) == 1);
+    CHECK(wshdrv_props_set(p, "wsh,enable-pin", NULL, 195) == 1);
+    CHECK(wshdrv_props_set(p, "wsh,ready-pin", NULL, 13) == 1);
+    CHECK(wshdrv_props_set(p, "wsh,ref-clk-hz", NULL, 24000000u) == 1);
+}
+
+static void test_props_and_mode(void)
+{
+    wshdrv_props p;
+    enum wsh_mode m = WSH_MODE_IRQ;
+
+    good_props(&p, "poll");
+    CHECK(wshdrv_check_props(&p, &m) == WSHDRV_OK && m == WSH_MODE_POLL);
+    CHECK(p.bus_hz == WSHDRV_BUS_HZ_DEFAULT && p.enable_res == 1 && p.ready_res == 2);
+
+    /* every mode but poll is refused, and says which */
+    good_props(&p, "irq");   CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_MODE_IRQ && m == WSH_MODE_OFF);
+    good_props(&p, "probe"); CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_MODE_PROBE);
+    good_props(&p, "off");   CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_MODE_OFF);
+    good_props(&p, "POLL");  CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_MODE_OFF);   /* case matters */
+    good_props(&p, "dma");   CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_MODE_OFF);
+
+    /* a mode refusal does not depend on the other properties */
+    wshdrv_props_init(&p);
+    CHECK(wshdrv_props_set(&p, "wsh,mode", "irq", 0) == 1);
+    CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_MODE_IRQ);
+
+    /* no mode property at all: refused, fail closed */
+    wshdrv_props_init(&p);
+    CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_PROPS);
+
+    /* a required property missing or with a bad value */
+    good_props(&p, "poll"); p.seen &= ~WSHDRV_P_EN_PIN;    CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_PROPS);
+    wshdrv_props_init(&p);
+    CHECK(wshdrv_props_set(&p, "wsh,mode", "poll", 0) == 1);
+    CHECK(wshdrv_props_set(&p, "wsh,regmap", "v1", 0) == 1);
+    CHECK(wshdrv_props_set(&p, "wsh,enable-pin", "195", 0) == -1);              /* string where an integer belongs */
+    CHECK(wshdrv_props_set(&p, "wsh,ready-pin", NULL, 0x100000000ull) == -1);   /* over 32 bits */
+    CHECK(wshdrv_props_set(&p, "wsh,regmap", NULL, 1) == -1);                   /* integer where a string belongs */
+    CHECK(wshdrv_props_set(&p, "wsh,regmap", "a-very-long-register-map-name", 0) == -1);
+    CHECK(wshdrv_props_set(&p, "wsh,unknown", NULL, 1) == 0);                   /* not ours: ignored */
+    CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_PROPS);
+
+    good_props(&p, "poll"); CHECK(wshdrv_props_set(&p, "wsh,regmap", "v9", 0) == 1);
+    CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_REGMAP_NAME);
+    good_props(&p, "poll"); p.ref_clk_hz = 0;                        CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_PROPS);
+    good_props(&p, "poll"); p.enable_res = p.ready_res;              CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_PROPS);
+    good_props(&p, "poll"); p.enable_res = 0;                        CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_PROPS);
+    good_props(&p, "poll"); p.ready_res = 3;                         CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_PROPS);
+    good_props(&p, "poll");
+    CHECK(wshdrv_props_set(&p, "wsh,enable-res", NULL, 2) == 1 && wshdrv_props_set(&p, "wsh,ready-res", NULL, 1) == 1);
+    CHECK(wshdrv_check_props(&p, &m) == WSHDRV_OK);                  /* H-5 swap without a rebuild */
+
+    CHECK(wshdrv_regmap_by_name("v1") == &wsh_regmap_v1 && wshdrv_regmap_by_name(NULL) == NULL);
+    CHECK(strcmp(wshdrv_verdict_str(WSHDRV_E_MODE_IRQ), "mode-irq") == 0);
+}
+
+static void test_error_map(void)
+{
+    CHECK(wshdrv_nt_of(WSH_OK) == WSHDRV_NT_SUCCESS);
+    CHECK(wshdrv_nt_of(WSH_E_REGMAP) == WSHDRV_NT_CONFIG_ERROR);
+    CHECK(wshdrv_nt_of(WSH_E_TIMEOUT) == WSHDRV_NT_IO_TIMEOUT);
+    CHECK(wshdrv_nt_of(WSH_E_CRC) == WSHDRV_NT_CRC_ERROR);
+    CHECK(wshdrv_nt_of(WSH_E_PROTO) == WSHDRV_NT_PROTOCOL_ERROR);
+    CHECK(wshdrv_nt_of(WSH_E_NOTREADY) == WSHDRV_NT_NOT_READY);
+    CHECK(wshdrv_nt_of(WSH_E_DESC) == WSHDRV_NT_DATA_ERROR);
+    CHECK(wshdrv_nt_of((wsh_err)99) == WSHDRV_NT_DATA_ERROR);        /* a value outside the enum fails, never succeeds */
+    for (int e = WSH_E_PARAM; e <= WSH_E_NOTREADY; e++)
+        CHECK(wshdrv_nt_of((wsh_err)e) != WSHDRV_NT_SUCCESS);
+}
+
+static void test_reset_pulse(void)
+{
+    wshdrv_link l;
+    uint64_t spent = 0;
+
+    fake_reset();
+    CHECK(wshdrv_link_init(&l, &OPS, W, true) == WSH_OK);
+    CHECK(wshdrv_reset_pulse(&l) == WSH_OK);
+    CHECK(fk.n_enable == W->timing.n_pwr);
+    for (uint32_t i = 0; i < W->timing.n_pwr; i++) {
+        CHECK(fk.enable_log[i] == (W->timing.pwr[i].level != 0));
+        spent += wsh_wait_min_us(W->timing.pwr[i].wait_us);
+    }
+    CHECK(fk.now == spent);                                          /* every wait carries the minimum margin */
+    CHECK(wshdrv_link_init(&l, &OPS, NULL, true) == WSH_E_PARAM);
+}
+
+static void test_cs_timing(void)
+{
+    wshdrv_link l;
+    uint8_t pkt[WSH_PKT_SIZE];
+
+    fake_reset();
+    fk.ready_level = false;
+    CHECK(wshdrv_link_init(&l, &OPS, W, true) == WSH_OK);
+    CHECK(wshdrv_recv_packet(&l, pkt) == WSH_OK);
+    CHECK(wshdrv_recv_packet(&l, pkt) == WSH_OK);
+    CHECK(fk.n_cs_on == 2 && fk.n_cs_off == 2 && !fk.cs_state);
+    CHECK(fk.min_gap >= wsh_wait_min_us(W->timing.cs_inactive_us));
+    CHECK(fk.min_setup >= wsh_wait_min_us(W->timing.cs_setup_us));
+
+    /* a failed transfer still releases chip select and reports the first error */
+    fk.xfer_fail = true;
+    CHECK(wshdrv_recv_packet(&l, pkt) == WSH_E_TIMEOUT);
+    CHECK(!fk.cs_state && fk.n_cs_on == fk.n_cs_off);
+    CHECK(wshdrv_recv_packet(&l, NULL) == WSH_E_PARAM);
+}
+
+static void test_silent_device(void)
+{
+    wshdrv_link l;
+    static wsh_disc d;
+    const wsh_disc_result *res = (const wsh_disc_result *)1;
+    const char *step = NULL;
+    wsh_err e;
+
+    fake_reset();
+    fk.ready_level = true;               /* never asserted (active low) */
+    CHECK(wshdrv_link_init(&l, &OPS, W, true) == WSH_OK);
+    e = wshdrv_discover(&l, &d, &wsh_disc_script_m1, &res, &step);
+    CHECK(e == WSH_E_TIMEOUT);
+    CHECK(res == NULL && step != NULL && step[0] != 0);              /* the failing row is named */
+    CHECK(fk.n_cs_on == 0);                                          /* nothing was clocked at a silent line */
+    CHECK(fk.now >= W->timing.cmd_timeout_us);                       /* and the wait lasted the table's timeout */
+    CHECK(!fk.cs_state);
+
+    /* null arguments */
+    CHECK(wshdrv_discover(NULL, &d, &wsh_disc_script_m1, &res, &step) == WSH_E_PARAM);
+    CHECK(wshdrv_discover(&l, &d, &wsh_disc_script_m1, NULL, &step) == WSH_E_PARAM);
+}
+
+static void test_poll_step(void)
+{
+    wshdrv_link l;
+    static wsh_input in;
+    static const uint8_t rep[8] = { 0x02, 0, 0x04, 0x05, 0, 0, 0, 0 };
+    const uint8_t *r;
+    uint32_t len;
+    bool got;
+
+    fake_reset();
+    CHECK(wshdrv_link_init(&l, &OPS, W, true) == WSH_OK);
+    CHECK(wsh_input_init(&in) == WSH_OK);
+
+    /* line idle: nothing is clocked */
+    fk.ready_level = true;
+    CHECK(wshdrv_poll_step(&l, &in, &got, &r, &len) == WSH_OK);
+    CHECK(!got && r == NULL && len == 0 && fk.n_cs_on == 0 && l.idle_polls == 1);
+
+    /* line asserted: one packet, one report */
+    build_kbd_packet(fk.next_pkt, rep, sizeof rep);
+    fk.ready_level = false;
+    CHECK(wshdrv_poll_step(&l, &in, &got, &r, &len) == WSH_OK);
+    CHECK(got && r != NULL && len == 8 && memcmp(r, rep, 8) == 0);
+    CHECK(fk.n_cs_on == 1 && fk.n_cs_off == 1);
+
+    /* a corrupted packet is an error, counted, and the pump stays usable */
+    fk.next_pkt[40] ^= 0xff;
+    CHECK(wshdrv_poll_step(&l, &in, &got, &r, &len) == WSH_E_CRC);
+    CHECK(got && r == NULL && len == 0 && l.bus_errors == 1);
+    build_kbd_packet(fk.next_pkt, rep, sizeof rep);
+    CHECK(wshdrv_poll_step(&l, &in, &got, &r, &len) == WSH_OK && len == 8);
+
+    /* a bus error: counted, chip select released */
+    fk.xfer_fail = true;
+    CHECK(wshdrv_poll_step(&l, &in, &got, &r, &len) == WSH_E_TIMEOUT);
+    CHECK(!got && !fk.cs_state && l.bus_errors == 2);
+
+    /* a packet of another device is consumed and delivers nothing */
+    fk.xfer_fail = false;
+    {
+        uint8_t m[64], d0[4] = { 1, 2, 3, 4 };
+        uint32_t total;
+        wsh_msg_hdr mh = { .type0 = 0x10, .type1 = 1, .id = 2, .length = 4 };
+        wsh_pkt_hdr ph = { .flags = W->flag[WSH_FLAG_READ], .device = W->dev[WSH_DEV_TRACKPAD] };
+        CHECK(wsh_msg_build(W, &mh, d0, m, sizeof m, &total) == WSH_OK);
+        ph.length = (uint16_t)total;
+        CHECK(wsh_pkt_encode(W, &ph, m, fk.next_pkt) == WSH_OK);
+    }
+    CHECK(wshdrv_poll_step(&l, &in, &got, &r, &len) == WSH_OK && got && r == NULL && len == 0);
+
+    CHECK(wshdrv_poll_step(&l, NULL, &got, &r, &len) == WSH_E_PARAM);
+}
+
+static void test_frame_report(void)
+{
+    wsh_hid_summary s;
+    uint8_t out[32], id = 9;
+    uint32_t n = 0;
+    static const uint8_t rep[8] = { 0, 0, 4, 0, 0, 0, 0, 0 };
+
+    memset(&s, 0, sizeof s);
+    s.max_input_bytes = 8;
+    CHECK(wshdrv_frame_report(&s, rep, 8, out, sizeof out, &n, &id) == WSH_OK);
+    CHECK(n == 8 && id == 0 && memcmp(out, rep, 8) == 0);           /* unchanged, no ID */
+    CHECK(wshdrv_frame_report(&s, rep, 8, out, 4, &n, &id) == WSH_E_PARAM);   /* does not fit the buffer */
+    {
+        uint8_t big[16] = { 0 };
+        CHECK(wshdrv_frame_report(&s, big, 9, out, sizeof out, &n, &id) == WSH_E_FRAME);   /* longer than the descriptor */
+    }
+    s.uses_report_ids = true;                                       /* the ID byte is part of the report */
+    {
+        uint8_t withid[9] = { 1, 0, 0, 4, 0, 0, 0, 0, 0 };
+        CHECK(wshdrv_frame_report(&s, withid, 9, out, sizeof out, &n, &id) == WSH_OK && n == 9 && id == 1);
+        CHECK(wshdrv_frame_report(&s, withid, 10, out, sizeof out, &n, &id) == WSH_E_FRAME);
+    }
+    CHECK(wshdrv_frame_report(&s, rep, 0, out, sizeof out, &n, &id) == WSH_E_PARAM);
+}
+
+static void test_find_keyboard(void)
+{
+    static wsh_disc_result r;
+
+    memset(&r, 0, sizeof r);
+    CHECK(wshdrv_find_keyboard(&r) == -1 && wshdrv_find_keyboard(NULL) == -1);
+    r.n_iface = 3;
+    r.iface[1].desc_len = 10; r.iface[1].summary.n_top = 1;
+    r.iface[1].summary.top[0].page = 1; r.iface[1].summary.top[0].usage = WSH_HID_USAGE_MOUSE;
+    CHECK(wshdrv_find_keyboard(&r) == -1);
+    r.iface[2].desc_len = 10; r.iface[2].summary.n_top = 1;
+    r.iface[2].summary.top[0].page = 1; r.iface[2].summary.top[0].usage = WSH_HID_USAGE_KEYBOARD;
+    CHECK(wshdrv_find_keyboard(&r) == 2);
+}
+
+int main(void)
+{
+    test_props_and_mode();
+    test_error_map();
+    test_reset_pulse();
+    test_cs_timing();
+    test_silent_device();
+    test_poll_step();
+    test_frame_report();
+    test_find_keyboard();
+    puts("wshdrv glue tests passed");
+    return 0;
+}
