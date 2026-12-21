@@ -42,7 +42,7 @@ The three files must travel together: `ehw4.py` loads `ehw3.py`, which loads `eh
 ```sh
 source ~/WatariBoot-host/env.sh                       # on Marco's Mac as host: source tools/env.sh and set HOSTDIR
 mkdir -p "$HOSTDIR/work/photos"
-cd "$HOSTDIR/work/spikbd-g1"
+cd "$HOSTDIR/work/spikbd-g1"                      # day 6 (2026-12-22): cd "$HOSTDIR/work/day6b-spikbd-g1b"
 shasum -a 256 -c SHA256SUMS
 python3 -I ehw4.py --dry-run                          # no device: prints the plan
 export M1N1DEVICE=$(ls /dev/cu.usbmodem*1)            # only once the target is in m1n1 proxy mode
