@@ -122,8 +122,9 @@ static WATARI_DISK_REASON LoadCopy (
   }
 
   Nsec = ENTRY_SECT;
-  if (H->EntLba < 2 || H->EntLba + Nsec > Total || !(H->EntLba + Nsec <= H->First || H->EntLba > H->Last)) {
-    return Damaged;   /* entry array missing, past the end, or overlapping the usable area */
+  /* Total >= 70 here, so Total - 1 - Nsec cannot wrap; compare before adding (EntLba is untrusted, a sum could wrap). */
+  if (H->EntLba < 2 || H->EntLba > Total - 1 - Nsec || !(H->EntLba + Nsec <= H->First || H->EntLba > H->Last)) {
+    return Damaged;   /* entry array before LBA 2, over the last LBA (backup header), or overlapping the usable area */
   }
 
   Crc = 0;
@@ -216,6 +217,10 @@ WatariDiskClassify (
   R = LoadCopy (Read, Ctx, TotalLba, P.Alt, A, &B, WdcBackupDamaged);
   if (R != WdcOk) {
     FAIL (DiskUnreadable, R);
+  }
+
+  if (B.Alt != 1 || B.EntLba == P.EntLba) {
+    FAIL (DiskUnreadable, WdcBackupDamaged);   /* the backup must point back at LBA 1 and have its own entry array */
   }
 
   if (!Same (P.Guid, B.Guid, 16) || P.First != B.First || P.Last != B.Last) {

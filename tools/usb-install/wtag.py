@@ -79,7 +79,7 @@ def _load_copy(f, hdr_lba, total_lba):
         return None
     size = h["n"] * ENTRY_SIZE
     nsec = (size + SECTOR - 1) // SECTOR
-    if h["ent_lba"] < 2 or h["ent_lba"] + nsec > total_lba or not (h["ent_lba"] + nsec <= h["first"] or h["ent_lba"] > h["last"]):
+    if h["ent_lba"] < 2 or h["ent_lba"] + nsec > total_lba - 1 or not (h["ent_lba"] + nsec <= h["first"] or h["ent_lba"] > h["last"]):
         return None      # entry array overlaps the usable partition area
     try:
         ents = _read(f, h["ent_lba"], nsec)[:size]
@@ -110,6 +110,8 @@ def read_gpt(f, total_lba):
         raise ValueError("backup GPT damaged")
     ph, pe = prim
     bh, be = back
+    if bh["alt"] != 1 or bh["ent_lba"] == ph["ent_lba"]:
+        raise ValueError("backup header does not point back at LBA 1 or shares the entry array")
     if pe != be or ph["guid"] != bh["guid"] or (ph["first"], ph["last"], ph["n"]) != (bh["first"], bh["last"], bh["n"]):
         raise ValueError("primary and backup GPT differ")
     ents = []

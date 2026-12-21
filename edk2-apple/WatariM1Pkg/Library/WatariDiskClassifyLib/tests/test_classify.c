@@ -142,7 +142,7 @@ static int FakeRead (void *ctx, WDC_U64 lba, WDC_U32 count, void *buf)
   FAKE  *f = ctx;
   long  n  = f->Calls++;
 
-  if (count != 1 || lba >= f->Total) {
+  if (count != 1 || lba >= f->Total || lba + count > f->Total) {   /* bounds-checking callback, as the header requires */
     f->BadCount++;
   }
 
@@ -212,6 +212,11 @@ static void m_overlap (IMG *i) { Put64 (Ent (i, 0) + 40, TAG0); Fix (i, 1); }
 static void m_end_before_start (IMG *i) { Put64 (Ent (i, 2) + 40, SCR0 - 1); Fix (i, 1); }
 static void m_ent_count (IMG *i) { Put32 (PHdr (i) + 80, 127); Fix (i, 1); }
 static void m_ent_overlap_usable (IMG *i) { Put64 (PHdr (i) + 72, 40); Fix (i, 1); }
+static void m_ent_wrap (IMG *i) { Put64 (PHdr (i) + 72, 0xFFFFFFFFFFFFFFF6ull); Fix (i, 1); }
+static void m_ent_wrap_backup (IMG *i) { Put64 (BHdr (i) + 72, 0xFFFFFFFFFFFFFFF6ull); Fix (i, 1); }
+static void m_ent_over_backup_hdr (IMG *i) { Put64 (BHdr (i) + 72, TOTAL - 20); Fix (i, 1); }
+static void m_backup_alt (IMG *i) { Put64 (BHdr (i) + 32, 2); Fix (i, 1); }
+static void m_shared_entries (IMG *i) { Put64 (BHdr (i) + 72, 2); Fix (i, 1); }
 static void m_hdr_size (IMG *i) { Put32 (PHdr (i) + 12, 96); Fix (i, 1); }
 static void m_last_beyond (IMG *i) { Put64 (PHdr (i) + 48, TOTAL); Put64 (BHdr (i) + 48, TOTAL); Fix (i, 1); }
 static void m_scratch_esp (IMG *i) { memcpy (Ent (i, 2), T_ESP, 16); Fix (i, 1); }
@@ -262,6 +267,11 @@ static const CASE kCases[] = {
   { "partition end before start", m_end_before_start, DiskUnreadable },
   { "entry count 127", m_ent_count, DiskUnreadable },
   { "entry array inside the usable area", m_ent_overlap_usable, DiskUnreadable },
+  { "entry LBA 2^64-10 (sum would wrap)", m_ent_wrap, DiskUnreadable },
+  { "backup entry LBA 2^64-10", m_ent_wrap_backup, DiskUnreadable },
+  { "entry array over the backup header LBA", m_ent_over_backup_hdr, DiskUnreadable },
+  { "backup header AlternateLBA not 1", m_backup_alt, DiskUnreadable },
+  { "backup shares the primary entry array", m_shared_entries, DiskUnreadable },
   { "header size 96", m_hdr_size, DiskUnreadable },
   { "last usable LBA beyond the disk", m_last_beyond, DiskUnreadable },
   { "ESP as the scratch type", m_scratch_esp, DiskApproved },

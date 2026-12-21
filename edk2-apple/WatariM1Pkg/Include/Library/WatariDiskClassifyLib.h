@@ -57,7 +57,9 @@ typedef enum {
   WdcTagWrong
 } WATARI_DISK_REASON;
 
-/* Read Count sectors at Lba into Buf. Return 0 only if all Count sectors were read; any other value is a failure (short read included). */
+/* Read Count sectors at Lba into Buf. Return 0 only if all Count sectors were read; any other value is a failure (short read included).
+   The callback MUST bounds-check: return nonzero unless Lba + Count <= TotalLba (written so the sum cannot wrap, e.g. Lba <= TotalLba && Count <= TotalLba - Lba).
+   The library only asks for LBAs below TotalLba, but the callback is the last line of defence (U-32b). */
 typedef int (*WATARI_DISK_READ_FN)(void *Ctx, WDC_U64 Lba, WDC_U32 Count, void *Buf);
 
 typedef struct {

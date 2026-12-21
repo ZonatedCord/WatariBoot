@@ -207,6 +207,14 @@ class FailClosedExtras(Base):
             b[2 * S + 256:2 * S + 384] = b"\0" * 128
         self.assertEqual(self.mutate(gap), wtag.APPROVED)
 
+    def test_backup_header_rules_and_entry_lba(self):
+        for off, v in ((72, 0xFFFFFFFFFFFFFFF6), (72, 2), (72, None), (32, 2)):
+            def f(b, t, off=off, v=v):
+                h = (t - 1) * S
+                struct.pack_into("<Q", b, h + off, t - 20 if v is None else v)
+            self.assertEqual(self.mutate(f), wtag.UNREADABLE, (off, v))
+        self.assertEqual(self.mutate(lambda b, t: struct.pack_into("<Q", b, S + 72, 0xFFFFFFFFFFFFFFF6)), wtag.UNREADABLE)
+
     def test_entry_count_and_usable_range(self):
         self.assertEqual(self.mutate(lambda b, t: struct.pack_into("<I", b, S + 80, 127)), wtag.UNREADABLE)
         self.assertEqual(self.mutate(lambda b, t: (struct.pack_into("<Q", b, S + 48, t), struct.pack_into("<Q", b, (t - 1) * S + 48, t))),
