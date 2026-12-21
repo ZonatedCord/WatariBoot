@@ -46,7 +46,7 @@ Minimum macOS 10.13: the x86_64 slices of `gfdt_dump` and `fdt_m1_dump` in the `
 
 **Model, ports and cable.** Intel MacBook Air 2018-2020 (`MacBookAir8,x`, `9,1`) has USB-C ports only, so a **USB-C to USB-C data cable**. Older ones (`MacBookAir7,x` and before) have USB-A ports, so a **USB-A to USB-C data cable** [hypothesis for the port layout; verified: Asahi tethered-boot page, C-to-A works with the A end on the host, quoted in `m3a-day1-hardware.md` 1.2]. A USB stick may then need an adapter. Bring the charger.
 
-**DFU safety net (tell Marco now).** Apple asks for **macOS 14 or newer** on a Mac that revives an Apple silicon Mac [verified: https://support.apple.com/108900]. The newest macOS for the 2017 and older MacBook Air is Monterey (12) or earlier, for 2018/2019 it is Sonoma (14), for 2020 Sequoia (15) [verified: https://support.apple.com/102869]. **If this Mac runs a macOS older than 14, it cannot revive the M1.** Marco then decides whether to run the day without a revive host or to have another one reachable. Do not update the owner's macOS for this.
+**DFU safety net (tell Marco now).** Apple asks for **macOS 14 or newer** on a Mac that revives an Apple silicon Mac [verified: https://support.apple.com/108900]. The newest macOS for the 2017 and older MacBook Air is Monterey (12) or earlier, for 2018/2019 it is Sonoma (14), for 2020 Sequoia (15) [verified: https://support.apple.com/102869]. The revive host also needs an internet connection, at least 60 GB free and a USB-C data cable that is **not** Thunderbolt 3 [verified: https://support.apple.com/108900]. **If this Mac runs a macOS older than 14, do not count on it to revive the M1.** Marco then decides whether to run the day without a revive host or to have another one reachable. Do not update the owner's macOS for this.
 
 ## 2. Time Machine backup of this Mac
 
@@ -105,14 +105,13 @@ Only for D1 (skip the first block if step 3 chose an existing Python):
 ```sh
 source ~/WatariBoot-host/env.sh && cd "$HOSTDIR/downloads"
 curl -fL -o python.tar.gz "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-apple-darwin-install_only.tar.gz"
-echo "b97d29d167d50b9e266b853edfcf8a2ff7923fb063cdf72c7e8f62e4ea9fc2f6  python.tar.gz" | shasum -a 256 -c -    # must say OK
-tar -xzf python.tar.gz -C "$HOSTDIR"          # creates $HOSTDIR/python
+echo "b97d29d167d50b9e266b853edfcf8a2ff7923fb063cdf72c7e8f62e4ea9fc2f6  python.tar.gz" | shasum -a 256 -c - && tar -xzf python.tar.gz -C "$HOSTDIR"    # must say OK; creates $HOSTDIR/python
 PY="$HOSTDIR/python/bin/python3"
 ```
 
 The SHA-256 is the digest GitHub publishes for that asset [verified: GitHub API, 2026-12-21]. The minimum macOS of this build is not stated in the pages read [check]: if `"$PY" -V` fails on an old macOS, use the python.org installer of step 3.
 
-For an existing Python, set `PY=<path from step 3>`. Then, in both cases:
+For an existing Python, set `PY=<path from step 3>`. Then, in both cases (to redo the venv with another Python, add `--clear` to the `venv` line, or the old interpreter stays):
 
 ```sh
 "$PY" -m venv "$HOSTDIR/venv"
@@ -122,17 +121,17 @@ python3 -c 'import sys; print(sys.executable, sys.version)'     # must be inside
 
 ## 6. m1n1, pinned
 
-The pin is commit `f41fa7b4837337f43ef89701f65cc59f5b104d5b`, used on the hardware days since 2026-11-16 [verified: `docs/sessions/2026-11-16-ciani-02.md`, `2026-11-24-ciani-01.md`; `m3a-day5-ciani.md`]. The m1n1 on the M1 is v1.6.1 from the Asahi installer [verified: `re/m3a-ehw0-measurements.md`]. Nothing is built.
+The pin is commit `f41fa7b4837337f43ef89701f65cc59f5b104d5b`, used on the hardware days since 2026-11-16 [verified: `docs/sessions/2026-11-16-ciani-02.md`, `2026-11-24-ciani-01.md`; `m3a-day5-ciani.md`]. The m1n1 on the M1 is v1.6.1 from the Asahi installer [verified: `re/m3a-ehw0-measurements.md`]. Nothing is built. If `work/m1n1-main` is already there, do not run this block: check which commit `INSTALLED-host.md` or the diaries record for it.
 
 ```sh
 source ~/WatariBoot-host/env.sh && cd "$HOSTDIR/downloads"
 curl -fL -o m1n1.zip https://github.com/AsahiLinux/m1n1/archive/f41fa7b4837337f43ef89701f65cc59f5b104d5b.zip
-shasum -a 256 m1n1.zip
-unzip -q m1n1.zip -d "$HOSTDIR/work"
+echo "c6a8f6115e08de74dc715dc72d777e72e578391c6896eafec4ec1d5a33ce7464  m1n1.zip" | shasum -a 256 -c - &&
+unzip -q m1n1.zip -d "$HOSTDIR/work" &&
 mv -n "$HOSTDIR/work/m1n1-f41fa7b4837337f43ef89701f65cc59f5b104d5b" "$HOSTDIR/work/m1n1-main"
 ```
 
-Recorded SHA-256 of this archive on 2026-11-17 and 11-24: `c6a8f6115e08de74dc715dc72d777e72e578391c6896eafec4ec1d5a33ce7464` [verified: ciani diaries]. If it differs, stop and tell Marco (GitHub may repack an archive [hypothesis], but that is Marco's call). If `work/m1n1-main` was already there, do not overwrite it: check which commit `INSTALLED-host.md` or the diaries record for it.
+Recorded SHA-256 of this archive on 2026-11-17 and 11-24: `c6a8f6115e08de74dc715dc72d777e72e578391c6896eafec4ec1d5a33ce7464` [verified: ciani diaries]. If the check says `FAILED`, nothing is unpacked: stop and tell Marco (GitHub may repack an archive [hypothesis], but that is Marco's call).
 
 ## 7. Python packages
 
@@ -163,6 +162,12 @@ STICK="/Volumes/<name of the stick>"
 for b in j293 usbprobe usbhost-p1b spikbd-g1b; do cp -R "$WATARI_DATA/day6b-$b/bundle" "$STICK/day6b-$b"; done
 ```
 
+The `ehw3.py` dry run of `m3a-day6.md` section 2 compares with two files that are not in any bundle. Copy them too:
+
+```sh
+cp tools/m3a/testdata/ehw3-dry-run-ctl0.txt tools/m3a/testdata/ehw3-dry-run-ctl1.txt "$STICK/"
+```
+
 On the **host**:
 
 ```sh
@@ -170,6 +175,12 @@ source ~/WatariBoot-host/env.sh
 STICK="/Volumes/<name of the stick>"
 for b in j293 usbprobe usbhost-p1b spikbd-g1b; do cp -R "$STICK/day6b-$b" "$HOSTDIR/work/day6b-$b"; done
 for b in j293 usbprobe usbhost-p1b spikbd-g1b; do (cd "$HOSTDIR/work/day6b-$b" && echo "== $b" && shasum -a 256 -c SHA256SUMS | grep -v ': OK$'; shasum -a 256 WATARI_M1_EFI.fd SHA256SUMS); done
+```
+
+Then the two dry-run reference files (they stay outside the bundle folders):
+
+```sh
+cp "$STICK"/ehw3-dry-run-ctl0.txt "$STICK"/ehw3-dry-run-ctl1.txt "$HOSTDIR/work/"
 ```
 
 Expected: no line with `FAILED`, and the hashes of the table in `m3a-day6.md` section 0.4. AirDrop works too: the folder lands in `~/Downloads` and is then moved as `m3a-day6.md` section 0.4 says.
@@ -233,7 +244,7 @@ That removes the Python of D1, the venv, m1n1, the packages, the caches and the 
 | `~/Downloads` | bundle folders received by AirDrop and not moved |
 | `~/.zsh_sessions`, `~/.zsh_history` | may keep this session's commands [check]; remove only ours, with the owner's OK |
 | `~/Library/Caches` | look for new `pip` or `python` entries [hypothesis: none] |
-| `Python 3.12` from python.org, only if the last resort was used | move `/Applications/Python 3.12` to the Trash; then, as administrator, remove `/Library/Frameworks/Python.framework/Versions/3.12` and the links in `/usr/local/bin` that point into it [check] |
+| `Python 3.12` from python.org, only if the last resort was used **and** step 1 showed no 3.12 there before | move `/Applications/Python 3.12` to the Trash; then, as administrator, remove `/Library/Frameworks/Python.framework/Versions/3.12` and the links in `/usr/local/bin` that point into it [check]. The installer may also add lines to `~/.zprofile` (or `~/.bash_profile`): remove only the block it added [check] |
 | The owner's Time Machine backup | stays; it is theirs |
 
 Note in the session diary what was installed and removed (from `INSTALLED-host.md`).

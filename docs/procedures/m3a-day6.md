@@ -125,7 +125,7 @@ Validates the F-45 fix on the real ADT: the bundled `ehw2.py`/`ehw3.py`/`usb_pow
 ```sh
 cd "$HOSTDIR/work/day6b-j293"                              # bundle folder on the host
 [ -e "$M1N1DEVICE" ] && echo "device found" || echo "NO DEVICE: do not continue"
-python3 -I ehw3.py --ctl 1 --dry-run                      # no device: prints the plan; compare with tools/m3a/testdata/ehw3-dry-run-ctl1.txt, which is not in the bundle: the host needs a repo checkout or a copy of that file next to it
+python3 -I ehw3.py --ctl 1 --dry-run | diff - "$HOSTDIR/work/ehw3-dry-run-ctl1.txt" && echo "plan as expected"   # no device; the reference file is copied from Marco's Mac (tools/m3a/testdata, not in the bundle): m3a-host-setup.md section 8
 PATH="$HOSTDIR/venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" PYTHONPATH="$HOSTDIR/work/m1n1-main/proxyclient" \
   python3 ehw3.py --ctl 1 --out "$HOSTDIR/work/photos/ehw3-ctl1.json" 2>&1 | tee "$HOSTDIR/work/photos/ehw3-ctl1.txt"
 echo "exit=${pipestatus[1]}"                              # zsh; in bash: set -o pipefail first, then echo $?
