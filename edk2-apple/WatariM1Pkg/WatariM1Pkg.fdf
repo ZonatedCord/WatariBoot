@@ -147,10 +147,12 @@ READ_LOCK_STATUS   = TRUE
 !if $(WATARI_M1_USBHOST) == TRUE
   INF WatariM1Pkg/Drivers/WatariDwc3HostDxe/WatariDwc3HostDxe.inf
 !endif
-!if $(WATARI_M1_USB) == TRUE
+!if $(WATARI_M1_USB) == TRUE || $(WATARI_M1_USBBOOT) == TRUE
   INF MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
   INF MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf
   INF MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf
+!endif
+!if $(WATARI_M1_USB) == TRUE
   INF WatariM1Pkg/Drivers/WatariUsbRoReadDxe/WatariUsbRoReadDxe.inf
 !endif
 !if $(WATARI_M1_USBBOOT) == TRUE

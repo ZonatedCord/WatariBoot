@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # watari-usb G5 U-33: module-list check of the --usbboot flavour of tools/build-edk2-m1.sh.
-#   tools/check-m1-usbboot.sh <built-modules.txt> <0|1>
+#   tools/check-m1-usbboot.sh <built-modules.txt> <0|1> [<0|1: the build is --usbg3>]
 # <built-modules.txt> has one built module/library directory per line (as written by the build script);
 # 1 = the build is a --usbboot build (U-40: its module set includes WatariUsbSsdtDxe). Rules:
 #   - the stock UsbMassStorageDxe is in NO flavour (G5-ARCHITECTURE section 3: forbidden in every flavour);
 #   - a --usbboot build contains WatariUsbDiskGuardDxe, WatariUsbMassStorageDxe, WatariDiskClassifyLib and WatariUsbSsdtDxe;
 #   - every other build (production included) contains none of the four: production + the usbboot modules is refused.
+#   - U-33b: a --usbboot build also contains the EDK2 USB stack (NonDiscoverablePciDeviceDxe, XhciDxe, UsbBusDxe) and NOT the G3-only WatariUsbRoReadDxe;
+#     a build that is neither --usbboot nor --usbg3 (3rd argument, default 0) contains none of the stack modules nor WatariUsbRoReadDxe.
 # Exit 0 = ok, 1 = refused (reason on stderr), 2 = usage.
 set -u
-[ $# -eq 2 ] && [ -f "$1" ] || { echo "usage: $0 <built-modules.txt> <0|1>" >&2; exit 2; }
+[ $# -ge 2 ] && [ $# -le 3 ] && [ -f "$1" ] || { echo "usage: $0 <built-modules.txt> <0|1>" >&2; exit 2; }
 case "$2" in 0|1) ;; *) echo "usage: $0 <built-modules.txt> <0|1>" >&2; exit 2 ;; esac
+G3="${3:-0}"; case "$G3" in 0|1) ;; *) echo "usage: $0 <built-modules.txt> <0|1> [<0|1>]" >&2; exit 2 ;; esac
 LIST="$1"; FLAG="$2"; RC=0
 has() { grep -qE "(^|/)$1\$" "$LIST"; }
 if has UsbMassStorageDxe; then echo "ERROR: the stock UsbMassStorageDxe is part of this build: no flavour may carry it" >&2; RC=1; fi
@@ -21,5 +24,15 @@ for m in WatariUsbDiskGuardDxe WatariUsbMassStorageDxe WatariDiskClassifyLib Wat
         has "$m" && { echo "ERROR: $m is part of a build without --usbboot (usbboot=0): the guard flavour must not leak into another build" >&2; RC=1; }
     fi
 done
-[ "$RC" = 0 ] && echo "OK: usbboot=$FLAG module list (stock UsbMassStorageDxe absent$([ "$FLAG" = 1 ] && echo ", guard + guarded mass storage + classifier + ssdt present"))"
+for m in NonDiscoverablePciDeviceDxe XhciDxe UsbBusDxe; do
+    if [ "$FLAG" = 1 ]; then
+        has "$m" || { echo "ERROR: --usbboot build does not contain the USB stack module $m" >&2; RC=1; }
+    elif [ "$G3" = 0 ]; then
+        has "$m" && { echo "ERROR: USB stack module $m is part of a build that is neither --usbboot nor --usbg3" >&2; RC=1; }
+    fi
+done
+if [ "$FLAG" = 1 ] || [ "$G3" = 0 ]; then
+    has WatariUsbRoReadDxe && { echo "ERROR: the G3-only WatariUsbRoReadDxe is part of a build that is not --usbg3" >&2; RC=1; }
+fi
+[ "$RC" = 0 ] && echo "OK: usbboot=$FLAG module list (stock UsbMassStorageDxe absent$([ "$FLAG" = 1 ] && echo ", guard + guarded mass storage + classifier + ssdt + USB stack present"))"
 exit "$RC"

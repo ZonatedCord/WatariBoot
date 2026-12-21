@@ -27,7 +27,8 @@
 #              Output name gets "-usbg3", separate WORKSPACE. A build WITHOUT the flag must contain none of the four (check 2).
 #   --usbboot  watari-usb G5 U-33, TEST BUILD ONLY: -D WATARI_M1_USBBOOT=TRUE adds WatariUsbDiskGuardDxe, WatariUsbMassStorageDxe (the guarded project copy of the
 #              mass-storage driver) and the library class WatariDiskClassifyLib. The stock UsbMassStorageDxe is in NO flavour (check 2 refuses it everywhere), and a build
-#              WITHOUT the flag must contain none of the three (tools/check-m1-usbboot.sh). The USB stack and bring-up drivers of G5-PRD FR-3 follow with U-34 and later.
+#              WITHOUT the flag must contain none of the three (tools/check-m1-usbboot.sh). U-33b: it also carries the EDK2 USB stack of G3 (NonDiscoverablePciDeviceDxe,
+#              XhciDxe, UsbBusDxe) but not WatariUsbRoReadDxe; the DART/DWC3 bring-up + xHCI registration module (WatariDartDxe, G5-FR-7, task U-1) is still to come.
 #              Not together with another test flag. Output name gets "-usbboot", separate WORKSPACE. Manifest: usbboot=1 here, usbboot=0 in EVERY other build (U-36 reads it);
 #              tools/m3a/build-m1-payload.sh refuses it without WATARI_M1_USBBOOT_OK=1.
 #              U-40: a --usbboot build ALSO contains WatariUsbSsdtDxe (the xHCI SSDT, installed only when the guard approved a disk). It needs two REQUIRED
@@ -224,13 +225,22 @@ if [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ]; then BUILT="$(echo "$BUILT" | grep
 # watari-usb G3: the USB stack and the read driver exist only in a --usbg3 build, which must really contain them. UsbMassStorageDxe (and
 # every other Usb/Xhci module) stays forbidden there too: only the exact directory names below are let through.
 G3_MODULES='WatariUsbRoReadDxe NonDiscoverablePciDeviceDxe XhciDxe UsbBusDxe'
-if [ "$USBG3" = 0 ]; then
+STACK_MODULES='NonDiscoverablePciDeviceDxe XhciDxe UsbBusDxe'
+if [ "$USBG3" = 0 ] && [ "$USBBOOT" = 0 ]; then
     FORBID="$FORBID|WatariUsbRoRead|NonDiscoverable|UsbBus"
-else
+elif [ "$USBG3" = 1 ]; then
     for m in $G3_MODULES; do
         echo "$BUILT" | grep -qE "(^|/)$m(/|\$)" || { echo "ERROR: --usbg3 build does not contain $m" >&2; exit 1; }
     done
     BUILT="$(echo "$BUILT" | grep -vE '/(WatariUsbRoReadDxe|XhciDxe|UsbBusDxe|UefiUsbLib|WatariUsbPlatformLib)$' || true)"
+else
+    # watari-usb G5 U-33b (G5-FR-3): a --usbboot build carries the same EDK2 stack as G3 but NOT the G3-only read driver (the module-list check
+    # in tools/check-m1-usbboot.sh enforces both directions); the stock UsbMassStorageDxe stays forbidden.
+    FORBID="$FORBID|WatariUsbRoRead"
+    for m in $STACK_MODULES; do
+        echo "$BUILT" | grep -qE "(^|/)$m(/|\$)" || { echo "ERROR: --usbboot build does not contain $m" >&2; exit 1; }
+    done
+    BUILT="$(echo "$BUILT" | grep -vE '/(XhciDxe|UsbBusDxe|UefiUsbLib|WatariUsbPlatformLib)$' || true)"
 fi
 # watari-spi-kbd K-7: the keyboard SSDT driver and its platform library exist only in a --spikbd build, and a --spikbd build must really contain the driver.
 if [ "$SPIKBD" = 0 ]; then
@@ -243,7 +253,7 @@ fi
 # watari-usb G5 U-33: the guard, the guarded mass-storage driver and the disk classifier exist only in a --usbboot build, which must contain all three;
 # the stock UsbMassStorageDxe is in no flavour. Done by tools/check-m1-usbboot.sh (host-tested: tools/test-usbboot-flavour.sh), on the list BEFORE the
 # exact names are let through the unanchored `Usb` pattern below.
-"$HERE/check-m1-usbboot.sh" "$WORKSPACE/built-modules.txt" "$USBBOOT"
+"$HERE/check-m1-usbboot.sh" "$WORKSPACE/built-modules.txt" "$USBBOOT" "$USBG3"
 if [ "$USBBOOT" = 1 ]; then BUILT="$(echo "$BUILT" | grep -vE '(^|/)(WatariUsbDiskGuardDxe|WatariUsbMassStorageDxe|WatariDiskClassifyLib|WatariUsbSsdtDxe)$' || true)"; fi
 if echo "$BUILT" | grep -E "$FORBID"; then
     echo "ERROR: forbidden module(s) listed above are part of this build (bench=$BENCH)" >&2
