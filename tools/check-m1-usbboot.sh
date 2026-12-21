@@ -9,6 +9,8 @@
 #   - every other build (production included) contains none of the four: production + the usbboot modules is refused.
 #   - U-33b: a --usbboot build also contains the EDK2 USB stack (NonDiscoverablePciDeviceDxe, XhciDxe, UsbBusDxe) and NOT the G3-only WatariUsbRoReadDxe;
 #     a build that is neither --usbboot nor --usbg3 (3rd argument, default 0) contains none of the stack modules nor WatariUsbRoReadDxe.
+#   - G5-FR-7: a --usbboot build also contains WatariDartDxe (DART bypass + DWC3 host init + xHCI registration; no other build has it) and
+#     WatariUsbDmaBringupLib, the library it shares with the G3 WatariUsbRoReadDxe: required in --usbboot and --usbg3, absent in every other build.
 # Exit 0 = ok, 1 = refused (reason on stderr), 2 = usage.
 set -u
 [ $# -ge 2 ] && [ $# -le 3 ] && [ -f "$1" ] || { echo "usage: $0 <built-modules.txt> <0|1>" >&2; exit 2; }
@@ -17,7 +19,7 @@ G3="${3:-0}"; case "$G3" in 0|1) ;; *) echo "usage: $0 <built-modules.txt> <0|1>
 LIST="$1"; FLAG="$2"; RC=0
 has() { grep -qE "(^|/)$1\$" "$LIST"; }
 if has UsbMassStorageDxe; then echo "ERROR: the stock UsbMassStorageDxe is part of this build: no flavour may carry it" >&2; RC=1; fi
-for m in WatariUsbDiskGuardDxe WatariUsbMassStorageDxe WatariDiskClassifyLib WatariUsbSsdtDxe; do
+for m in WatariUsbDiskGuardDxe WatariUsbMassStorageDxe WatariDiskClassifyLib WatariUsbSsdtDxe WatariDartDxe; do
     if [ "$FLAG" = 1 ]; then
         has "$m" || { echo "ERROR: --usbboot build does not contain $m" >&2; RC=1; }
     else
@@ -31,8 +33,13 @@ for m in NonDiscoverablePciDeviceDxe XhciDxe UsbBusDxe; do
         has "$m" && { echo "ERROR: USB stack module $m is part of a build that is neither --usbboot nor --usbg3" >&2; RC=1; }
     fi
 done
+if [ "$FLAG" = 1 ] || [ "$G3" = 1 ]; then
+    has WatariUsbDmaBringupLib || { echo "ERROR: a --usbboot/--usbg3 build does not contain WatariUsbDmaBringupLib" >&2; RC=1; }
+else
+    has WatariUsbDmaBringupLib && { echo "ERROR: WatariUsbDmaBringupLib is part of a build that is neither --usbboot nor --usbg3" >&2; RC=1; }
+fi
 if [ "$FLAG" = 1 ] || [ "$G3" = 0 ]; then
     has WatariUsbRoReadDxe && { echo "ERROR: the G3-only WatariUsbRoReadDxe is part of a build that is not --usbg3" >&2; RC=1; }
 fi
-[ "$RC" = 0 ] && echo "OK: usbboot=$FLAG module list (stock UsbMassStorageDxe absent$([ "$FLAG" = 1 ] && echo ", guard + guarded mass storage + classifier + ssdt + USB stack present"))"
+[ "$RC" = 0 ] && echo "OK: usbboot=$FLAG module list (stock UsbMassStorageDxe absent$([ "$FLAG" = 1 ] && echo ", guard + guarded mass storage + classifier + ssdt + dart bring-up + USB stack present"))"
 exit "$RC"
