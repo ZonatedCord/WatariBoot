@@ -229,6 +229,25 @@ def manifest_usbboot(data):
     return vals == ["1"]
 
 
+def manifest_claims_usbboot(data):
+    """For gate G3, which must never run a --usbboot firmware: True if ANY line is exactly `usbboot=1`, conflicting fields included
+    (fail closed). A manifest without the field (an old G3 bundle) is False."""
+    return any(l.strip() == "usbboot=1" for l in data.decode("utf-8", "replace").splitlines())
+
+
+def g3_manifest_name(args, edk2_name):
+    """The firmware manifest to check under --usb dma --gate G3, or None (not that run, or the bundle has no manifest)."""
+    if not (args.usb == "dma" and args.gate == "G3" and edk2_name):
+        return None
+    mf = edk2_name + ".build.txt"
+    return mf if os.path.lexists(os.path.join(args.bundle, mf)) else None
+
+
+def refuse_g3_usbboot(name, data):
+    if manifest_claims_usbboot(data):
+        raise LoadError("--gate G3 is refused: %s says usbboot=1 (the --usbboot firmware runs only under --gate G5)" % name, 2)
+
+
 def usb_tokens(usb):
     """usb = (ctl, powered mask from the ADT power check[, mode, gate[, dma type]]) -> the wel2.usb* tokens. Mode defaults to probe
     (G1b); host carries the G2 gate token, dma (test build only) the G3 one."""
@@ -667,6 +686,9 @@ def prevalidate(args):
         mf = os.path.basename(args.edk2) + ".build.txt"
         if not manifest_usbboot(verify_bundle(args.bundle, [mf])[mf]):
             raise LoadError("--gate G5 is refused: %s does not say usbboot=1" % mf, 2)
+    mf = g3_manifest_name(args, os.path.basename(args.edk2) if args.edk2 else None)
+    if mf:
+        refuse_g3_usbboot(mf, verify_bundle(args.bundle, [mf])[mf])
     if args.ramdisk:
         if not (args.edk2 and args.rung in EDK2_RUNGS):
             raise LoadError("--ramdisk goes with --edk2 on rung D0 (preview) or D2 (jump): the layer needs wel2.abi=fdt for it", 2)
@@ -1040,6 +1062,9 @@ def run(args, target, expect_digest=None):
     g5_manifest = (edk2_name + ".build.txt") if (args.gate == "G5" and args.usb == "dma" and edk2_name) else None
     if g5_manifest:
         required.append(g5_manifest)                  # G5: the firmware manifest must be a verified file of the bundle
+    g3_manifest = g3_manifest_name(args, edk2_name)
+    if g3_manifest:
+        required.append(g3_manifest)                  # G3: a manifest that is there is verified and must not say usbboot=1
     if not args.dtb:
         required.append("j293-minimal.dtb")
     verified = verify_bundle(bundle, required)
@@ -1101,6 +1126,8 @@ def run(args, target, expect_digest=None):
                             "(wel2.usb=dma is refused by every other layer)", 2)
         if args.gate not in USB_DMA_GATES:
             raise LoadError("--usb dma needs --gate G3 or --gate G5 (the deliberate gate token; the loader adds wel2.usb.gate= itself)", 2)
+        if g3_manifest:
+            refuse_g3_usbboot(g3_manifest, load(g3_manifest))
         if args.gate == "G5":
             # The layer cannot tell a usbboot firmware from another (G5-ARCHITECTURE 2.8): the loader is the only check.
             if not g5_manifest:

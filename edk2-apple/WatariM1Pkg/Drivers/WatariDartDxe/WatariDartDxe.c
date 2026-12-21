@@ -10,7 +10,8 @@
   Safety: no storage access of any kind here (no Block I/O, no SCSI, no write path); in every other mode nothing is touched and no xHCI is
   registered, so XhciDxe never binds. The gate token (`wel2.usb=dma` only with `gate=G5`) is enforced by the layer, which is what produces
   the node; the node carries no gate field, so this module cannot and does not check it [verified: WatariUsbPlatformLib.h WATARI_USB_NODE].
-  Output goes to the debug console only (no panel: the boot manager paints the screen in this flavour).
+  Output: every line to the debug console; the STOP, FAIL and registration lines are also kept and printed on the console by the boot
+  manager after ConnectAll (no console is connected yet when this module runs).
 
   Design: docs/design/watari-usb/G5-PRD.md FR-7, G5-ARCHITECTURE.md.
 
@@ -19,9 +20,32 @@
 **/
 #include <Uefi.h>
 
+#include <Protocol/WatariUsbDartReport.h>
+
+#include <Library/BaseLib.h>
 #include <Library/DebugLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+#include <Library/UefiLib.h>
 #include <Library/WatariUsbPlatformLib.h>
 #include <Library/WatariUsbDmaBringupLib.h>
+
+#define KEPT_MAX   4u
+#define KEPT_SIZE  80u
+
+STATIC CHAR8  mKept[KEPT_MAX][KEPT_SIZE];
+STATIC UINTN  mNumKept;
+
+STATIC
+VOID
+Keep (
+  IN CONST CHAR8  *Text
+  )
+{
+  if (mNumKept < KEPT_MAX) {
+    AsciiStrnCpyS (mKept[mNumKept], KEPT_SIZE, Text, KEPT_SIZE - 1);
+    mNumKept++;
+  }
+}
 
 STATIC
 VOID
@@ -31,7 +55,29 @@ EmitLine (
   )
 {
   DEBUG ((DEBUG_ERROR, "%a\n", Text));
+  if ((AsciiStrStr (Text, " STOP ") != NULL) || (AsciiStrStr (Text, "FAIL") != NULL) || (AsciiStrStr (Text, "xhci registered") != NULL)) {
+    Keep (Text);
+  }
 }
+
+//
+// Called by the boot manager once the consoles are connected (Protocol/WatariUsbDartReport.h).
+//
+STATIC
+VOID
+EFIAPI
+Report (
+  VOID
+  )
+{
+  UINTN  I;
+
+  for (I = 0; I < mNumKept; I++) {
+    Print (L"%a\n", mKept[I]);
+  }
+}
+
+STATIC WATARI_USB_DART_REPORT_PROTOCOL  mReport = { Report };
 
 EFI_STATUS
 EFIAPI
@@ -43,6 +89,8 @@ WatariDartEntry (
   EFI_STATUS          Status;
   WATARI_USB_NODE     Node;
   WATARI_DMA_BRINGUP  Bring;
+  EFI_HANDLE          Handle;
+  EFI_GUID            ReportGuid = WATARI_USB_DART_REPORT_PROTOCOL_GUID;
 
   Status = WatariUsbGetNode (&Node);
   if (EFI_ERROR (Status)) {
@@ -52,5 +100,16 @@ WatariDartEntry (
 
   Status = WatariDmaBringUp ("g5", &Node, EmitLine, &Bring);
   DEBUG ((DEBUG_ERROR, "USB: g5 bring-up %r, xhci %a\n", Status, Bring.Registered ? "registered" : "not registered"));
+  if ((Node.Mode == WATARI_USB_MODE_DMA) && EFI_ERROR (Status)) {
+    Keep ("USB: g5 FAIL node or window map: no xHCI registered");
+  }
+
+  if (mNumKept != 0) {
+    Handle = NULL;
+    Status = gBS->InstallProtocolInterface (&Handle, &ReportGuid, EFI_NATIVE_INTERFACE, &mReport);
+    if (EFI_ERROR (Status)) {
+      DEBUG ((DEBUG_ERROR, "USB: g5 FAIL report hook %r\n", Status));
+    }
+  }
   return EFI_SUCCESS;
 }

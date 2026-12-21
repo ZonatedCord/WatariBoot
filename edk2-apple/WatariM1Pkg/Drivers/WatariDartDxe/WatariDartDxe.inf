@@ -31,6 +31,7 @@
   DebugLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
+  UefiLib
   WatariUsbDmaBringupLib
   WatariUsbPlatformLib
 
