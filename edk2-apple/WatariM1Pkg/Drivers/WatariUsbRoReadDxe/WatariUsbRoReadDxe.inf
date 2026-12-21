@@ -18,13 +18,11 @@
 
 [Sources]
   WatariUsbRoReadDxe.c
-  WatariDartCore.c
   WatariDartCore.h
   WatariUsbBotCore.c
   WatariUsbBotCore.h
   WatariXhciRingCore.c
   WatariXhciRingCore.h
-  ../WatariDwc3HostDxe/WatariDwc3HostCore.c
   ../WatariDwc3HostDxe/WatariDwc3HostCore.h
   ../WatariUsbProbeDxe/WatariUsbProbeBlock.c
   ../WatariUsbProbeDxe/WatariUsbProbeBlock.h
@@ -52,6 +50,7 @@
   UefiLib
   UefiUsbLib
   WatariUsbPlatformLib
+  WatariUsbDmaBringupLib
 
 [Protocols]
   gEfiGraphicsOutputProtocolGuid                ## CONSUMES

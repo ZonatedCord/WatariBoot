@@ -403,7 +403,7 @@ with tempfile.TemporaryDirectory() as tmp:
           "G5: power reads before the first write")
     t = Fake()
     rc, out = run(EDK + ["--usb", "dma", "--gate", "G3"], t, tmp)
-    check(rc == 0, "G3 still works with the same bundle")
+    check(rc == 2 and "usbboot=1" in out and not t.calls, "G3 with the same usbboot=1 bundle: refused, nothing sent")
     for argv, why in ((["--usb", "dma"], "no --gate"), (["--usb", "host", "--gate", "G5"], "host + G5"), (["--usb", "probe", "--gate", "G5"], "probe + G5"),
                       (["--gate", "G5"], "G5 alone"), (G5 + ["--args", "wel2.usb.gate=G5"], "--args token"),
                       (G5 + ["--spi", "poll"], "G5 with --spi")):
@@ -510,6 +510,24 @@ with tempfile.TemporaryDirectory() as tmp:
     check(rc == 1 and len(made) == 2 and "different payload" in out, "repeat 3: a payload that differs from push 1 stops the run")
     check(not ({"malloc", "writemem", "kboot_set_chosen", "kboot_prepare_dt", "kboot_boot"} & set(names(made[1]))),
           "repeat 3: the differing push 2 wrote nothing and did not jump")
+    # G3 must never run a usbboot firmware
+    G3 = ["--usb", "dma", "--gate", "G3"]
+    for text, why in (("tag=x\nusbboot=1\n", "usbboot=1"), ("usbboot=0\nusbboot=1\n", "conflicting fields")):
+        add_manifest(tmp, text)
+        t = Fake()
+        rc, out = run(EDK + G3, t, tmp)
+        check(rc == 2 and "usbboot=1" in out and not t.calls, "G3 refused, nothing sent: %s" % why)
+        try:
+            wl.prevalidate(wl.parse_args(["--bundle", tmp] + EDK + G3))
+            check(False, "prevalidate: G3 + %s refused" % why)
+        except wl.LoadError as e:
+            check(e.code == 2 and "usbboot=1" in str(e), "prevalidate: G3 + %s refused before connect" % why)
+    for text, why in (("tag=usbg3\nusbboot=0\n", "usbboot=0"), ("tag=old\n", "manifest without the field")):
+        add_manifest(tmp, text)
+        t = Fake()
+        rc, out = run(EDK + G3, t, tmp)
+        check(rc == 0 and "kboot_boot" in names(t), "G3 still accepted: %s" % why)
+
     # prevalidate (before connect): the G5 manifest is checked without a device
     add_manifest(tmp, "usbboot=0\n")
     pa = wl.parse_args(["--bundle", tmp] + EDK + G5)

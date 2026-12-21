@@ -1,0 +1,43 @@
+## @file
+#  Watari Boot, watari-usb G5-FR-7: WatariUsbDmaBringupLib (the DART bypass + DWC3 host init + xHCI registration shared by
+#  WatariUsbRoReadDxe, the G3 test driver, and WatariDartDxe, the --usbboot driver). Only those two modules link it; no production module does.
+#  The pure cores (WatariDartCore, WatariDwc3HostCore) stay where they are and are compiled here, so their host tests are unchanged.
+#
+#  Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x0001001A
+  BASE_NAME                      = WatariUsbDmaBringupLib
+  FILE_GUID                      = 6d0b83f2-5a41-4c97-b1e8-20f7a9c3d514
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = WatariUsbDmaBringupLib|DXE_DRIVER
+
+[Sources]
+  WatariUsbDmaBringupLib.c
+  ../../Drivers/WatariUsbRoReadDxe/WatariDartCore.c
+  ../../Drivers/WatariUsbRoReadDxe/WatariDartCore.h
+  ../../Drivers/WatariDwc3HostDxe/WatariDwc3HostCore.c
+  ../../Drivers/WatariDwc3HostDxe/WatariDwc3HostCore.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  WatariM1Pkg/WatariM1Pkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DxeServicesTableLib
+  MemoryAllocationLib
+  NonDiscoverableDeviceRegistrationLib
+  PrintLib
+  UefiBootServicesTableLib
+  WatariUsbPlatformLib
+
+[Protocols]
+  gFdtClientProtocolGuid                        ## CONSUMES

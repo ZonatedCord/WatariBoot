@@ -42,6 +42,7 @@
 #include <Library/UefiUsbLib.h>
 
 #include <Library/WatariUsbPlatformLib.h>
+#include <Library/WatariUsbDmaBringupLib.h>
 
 #include "../WatariDwc3HostDxe/WatariDwc3HostCore.h"
 #include "../WatariUsbProbeDxe/WatariUsbProbeBlock.h"
@@ -67,7 +68,6 @@
 STATIC CHAR8          mLines[LINES_MAX][LINE_SIZE];
 STATIC UINTN          mNumLines;
 STATIC UINT64         mDwc3Base;
-STATIC UINT64         mDartBase[WDA_INSTANCES];
 STATIC BOOLEAN        mCoherent;
 STATIC BOOLEAN        mRegistered;                  /* an xHCI was registered */
 STATIC EFI_HANDLE     mXhciHandle;
@@ -136,27 +136,16 @@ ScreenInit (
 }
 
 //
-// MMIO for the pure cores
+// The bring-up (DART bypass, DWC3 host init, xHCI registration) is WatariUsbDmaBringupLib, shared with WatariDartDxe (G5-FR-7).
 //
 STATIC
-UINT32
-CoreRd (
-  IN VOID    *Ctx,
-  IN UINT64  Address
-  )
-{
-  return WatariUsbRealOps ()->Read32 ((UINTN)Address);
-}
-
-STATIC
 VOID
-CoreWr (
-  IN VOID    *Ctx,
-  IN UINT64  Address,
-  IN UINT32  Value
+EFIAPI
+EmitLine (
+  IN CONST CHAR8  *Text
   )
 {
-  WatariUsbRealOps ()->Write32 ((UINTN)Address, Value);
+  Line ("%a", Text);
 }
 
 STATIC
@@ -169,7 +158,7 @@ CoreDelay (
   gBS->Stall (Us);
 }
 
-STATIC CONST WDA_IO  mDartIo = { CoreRd, CoreWr, CoreDelay, NULL };
+STATIC WATARI_DMA_BRINGUP  mBring;
 
 STATIC
 VOID
@@ -177,25 +166,7 @@ DartLines (
   IN CONST CHAR8  *When
   )
 {
-  WDA_SNAPSHOT  Snap[WDA_INSTANCES];
-  UINTN         I;
-
-  for (I = 0; I < WDA_INSTANCES; I++) {
-    WdaProbe (&mDartIo, mDartBase[I], &Snap[I]);
-    Line (
-      "USB: dart%d %a p2=%x cfg=%x en=%x err=%08x@%x_%08x tcr=%x,%x",
-      (INT32)I,
-      When,
-      Snap[I].Params2,
-      Snap[I].Config,
-      Snap[I].StreamsEnable,
-      Snap[I].Error,
-      Snap[I].ErrorAddrHi,
-      Snap[I].ErrorAddrLo,
-      Snap[I].Tcr[0],
-      Snap[I].Tcr[1]
-      );
-  }
+  WatariDmaDartLines (When, &mBring, EmitLine);
 }
 
 //
@@ -707,42 +678,6 @@ RingLines (
     );
 }
 
-//
-// Noncoherent DMA only: EDK2's NonDiscoverablePciIo allocates the controller's common buffers as uncached memory and refuses when
-// the RAM's GCD capabilities have neither WC nor UC, which is how this firmware declares its RAM; XhciDxe then ASSERTs [verified:
-// bench 2026-12-21, XhciSched.c]. Add the WC capability to system memory, in this test build and only for this DMA type.
-//
-STATIC
-VOID
-AllowUncachedRam (
-  VOID
-  )
-{
-  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  *Map;
-  UINTN                            Count;
-  UINTN                            I;
-  UINTN                            Failed;
-
-  if (EFI_ERROR (gDS->GetMemorySpaceMap (&Count, &Map))) {
-    Line ("USB: noncoherent FAIL no memory map");
-    return;
-  }
-
-  Failed = 0;
-  for (I = 0; I < Count; I++) {
-    if ((Map[I].GcdMemoryType == EfiGcdMemoryTypeSystemMemory) && ((Map[I].Capabilities & EFI_MEMORY_WC) == 0) &&
-        EFI_ERROR (gDS->SetMemorySpaceCapabilities (Map[I].BaseAddress, Map[I].Length, Map[I].Capabilities | EFI_MEMORY_WC)))
-    {
-      Failed++;
-    }
-  }
-
-  FreePool (Map);
-  if (Failed != 0) {
-    Line ("USB: noncoherent FAIL %d RAM ranges refuse WC", (INT32)Failed);
-  }
-}
-
 STATIC
 VOID
 EFIAPI
@@ -815,19 +750,8 @@ WatariUsbRoReadEntry (
 {
   EFI_STATUS           Status;
   WATARI_USB_NODE      Node;
-  FDT_CLIENT_PROTOCOL  *FdtClient;
-  INT32                FdtNode;
-  CONST VOID           *Prop;
-  UINT32               Size;
-  WDA_SNAPSHOT         Snap[WDA_INSTANCES];
-  WDA_VERDICT          Verdict;
-  WUH_CFG              Cfg;
-  WUH_IO               Io;
-  STATIC WUH_RESULT    Result;
   EFI_HANDLE           Handle;
   EFI_GUID             G3Guid = WATARI_USB_G3_PROTOCOL_GUID;
-  UINTN                I;
-  int                  Rc;
 
   Status = WatariUsbGetNode (&Node);
   if (EFI_ERROR (Status)) {
@@ -835,111 +759,20 @@ WatariUsbRoReadEntry (
     return EFI_SUCCESS;
   }
 
-  if (Node.Mode != WATARI_USB_MODE_DMA) {
-    DEBUG ((DEBUG_ERROR, "USB: g3 mode=%u is not dma: nothing touched, no xHCI registered\n", Node.Mode));
-    return EFI_SUCCESS;
-  }
-
-  if (((Node.PoweredMask & 0x7) != 0x7) || (Node.DartBase[0] == 0) || (Node.DartBase[1] == 0) || (Node.Dwc3Len < WUH_DWC3_MIN_LEN)) {
-    DEBUG ((DEBUG_ERROR, "USB: g3 FAIL node (powered=%x, three windows needed): nothing touched\n", Node.PoweredMask));
-    return EFI_SUCCESS;
-  }
-
   //
-  // DMA type: absent or unknown means noncoherent (EDK2 then does the cache maintenance).
+  // Mode, windows and the whole sequence: WatariUsbDmaBringupLib. Not a usable dma node, or a window that cannot be mapped: nothing is
+  // published (as before the move); a refused step (STOP line) still publishes the hook, with no xHCI registered.
   //
-  mCoherent = FALSE;
-  if (!EFI_ERROR (gBS->LocateProtocol (&gFdtClientProtocolGuid, NULL, (VOID **)&FdtClient)) &&
-      !EFI_ERROR (FdtClient->FindCompatibleNode (FdtClient, WATARI_USB_COMPATIBLE, &FdtNode)) &&
-      !EFI_ERROR (FdtClient->GetNodeProperty (FdtClient, FdtNode, "watari,dma-type", &Prop, &Size)) &&
-      (Size == sizeof "coherent") && (AsciiStrCmp (Prop, "coherent") == 0))
-  {
-    mCoherent = TRUE;
-  }
-
-  mDwc3Base    = Node.Dwc3Base;
-  mDartBase[0] = Node.DartBase[0];
-  mDartBase[1] = Node.DartBase[1];
-  Status       = WatariUsbMapWindow (Node.Dwc3Base, Node.Dwc3Len);
-  for (I = 0; (I < WDA_INSTANCES) && !EFI_ERROR (Status); I++) {
-    Status = WatariUsbMapWindow (mDartBase[I], SIZE_16KB);
-  }
-
+  Status = WatariDmaBringUp ("g3", &Node, EmitLine, &mBring);
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "USB: g3 FAIL map %r\n", Status));
     return EFI_SUCCESS;
   }
 
-  Line ("USB: g3 ctl=%u dwc3=%lx dma-type=%a", Node.Ctl, Node.Dwc3Base, mCoherent ? "coherent" : "noncoherent");
+  mCoherent   = mBring.Coherent;
+  mDwc3Base   = mBring.Dwc3Base;
+  mRegistered = mBring.Registered;
+  mXhciHandle = mBring.XhciHandle;
 
-  //
-  // Verdict first (reads only): a locked or faulted DART means the controller is not even reset.
-  //
-  for (I = 0; I < WDA_INSTANCES; I++) {
-    WdaProbe (&mDartIo, mDartBase[I], &Snap[I]);
-  }
-
-  Verdict = WdaDecide (Snap);
-  DartLines ("pre");
-  Line ("USB: dart verdict=%a", WdaVerdictName (Verdict));
-  if ((Verdict != WdaCanSetBypass) && (Verdict != WdaAlreadyBypass)) {
-    Line ("USB: g3 STOP (dart): no DMA, no xHCI registered");
-    goto Publish;
-  }
-
-  ZeroMem (&Cfg, sizeof Cfg);
-  Cfg.ModeIsHost = 1;                        /* dma includes everything host does */
-  Cfg.Powered    = Node.PoweredMask;
-  Cfg.HaveDwc3   = 1;
-  Cfg.HaveDart0  = 1;
-  Cfg.HaveDart1  = 1;
-  Cfg.Dwc3Base   = Node.Dwc3Base;
-  Cfg.Dwc3Len    = Node.Dwc3Len;
-  Io.Read32      = CoreRd;
-  Io.Write32     = CoreWr;
-  Io.Delay       = CoreDelay;
-  Io.Ctx         = NULL;
-  WuhRun (&Cfg, &Io, &Result);
-  for (I = 0; I < Result.NumLines; I++) {
-    DEBUG ((DEBUG_ERROR, "%a\n", Result.Lines[I]));
-  }
-
-  Line ("%a", (Result.NumLines != 0) ? Result.Lines[Result.NumLines - 1] : "USB: host init FAIL");
-  if (!Result.Ok) {
-    Line ("USB: g3 STOP (host init): no DMA, no xHCI registered");
-    goto Publish;
-  }
-
-  if ((Result.Hccparams1 & 1) == 0) {
-    Line ("USB: g3 STOP AC64=0 (no RAM below 4 GB on this machine): no DMA");
-    goto Publish;
-  }
-
-  Rc = WdaApplyBypass (&mDartIo, mDartBase, 1);
-  if (Rc != WDA_OK) {
-    Line ("USB: g3 STOP dart bypass rc=%d: no xHCI registered", Rc);
-    goto Publish;
-  }
-
-  if (!mCoherent) {
-    AllowUncachedRam ();
-  }
-
-  Handle = NULL;
-  Status = RegisterNonDiscoverableMmioDevice (
-             NonDiscoverableDeviceTypeXhci,
-             mCoherent ? NonDiscoverableDeviceDmaTypeCoherent : NonDiscoverableDeviceDmaTypeNonCoherent,
-             NULL,
-             &Handle,
-             1,
-             (UINTN)Node.Dwc3Base,
-             (UINTN)XHCI_WINDOW
-             );
-  Line ("USB: bypass set, xhci registered %r", Status);
-  mRegistered = !EFI_ERROR (Status);
-  mXhciHandle = Handle;
-
-Publish:
   Handle = NULL;
   Status = gBS->InstallProtocolInterface (&Handle, &G3Guid, EFI_NATIVE_INTERFACE, &mG3Protocol);
   if (EFI_ERROR (Status)) {

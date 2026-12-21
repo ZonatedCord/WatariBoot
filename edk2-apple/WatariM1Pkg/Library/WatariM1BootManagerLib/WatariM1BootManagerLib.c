@@ -37,6 +37,7 @@
 #ifdef WATARI_M1_USBBOOT
 #include <Protocol/BlockIo.h>
 #include <Protocol/WatariUsbDiskGuard.h>
+#include <Protocol/WatariUsbDartReport.h>
 #include "WatariBootSource.h"
 #endif
 
@@ -582,6 +583,19 @@ PlatformBootManagerAfterConsole (
   )
 {
   Print (L"Watari M1 firmware (WatariM1Pkg) under Watari EL2\n");
+#ifdef WATARI_M1_USBBOOT
+  {
+    //
+    // WatariDartDxe ran before the consoles: print its STOP / registration lines now.
+    //
+    EFI_GUID                         Guid = WATARI_USB_DART_REPORT_PROTOCOL_GUID;
+    WATARI_USB_DART_REPORT_PROTOCOL  *DartReport;
+
+    if (!EFI_ERROR (gBS->LocateProtocol (&Guid, NULL, (VOID **)&DartReport))) {
+      DartReport->Report ();
+    }
+  }
+#endif
 
   //
   // The Shell is listed in the boot menu but inactive: nothing starts it unasked, and no key

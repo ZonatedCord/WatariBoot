@@ -19,11 +19,19 @@ MdeModulePkg/Universal/SmbiosDxe'
 USB3='WatariM1Pkg/Drivers/WatariUsbDiskGuardDxe
 WatariM1Pkg/Drivers/WatariUsbMassStorageDxe
 WatariM1Pkg/Library/WatariDiskClassifyLib
-WatariM1Pkg/Drivers/WatariUsbSsdtDxe'
+WatariM1Pkg/Drivers/WatariUsbSsdtDxe
+WatariM1Pkg/Drivers/WatariDartDxe
+WatariM1Pkg/Library/WatariUsbDmaBringupLib'
 STACK='MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe
 MdeModulePkg/Bus/Pci/XhciDxe
 MdeModulePkg/Bus/Usb/UsbBusDxe'
 RORD='WatariM1Pkg/Drivers/WatariUsbRoReadDxe'
+DART='WatariM1Pkg/Drivers/WatariDartDxe'
+DMALIB='WatariM1Pkg/Library/WatariUsbDmaBringupLib'
+USB3NODART='WatariM1Pkg/Drivers/WatariUsbDiskGuardDxe
+WatariM1Pkg/Drivers/WatariUsbMassStorageDxe
+WatariM1Pkg/Library/WatariDiskClassifyLib
+WatariM1Pkg/Drivers/WatariUsbSsdtDxe'
 want() {   # $1 label, $2 expected rc, $3 list text, $4 flag, $5 optional usbg3 flag
     printf '%s\n' "$3" > "$T/l.txt"; "$CHK" "$T/l.txt" "$4" ${5:+"$5"} >/dev/null 2>"$T/err"; local rc=$?
     [ "$rc" = "$2" ] && ok "$1" || { bad "$1 (rc=$rc, wanted $2)"; cat "$T/err"; }
@@ -44,9 +52,30 @@ $STACK
 $RORD" 1
 want "NEGATIVE (U-33b): production carrying the USB stack: refused" 1 "$BASE
 $STACK" 0
-want "usbg3 list (stack + read driver, no guard), usbboot=0 usbg3=1: accepted" 0 "$BASE
+want "usbg3 list (stack + read driver + bring-up lib, no guard), usbboot=0 usbg3=1: accepted" 0 "$BASE
+$STACK
+$RORD
+$DMALIB" 0 1
+want "NEGATIVE (G5-FR-7): usbg3 list without the bring-up library: refused" 1 "$BASE
 $STACK
 $RORD" 0 1
+want "NEGATIVE (G5-FR-7): usbg3 carrying WatariDartDxe: refused" 1 "$BASE
+$STACK
+$RORD
+$DMALIB
+$DART" 0 1
+want "NEGATIVE (G5-FR-7): usbboot=1 without WatariDartDxe: refused" 1 "$BASE
+$USB3NODART
+$STACK
+$DMALIB" 1
+want "NEGATIVE (G5-FR-7): usbboot=1 without the bring-up library: refused" 1 "$BASE
+$USB3NODART
+$DART
+$STACK" 1
+want "NEGATIVE (G5-FR-7): production carrying WatariDartDxe: refused" 1 "$BASE
+$DART" 0
+want "NEGATIVE (G5-FR-7): production carrying the bring-up library: refused" 1 "$BASE
+$DMALIB" 0
 want "NEGATIVE (U-33b): production carrying WatariUsbRoReadDxe: refused" 1 "$BASE
 $RORD" 0
 want "NEGATIVE: production (usbboot=0) carrying the three modules: refused" 1 "$BASE
@@ -123,6 +152,24 @@ for p in sys.argv[1:]:
             assert stack and "WATARI_M1_USB)" in stack[-1] and "USBBOOT" not in stack[-1], (p, t, stack)
             seen.add("ro")
     assert seen == {"NonDiscoverablePciDeviceDxe", "XhciDxe", "UsbBusDxe", "ro"}, (p, seen)
+PY
+# G5-FR-7: WatariDartDxe sits in dsc/fdf only under WATARI_M1_USBBOOT (never under WATARI_M1_USB alone); WatariUsbDmaBringupLib is mapped in the dsc,
+# and is listed as a library by exactly two modules: WatariUsbRoReadDxe (G3) and WatariDartDxe (usbboot)
+python3 -I - "$D.dsc" "$D.fdf" "$REPO/edk2-apple/WatariM1Pkg" <<'PY' && ok "dsc/fdf: WatariDartDxe only under WATARI_M1_USBBOOT; bring-up library linked by WatariUsbRoReadDxe + WatariDartDxe only" || bad "WatariDartDxe placement"
+import sys, pathlib
+for p in sys.argv[1:3]:
+    stack, seen = [], 0
+    for ln in open(p):
+        t = ln.strip()
+        if t.startswith("!if"): stack.append(t)
+        elif t.startswith("!endif"): stack.pop()
+        if t.startswith("#"): continue
+        if "WatariDartDxe.inf" in t:
+            assert stack and stack[-1].replace(" ", "") == "!if$(WATARI_M1_USBBOOT)==TRUE", (p, t, stack)
+            seen += 1
+    assert seen == 1, (p, seen)
+users = sorted(i.parent.name for i in pathlib.Path(sys.argv[3]).rglob("*.inf") if any(l.strip() == "WatariUsbDmaBringupLib" for l in i.read_text().splitlines()))
+assert users == ["WatariDartDxe", "WatariUsbRoReadDxe"], users
 PY
 # U-40: the dsc stops (!error) without CID/CCA, the SSDT driver has no #ifndef-default, the fill tool has no defaults
 grep -q '!error "WATARI_M1_USB_CID is required' "$D.dsc" && grep -q '!error "WATARI_M1_USB_CCA is required' "$D.dsc" && ok "dsc: !error without WATARI_M1_USB_CID / WATARI_M1_USB_CCA" || bad "dsc !error lines"
