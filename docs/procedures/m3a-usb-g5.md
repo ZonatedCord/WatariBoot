@@ -17,7 +17,8 @@ Sources: `docs/design/watari-usb/G5-ARCHITECTURE.md` (4.1 guard, 4.2 tag, 4.3 wr
 |---|---|---|
 | Layer gate `wel2.usb.gate=G5` (U-35) | the loader passes it and the test layer accepts it (merged 2026-12-21 after the QEMU matrix: 47/47 in both configurations) [verified: `tools/m3a/README.md`, `docs/design/watari-usb/DESIGN-STATUS.md` U-35] | done |
 | **A bundle with the G5-capable layer** | the bundler switches the chain layer to the test build (marker `WEL2-USB-G3-TEST-BUILD`) for a `--usbg3` firmware **and**, since issue 114, for a `--usbboot` firmware bundled with `WATARI_M1_USBBOOT_OK=1`; production firmware keeps the production layer [verified: `tools/m3a/build-m1-payload.sh`, `tools/m3a/test_fallback_guard.sh` section 3d] | step 6 on; **fixed (issue 114)** |
-| Boot-source policy (U-34), USB stack in the `--usbboot` build | the build today carries the guard and the guarded mass-storage driver only; "the USB stack and bring-up drivers follow with U-34 and later" [verified: `tools/build-edk2-m1.sh` header] | G5a, G5b firmware |
+| Boot-source policy (U-34), USB stack in the `--usbboot` build | **done** (policy U-34; stack U-33b, 2026-12-21): the build carries `NonDiscoverablePciDeviceDxe`, `XhciDxe`, `UsbBusDxe` besides the guard, the guarded mass-storage driver and the SSDT driver; never `WatariUsbRoReadDxe` or the stock `UsbMassStorageDxe` [verified: `tools/check-m1-usbboot.sh`, `tools/test-usbboot-flavour.sh`] | done |
+| DART bypass + DWC3 host init + xHCI registration in the `--usbboot` build (`WatariDartDxe`, G5-FR-7, task U-1) | **not done**: without a module that registers the xHCI window, the stack above finds no controller [hypothesis: the registration is today only in the G3-only `WatariUsbRoReadDxe`] | G5a, G5b firmware |
 | Write-test driver and coherency probe (U-38) | not done | **G5a** (also the Mac-side checksum recipe: no read-back command is given here; U-38 adds the reviewed one) |
 | Bench B guard cases (U-39), SSDT consuming the approval (U-40), interrupt rate (U-41) | not done | G5b |
 | Windows image: bench run for the boot-start set (U-30) and `make-image.sh` (U-31) | not present in `tools/usb-install/` | G5b disk |
@@ -35,7 +36,7 @@ What **can** be done today, with no device: sections 3 and 4 (build the scratch 
 6. Photos and videos: the rules of `m3a-day6.md` section 0b apply unchanged (one folder on the host, name with the time, list and hash before any power-off). Step names: `g5a`, `g5b`.
 7. No RAM post-mortem (`m1-dram-not-retained`): the evidence is the screen, the stopwatch video and the UART if present.
 
-## 3. Build (Marco's Mac, before the day) -- blocked until U-34 (USB stack in the usbboot flavour)
+## 3. Build (Marco's Mac, before the day) -- U-34 (USB stack in the usbboot flavour) is done; blocked until the DART/DWC3/xHCI registration module (U-1) is in
 ```sh
 source tools/env.sh
 tools/build-edk2-m1.sh --usbboot          # --usbboot: no other test flag, no --bench, no --ramdisk; writes ...-usbboot.fd with usbboot=1 in its manifest
@@ -89,7 +90,7 @@ python3 -I tools/usb-install/write-image.py "$WATARI_DATA/usb-g5/scratch.img" /d
 
 **Step 5.4: eject** the target (`diskutil eject` on the target, by hand), delete the image copy from the writing Mac, plug the stick into the M1's dock/port **before** the boot. If macOS on the M1 says the disk is not readable at that boot, choose **Ignore**, never Initialize [as `m3a-day6.md` 4b].
 
-## 6. G5a: write proof on the tagged scratch stick -- blocked until U-34 (USB stack) and U-38
+## 6. G5a: write proof on the tagged scratch stick -- U-34 (USB stack) done; blocked until U-1 (bring-up + xHCI registration) and U-38
 Prerequisites: G2, G3 and G4 passed on the M1 on earlier days with Marco's yes, the DMA type and `_CCA`/`_CID` decided (U-50); Q5-7 and Q5-10 answered (**if Marco answers Q5-10 that G5a comes before G4, the prerequisites change: G4 drops out of this list and G5a runs right after G3; record his answer**); sections 2 to 5 done; a **fresh power cycle** (power off, macOS once, m1n1 again).
 
 **Copy the bundle to the host first:** `bundle/` of `$WATARI_DATA/m3a-payload-g5` goes (AirDrop or stick) to `$HOSTDIR/work/m3a-payload-g5` (as `m3a-day6.md` section 0.4), then `shasum -a 256 -c SHA256SUMS` again there.
@@ -112,7 +113,7 @@ Then, **power off fully** (the bypass stays set until power off [hypothesis]), e
 
 **Abort (G5a):** a guard line other than approved; DART `ERROR` set; checksum differs; SoC reset; a layer `FATAL`, `LAYER CRC BAD`, permission fault or `unhandled guest data abort`; the screen frozen. Photograph, **power off at once** (hold about 10 s), no retry today, no G5b [verified: G5-PRD gate table]. A mismatch means: the stick is not trusted, repeat G3 reads (G3 first, as `m3a-day6.md` 4b) before anything else.
 
-## 7. G5b: first boot of Windows from the USB disk -- blocked until U-30, U-31, U-34 (USB stack), U-39, U-40, U-41
+## 7. G5b: first boot of Windows from the USB disk -- blocked until U-30, U-31, U-1 (bring-up + xHCI registration; the U-34 stack is done), U-39, U-40, U-41
 Prerequisites: **G5a passed** (R5-5: no G5b before the write direction is proven); G4 passed; the bench image boots from USB (U-30) with no keyboard and no pointer (A4); the guard cases pass on bench B (U-39); the SSDT values `_CID` and `_CCA` come from measurement, not from the bench defaults (G5-ARCHITECTURE 2.3); the Windows disk is written as in section 5 (**a new disposable disk**, its image checked with `--check` before). Marco's separate go.
 
 | # | Step | Expected | Abort |

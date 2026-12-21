@@ -20,13 +20,35 @@ USB3='WatariM1Pkg/Drivers/WatariUsbDiskGuardDxe
 WatariM1Pkg/Drivers/WatariUsbMassStorageDxe
 WatariM1Pkg/Library/WatariDiskClassifyLib
 WatariM1Pkg/Drivers/WatariUsbSsdtDxe'
-want() {   # $1 label, $2 expected rc, $3 list text, $4 flag
-    printf '%s\n' "$3" > "$T/l.txt"; "$CHK" "$T/l.txt" "$4" >/dev/null 2>"$T/err"; local rc=$?
+STACK='MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe
+MdeModulePkg/Bus/Pci/XhciDxe
+MdeModulePkg/Bus/Usb/UsbBusDxe'
+RORD='WatariM1Pkg/Drivers/WatariUsbRoReadDxe'
+want() {   # $1 label, $2 expected rc, $3 list text, $4 flag, $5 optional usbg3 flag
+    printf '%s\n' "$3" > "$T/l.txt"; "$CHK" "$T/l.txt" "$4" ${5:+"$5"} >/dev/null 2>"$T/err"; local rc=$?
     [ "$rc" = "$2" ] && ok "$1" || { bad "$1 (rc=$rc, wanted $2)"; cat "$T/err"; }
 }
 want "production list, usbboot=0: accepted" 0 "$BASE" 0
-want "usbboot list with the three modules, usbboot=1: accepted" 0 "$BASE
+want "usbboot list with guard + modules + USB stack, usbboot=1: accepted" 0 "$BASE
+$USB3
+$STACK" 1
+want "NEGATIVE (U-33b): usbboot=1 without the USB stack: refused" 1 "$BASE
 $USB3" 1
+want "NEGATIVE (U-33b): usbboot=1 missing XhciDxe only: refused" 1 "$BASE
+$USB3
+MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe
+MdeModulePkg/Bus/Usb/UsbBusDxe" 1
+want "NEGATIVE (U-33b): usbboot=1 carrying the G3-only WatariUsbRoReadDxe: refused" 1 "$BASE
+$USB3
+$STACK
+$RORD" 1
+want "NEGATIVE (U-33b): production carrying the USB stack: refused" 1 "$BASE
+$STACK" 0
+want "usbg3 list (stack + read driver, no guard), usbboot=0 usbg3=1: accepted" 0 "$BASE
+$STACK
+$RORD" 0 1
+want "NEGATIVE (U-33b): production carrying WatariUsbRoReadDxe: refused" 1 "$BASE
+$RORD" 0
 want "NEGATIVE: production (usbboot=0) carrying the three modules: refused" 1 "$BASE
 $USB3" 0
 want "NEGATIVE: production carrying only the guard: refused" 1 "$BASE
@@ -44,6 +66,7 @@ want "NEGATIVE (U-40): production carrying only the SSDT driver: refused" 1 "$BA
 WatariM1Pkg/Drivers/WatariUsbSsdtDxe" 0
 want "NEGATIVE: stock UsbMassStorageDxe in a usbboot build: refused" 1 "$BASE
 $USB3
+$STACK
 MdeModulePkg/Bus/Usb/UsbMassStorageDxe" 1
 want "NEGATIVE: stock UsbMassStorageDxe in production: refused" 1 "$BASE
 MdeModulePkg/Bus/Usb/UsbMassStorageDxe" 0
@@ -80,6 +103,26 @@ for p in sys.argv[1:]:
                 seen.add(m)
     if p.endswith(".dsc"): assert len(seen) == 4, seen
     else: assert seen == {"WatariUsbDiskGuardDxe", "WatariUsbMassStorageDxe", "WatariUsbSsdtDxe"}, seen
+PY
+# U-33b: the EDK2 USB stack sits in the dsc/fdf only under a USB (usbg3) or USBBOOT conditional and is listed for USBBOOT too; the G3-only read driver
+# only under WATARI_M1_USB, never under USBBOOT
+python3 -I - "$D.dsc" "$D.fdf" <<'PY' && ok "dsc/fdf: USB stack under USB||USBBOOT, WatariUsbRoReadDxe only under WATARI_M1_USB" || bad "dsc/fdf USB stack conditionals"
+import sys
+for p in sys.argv[1:]:
+    stack, seen = [], set()
+    for ln in open(p):
+        t = ln.strip()
+        if t.startswith("!if"): stack.append(t)
+        elif t.startswith("!endif"): stack.pop()
+        if t.startswith("#"): continue
+        for m in ("NonDiscoverablePciDeviceDxe", "XhciDxe", "UsbBusDxe"):
+            if m + ".inf" in t:
+                assert stack and "WATARI_M1_USB)" in stack[-1] and "WATARI_M1_USBBOOT" in stack[-1], (p, t, stack)
+                seen.add(m)
+        if "WatariUsbRoReadDxe.inf" in t:
+            assert stack and "WATARI_M1_USB)" in stack[-1] and "USBBOOT" not in stack[-1], (p, t, stack)
+            seen.add("ro")
+    assert seen == {"NonDiscoverablePciDeviceDxe", "XhciDxe", "UsbBusDxe", "ro"}, (p, seen)
 PY
 # U-40: the dsc stops (!error) without CID/CCA, the SSDT driver has no #ifndef-default, the fill tool has no defaults
 grep -q '!error "WATARI_M1_USB_CID is required' "$D.dsc" && grep -q '!error "WATARI_M1_USB_CCA is required' "$D.dsc" && ok "dsc: !error without WATARI_M1_USB_CID / WATARI_M1_USB_CCA" || bad "dsc !error lines"

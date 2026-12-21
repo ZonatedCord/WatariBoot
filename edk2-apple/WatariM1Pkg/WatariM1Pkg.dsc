@@ -625,10 +625,13 @@
 !if $(WATARI_M1_USBHOST) == TRUE
   WatariM1Pkg/Drivers/WatariDwc3HostDxe/WatariDwc3HostDxe.inf
 !endif
-!if $(WATARI_M1_USB) == TRUE
+!if $(WATARI_M1_USB) == TRUE || $(WATARI_M1_USBBOOT) == TRUE
+  # The EDK2 USB stack: the --usbg3 test build and (U-33b, G5-FR-3) the --usbboot flavour; no other build lists these.
   MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
   MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf
   MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf
+!endif
+!if $(WATARI_M1_USB) == TRUE
   WatariM1Pkg/Drivers/WatariUsbRoReadDxe/WatariUsbRoReadDxe.inf
 !endif
 !if $(WATARI_M1_USBBOOT) == TRUE
