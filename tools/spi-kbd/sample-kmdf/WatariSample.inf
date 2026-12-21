@@ -19,9 +19,9 @@ DefaultDestDir = 13
 WatariSample.sys = 1,,
 
 [Manufacturer]
-%ManufacturerName%=Standard,NTarm64
+%ManufacturerName%=Standard,NTarm64.10.0...16299
 
-[Standard.NTarm64]
+[Standard.NTarm64.10.0...16299]
 %DeviceDesc%=WatariSample_Device, Root\WatariSample
 
 [WatariSample_Device.NT]

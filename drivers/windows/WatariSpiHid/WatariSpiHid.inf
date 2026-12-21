@@ -21,9 +21,9 @@ DefaultDestDir = 13
 WatariSpiHid.sys = 1,,
 
 [Manufacturer]
-%ManufacturerName%=Standard,NTarm64
+%ManufacturerName%=Standard,NTarm64.10.0...16299
 
-[Standard.NTarm64]
+[Standard.NTarm64.10.0...16299]
 %DeviceDesc%=WatariSpiHid_Device, ACPI\WBHI0001
 
 [WatariSpiHid_Device.NT]

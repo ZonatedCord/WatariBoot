@@ -65,5 +65,9 @@
   <ItemGroup>
     <Inf Include="WatariSpiHid.inf" />
   </ItemGroup>
+  <!-- the package folder needs the driver binary next to the INF (Inf2Cat, N-6 first build) -->
+  <ItemGroup>
+    <FilesToPackage Include="$(TargetPath)" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
