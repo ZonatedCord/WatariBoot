@@ -48,6 +48,8 @@ Minimum macOS 10.13: the x86_64 slices of `gfdt_dump` and `fdt_m1_dump` in the `
 
 **DFU safety net (tell Marco now).** Apple asks for **macOS 14 or newer** on a Mac that revives an Apple silicon Mac [verified: https://support.apple.com/108900]. The newest macOS for the 2017 and older MacBook Air is Monterey (12) or earlier, for 2018/2019 it is Sonoma (14), for 2020 Sequoia (15) [verified: https://support.apple.com/102869]. The revive host also needs an internet connection, at least 60 GB free and a USB-C data cable that is **not** Thunderbolt 3 [verified: https://support.apple.com/108900]. **If this Mac runs a macOS older than 14, do not count on it to revive the M1.** Marco then decides whether to run the day without a revive host or to have another one reachable. Do not update the owner's macOS for this.
 
+**The two cases.** (a) Air from 2018 or later on macOS 14 or newer: it can also revive the M1 by DFU. (b) Older Air or older macOS: the day's steps themselves are the same (they run from memory over USB and write nothing to the M1's disk or NVRAM, so a power cycle is the normal way back), but if the M1 ever failed to start there would be no revive host at hand; recovery would wait for another Mac with macOS 14 or newer [hypothesis: no such failure has been seen in our hardware days].
+
 ## 2. Time Machine backup of this Mac
 
 1. The owner connects their own backup drive (never "Arthur Fonzarelli", which holds project data) and runs Time Machine: System Settings (or System Preferences) → Time Machine → Back Up Now.
