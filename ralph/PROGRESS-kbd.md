@@ -2,7 +2,7 @@
 # Keyboard night (2026-12-14/15): progress
 
 ## HANDOFF
-Restarts: session 2 at 20:25 (end 01:15, not last; task watari-night-21dic-2), session 3 at 01:30 on 12-22 (end 07:30, last; watari-night-21dic-3). Session 1 started ~15:05 on 12-21, ends 20:15, not last. **Working now: H-1** (Sonnet agent). Weekly use at start: 17 %.
+Restarts: session 2 at 20:25 (end 01:15, not last; task watari-night-21dic-2), session 3 at 01:30 on 12-22 (end 07:30, last; watari-night-21dic-3). Session 1 started ~15:05 on 12-21, ends 20:15, not last. H-1 done. **Working now: N-9 keyboard part.** Weekly use at start: 17 %.
 **Night 2026-12-21/22 (planned by Opus on 2026-12-21 10:30, Marco's request):** session 1 is started by Marco (maybe before dinner); it schedules the restarts itself and notifies Marco (PROMPT, "Night 2026-12-21/22"). Night end: 07:30 on 2026-12-22. Order: A = H-1 (Intel host tools), N-9 keyboard part (exact next step below), N-9 USB part (rebuild/re-hash the day-6 USB bundles with the fixed bundler), H-2; B = U-1, H-3; C = N-6..N-8; D = U-3; Backlog. Weekly use at planning time: 16 %; stop restarting at 60 %. Tomorrow's host Mac: sister's Intel MacBook Air.
 Downloads 2026-12-21: yes. Marco, 2026-12-21: "Si autorizzo" (VS Build Tools and the WDK from Microsoft, in the build VM on Arthur, after the Time Machine check). Night end 07:30 confirmed for now ("poi vediamo alle 7:30 o più tardi").
 Session: closed early on 2026-12-16 at 09:40 at Marco's request (weekly usage 98 %). No `## Final summary` on purpose: the work resumes from here. The next session states its own end time.
@@ -37,6 +37,7 @@ Note: `drivers/spi-hid` tests need the Homebrew clang (Apple cc + ASan hangs; th
 EULA: yes. Marco, 2026-12-14, in his session: "Sì, autorizzo" to accepting the licence terms of Visual Studio Build Tools and the WDK, to install them in the build VM on Arthur (only those, only from Microsoft, after the backup check).
 
 ## Log
+- 2026-12-21 15:23, H-1 done: f31099b (universal host tools, minos 10.13/11.0, preflight host-architecture line) + two doc fixes from review. Reviewer PASS; I re-ran tools/m3a tests after merge (all pass, fallback guard 38/38). Not tested: a real Intel Mac, m1n1/venv on x86_64. Every bundle built before today is arm64-only, minos 26.0: unusable on the Intel Air.
 
 ### 2026-12-16 09:29 · N-5 [x]
 - Firmware follow-up merged (4ce240f, 2f42cc1, d6fa8eb, on top of the reviewed 0082477): the missing tests and the small review fixes; diff read by Opus, 16 mutants killed per its author.
