@@ -3,7 +3,7 @@
 # Windows ARM64 driver build VM (N-6, K-12): a persistent qcow2 overlay of the
 # bench base win11.qcow2. The base and its firmware files are never written.
 # Usage: tools/spi-kbd/build-vm.sh create|start|stop|status
-# start: headless, HVF, user-mode network, monitor on $WATARI_DATA/run/build-vm-mon.sock
+# start: headless (BUILD_VM_DISPLAY=cocoa opens a window), HVF, user-mode network, monitor on $WATARI_DATA/run/build-vm-mon.sock
 # Env: BUILD_VM_MEM (default 4G), BUILD_VM_ISO, BUILD_VM_ISO2 (optional CD images to attach).
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -52,7 +52,7 @@ start)
         ${CD[@]+"${CD[@]}"} \
         -drive if=none,id=hd0,format=qcow2,file="$DISK",discard=unmap \
         -device nvme,drive=hd0,serial=watari0,bootindex=1 \
-        $NIC -display none -monitor "unix:$MON,server,nowait" \
+        $NIC -display "${BUILD_VM_DISPLAY:-none}" -monitor "unix:$MON,server,nowait" \
         > "$WATARI_LOGS/build-vm-qemu.log" 2>&1 < /dev/null &
     echo "$!" > "$PIDF"
     sleep 2

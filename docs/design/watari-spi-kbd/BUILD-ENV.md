@@ -37,3 +37,7 @@ The base image's AutoLogon was set to `LogonCount 1` and is already consumed [ve
 
 ## Removal
 `tools/uninstall-watari.sh` (dry-run by default, `--yes` to act) lists and removes the EWDK ISO, the source ISO and the three build-VM files; everything is also inside the data folder. See `docs/INSTALLED.md`.
+
+## First login (Marco, once)
+The overlay stops at the `watari` password prompt (F-50). To log in with a window:
+`BUILD_VM_DISPLAY=cocoa BUILD_VM_ISO="$WATARI_DATA/ewdk/EWDK_26H2_28000.iso" BUILD_VM_ISO2="$WATARI_DATA/ewdk/watari-src.iso" tools/spi-kbd/build-vm.sh start` (after `source tools/env.sh`). The script refuses to start while another QEMU runs. After the login, Windows keeps the session while the VM stays up; `tools/spi-kbd/build-vm.sh stop` shuts it down. Before the EWDK is used, Marco confirms its licence ("enterprise-wdk-license-2026", a separate licence from the VS Build Tools and WDK terms).
