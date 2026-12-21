@@ -215,7 +215,7 @@ static void aic_note(void *ctx, const struct aic_event *ev, uint32_t id)
  * delivered hardware source is already masked by the EVENT read. */
 void pirq_qemu_aic_irq(unsigned me)
 {
-    const struct pirq_aic_drain d = { AIC_KEY, 64, aic_note, (void *)(uintptr_t)me };
+    const struct pirq_aic_drain d = { AIC_KEY, 64, aic_note, (void *)(uintptr_t)me, guard_arrive };
 
     pirq_aic_drain(&g_aic, &g_pirq, me, &d);
 }
