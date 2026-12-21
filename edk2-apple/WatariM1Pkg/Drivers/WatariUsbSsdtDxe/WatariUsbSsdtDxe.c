@@ -30,7 +30,10 @@
 STATIC WUS_STATE  mState;
 STATIC EFI_EVENT  mNotifyEvent;
 
-/* Runs when gWatariUsbDiskApprovedProtocolGuid is installed (by Guard->Decide(), after EndOfDxe, from the boot manager's WbsAskGuard) and once at
+/* Ordering note: this notify runs synchronously inside the guard's InstallProtocolInterface (Decide restores the TPL before installing), i.e. before
+   the guard sets mApprovedInstalled. That is safe because StillApproved reads only the guard state and the protocol fields are filled before the install.
+   That the notify really fires there is still to be seen on the bench (U-39).
+   Runs when gWatariUsbDiskApprovedProtocolGuid is installed (by Guard->Decide(), after EndOfDxe, from the boot manager's WbsAskGuard) and once at
    entry in case it already exists. No protocol yet: silent return. */
 STATIC
 VOID
@@ -84,6 +87,11 @@ OnApproved (
   }
 
   WusMarkInstalled (&mState);
+  if (mNotifyEvent != NULL) {
+    gBS->CloseEvent (mNotifyEvent);             /* one table only: stop listening */
+    mNotifyEvent = NULL;
+  }
+
   DEBUG ((DEBUG_INFO, "USB: ssdt installed (%u bytes, _CID 0x%x, _CCA %u)\n", (UINT32)Len, (UINT32)WATARI_USB_CID, (UINT32)WATARI_USB_CCA));
 }
 
