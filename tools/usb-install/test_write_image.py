@@ -22,6 +22,7 @@ def load(name, fn):
 wi = load("wi", "write-image.py")
 mk = load("mk", "make-scratch-image.py")
 wtag = wi.wtag
+_real_tty = wi.stdin_is_tty
 MIB = 1 << 20
 APFS = "7C3457EF-0000-11AA-AA11-00306543ECAC"
 LINUX = "0FC63DAF-8483-4772-9E47-F8F8E0A6E2DB"
@@ -47,6 +48,8 @@ class Base(unittest.TestCase):
             raise AssertionError("diskutil called")
         self._old = wi.diskutil_plist
         wi.diskutil_plist = boom
+        wi.stdin_is_tty = lambda: True
+        self.addCleanup(lambda: setattr(wi, "stdin_is_tty", _real_tty))
         self.addCleanup(lambda: setattr(wi, "diskutil_plist", self._old))
 
     def path(self, n):
@@ -280,7 +283,7 @@ class Accepted(Base):
         t = self.blank()
         plan = wi.build_plan(self.img, 32 * MIB)
         with open(t, "r+b") as f:
-            wi.perform_write(self.img, plan, wi.GuardedWriter(f, wi.allow_list(plan)))
+            wi.perform_write(self.img, plan, wi.GuardedWriter(f, wi.allow_list(plan), 32 * MIB))
         self.assertTrue(wi.verify_write(self.img, plan, t))
         with open(t, "r+b") as f:
             f.seek(3 * MIB)
@@ -291,7 +294,7 @@ class Accepted(Base):
         t = self.blank()
         plan = wi.build_plan(self.img, 32 * MIB)
         with open(t, "r+b") as f:
-            w = wi.GuardedWriter(f, wi.allow_list(plan))
+            w = wi.GuardedWriter(f, wi.allow_list(plan), 32 * MIB)
             with self.assertRaises(wi.Refused):
                 w.write_at(20 * MIB, b"x")          # inside the disk, inside the gap of the old backup copy
             with self.assertRaises(wi.Refused):
@@ -299,11 +302,103 @@ class Accepted(Base):
             self.assertEqual(w.log, [])
         # every logged write of a real run lies in the allow-list
         with open(t, "r+b") as f:
-            w = wi.GuardedWriter(f, wi.allow_list(plan))
+            w = wi.GuardedWriter(f, wi.allow_list(plan), 32 * MIB)
             wi.perform_write(self.img, plan, w)
         al = wi.allow_list(plan)
         for off, n in w.log:
             self.assertTrue(any(a <= off and off + n <= b for a, b in al))
+
+
+class Hardening(Base):
+    def test_toctou_file_content_changes(self):
+        t = self.blank()
+        orig = wi.classify_target
+        n = []
+        def flip(facts):
+            n.append(1)
+            if len(n) == 2:
+                raise wi.Refused("untagged", "changed")
+            return orig(facts)
+        wi.classify_target = flip
+        self.addCleanup(lambda: setattr(wi, "classify_target", orig))
+        before = sha(t)
+        code, out = self.run_tool([self.img, t, "--write"], typed="%d file" % (32 * MIB))
+        self.assertEqual(code, 1)
+        self.assertEqual(before, sha(t))
+
+    def test_toctou_verdict_changes(self):
+        t = self.blank()
+        orig = wi.classify_target
+        n = []
+        def flip(facts):
+            n.append(1)
+            return ("tagged", "x") if len(n) == 2 else orig(facts)
+        wi.classify_target = flip
+        self.addCleanup(lambda: setattr(wi, "classify_target", orig))
+        code, out = self.run_tool([self.img, t, "--write"], typed="%d file" % (32 * MIB))
+        self.assertEqual(code, 1)
+        self.assertIn("[target-changed]", out)
+
+    def test_symlink_target_not_written(self):
+        t = self.blank()
+        link = self.path("link.img")
+        os.symlink(t, link)
+        before = sha(t)
+        code, out = self.run_tool([self.img, link, "--write"], typed="%d file" % (32 * MIB))
+        self.assertEqual(code, 1)
+        self.assertEqual(before, sha(t))
+
+    def test_open_for_write_checks_type(self):
+        with self.assertRaises(wi.Refused):
+            wi.open_for_write(dict(kind="device", write_path=self.blank()))     # regular file is not a char device
+        with wi.open_for_write(dict(kind="file", write_path=self.blank(name="b2.img"))):
+            pass
+
+    def test_abbreviated_flag_is_usage_error(self):
+        import contextlib
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(wi.run([self.img, self.blank(), "--wri"], out=io.StringIO()), 2)
+
+    def test_no_tty_refuses_write_but_not_dry_run(self):
+        wi.stdin_is_tty = lambda: False
+        t = self.blank()
+        before = sha(t)
+        code, out = self.run_tool([self.img, t, "--write"], typed="%d file" % (32 * MIB))
+        self.assertEqual((code, before == sha(t)), (1, True))
+        self.assertIn("[not-a-tty]", out)
+        self.assertEqual(self.run_tool([self.img, t])[0], 0)
+
+    def test_writer_refuses_past_target_end(self):
+        t = self.blank(1, "one.img")
+        with open(t, "r+b") as f:
+            w = wi.GuardedWriter(f, [(0, 10 * MIB)], 1 * MIB)
+            with self.assertRaises(wi.Refused):
+                w.write_at(MIB - 1, b"xx")
+            self.assertEqual(w.log, [])
+
+    def test_primary_header_written_last(self):
+        plan = wi.build_plan(self.img, 32 * MIB)
+        self.assertEqual(plan[-1][0], 512)
+        t = self.blank()
+        with open(t, "r+b") as f:
+            w = wi.GuardedWriter(f, wi.allow_list(plan), 32 * MIB)
+            wi.perform_write(self.img, plan, w)
+        self.assertEqual(w.log[-1][0], 512)
+
+    def test_fsync_error_propagates(self):
+        class F:
+            def flush(self): pass
+            def fileno(self): return 99999
+        w = wi.GuardedWriter(F(), [], 1)
+        with self.assertRaises(OSError):
+            wi.perform_write(self.img, [], w)
+        # and through run(): exit 1, not a traceback
+        t = self.blank()
+        old = wi.perform_write
+        def bad(*a, **k): raise OSError("fsync boom")
+        wi.perform_write = bad
+        self.addCleanup(lambda: setattr(wi, "perform_write", old))
+        self.assertEqual(self.run_tool([self.img, t, "--write"], typed="%d file" % (32 * MIB))[0], 1)
 
 
 class FakeDiskutil(Base):
@@ -312,7 +407,7 @@ class FakeDiskutil(Base):
         Base.setUp(self)
         self.t = self.blank()
         self.info = dict(WholeDisk=True, Internal=False, BusProtocol="USB", TotalSize=32 * MIB,
-                         MediaName="Fake Stick", VirtualOrPhysical="Physical")
+                         MediaName="Fake Stick", DeviceBlockSize=512, VirtualOrPhysical="Physical")
         self.root = dict(DeviceIdentifier="disk3s1s1", ParentWholeDisk="disk3")
         self.listing = dict(AllDisksAndPartitions=[dict(DeviceIdentifier="disk9", Partitions=[])])
         self.ext = dict(WholeDisks=["disk9"])
@@ -328,7 +423,12 @@ class FakeDiskutil(Base):
         wi.diskutil_plist = fake
         self._open = wi.open_target
         wi.open_target = lambda path, mode: open(self.t, mode)     # never opens a real /dev path
-        self.addCleanup(lambda: setattr(wi, "open_target", self._open))
+        self._ofw = wi.open_for_write
+        wi.open_for_write = lambda facts: open(self.t, "r+b")
+        def restore():
+            wi.open_target = self._open
+            wi.open_for_write = self._ofw
+        self.addCleanup(restore)
 
     def go(self, *extra):
         return self.run_tool([self.img, "/dev/rdisk9"] + list(extra), typed="%d Fake Stick" % (32 * MIB))
@@ -385,6 +485,29 @@ class FakeDiskutil(Base):
     def test_partition_not_whole_disk(self):
         self.info["WholeDisk"] = False
         self.refused("not-whole-disk")
+
+    def test_block_size_not_512(self):
+        self.info["DeviceBlockSize"] = 4096
+        self.refused("block-size")
+        del self.info["DeviceBlockSize"]
+        self.refused("block-size")
+
+    def test_toctou_device_changes_between_calls(self):
+        n = []
+        base = wi.diskutil_plist
+        def flip(args):
+            r = base(args)
+            if args[:2] == ["info", "-plist"] and args[2] != "/":
+                n.append(1)
+                if len(n) > 1:                       # second look: another stick with the same id
+                    r = dict(r, MediaName="Other Stick")
+            return r
+        wi.diskutil_plist = flip
+        before = sha(self.t)
+        code, out = self.go("--write")
+        self.assertEqual(code, 1, out)
+        self.assertIn("[target-changed]", out)
+        self.assertEqual(before, sha(self.t))
 
     def test_bad_device_paths(self):
         for bad in ("/dev/null", "/dev/disk9s1", "/dev/../dev/tty", "/dev/disk"):

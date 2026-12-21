@@ -18,11 +18,13 @@ A target is a path. In tests it is a regular file. A real /dev/(r)diskN path goe
 Standard library only.
 """
 import argparse
+import fcntl
 import hashlib
 import importlib.util
 import os
 import plistlib
 import re
+import stat
 import struct
 import subprocess
 import sys
@@ -93,6 +95,9 @@ def device_facts(path):
     boot = diskutil_plist(["info", "-plist", "/"])
     if boot.get("ParentWholeDisk") == ident or boot.get("DeviceIdentifier") == ident:
         raise Refused("boot-disk", "%s holds the running system" % ident)
+    if info.get("DeviceBlockSize") != SECTOR:             # missing counts as wrong: fail closed
+        raise Refused("block-size", "%s logical block size is %r, only 512 is supported"
+                      % (ident, info.get("DeviceBlockSize")))
     size = int(info.get("TotalSize", info.get("Size", 0)))
     if size <= 0:
         raise Refused("no-size", "%s reports no size" % ident)
@@ -125,6 +130,28 @@ def target_facts(path):
 def open_target(path, mode):
     """The only place a target is opened. Tests may replace it."""
     return open(path, mode)
+
+
+def stdin_is_tty():
+    """Replaceable in tests: a real write needs an interactive terminal."""
+    return sys.stdin.isatty()
+
+
+def open_for_write(facts):
+    """The only place a target is opened for writing: O_NOFOLLOW, exclusive lock where the OS has O_EXLOCK,
+    then fstat must say character device (device target) or regular file (file target)."""
+    flags = os.O_RDWR | os.O_NOFOLLOW | getattr(os, "O_EXLOCK", 0)
+    fd = os.open(facts["write_path"], flags)
+    try:
+        mode = os.fstat(fd).st_mode
+        want = stat.S_ISCHR if facts["kind"] == "device" else stat.S_ISREG
+        if not want(mode):
+            raise Refused("bad-file-type", "%s is not a %s" % (facts["write_path"],
+                          "character device" if facts["kind"] == "device" else "regular file"))
+        return os.fdopen(fd, "r+b")
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 def _sniff(first_sector):
@@ -213,9 +240,12 @@ def build_plan(image_path, target_size):
     backup = ents + _hdr_bytes(t_lba - 1, 1, first, last, guid, t_lba - 33, ecrc)
     body_start = 34 * SECTOR
     body_end = (i_lba - 33) * SECTOR          # the image's own backup copy is not copied
-    return [(0, "bytes", bytes(mbr) + new_hdr + ents),
+    # order: everything else first, the primary GPT header (LBA 1) last
+    return [(0, "bytes", bytes(mbr)),
+            (2 * SECTOR, "bytes", ents),
             (body_start, "copy", (body_start, body_end - body_start)),
-            ((t_lba - 33) * SECTOR, "bytes", backup)]
+            ((t_lba - 33) * SECTOR, "bytes", backup),
+            (SECTOR, "bytes", new_hdr)]
 
 
 def allow_list(plan):
@@ -228,11 +258,13 @@ def allow_list(plan):
 
 class GuardedWriter:
     """The single write path. `write_at` refuses any byte outside the allow-list."""
-    def __init__(self, fileobj, allowed):
-        self.f, self.allowed, self.log = fileobj, list(allowed), []
+    def __init__(self, fileobj, allowed, size):
+        self.f, self.allowed, self.size, self.log = fileobj, list(allowed), size, []
 
     def write_at(self, off, data):
         end = off + len(data)
+        if off < 0 or end > self.size:
+            raise Refused("write-past-target", "write [%d,%d) is past the target size %d" % (off, end, self.size))
         if not any(a <= off and end <= b for a, b in self.allowed):
             raise Refused("write-outside-allow-list", "write [%d,%d) is outside the allow-list" % (off, end))
         self.f.seek(off)
@@ -262,10 +294,11 @@ def perform_write(image_path, plan, writer):
     for off, data in _chunks(image_path, plan):
         writer.write_at(off, data)
     writer.f.flush()
-    try:
-        os.fsync(writer.f.fileno())
-    except (OSError, AttributeError, ValueError):
-        pass
+    fd = writer.f.fileno()
+    if hasattr(fcntl, "F_FULLFSYNC"):
+        fcntl.fcntl(fd, fcntl.F_FULLFSYNC)       # errors propagate: the caller exits 1
+    else:
+        os.fsync(fd)
 
 
 def _digest_plan(image_path, plan):
@@ -315,7 +348,7 @@ def run(argv, input_fn=input, out=None):
     def say(s):
         print(s, file=out)
 
-    p = argparse.ArgumentParser(prog="write-image.py", description="Write a Watari install image to one approved disk. "
+    p = argparse.ArgumentParser(prog="write-image.py", allow_abbrev=False, description="Write a Watari install image to one approved disk. "
                                 "Dry run unless --write is given AND the confirmation is typed.")
     p.add_argument("image")
     p.add_argument("target", help="target disk path (a regular file in tests)")
@@ -342,13 +375,23 @@ def run(argv, input_fn=input, out=None):
         say("DRY RUN: nothing was written. A real write needs --write and the typed confirmation.")
         return EXIT_OK
     say(confirmation_prompt(facts, kind, note, img_size))
+    if not stdin_is_tty():
+        say("write-image: REFUSED [not-a-tty] a real write needs an interactive terminal; nothing was written")
+        return EXIT_REFUSED
     typed = input_fn("> ")
     if typed.strip() != expected_confirmation(facts):
         say("write-image: REFUSED [confirmation] the typed text does not match; nothing was written")
         return EXIT_REFUSED
     try:
-        with open_target(facts["write_path"], "r+b") as f:
-            perform_write(a.image, plan, GuardedWriter(f, allow_list(plan)))
+        # TOCTOU: look again right before opening; everything must be identical to what was confirmed
+        facts2 = target_facts(a.target)
+        kind2, _note2 = classify_target(facts2)
+        key = lambda x: (x["kind"], x["ident"], x["size"], x["model"])
+        if key(facts2) != key(facts) or kind2 != kind:
+            say("write-image: REFUSED [target-changed] the target changed after the confirmation; nothing was written")
+            return EXIT_REFUSED
+        with open_for_write(facts2) as f:
+            perform_write(a.image, plan, GuardedWriter(f, allow_list(plan), facts2["size"]))
         if not verify_write(a.image, plan, facts["read_path"]):
             say("write-image: FAILED [verify] read-back hashes differ")
             return EXIT_REFUSED
