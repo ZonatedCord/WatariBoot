@@ -119,9 +119,9 @@ static void t_storm_level_masks_and_comes_back(void)
 
 	/* masked: no more events until the cool-down is processed */
 	CHECK(!one_round(ANS_PHYS, 200));
-	CHECK_EQ(pirq_guard_tick(&G, 110 + COOL - 1), 0);
+	CHECK_EQ(pirq_guard_tick(&G, &P, 0, 110 + COOL - 1), 0);
 	CHECK(FK.masked[ANS_PHYS]);
-	CHECK_EQ(pirq_guard_tick(&G, 110 + COOL), 1);
+	CHECK_EQ(pirq_guard_tick(&G, &P, 0, 110 + COOL), 1);
 	CHECK(!FK.masked[ANS_PHYS]);
 	CHECK(!pirq_guard_is_tripped(&G, ANS_PHYS));
 	CHECK_EQ(G.st.reenabled, 1);
@@ -165,7 +165,7 @@ static void t_guest_reenable_forgives(void)
 	CHECK(pirq_guard_is_tripped(&G, ANS_PHYS));
 	/* the driver disables the line (ICENABLER): the cool-down no longer re-arms it */
 	wr32(D(0x180 + 4 * (NVME_V / 32)), 1u << (NVME_V % 32));
-	CHECK_EQ(pirq_guard_tick(&G, 10 + COOL), 0);
+	CHECK_EQ(pirq_guard_tick(&G, &P, 0, 10 + COOL), 0);
 	CHECK(FK.masked[ANS_PHYS]);
 	CHECK(pirq_guard_is_tripped(&G, ANS_PHYS));
 	/* ... and re-enables it (ISENABLER): forgiven at once */
@@ -197,6 +197,64 @@ static void t_storm_edge_gic(void)
 	CHECK_EQ(G.st.suppressed, 2);
 	CHECK_EQ(G.st.trips, 1);
 	CHECK_EQ(pirq_guard_seen(&G, 80), BUDGET + 2);
+}
+
+/* Trip edge source 80 (GIC-like); the guest has taken every event that reached it. */
+static void trip_edge(void)
+{
+	setup_guard(false);
+	guest_enable(80);
+	wr32(D(0xC00 + 4 * (80 / 16)), rd32(D(0xC00 + 4 * (80 / 16))) | (2u << (2 * (80 % 16))));
+	for (unsigned i = 0; i < BUDGET; i++) {
+		CHECK_EQ(pirq_guard_arrive(&G, &P, 0, 80, i), 80);
+		CHECK_EQ(vgic_ack(&F.v, 0), 80);
+		vgic_eoi(&F.v, 0, 80);
+	}
+	CHECK_EQ(pirq_guard_arrive(&G, &P, 0, 80, 50), INTR_INVALID);
+	CHECK(!anything_pending());
+}
+
+static void t_rearm_edge_replays_one_pulse(void)
+{
+	trip_edge();
+	CHECK_EQ(pirq_guard_tick(&G, &P, 0, 50 + COOL), 1);
+	CHECK(!FK.masked[80]);
+	CHECK_EQ(vgic_ack(&F.v, 0), 80);        /* the dropped event is delivered ... */
+	vgic_eoi(&F.v, 0, 80);
+	CHECK(!anything_pending());             /* ... once */
+
+	/* the same when the guest's re-enable forgives the trip */
+	trip_edge();
+	wr32(D(0x180 + 4 * (80 / 32)), 1u << (80 % 32));
+	wr32(D(0x100 + 4 * (80 / 32)), 1u << (80 % 32));
+	CHECK(!pirq_guard_is_tripped(&G, 80));
+	CHECK_EQ(vgic_ack(&F.v, 0), 80);
+	vgic_eoi(&F.v, 0, 80);
+	CHECK(!anything_pending());
+}
+
+static void t_rearm_level_held_stays_masked(void)
+{
+	setup_guard(true);
+	guest_enable(NVME_V);
+	for (unsigned i = 0; i < BUDGET; i++) {
+		CHECK_EQ(pirq_guard_arrive(&G, &P, 0, ANS_PHYS, i), NVME_V);
+		if (i + 1 < BUDGET)
+			pirq_finish(&P, NVME_V);
+	}
+	/* the last one is still held by the guest when the next event trips the source */
+	CHECK_EQ(pirq_guard_arrive(&G, &P, 0, ANS_PHYS, 50), INTR_INVALID);
+	unsigned unm = FK.n_unmask;
+
+	CHECK_EQ(pirq_guard_tick(&G, &P, 0, 50 + COOL), 1);
+	CHECK(!pirq_guard_is_tripped(&G, ANS_PHYS));
+	CHECK_EQ(FK.n_unmask, unm);
+	CHECK(FK.masked[ANS_PHYS]);
+	CHECK(pirq_is_masked(&P, NVME_V));
+	pirq_line_low(&P, 0, NVME_V);
+	pirq_finish(&P, NVME_V);                /* deactivate: now it is unmasked */
+	CHECK_EQ(FK.n_unmask, unm + 1);
+	CHECK(!FK.masked[ANS_PHYS]);
 }
 
 static void t_window_boundary(void)
@@ -298,6 +356,8 @@ int main(void)
 	RUN(t_unmask_swallowed_while_tripped);
 	RUN(t_guest_reenable_forgives);
 	RUN(t_storm_edge_gic);
+	RUN(t_rearm_edge_replays_one_pulse);
+	RUN(t_rearm_level_held_stays_masked);
 	RUN(t_window_boundary);
 	RUN(t_denied_counted_logged_once);
 	RUN(t_exempt_below_32);

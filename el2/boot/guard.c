@@ -82,7 +82,10 @@ void guard_poll(void)
         return;
     big_lock();
     g_guard_next = now + g_guard_tick_ticks;
-    if (pirq_guard_tick(&g_guard, now))
+    if (pirq_guard_tick(&g_guard, &g_pirq, this_cpu(), now)) {
         put_kv("Watari EL2: pirq-guard: cool-down over, sources re-armed, total ", g_guard.st.reenabled);
+        cpuif_flush();                  /* an edge source got a replayed pulse: deliver it */
+        cpuif_kick_others();
+    }
     big_unlock();
 }

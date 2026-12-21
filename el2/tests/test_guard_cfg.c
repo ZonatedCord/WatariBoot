@@ -136,8 +136,8 @@ static void t_storm_trips_and_recovers(void)
 	CHECK(!round_at(1000 + 100ull * n + 1));   /* the layer carries on: nothing more arrives, nothing injected */
 	CHECK_EQ(G.st.trips, 1);
 	/* cool-down: re-armed by the periodic tick */
-	CHECK_EQ(pirq_guard_tick(&G, 1000 + 100ull * n + FRQ), 0);
-	CHECK_EQ(pirq_guard_tick(&G, 1000 + 100ull * n + wel2_guard_tick_ticks(FRQ) + FRQ * WEL2_GUARD_COOLDOWN_MS / 1000), 1);
+	CHECK_EQ(pirq_guard_tick(&G, &P, 0, 1000 + 100ull * n + FRQ), 0);
+	CHECK_EQ(pirq_guard_tick(&G, &P, 0, 1000 + 100ull * n + wel2_guard_tick_ticks(FRQ) + FRQ * WEL2_GUARD_COOLDOWN_MS / 1000), 1);
 	CHECK(!pirq_guard_is_tripped(&G, ANS_PHYS));
 	CHECK_EQ(G.st.reenabled, 1);
 }

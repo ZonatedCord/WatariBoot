@@ -168,18 +168,22 @@ void pirq_guard_effect(struct pirq_guard *g, struct pirq *p, enum vgic_effect ef
 		       uint32_t intid, int arg)
 {
 	uint32_t phys = g->inner->phys_of(g->inner->ctx, intid);
+	bool forgiven = false;
 
 	if (phys != INTR_INVALID && phys < PIRQ_GUARD_NSRC && BIT_GET(g->tripped, phys)) {
 		if (eff == VGIC_EFFECT_MASK_SPI) {
 			BIT_SET(g->guest_off, phys);    /* the guest took charge: no timed re-arm */
 		} else if (eff == VGIC_EFFECT_UNMASK_SPI && BIT_GET(g->guest_off, phys)) {
 			untrip(g, phys);                /* disabled then enabled again: forgiven */
+			forgiven = true;
 		}
 	}
 	pirq_effect(p, eff, intid, arg);
+	if (forgiven)
+		pirq_replay_edge(p, 0, intid);          /* an SPI: the vCPU index is not used */
 }
 
-unsigned pirq_guard_tick(struct pirq_guard *g, uint64_t now)
+unsigned pirq_guard_tick(struct pirq_guard *g, struct pirq *p, unsigned vcpu, uint64_t now)
 {
 	unsigned n = 0;
 
@@ -191,7 +195,7 @@ unsigned pirq_guard_tick(struct pirq_guard *g, uint64_t now)
 		if (sl && now - sl->tripped_at < g->cfg.cooldown)
 			continue;
 		untrip(g, i);
-		g->inner->unmask(g->inner->ctx, i);
+		pirq_rearm(p, vcpu, i);
 		n++;
 	}
 	return n;

@@ -83,6 +83,14 @@ uint32_t pirq_arrive(struct pirq *p, unsigned vcpu, uint32_t phys);
 void pirq_line_low(struct pirq *p, unsigned vcpu, uint32_t vintid);
 void pirq_finish(struct pirq *p, uint32_t vintid);
 
+/* Re-arm of a source that was held masked behind the policy's back (pirq-guard). Edge: unmask
+ * and inject one pulse, because the event that was dropped is never sent again (a spurious one
+ * is harmless to an edge/MSI driver, a lost completion is not). Level still held by the guest:
+ * stays masked, pirq_finish() unmasks it. Otherwise: unmask. */
+void pirq_rearm(struct pirq *p, unsigned vcpu, uint32_t phys);
+/* The pulse alone, for a caller whose unmask is issued elsewhere; nothing on a level source. */
+void pirq_replay_edge(struct pirq *p, unsigned vcpu, uint32_t vintid);
+
 /* vGIC effect hook (UNMASK_SPI, MASK_SPI, SET_TARGET, SET_TRIGGER). */
 void pirq_effect(struct pirq *p, enum vgic_effect eff, uint32_t intid, int arg);
 

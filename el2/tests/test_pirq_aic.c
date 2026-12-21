@@ -398,7 +398,7 @@ static void t_guard_storm(void)
 	CHECK_EQ(n_log, 1);
 	CHECK(!anything_pending(0));
 	CHECK(!guard_round(111));                                  /* silent now */
-	CHECK_EQ(pirq_guard_tick(&G, 110 + 5000), 1);
+	CHECK_EQ(pirq_guard_tick(&G, &P, 0, 110 + 5000), 1);
 	CHECK(!fa_bit(FA.mask, ANS_PHYS));                         /* back after the cool-down */
 	CHECK(guard_round(110 + 5001));
 }

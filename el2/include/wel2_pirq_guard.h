@@ -17,6 +17,8 @@
  *  - it comes back (a) after `cooldown` ticks, at the next pirq_guard_tick(), unless the
  *    guest disabled it in the meantime, or (b) when the guest re-enables it (that forgives
  *    the trip: a driver that disabled and enabled the line is handling it);
+ *  - on either way back an edge source gets one injected pulse (the dropped event is not sent
+ *    again); a level source the guest still holds is left masked until it deactivates it;
  *  - a source the backend does not expose (default deny) is counted and logged once; the
  *    pirq policy has already masked it;
  *  - never applied to the timer PPI, SGIs or any other INTID below 32: those are not
@@ -96,7 +98,7 @@ uint32_t pirq_guard_arrive(struct pirq_guard *g, struct pirq *p, unsigned vcpu,
 void pirq_guard_effect(struct pirq_guard *g, struct pirq *p, enum vgic_effect eff,
 		       uint32_t intid, int arg);
 /* Periodic: bring back sources whose cool-down has elapsed. Returns how many. */
-unsigned pirq_guard_tick(struct pirq_guard *g, uint64_t now);
+unsigned pirq_guard_tick(struct pirq_guard *g, struct pirq *p, unsigned vcpu, uint64_t now);
 
 bool pirq_guard_is_tripped(const struct pirq_guard *g, uint32_t phys);
 uint32_t pirq_guard_seen(const struct pirq_guard *g, uint32_t phys);
