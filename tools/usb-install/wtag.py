@@ -2,10 +2,12 @@
 """Watari tag and GPT validator (host reference of the U-32 classifier rules).
 
 Rules from docs/design/watari-usb/G5-ARCHITECTURE.md 4.1 and 4.2 [verified: that document]:
-  - protective MBR (no hybrid), primary and backup GPT valid (CRC32s) and equal,
+  - protective MBR (start LBA 1, size = disk - 1 or 0xFFFFFFFF, other entries zero), primary and backup GPT valid (CRC32s) and equal,
   - every partition type in the allow-list (else DiskForeign; foreign wins over a valid tag),
   - exactly one partition of the Watari tag type; its first sector is the ASCII line
     `WATARI-TARGET 1 <GPT disk GUID>` followed by zeros only (else DiskUntagged),
+  - fail-closed extras (U-32a, mirrored in WatariDiskClassify): exactly 128 entries, usable range inside the disk, unused
+    entries all zero, partition GUIDs nonzero and unique, tag partition exactly 1 MiB,
   - verdict order: unreadable, foreign, untagged, approved.
 The C classifier of U-32 is to be checked against fixtures made with this module.
 Pure standard library; reads regular files only; never writes.
@@ -17,6 +19,7 @@ import zlib
 SECTOR = 512
 ENTRY_SIZE = 128
 ENTRY_COUNT = 128
+TAG_SECTORS = 2048    # tag partition: exactly 1 MiB [hypothesis: G5-ARCHITECTURE 4.2]
 
 TYPE_ESP = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
 TYPE_MSR = "E3C9E316-0B5C-4DB8-817D-F92DF00215AE"
@@ -53,7 +56,7 @@ def _header(raw):
     (rev, hsize, crc, _res, my, alt, first, last) = struct.unpack_from("<IIIIQQQQ", raw, 8)
     guid = raw[56:72]
     (ent_lba, n, esz, ecrc) = struct.unpack_from("<QIII", raw, 72)
-    if rev != 0x00010000 or hsize != 92 or esz != ENTRY_SIZE or n == 0 or n > 1024:
+    if rev != 0x00010000 or hsize != 92 or esz != ENTRY_SIZE or n != ENTRY_COUNT:
         return None
     h = bytearray(raw[:92])
     h[16:20] = b"\0\0\0\0"
@@ -70,13 +73,13 @@ def _read(f, lba, count=1):
     return d
 
 
-def _load_copy(f, hdr_lba):
+def _load_copy(f, hdr_lba, total_lba):
     h = _header(_read(f, hdr_lba))
-    if h is None or h["my"] != hdr_lba:
+    if h is None or h["my"] != hdr_lba or h["first"] > h["last"] or h["last"] >= total_lba:
         return None
     size = h["n"] * ENTRY_SIZE
     nsec = (size + SECTOR - 1) // SECTOR
-    if h["ent_lba"] < 2 or not (h["ent_lba"] + nsec <= h["first"] or h["ent_lba"] > h["last"]):
+    if h["ent_lba"] < 2 or h["ent_lba"] + nsec > total_lba - 1 or not (h["ent_lba"] + nsec <= h["first"] or h["ent_lba"] > h["last"]):
         return None      # entry array overlaps the usable partition area
     try:
         ents = _read(f, h["ent_lba"], nsec)[:size]
@@ -92,32 +95,39 @@ def read_gpt(f, total_lba):
     mbr = _read(f, 0)
     if mbr[510:512] != b"\x55\xaa":
         raise ValueError("no MBR signature")
-    types = [mbr[446 + 16 * i + 4] for i in range(4)]
-    if types[0] != 0xEE or any(types[1:]):
-        raise ValueError("MBR is not a protective MBR (hybrid or none)")
-    prim = _load_copy(f, 1)
+    start, size = struct.unpack_from("<II", mbr, 454)
+    if (mbr[450] != 0xEE or start != 1 or size != min(total_lba - 1, 0xFFFFFFFF)
+            or any(mbr[462:510])):
+        raise ValueError("MBR is not a protective MBR (hybrid, none, or wrong start/size)")
+    prim = _load_copy(f, 1, total_lba)
     if prim is None:
         raise ValueError("primary GPT damaged")
     alt = prim[0]["alt"]
     if alt != total_lba - 1:
         raise ValueError("backup header not at the last LBA")
-    back = _load_copy(f, alt)
+    back = _load_copy(f, alt, total_lba)
     if back is None:
         raise ValueError("backup GPT damaged")
     ph, pe = prim
     bh, be = back
+    if bh["alt"] != 1 or bh["ent_lba"] == ph["ent_lba"]:
+        raise ValueError("backup header does not point back at LBA 1 or shares the entry array")
     if pe != be or ph["guid"] != bh["guid"] or (ph["first"], ph["last"], ph["n"]) != (bh["first"], bh["last"], bh["n"]):
         raise ValueError("primary and backup GPT differ")
     ents = []
     for i in range(ph["n"]):
         e = pe[i * ENTRY_SIZE:(i + 1) * ENTRY_SIZE]
         if e[:16] == b"\0" * 16:
+            if any(e):
+                raise ValueError("unused partition entry %d holds data" % i)
             continue
         s, l = struct.unpack_from("<QQ", e, 32)
-        if s < ph["first"] or l < s or l > ph["last"]:
+        if s < ph["first"] or l < s or l > ph["last"] or e[16:32] == b"\0" * 16:
             raise ValueError("partition %d outside the usable range" % i)
         ents.append(dict(type=guid_text(e[:16]), guid=guid_text(e[16:32]), start=s, end=l,
                          name=e[56:128].decode("utf-16le", "replace").rstrip("\0")))
+    if len({e["guid"] for e in ents}) != len(ents):
+        raise ValueError("duplicate unique partition GUIDs")
     ents.sort(key=lambda x: x["start"])
     for a, b in zip(ents, ents[1:]):
         if b["start"] <= a["end"]:
@@ -147,6 +157,8 @@ def classify(path):
         if len(tags) != 1:
             return UNTAGGED, "%d tag partitions" % len(tags)
         t = tags[0]
+        if t["end"] - t["start"] + 1 != TAG_SECTORS:
+            return UNTAGGED, "tag partition is not 1 MiB"
         try:
             sec = _read(f, t["start"])
         except (ValueError, OSError) as e:

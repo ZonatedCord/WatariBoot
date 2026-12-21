@@ -162,6 +162,65 @@ class Gpt(Base):
         self.assertEqual(wtag.classify(q)[0], wtag.FOREIGN)
 
 
+class FailClosedExtras(Base):
+    """The U-32a checks added to wtag.py (mirrored in WatariDiskClassify)."""
+
+    def mutate(self, fn, refix=True):
+        self.n = getattr(self, "n", 0) + 1
+        p = self.build("m%d.img" % self.n)
+        b = bytearray(rd(p))
+        fn(b, len(b) // S)
+        if refix:
+            total = len(b) // S
+            for hdr, ents in ((S, 2 * S), ((total - 1) * S, (total - 33) * S)):
+                if hdr == (total - 1) * S:
+                    b[ents:ents + 16384] = b[2 * S:2 * S + 16384]
+                struct.pack_into("<I", b, hdr + 88, zlib.crc32(bytes(b[ents:ents + 16384])))
+                struct.pack_into("<I", b, hdr + 16, 0)
+                struct.pack_into("<I", b, hdr + 16, zlib.crc32(bytes(b[hdr:hdr + 92])))
+        q = os.path.join(self.d.name, "q%d.img" % self.n)
+        with open(q, "wb") as f:
+            f.write(b)
+        return wtag.classify(q)[0]
+
+    def test_tag_partition_size(self):
+        self.assertEqual(self.mutate(lambda b, t: struct.pack_into("<Q", b, 2 * S + 128 + 40,
+                                                                    struct.unpack_from("<Q", b, 2 * S + 128 + 40)[0] - 1)), wtag.UNTAGGED)
+
+    def test_unique_partition_guids(self):
+        self.assertEqual(self.mutate(lambda b, t: b.__setitem__(slice(2 * S + 256 + 16, 2 * S + 256 + 32), bytes(b[2 * S + 16:2 * S + 32]))),
+                         wtag.UNREADABLE)
+        self.assertEqual(self.mutate(lambda b, t: b.__setitem__(slice(2 * S + 16, 2 * S + 32), b"\0" * 16)), wtag.UNREADABLE)
+
+    def test_protective_mbr_start_size_and_rest(self):
+        for off, fmt, v in ((454, "<I", 0), (454, "<I", 2), (458, "<I", 100), (458, "<I", 0xFFFFFFFF)):
+            self.assertEqual(self.mutate(lambda b, t, off=off, fmt=fmt, v=v: struct.pack_into(fmt, b, off, v), False), wtag.UNREADABLE)
+        self.assertEqual(self.mutate(lambda b, t: b.__setitem__(446 + 16 + 8, 1), False), wtag.UNREADABLE)
+
+    def test_unused_entries_must_be_zero(self):
+        self.assertEqual(self.mutate(lambda b, t: b.__setitem__(2 * S + 7 * 128 + 127, 1)), wtag.UNREADABLE)
+        self.assertEqual(self.mutate(lambda b, t: b.__setitem__(2 * S + 7 * 128 + 60, 0x78)), wtag.UNREADABLE)
+
+    def test_gap_in_the_array_is_legal(self):
+        def gap(b, t):
+            b[2 * S + 9 * 128:2 * S + 10 * 128] = b[2 * S + 256:2 * S + 384]
+            b[2 * S + 256:2 * S + 384] = b"\0" * 128
+        self.assertEqual(self.mutate(gap), wtag.APPROVED)
+
+    def test_backup_header_rules_and_entry_lba(self):
+        for off, v in ((72, 0xFFFFFFFFFFFFFFF6), (72, 2), (72, None), (32, 2)):
+            def f(b, t, off=off, v=v):
+                h = (t - 1) * S
+                struct.pack_into("<Q", b, h + off, t - 20 if v is None else v)
+            self.assertEqual(self.mutate(f), wtag.UNREADABLE, (off, v))
+        self.assertEqual(self.mutate(lambda b, t: struct.pack_into("<Q", b, S + 72, 0xFFFFFFFFFFFFFFF6)), wtag.UNREADABLE)
+
+    def test_entry_count_and_usable_range(self):
+        self.assertEqual(self.mutate(lambda b, t: struct.pack_into("<I", b, S + 80, 127)), wtag.UNREADABLE)
+        self.assertEqual(self.mutate(lambda b, t: (struct.pack_into("<Q", b, S + 48, t), struct.pack_into("<Q", b, (t - 1) * S + 48, t))),
+                         wtag.UNREADABLE)
+
+
 class Tag(Base):
     def tag_off(self, p):
         return self.gpt(p)[1][1]["start"] * S
