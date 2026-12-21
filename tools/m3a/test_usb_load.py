@@ -508,6 +508,22 @@ with tempfile.TemporaryDirectory() as tmp:
 
     rc, out = run_rep(EDK + G5 + ["--repeat", "3"], factory_changed)
     check(rc == 1 and len(made) == 2 and "different payload" in out, "repeat 3: a payload that differs from push 1 stops the run")
+    check(not ({"malloc", "writemem", "kboot_set_chosen", "kboot_prepare_dt", "kboot_boot"} & set(names(made[1]))),
+          "repeat 3: the differing push 2 wrote nothing and did not jump")
+    # prevalidate (before connect): the G5 manifest is checked without a device
+    add_manifest(tmp, "usbboot=0\n")
+    pa = wl.parse_args(["--bundle", tmp] + EDK + G5)
+    try:
+        wl.prevalidate(pa)
+        check(False, "prevalidate: usbboot=0 manifest refused")
+    except wl.LoadError as e:
+        check(e.code == 2 and "usbboot=1" in str(e), "prevalidate: usbboot=0 manifest refused before connect")
+    add_manifest(tmp, "usbboot=1\n")
+    try:
+        wl.prevalidate(pa)
+        check(True, "prevalidate: usbboot=1 manifest passes")
+    except wl.LoadError as e:
+        check(False, "prevalidate: usbboot=1 manifest passes (%s)" % e)
 
 # the pure helpers
 check(wl.build_bootargs(None, None, None, "", usb=(1, 5)) == "wel2.usb=probe wel2.usb.ctl=1 wel2.usb.powered=0x5", "build_bootargs formats the usb arguments")

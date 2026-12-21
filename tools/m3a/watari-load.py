@@ -663,6 +663,10 @@ def prevalidate(args):
         if not 1 <= args.ramdisk_test <= RD_MAX // MIB - 4:
             raise LoadError("--ramdisk-test %d: between 1 and %d MiB" % (args.ramdisk_test, RD_MAX // MIB - 4), 2)
         return
+    if args.gate == "G5" and args.usb == "dma" and args.edk2:
+        mf = os.path.basename(args.edk2) + ".build.txt"
+        if not manifest_usbboot(verify_bundle(args.bundle, [mf])[mf]):
+            raise LoadError("--gate G5 is refused: %s does not say usbboot=1" % mf, 2)
     if args.ramdisk:
         if not (args.edk2 and args.rung in EDK2_RUNGS):
             raise LoadError("--ramdisk goes with --edk2 on rung D0 (preview) or D2 (jump): the layer needs wel2.abi=fdt for it", 2)
@@ -1004,7 +1008,7 @@ def pmlog_where(args, with_edk2):
     return "start of the spacer block: D0's addresses unchanged, EDK2's range whole" if with_edk2 else "own block, allocated last"
 
 
-def run(args, target):
+def run(args, target, expect_digest=None):
     """The whole sequence on `target`. Returns the process exit code."""
     layer_name, guest_name, step, smp = RUNGS[args.rung]
     bundle = args.bundle
@@ -1160,6 +1164,24 @@ def run(args, target):
         spi = (args.spi, spi_gate, powered, spi_power.read_layout(target, say))
         say("SPI power check: PASS, wel2.spi.powered=0x%x" % powered)
 
+    # Payload identity for --repeat (U-36), computed BEFORE the first write so that a push that differs from push 1 sends nothing:
+    # the verified bytes of every file sent, the firmware manifest and wel2-chain.bin (if in the bundle), the RAM-disk SHA-256, and
+    # the full boot-argument string with every address-valued token masked (the addresses are the target's heap choice).
+    h = hashlib.sha256()
+    for part in (layer_name, guest_name, edk2_name, dtb_name, "wel2-chain.bin", (edk2_name + ".build.txt") if edk2_name else None):
+        if part and (part == dtb_name or part in verified):
+            h.update(part.encode() + b"\0" + sha256(dtb if part == dtb_name else load(part)).encode() + b"\0")
+    h.update(("rd=%s" % (getattr(rd, "sha256", None) if rd is not None else None)).encode())
+    h.update(build_bootargs(step, args.cpuif, 0 if (edk2_name or guest_name) else None, args.args, edk2=bool(edk2_name),
+                            fb="layer" if preview else args.fb,
+                            ramdisk=(0, rd.range_size) if rd is not None and not preview else None,
+                            pmlog=(0, pm_size) if pm_size and not preview else None,
+                            usb=usb if not preview else None, spi=spi if not preview else None).encode())
+    args._payload_digest = h.hexdigest()
+    if expect_digest is not None and args._payload_digest != expect_digest:
+        raise LoadError("this push carries a different payload than push 1 (%s vs %s): nothing was sent" %
+                        (args._payload_digest[:16], expect_digest[:16]), 1)
+
     # --- 2. allocate and write ---------------------------------------------------------------------------------------
     dtb_addr = target.malloc(len(dtb))
     target.write(dtb_addr, dtb)
@@ -1244,14 +1266,6 @@ def run(args, target):
                               usb=usb if not preview else None,           # D0/L0 preview: the check ran, no wel2 argument is sent
                               spi=spi if not preview else None)
     check_usb_args(args, bootargs, usb_tokens(usb) if usb and not preview else [])
-    # What identifies "the same payload" across --repeat pushes: the verified bytes of every file sent and the wel2.usb* tokens
-    # (not the m1n1 heap addresses inside the boot arguments, which are the target's choice).
-    h = hashlib.sha256()
-    for part in (layer_name, guest_name, edk2_name, dtb_name):
-        if part:
-            h.update(part.encode() + b"\0" + sha256(dtb if part == dtb_name else load(part)).encode() + b"\0")
-    h.update(" ".join(usb_arg_tokens(bootargs)).encode())
-    args._payload_digest = h.hexdigest()
     check_spi_args(bootargs, spi_tokens(spi) if spi and not preview else [])
     if bootargs:
         say('boot arguments: "%s"' % bootargs)
@@ -1491,16 +1505,13 @@ def run_repeat(args, make_target):
     first = None
     for i in range(1, args.repeat + 1):
         say("== push %d of %d ==" % (i, args.repeat))
-        rc = run(args, make_target(i))
+        rc = run(args, make_target(i), first)
         if rc != 0:
             say("push %d of %d failed (exit %d): stopping, no further push" % (i, args.repeat, rc))
             return rc
         digest = args._payload_digest
         if first is None:
             first = digest
-        elif digest != first:
-            say("ERROR: push %d carries a different payload than push 1 (%s vs %s): stopping" % (i, digest[:16], first[:16]))
-            return 1
         say("push %d of %d done, payload %s" % (i, args.repeat, digest[:16]))
     if args.repeat > 1:
         say("%d identical pushes done" % args.repeat)
