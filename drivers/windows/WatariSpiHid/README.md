@@ -1,10 +1,11 @@
 <!-- SPDX-License-Identifier: MIT -->
 # WatariSpiHid.sys (task K-13)
 
-**BUILD NOT VERIFIED.** Nothing in this folder except `wshdrv_glue.c` has been compiled, linked, installed or run. The Windows files
-(`Driver.c`, `Hw.c`, `Acpi.c`, `Vhf.c`, `WatariSpiHid.h`, INF, project) were written from Microsoft's public documentation of KMDF, VHF and
-the ACPI IOCTLs and are [hypothesis] until the first build in the N-6 VM succeeds (`docs/design/watari-spi-kbd/BUILD-ENV.md`: the VM waits for
-the owner's login). No hardware was touched. The portable glue is host-tested (below).
+**Builds; not yet run.** First build on 2026-12-21 in the N-6 EWDK build VM (EWDK 28000.3231, VS 18.8.3, WDK 10.0.28000.0): `msbuild exit code 0`,
+test-signed package `WatariSpiHid.sys` (52,320 bytes) + INF + catalog; Code Analysis (`/p:RunCodeAnalysis=true`) reports no C6/C26/C28 warning
+after one fix (`Acpi.c` C6101) [verified: screens `$WATARI_LOGS/screens/n7-build-ok.png`, `n7-ca5.png`]. The build log still has 24 C4083/C4005
+warnings from the user-mode `vcruntime.h`/`stdint.h` that the libraries pull in (header-only, not our code; C4005 is disabled in the project).
+Not done: installing it and Driver Verifier on the bench with the fake device (S10-S12, N-8); until then its runtime behaviour is [hypothesis].
 
 ## What it is
 A KMDF **HID source driver on VHF** for the internal keyboard of the M1 MacBook, bound to our own ACPI `_HID` (`WBHI0001`, a development

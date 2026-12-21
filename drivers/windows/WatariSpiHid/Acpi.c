@@ -43,6 +43,7 @@ static BOOLEAN IntValue(_In_ PACPI_METHOD_ARGUMENT A, _Out_ PULONG64 V)
 {
     ULONG64 v64 = 0;
 
+    *V = 0;                                             // defined on every path (Code Analysis C6101)
     if (A->DataLength == sizeof(ULONG)) {
         *V = A->Argument;
         return TRUE;

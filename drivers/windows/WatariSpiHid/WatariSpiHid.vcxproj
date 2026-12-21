@@ -32,6 +32,8 @@
     <ClCompile>
       <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)..\..\spi-hid\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard_C>stdc11</LanguageStandard_C>
+      <!-- C4005: the libraries include <stdint.h>/<stdbool.h>; the toolset resolves them through vcruntime.h, which redefines a few kernel CRT macros (_CRT_STRINGIZE, _CRT_WIDE, __CRTDECL) with the same meaning (N-7 first build, 2026-12-21) -->
+      <DisableSpecificWarnings>4005;%(DisableSpecificWarnings)</DisableSpecificWarnings>
     </ClCompile>
     <Link>
       <!-- VHF import library (Vhfkm.lib), as in the VHF documentation -->

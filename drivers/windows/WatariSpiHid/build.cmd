@@ -1,6 +1,6 @@
 @echo off
 rem SPDX-License-Identifier: MIT
-rem K-13: build WatariSpiHid.sys in the EWDK build VM (docs/design/watari-spi-kbd/BUILD-ENV.md). BUILD NOT VERIFIED.
+rem K-13: build WatariSpiHid.sys in the EWDK build VM (docs/design/watari-spi-kbd/BUILD-ENV.md). First built 2026-12-21.
 rem Run from an EWDK build environment (LaunchBuildEnv.cmd), from the source CD made by stage.sh: <drive>:\build.cmd
 rem The CD has the repo layout: drivers\windows\WatariSpiHid, drivers\spi-hid\include, drivers\spi-hid\src.
 set SRC=%~dp0
