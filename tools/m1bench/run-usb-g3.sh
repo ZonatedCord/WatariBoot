@@ -3,11 +3,13 @@
 # run-usb-g3.sh: the watari-usb gate-G3 cases on the M1-like QEMU machine (-M virt,m1-like=on,wm1-usb=on,wm1-trace=on): the G3 TEST build
 # of the layer (make -C el2/boot chain-usbg3), the real EDK2 test firmware of a --usbg3 build (WatariUsbRoReadDxe + XhciDxe + UsbBusDxe)
 # and a virtual `usb-storage` stick on the modelled xHCI behind the two modelled DARTs. The stick is a new file made by usb-g3-stick.py
-# under $WATARI_DATA/run-g3-u1, attached readonly=on on root port 1 (port=1: without it QEMU puts a usb-hub in between, and the driver
-# does not reach a device behind a hub: it reads at TPL_CALLBACK, where EDK2's hub polling cannot run).
+# under $WATARI_DATA/run-g3-u1, attached WRITABLE (so a write would show) on root port 1 (port=1: without it QEMU inserts a usb-hub of its
+# own; hubs are tested on purpose by the g3-hubs case).
 #
 #   tools/m1bench/run-usb-g3.sh <case|all> [--timeout S]
 #   cases:
+#     g3-hubs        the stick behind TWO nested hubs (usb-hub at port 1, usb-hub at 1.1, stick at 1.1.1), then the checks of g3-ok.
+#                    QEMU's usb-hub is a full-speed (USB 1.1) hub: a real dock's high-speed hubs are not modelled
 #     g3-setbypass   HF-33=unlocked-translate-empty: the DART starts translating, so the driver must WRITE the bypass bits (verdict
 #                    can-set-bypass), then the same checks as g3-ok
 #     g3-ok          dma, coherent: DART bypass set, xHCI registered and run, block 0 and the first 64 MiB (3 runs) with SHA-256 and CRC-32
@@ -49,7 +51,7 @@ done
 
 if [ "$CASE" = all ]; then
     RC=0
-    for c in g3-ok g3-setbypass g3-noncoherent g3-host dart-locked ac64-off trunc32 refuse-dma; do
+    for c in g3-ok g3-hubs g3-setbypass g3-noncoherent g3-host dart-locked ac64-off trunc32 refuse-dma; do
         bash "$0" "$c" --timeout "$TMO" || RC=1
     done
     [ "$RC" = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
@@ -61,9 +63,10 @@ fi
 [ -d "$WATARI_DATA" ] || { echo "ERROR: $WATARI_DATA not found" >&2; exit 2; }
 
 DMAARGS="wel2.usb=dma wel2.usb.gate=G3 wel2.usb.ctl=0 wel2.usb.powered=0x7"
-VAR=""; ARGS="$DMAARGS"; LAYER=chain-usbg3; SHOT=0; VERDICT_RE="Watari EL2: halted|USB: g3 done"
+HUBS=0; VAR=""; ARGS="$DMAARGS"; LAYER=chain-usbg3; SHOT=0; VERDICT_RE="Watari EL2: halted|USB: g3 done"
 case "$CASE" in
     g3-ok)          SHOT=1 ;;
+    g3-hubs)        SHOT=1; HUBS=1 ;;
     g3-setbypass)   VAR="HF-33=unlocked-translate-empty" ;;
     g3-noncoherent) ARGS="$DMAARGS wel2.usb.dmatype=noncoherent" ;;
     g3-host)        ARGS="wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=0 wel2.usb.powered=0x7"; VERDICT_RE="Watari EL2: halted|is not dma: nothing touched" ;;
@@ -102,10 +105,20 @@ exp() { sed -n "s/^$1=//p" "$RUN/expect.txt"; }
 "$HERE/dtb-fixup.sh" --out "$RUN" --ram-base "$RAM_BASE" --ram-size 0x40000000 --layer "$KERNEL" ${FBDTB[@]+"${FBDTB[@]}"} >"$RUN/dtb.path" 2>"$RUN/dtb.log" || { echo "ERROR: dtb-fixup failed, see $RUN/dtb.log" >&2; exit 2; }
 DTB="$(cat "$RUN/dtb.path")"
 
+# The stick is WRITABLE (a throwaway file of this run), so that a write by the guest would change it; every SCSI command is traced too.
+if [ "$HUBS" = 1 ]; then
+    USBDEV=(-device usb-hub,port=1 -device usb-hub,port=1.1 -device usb-storage,drive=stick,port=1.1.1)
+else
+    USBDEV=(-device usb-storage,drive=stick,port=1)
+fi
+# -global slots: the modelled controller would otherwise offer ONE device slot (HCSPARAMS1.MaxSlots = 1), enough for a stick alone, not
+# for hubs [verified: bench 2026-12-21, "Enable Slot Failed" behind a hub]. The M1's own MaxSlots is not known [hypothesis: enough].
 CMD=("$QEMU" -M "virt,virtualization=on,gic-version=3,m1-like=on,wm1-usb=on${VAR:+,wm1-var=$VAR},wm1-trace=on" -cpu watari-m1
      -accel "tcg,thread=single" -smp 1 -m 1G -nographic -no-reboot -nic none -dtb "$DTB" -kernel "$KERNEL"
      -append "wel2.guest=$(printf '0x%x' "$GUEST") wel2.cpuif=trap wel2.abi=fdt wel2.gfdt=build ${FBARG} ${ARGS}"
-     -drive "if=none,id=stick,file=$STICK,format=raw,readonly=on" -device usb-storage,drive=stick,port=1
+     -drive "if=none,id=stick,file=$STICK,format=raw" "${USBDEV[@]}"
+     -trace scsi_req_parsed -D "$RUN/scsi.log"
+     -global sysbus-xhci.slots=64
      -device "loader,file=$GUESTBIN,addr=$(printf '0x%x' "$GUEST"),force-raw=on"
      -serial "file:$RUN/uart.txt" "${MONOPT[@]}")
 {
@@ -170,9 +183,15 @@ norun() {
 [ "$(shasum -a 256 "$STICK" | cut -d' ' -f1)" = "$(exp all)" ] || verdict FAIL "the stick image changed"
 [ -n "$(counter usbcmd_writes)" ] || verdict FAIL "no 'WM1-DWC3 xhci_reads=' counter line in qemu.err"
 has "unhandled guest data abort" && verdict FAIL "a guest abort (an access the layer refused)"
+# every SCSI command the stick received: only the five read ones (TEST UNIT READY 0, REQUEST SENSE 3, INQUIRY 18, READ CAPACITY 37, READ(10) 40)
+OPS="$(sed -n 's/.*scsi_req_parsed .* command \([0-9]*\) .*/\1/p' "$RUN/scsi.log" 2>/dev/null | sort -n | uniq | tr '\n' ' ')"
+for o in $OPS; do case "$o" in 0|3|18|37|40) ;; *) verdict FAIL "SCSI opcode $o (decimal) was sent to the stick" ;; esac; done
 
 case "$CASE" in
-    g3-ok|g3-setbypass|g3-noncoherent)
+    g3-ok|g3-hubs|g3-setbypass|g3-noncoherent)
+        case " $OPS" in *" 40 "*) ;; *) verdict FAIL "the SCSI trace holds no READ(10): the trace cannot prove anything ($OPS)" ;; esac
+        [ "$CASE" = g3-hubs ] && { hasre "USB: enum interfaces=3 hubs=2 storage=1 " || verdict FAIL "not behind two hubs: $(grep -a 'USB: enum' "$LOG" | head -1)"; }
+        hasre "USB: stop Success usbcmd=[0-9A-Fa-f]+ usbsts=[0-9A-Fa-f]+ halted" || verdict FAIL "the controller was not stopped: $(grep -a 'USB: stop' "$LOG" | head -1)"
         [ "$CASE" = g3-setbypass ] && { has "USB: dart verdict=can-set-bypass" || verdict FAIL "verdict is not can-set-bypass"; }
         has "Watari EL2: FATAL" && verdict FAIL "FATAL: $(grep -aF FATAL "$LOG" | head -1)"
         has "Watari EL2: WEL2-USB-G3-TEST-BUILD" || verdict FAIL "not the G3 layer build"
@@ -191,7 +210,7 @@ case "$CASE" in
         [ "$(counter rs_set)" -gt 0 ] || verdict FAIL "rs_set=$(counter rs_set): the controller never ran"
         [ "$(counter dma_fault)" = 0 ] || verdict FAIL "dma_fault=$(counter dma_fault)"
         [ "$SHOT" = 1 ] && { [ -s "$RUN/screen-hold.png" ] || verdict FAIL "no screenshot (see $RUN/shot.log)"; }
-        verdict PASS "block 0 and 3 x 64 MiB equal to the host's (sha256 $(exp region | cut -c1-16)...), coherency PASS, rs_set=$(counter rs_set) dma_ok=$(counter dma_ok) dma_fault=0, stick unchanged" ;;
+        verdict PASS "block 0 and 3 x 64 MiB equal to the host's (sha256 $(exp region | cut -c1-16)...), coherency PASS, rs_set=$(counter rs_set) dma_ok=$(counter dma_ok) dma_fault=0, stick unchanged (writable), SCSI opcodes: $OPS, controller halted" ;;
     g3-host)
         has "Watari EL2: FATAL" && verdict FAIL "FATAL: $(grep -aF FATAL "$LOG" | head -1)"
         has "is not dma: nothing touched" || verdict FAIL "no 'not dma' line"
@@ -200,6 +219,8 @@ case "$CASE" in
     dart-locked|ac64-off)
         has "USB: g3 STOP" || verdict FAIL "no 'USB: g3 STOP' line"
         has "xhci registered" && verdict FAIL "an xHCI was registered"
+        has "USB: stop " && verdict FAIL "a stop line although no xHCI was registered"
+        has "dcbaap=" && verdict FAIL "ring lines although no xHCI was registered"
         [ "$CASE" = dart-locked ] && { has "USB: dart verdict=locked-translating" || verdict FAIL "verdict is not locked-translating"; }
         [ "$CASE" = ac64-off ] && { has "AC64=0" || verdict FAIL "not stopped at AC64"; }
         has "USB: b0=" && verdict FAIL "a block was read"

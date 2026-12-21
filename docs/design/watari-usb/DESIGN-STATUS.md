@@ -79,8 +79,9 @@ What exists: layer mode `dma` in a test build only (`make -C el2/boot chain-usbg
 Deviations from the design:
 - One module (`WatariUsbRoReadDxe`) does the DART step, the host init (it reuses `WatariDwc3HostCore.c`), the NonDiscoverable registration and the read. `gWatariDmaRouteProtocolGuid` and the separate modules are not built.
 - No `UsbKbDxe` (FR-7 lists it): there is no USB keyboard to try (G3a skipped).
-- The read starts at the second ReadyToBoot signal: BDS signals one for `PlatformRecovery####` before `ConnectAll` [verified: bench 2026-12-21; `MdeModulePkg/Library/UefiBootManagerLib/BmLoadOption.c`].
-- A stick behind a USB hub is not found: the driver runs at TPL_CALLBACK, where EDK2's hub polling timer cannot run [verified: bench 2026-12-21, QEMU auto-inserted hub]. On the M1 the stick (or its adapter) must present the device without a hub.
+- The read is not a ReadyToBoot notification: the boot manager of this test build calls it after `ConnectAll`, at TPL_APPLICATION (`WatariM1BootManagerLib`, compiled in only with `-D WATARI_M1_USB=TRUE`; production has no such code). Only there do EDK2's hub timers run. The driver waits up to 30 s for a mass-storage interface, plus 3 s with no new interface, so a stick behind hubs is found [verified: bench, two nested `usb-hub`, 2026-12-21]. The stick behind a dock is on the M1's real high-speed hubs; QEMU's `usb-hub` is full speed only [hypothesis: EDK2 handles the real ones].
+- After the read the driver disconnects the controller (XhciDxe halts and resets it) and removes the xHCI handle's protocol; the line `USB: stop ... halted` shows it. The DART bypass bits stay set until power off. If the line says `NOT HALTED: POWER OFF`, or never appears (a hang), power the M1 off after the photo (rule for the H-3 abort list).
+- With several mass-storage devices (a card reader in a dock) the first one with a readable medium is read; its `vid:pid` is on screen. Check it is the intended stick.
 - `WatariXhciRingCore.c` only reads the event ring for evidence; the rings are built and run by EDK2's `XhciDxe`. The event totals are lower bounds (the ring wraps).
 
 New hypotheses (only the M1 can answer them):

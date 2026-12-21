@@ -8,10 +8,12 @@
   At entry:  DART verdict of the two instances (read only) -> G2's host init (WatariDwc3HostCore: core reset, host direction, HCH/CNR;
              no xHCI register written) -> AC64 check -> DART bypass (WatariDartCore) -> register the xHCI window as a
              NonDiscoverable device, DMA type from `watari,dma-type`. EDK2's XhciDxe / UsbBusDxe then enumerate at ConnectAll.
-  At ReadyToBoot: find the Bulk-Only mass-storage interface, INQUIRY / TEST UNIT READY / READ CAPACITY(10) / READ(10) through our own
+  After ConnectAll (called by the boot manager of this test build, TPL_APPLICATION, so hub timers run): wait, bounded, for a
+             mass-storage interface (also behind hubs), find the Bulk-Only mass-storage interface, INQUIRY / TEST UNIT READY / READ CAPACITY(10) / READ(10) through our own
              read-only BOT code (no UsbMassStorageDxe, no Block I/O, no write opcode anywhere), block 0 and the first 64 MiB three
              times with CRC-32 and SHA-256, the coherency probe (TEST-STRATEGY 8), the DART error registers, and the addresses and
-             completion codes of the controller's event ring; everything on screen, held for a photo.
+             completion codes of the controller's event ring; then the controller is disconnected (XhciDxe halts and resets it) and
+             the xHCI handle's protocol removed; everything on screen, held for a photo.
 
   Design: docs/design/watari-usb/ (FR-7, DESIGN-IN-THE-SMALL 3.2; one module instead of the three of the design: DESIGN-STATUS).
 
@@ -19,12 +21,12 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 #include <Uefi.h>
-#include <Guid/EventGroup.h>
 #include <IndustryStandard/Usb.h>
 #include <Protocol/FdtClient.h>
 #include <Protocol/GraphicsOutput.h>
-#include <Protocol/Usb2HostController.h>
+#include <Protocol/NonDiscoverableDevice.h>
 #include <Protocol/UsbIo.h>
+#include <Protocol/WatariUsbG3.h>
 
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
@@ -57,15 +59,18 @@
 #define CHUNK_BYTES       (64u * 1024u)
 #define PATTERN_LBA       2048u                    /* the block the stick image fills with 0x55 (coherency probe) */
 #define USB_TIMEOUT_MS    5000u
+#define ENUM_WAIT_MS      30000u                   /* at most this long for a mass-storage interface to appear (hubs included) */
+#define ENUM_SETTLE_MS    3000u                    /* and this long with no new USB interface, so that a second one is seen too */
+#define ENUM_STEP_MS      100u
+#define MAX_CANDIDATES    4u
 
 STATIC CHAR8          mLines[LINES_MAX][LINE_SIZE];
 STATIC UINTN          mNumLines;
 STATIC UINT64         mDwc3Base;
 STATIC UINT64         mDartBase[WDA_INSTANCES];
 STATIC BOOLEAN        mCoherent;
-STATIC EFI_EVENT      mReadyToBootEvent;
-STATIC BOOLEAN        mRegistered;                  /* an xHCI was registered: wait for XhciDxe to have bound it */
-STATIC UINTN          mSignals;
+STATIC BOOLEAN        mRegistered;                  /* an xHCI was registered */
+STATIC EFI_HANDLE     mXhciHandle;
 
 STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL  *mGop;
 STATIC WUP_U32                       *mPixels;
@@ -288,66 +293,112 @@ ResetRecovery (
   UsbClearEndpointHalt (S->UsbIo, S->EpOut, &Result);
 }
 
+//
+// The bulk endpoints of a Bulk-Only mass-storage interface; FALSE for any other interface.
+//
 STATIC
 BOOLEAN
-FindStick (
-  OUT STICK  *S
+IsStick (
+  IN  EFI_USB_IO_PROTOCOL  *UsbIo,
+  OUT STICK                *S
   )
 {
-  EFI_HANDLE                    *Handles;
-  UINTN                         Count;
-  UINTN                         I;
-  UINT8                         E;
-  EFI_USB_IO_PROTOCOL           *UsbIo;
   EFI_USB_INTERFACE_DESCRIPTOR  If;
   EFI_USB_ENDPOINT_DESCRIPTOR   Ep;
-  EFI_USB_DEVICE_DESCRIPTOR     Dev;
-  BOOLEAN                       Found;
+  UINT8                         E;
 
-  Found = FALSE;
-  if (EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiUsbIoProtocolGuid, NULL, &Count, &Handles))) {
-    Line ("USB: stick FAIL no USB device enumerated");
+  if (EFI_ERROR (UsbIo->UsbGetInterfaceDescriptor (UsbIo, &If)) ||
+      (If.InterfaceClass != 0x08) || (If.InterfaceSubClass != 0x06) || (If.InterfaceProtocol != 0x50))
+  {
     return FALSE;
   }
 
-  for (I = 0; (I < Count) && !Found; I++) {
+  ZeroMem (S, sizeof *S);
+  S->UsbIo     = UsbIo;
+  S->Interface = If.InterfaceNumber;
+  for (E = 0; E < If.NumEndpoints; E++) {
+    if (EFI_ERROR (UsbIo->UsbGetEndpointDescriptor (UsbIo, E, &Ep)) || ((Ep.Attributes & 0x03) != USB_ENDPOINT_BULK)) {
+      continue;
+    }
+
+    if ((Ep.EndpointAddress & 0x80) != 0) {
+      S->EpIn = Ep.EndpointAddress;
+    } else {
+      S->EpOut = Ep.EndpointAddress;
+    }
+  }
+
+  return (S->EpIn != 0) && (S->EpOut != 0);
+}
+
+//
+// One look at the USB interfaces present now: how many, how many of them hubs, and the mass-storage ones.
+//
+STATIC
+VOID
+ScanUsb (
+  OUT UINTN  *Count,
+  OUT UINTN  *Hubs,
+  OUT STICK  Sticks[MAX_CANDIDATES],
+  OUT UINTN  *NumSticks
+  )
+{
+  EFI_HANDLE                    *Handles;
+  EFI_USB_IO_PROTOCOL           *UsbIo;
+  EFI_USB_INTERFACE_DESCRIPTOR  If;
+  UINTN                         I;
+
+  *Count     = 0;
+  *Hubs      = 0;
+  *NumSticks = 0;
+  if (EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiUsbIoProtocolGuid, NULL, Count, &Handles))) {
+    *Count = 0;
+    return;
+  }
+
+  for (I = 0; I < *Count; I++) {
     if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiUsbIoProtocolGuid, (VOID **)&UsbIo)) ||
-        EFI_ERROR (UsbIo->UsbGetInterfaceDescriptor (UsbIo, &If)) ||
-        (If.InterfaceClass != 0x08) || (If.InterfaceSubClass != 0x06) || (If.InterfaceProtocol != 0x50))
+        EFI_ERROR (UsbIo->UsbGetInterfaceDescriptor (UsbIo, &If)))
     {
       continue;
     }
 
-    ZeroMem (S, sizeof *S);
-    S->UsbIo     = UsbIo;
-    S->Interface = If.InterfaceNumber;
-    for (E = 0; E < If.NumEndpoints; E++) {
-      if (EFI_ERROR (UsbIo->UsbGetEndpointDescriptor (UsbIo, E, &Ep)) || ((Ep.Attributes & 0x03) != USB_ENDPOINT_BULK)) {
-        continue;
-      }
-
-      if ((Ep.EndpointAddress & 0x80) != 0) {
-        S->EpIn = Ep.EndpointAddress;
-      } else {
-        S->EpOut = Ep.EndpointAddress;
-      }
+    if (If.InterfaceClass == 0x09) {
+      (*Hubs)++;
+    } else if ((*NumSticks < MAX_CANDIDATES) && IsStick (UsbIo, &Sticks[*NumSticks])) {
+      (*NumSticks)++;
     }
-
-    if ((S->EpIn != 0) && (S->EpOut != 0) && !EFI_ERROR (UsbIo->UsbGetDeviceDescriptor (UsbIo, &Dev))) {
-      Line ("USB: stick %04x:%04x bcdusb=%04x bulk in=%02x out=%02x", Dev.IdVendor, Dev.IdProduct, Dev.BcdUSB, S->EpIn, S->EpOut);
-      Found = TRUE;
-    }
-  }
-
-  if (!Found) {
-    //
-    // Devices behind a hub appear only through EDK2's hub polling timer, which cannot run at our TPL: plug the stick in directly.
-    //
-    Line ("USB: stick FAIL no mass storage in %d interfaces (no hubs)", (INT32)Count);
   }
 
   FreePool (Handles);
-  return Found;
+}
+
+//
+// Bounded wait at TPL_APPLICATION: UsbBusDxe's hub timers create the devices behind a hub while we Stall.
+//
+STATIC
+UINTN
+WaitForSticks (
+  OUT STICK  Sticks[MAX_CANDIDATES]
+  )
+{
+  UINTN  Count, Hubs, NumSticks, Last, Quiet, Waited;
+
+  Last  = 0;
+  Quiet = 0;
+  for (Waited = 0; ; Waited += ENUM_STEP_MS) {
+    ScanUsb (&Count, &Hubs, Sticks, &NumSticks);
+    Quiet = (Count == Last) ? Quiet + ENUM_STEP_MS : 0;
+    Last  = Count;
+    if (((NumSticks != 0) && (Quiet >= ENUM_SETTLE_MS)) || (Waited >= ENUM_WAIT_MS)) {
+      break;
+    }
+
+    gBS->Stall (ENUM_STEP_MS * 1000);
+  }
+
+  Line ("USB: enum interfaces=%d hubs=%d storage=%d after %d ms", (INT32)Count, (INT32)Hubs, (INT32)NumSticks, (INT32)Waited);
+  return NumSticks;
 }
 
 STATIC
@@ -430,14 +481,18 @@ CoherencyProbe (
     );
 }
 
+//
+// Read one candidate. FALSE when it has no readable medium (a card reader without a card): the caller tries the next one.
+//
 STATIC
-VOID
+BOOLEAN
 ReadStick (
   IN STICK  *S
   )
 {
   WUB_DEV     Dev;
   WUB_SHA256  Sha;
+  EFI_USB_DEVICE_DESCRIPTOR  Device;
   UINT8       Inquiry[36];
   UINT8       Digest[32];
   CHAR8       Text[65];
@@ -455,11 +510,14 @@ ReadStick (
   Dev.T.ResetRecovery = ResetRecovery;
   Dev.T.Delay         = CoreDelay;
   Dev.T.Ctx           = S;
+  if (!EFI_ERROR (S->UsbIo->UsbGetDeviceDescriptor (S->UsbIo, &Device))) {
+    Line ("USB: stick %04x:%04x bcdusb=%04x bulk in=%02x out=%02x", Device.IdVendor, Device.IdProduct, Device.BcdUSB, S->EpIn, S->EpOut);
+  }
 
   Rc = WubInquiry (&Dev, Inquiry);
   if (Rc != WUB_OK) {
     Line ("USB: scsi FAIL inquiry rc=%d", Rc);
-    return;
+    return FALSE;
   }
 
   for (I = 0; I < 24; I++) {
@@ -474,7 +532,7 @@ ReadStick (
 
   if (Rc != WUB_OK) {
     Line ("USB: scsi FAIL ready/capacity rc=%d (%a)", Rc, Vendor);
-    return;
+    return FALSE;
   }
 
   Line ("USB: scsi '%a' lastlba=%u bs=%u", Vendor, LastLba, BlockSize);
@@ -482,7 +540,7 @@ ReadStick (
   Buffer = AllocatePages (EFI_SIZE_TO_PAGES (CHUNK_BYTES));
   if (Buffer == NULL) {
     Line ("USB: FAIL no buffer");
-    return;
+    return TRUE;
   }
 
   Rc = WubRead10 (&Dev, 0, 1, BlockSize, Buffer);
@@ -545,6 +603,41 @@ ReadStick (
 
 Done:
   FreePages (Buffer, EFI_SIZE_TO_PAGES (CHUNK_BYTES));
+  return TRUE;
+}
+
+//
+// Leave the controller quiet: disconnect the whole stack (UsbBusDxe's children go first, XhciDxe's Stop halts and resets the
+// controller) and remove the xHCI handle's device protocol so that no later ConnectAll can start it again. The DART bypass stays set.
+//
+STATIC
+VOID
+StopController (
+  VOID
+  )
+{
+  CONST WATARI_MMIO_OPS  *Ops = WatariUsbRealOps ();
+  UINTN                  Base = (UINTN)mDwc3Base;
+  UINT32                 CapLength, Usbcmd;
+  EFI_STATUS             Status;
+  VOID                   *Device;
+
+  Status = gBS->DisconnectController (mXhciHandle, NULL, NULL);
+  if (!EFI_ERROR (Status) &&
+      !EFI_ERROR (gBS->HandleProtocol (mXhciHandle, &gEdkiiNonDiscoverableDeviceProtocolGuid, &Device)))
+  {
+    Status = gBS->UninstallProtocolInterface (mXhciHandle, &gEdkiiNonDiscoverableDeviceProtocolGuid, Device);
+  }
+
+  CapLength = Ops->Read32 (Base) & 0xff;
+  Usbcmd    = Ops->Read32 (Base + CapLength);
+  Line (
+    "USB: stop %r usbcmd=%x usbsts=%x %a",
+    Status,
+    Usbcmd,
+    Ops->Read32 (Base + CapLength + 4),
+    (!EFI_ERROR (Status) && ((Usbcmd & WUH_USBCMD_RS) == 0)) ? "halted" : "NOT HALTED: POWER OFF"
+    );
 }
 
 //
@@ -641,40 +734,42 @@ AllowUncachedRam (
 STATIC
 VOID
 EFIAPI
-OnReadyToBoot (
-  IN EFI_EVENT  Event,
-  IN VOID       *Context
+RunG3 (
+  VOID
   )
 {
-  STICK  Stick;
-  UINTN  I;
-  CHAR8  Footer[LINE_SIZE];
+  STATIC BOOLEAN  Ran;
+  STICK           Sticks[MAX_CANDIDATES];
+  UINTN           NumSticks;
+  UINTN           I;
+  CHAR8           Footer[LINE_SIZE];
 
-  //
-  // BDS signals ReadyToBoot once for PlatformRecovery#### BEFORE UnableToBoot's ConnectAll [verified: bench, 2026-12-21; BmLoadOption.c],
-  // so at that point XhciDxe has not bound yet. Wait for the next signal (the self-test, after ConnectAll); on the second signal report
-  // whatever is there.
-  //
-  mSignals++;
-  if (mRegistered && (mSignals < 2)) {
-    VOID  *Hc;
-
-    if (EFI_ERROR (gBS->LocateProtocol (&gEfiUsb2HcProtocolGuid, NULL, &Hc))) {
-      DEBUG ((DEBUG_ERROR, "USB: g3 waiting for the USB stack (ConnectAll not run yet)\n"));
-      return;
-    }
+  if (Ran) {
+    return;
   }
 
-  gBS->CloseEvent (Event);
+  Ran = TRUE;
+  gBS->SetWatchdogTimer (0, 0, 0, NULL);       /* the wait, the three runs and the hold must not be cut short */
   ScreenInit ();
   Print (L"USB: G3 reading the stick (read only)\n");
-  Paint ("USB: LOOKING FOR THE STICK");
-  if (FindStick (&Stick)) {
-    Paint ("USB: READING");
-    ReadStick (&Stick);
+  if (mRegistered) {
+    Paint ("USB: LOOKING FOR THE STICK");
+    NumSticks = WaitForSticks (Sticks);
+    if (NumSticks == 0) {
+      Line ("USB: stick FAIL no mass storage found");
+    }
+
+    for (I = 0; I < NumSticks; I++) {
+      Paint ("USB: READING");
+      if (ReadStick (&Sticks[I])) {
+        break;
+      }
+    }
+
+    RingLines ();                              /* before the stop: XhciDxe frees the rings */
+    StopController ();
   }
 
-  RingLines ();
   DartLines ("post");
   Line ("USB: g3 done");
 
@@ -688,6 +783,8 @@ OnReadyToBoot (
     gBS->Stall (1000000);
   }
 }
+
+STATIC WATARI_USB_G3_PROTOCOL  mG3Protocol = { RunG3 };
 
 EFI_STATUS
 EFIAPI
@@ -708,6 +805,7 @@ WatariUsbRoReadEntry (
   WUH_IO               Io;
   STATIC WUH_RESULT    Result;
   EFI_HANDLE           Handle;
+  EFI_GUID             G3Guid = WATARI_USB_G3_PROTOCOL_GUID;
   UINTN                I;
   int                  Rc;
 
@@ -819,11 +917,13 @@ WatariUsbRoReadEntry (
              );
   Line ("USB: bypass set, xhci registered %r", Status);
   mRegistered = !EFI_ERROR (Status);
+  mXhciHandle = Handle;
 
 Publish:
-  Status = gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, OnReadyToBoot, NULL, &gEfiEventReadyToBootGuid, &mReadyToBootEvent);
+  Handle = NULL;
+  Status = gBS->InstallProtocolInterface (&Handle, &G3Guid, EFI_NATIVE_INTERFACE, &mG3Protocol);
   if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "USB: FAIL ready-to-boot event %r\n", Status));
+    DEBUG ((DEBUG_ERROR, "USB: FAIL g3 hook %r\n", Status));
   }
 
   return EFI_SUCCESS;

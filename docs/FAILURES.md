@@ -331,8 +331,8 @@ Context: preparing the day of 2026-12-22, when the host is an Intel MacBook Air.
 
 ## F-48 · Bench G3: the first runs enumerated no stick (2026-12-21; renumber at merge if the number is taken)
 Two causes, both in our test setup and driver, neither in EDK2.
-- The driver read at the first ReadyToBoot signal. BDS signals one while it processes `PlatformRecovery####`, before `ConnectAll`, so `XhciDxe` had not bound (`usbcmd_writes=0`) [verified: serial log and `BmLoadOption.c`]. Fixed: wait until the USB host controller protocol exists, or the second signal.
-- With `-device usb-storage` and no port, QEMU put a `usb-hub` between the single root port and the stick; the hub's ports are polled by a timer that cannot run at the driver's TPL [verified: `UsbHubInit: hub 1 has 8 ports` in the log]. Bench fixed with `port=1`. The limitation stays in the driver: no hubs (DESIGN-STATUS, gate G3 code).
+- The driver read at the first ReadyToBoot signal. BDS signals one while it processes `PlatformRecovery####`, before `ConnectAll`, so `XhciDxe` had not bound (`usbcmd_writes=0`) [verified: serial log and `BmLoadOption.c`]. Fixed (later the same day) by not using ReadyToBoot at all: the test build's boot manager calls the read after `ConnectAll`.
+- With `-device usb-storage` and no port, QEMU put a `usb-hub` between the single root port and the stick; the hub's ports are polled by a timer that cannot run at the driver's TPL [verified: `UsbHubInit: hub 1 has 8 ports` in the log]. Fixed: the read runs at TPL_APPLICATION and waits for the hubs (needed: the stick of the G3 day is behind a dock with two hubs). A third bench cause appeared behind hubs: the modelled controller offered one device slot (`HCSPARAMS1` = 0x02000101, "Enable Slot Failed"), so the bench now passes `-global sysbus-xhci.slots=64`.
 - **Lesson:** "registered" is not "bound": check the controller's own counters before reading a "no device" line.
 
 ## F-49 · Bench G3 noncoherent: XhciDxe ASSERTs while allocating its memory pool (2026-12-21; renumber at merge if the number is taken)

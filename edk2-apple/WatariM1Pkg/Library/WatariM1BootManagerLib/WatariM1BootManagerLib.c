@@ -31,6 +31,9 @@
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/LoadedImage.h>
 #include <Protocol/SimpleFileSystem.h>
+#ifdef WATARI_M1_USB_G3
+#include <Protocol/WatariUsbG3.h>
+#endif
 
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
@@ -430,6 +433,20 @@ PlatformBootManagerUnableToBoot (
   UINTN                         Index;
 
   EfiBootManagerConnectAll ();
+#ifdef WATARI_M1_USB_G3
+  {
+    //
+    // watari-usb gate G3 test build only: read the stick here, at TPL_APPLICATION, where the USB hub timers run.
+    //
+    EFI_GUID                Guid = WATARI_USB_G3_PROTOCOL_GUID;
+    WATARI_USB_G3_PROTOCOL  *UsbG3;
+
+    if (!EFI_ERROR (gBS->LocateProtocol (&Guid, NULL, (VOID **)&UsbG3))) {
+      UsbG3->Run ();
+    }
+  }
+
+#endif
   EfiBootManagerRefreshAllBootOption ();
 
   //

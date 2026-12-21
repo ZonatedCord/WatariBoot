@@ -56,11 +56,8 @@
 [Protocols]
   gEfiGraphicsOutputProtocolGuid                ## CONSUMES
   gEfiUsbIoProtocolGuid                         ## CONSUMES
-  gEfiUsb2HcProtocolGuid                        ## CONSUMES
+  gEdkiiNonDiscoverableDeviceProtocolGuid       ## CONSUMES
   gFdtClientProtocolGuid                        ## CONSUMES
-
-[Guids]
-  gEfiEventReadyToBootGuid                      ## CONSUMES
 
 [Depex]
   gFdtClientProtocolGuid
