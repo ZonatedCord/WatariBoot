@@ -105,6 +105,9 @@ command -v ld.lld >/dev/null 2>&1 || export PATH="$LLVM:$PATH"
 command -v ld.lld >/dev/null 2>&1 || die "ld.lld not found"
 if command -v sha256sum >/dev/null 2>&1; then SHA() { sha256sum "$@"; }; else SHA() { shasum -a 256 "$@"; }; fi
 
+# watari-usb G3: set only by the guard below, when the firmware is a --usbg3 TEST build and WATARI_M1_USBG3_OK=1: then the chain layer
+# is built as the G3 test build (the only layer that accepts wel2.usb=dma). Every other bundle has the production layer.
+LAYER_G3=""
 # Hardware-firmware guard (T16e), run before any build so a wrong file fails at once.
 if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
     EFI_SRC="${WATARI_M1_EFI:-${WATARI_DATA:-}/build-m1/WATARI_M1_EFI.fd}"
@@ -134,6 +137,13 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
         if [ "$(mval usbhost)" = 1 ]; then
             [ "${WATARI_M1_USBHOST_OK:-0}" = 1 ] || die "firmware is a --usbhost TEST build ($MANIFEST): it is for gate G2 only; set WATARI_M1_USBHOST_OK=1 to bundle it on purpose"
             echo "  NOTE: --usbhost test firmware (gate G2: resets the DWC3, reads the xHCI, never writes USBCMD)"
+        fi
+        # watari-usb G3: a --usbg3 build (XhciDxe + WatariUsbRoReadDxe: DART bypass, the controller RUNS, DMA) is a TEST firmware: only on the
+        # G3 day, only on purpose; it also switches the chain layer of this bundle to the G3 test build.
+        if [ "$(mval usbg3)" = 1 ]; then
+            [ "${WATARI_M1_USBG3_OK:-0}" = 1 ] || die "firmware is a --usbg3 TEST build ($MANIFEST): it runs the USB controller with DART bypass (DMA reaches all RAM), gate G3 only, Marco's go; set WATARI_M1_USBG3_OK=1 to bundle it on purpose"
+            LAYER_G3=" -DWEL2_USB_G3_TEST=1"
+            echo "  NOTE: --usbg3 test firmware (gate G3: DART bypass, xHCI Run/Stop, reads the stick, no write command); the chain layer is the G3 test build"
         fi
         # watari-spi-kbd K-8: a --spikbd build (WatariSpiKbdSsdtDxe + WatariSpiKbdProbeDxe) is a TEST firmware: only on a keyboard gate day, only on purpose.
         # A --spikbd-g2 build also WRITES to the enable pin and SPI3 with unmeasured register rows: it needs its own, second switch.
@@ -170,6 +180,7 @@ if [ "${#FALLBACKS[@]}" -gt 0 ]; then
         [ "$(fval ramdisk_standin)" = 0 ] || die "--fallback-efi $fbn: firmware is a --ramdisk bench build ($fbm)"
         [ "$(fval usbprobe)" != 1 ] || die "--fallback-efi $fbn: a --usbprobe test build cannot be a fallback ($fbm)"
         [ "$(fval usbhost)" != 1 ] || die "--fallback-efi $fbn: a --usbhost test build cannot be a fallback ($fbm)"
+        [ "$(fval usbg3)" != 1 ] || die "--fallback-efi $fbn: a --usbg3 test build cannot be a fallback ($fbm)"
         [ "$(fval spikbd)" != 1 ] || die "--fallback-efi $fbn: a --spikbd test build cannot be a fallback ($fbm)"
         [ "$(fval spikbd_g2)" != 1 ] || die "--fallback-efi $fbn: a --spikbd-g2 test build cannot be a fallback ($fbm)"
         [ "$(fval build_tag)" = "$fbn" ] || die "--fallback-efi $fbn: build tag is '$(fval build_tag)', expected '$fbn' ($fbm)"
@@ -201,7 +212,8 @@ mkdir -p "$WORK" "$OUT"
 echo "== layer, M1 build (non-chain) =="
 make -s -C "$REPO/el2/boot" OUT="$WORK/m1" "$WORK/m1/wel2.bin"
 echo "== layer, chain build =="
-make -s -C "$REPO/el2/boot" OUT="$WORK/chain" XFLAGS=-DWEL2_CHAIN=1 PAYLOAD_OBJS= "$WORK/chain/wel2.bin"
+rm -rf "$WORK/chain"            # objects do not depend on XFLAGS: never reuse a G3 build for a production bundle or the reverse
+make -s -C "$REPO/el2/boot" OUT="$WORK/chain" XFLAGS="-DWEL2_CHAIN=1$LAYER_G3" PAYLOAD_OBJS= "$WORK/chain/wel2.bin"
 echo "== EL1 test guest =="
 make -s -C "$REPO/el2/guest" OUT="$WORK/guest" "$WORK/guest/m1guest.bin"
 

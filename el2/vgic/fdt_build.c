@@ -516,6 +516,10 @@ int guest_fdt_build(void *buf, uint32_t cap, const struct wel2_gfdt_in *in, uint
 		wel2_fdtw_prop_u32(&w, "watari,ctl", in->usb.ctl);
 		wel2_fdtw_prop_u32(&w, "watari,gsiv", in->usb.gsiv);
 		wel2_fdtw_prop_u32(&w, "watari,powered", in->usb.powered);
+		if (in->usb.dma_type) {                          /* G3 test build, mode dma only */
+			wel2_fdtw_prop_str(&w, "watari,dma-type", in->usb.dma_type);
+			wel2_fdtw_prop_str(&w, "watari,route", "bypass");
+		}
 		wel2_fdtw_end(&w);
 	}
 

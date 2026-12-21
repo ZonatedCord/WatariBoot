@@ -95,6 +95,18 @@ FIRM="$T/pl.fd" WATARI_NO_EDK2=0 run; [ "$RC" = 0 ] && ok "a production manifest
 FIRM="$T/sk.fd" WATARI_M1_SPIKBD_OK=1 run; [ "$RC" = 0 ] && echo "$OUTTXT" | grep -q "NOTE: --spikbd test firmware" && ok "--spikbd firmware with WATARI_M1_SPIKBD_OK=1 is bundled, with a NOTE" || { bad "--spikbd with the switch not bundled"; echo "$OUTTXT" | tail -3; }
 FIRM="$T/sg.fd" WATARI_M1_SPIKBD_OK=1 WATARI_M1_SPIKBD_G2_OK=1 run; [ "$RC" = 0 ] && echo "$OUTTXT" | grep -q "NOTE: --spikbd-g2 test firmware" && ok "--spikbd-g2 firmware with both switches is bundled, with a NOTE" || { bad "--spikbd-g2 with both switches not bundled"; echo "$OUTTXT" | tail -3; }
 
+# 3c. watari-usb G3: the --usbg3 test firmware needs its own switch, switches the layer to the G3 build, is never a fallback; without it
+# the chain layer of a bundle never carries the G3 marker (so watari-load.py refuses --usb dma)
+mkfd "$T/g3.fd" 11; mkman "$T/g3.fd" j293 0 0 1 "" "" 0 $C; echo "usbg3=1" >> "$T/g3.fd.build.txt"
+FIRM="$T/g3.fd" refuse "--usbg3 firmware without WATARI_M1_USBG3_OK" "is a --usbg3 TEST build"
+FIRM="$T/g3.fd" WATARI_M1_USBHOST_OK=1 refuse "--usbg3 firmware with only the G2 switch" "is a --usbg3 TEST build"
+mkfd "$T/fbu.fd" 12; mkman "$T/fbu.fd" j293-e4 0 0 1 e4 "" 0 $C; echo "usbg3=1" >> "$T/fbu.fd.build.txt"
+refuse "a --usbg3 build as a fallback" "a --usbg3 test build cannot be a fallback" --fallback-efi "e4=$T/fbu.fd"
+FIRM="$T/g3.fd" WATARI_M1_USBG3_OK=1 run
+[ "$RC" = 0 ] && grep -qa "WEL2-USB-G3-TEST-BUILD" "$OUT/bundle/wel2-chain.bin" && ok "--usbg3 with the switch: bundled with the G3 test layer" || { bad "--usbg3 bundle"; echo "$OUTTXT" | tail -3; }
+WATARI_M1_USBG3_OK=1 run
+[ "$RC" = 0 ] && ! grep -qa "WEL2-USB-G3-TEST-BUILD" "$OUT/bundle/wel2-chain.bin" && ok "production firmware, even with the switch: production layer (no G3 marker)" || { bad "production bundle carries the G3 layer"; echo "$OUTTXT" | tail -3; }
+
 # 4. the accepting run: both fallbacks declared; a full bundle
 run --fallback-efi "e4=$T/e4.fd" --fallback-efi "e1=$T/e1.fd"
 B="$OUT/bundle"

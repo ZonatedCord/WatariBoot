@@ -8,8 +8,11 @@
  * It never traps or emulates a DWC3, DART or xHCI register, never programs the DART, never touches PMGR/I2C/PHY, and the
  * guest cannot write to the windows (a write is a stage-2 permission fault: the layer halts with its fatal dump).
  *
- * Modes (docs/design/watari-usb/DESIGN-IN-THE-SMALL.md section 2): off (default), probe, host, dma. dma exists only as a name:
- * the parser REFUSES it until gate G3 is implemented and approved. host (gate G2) is accepted ONLY with wel2.usb.gate=G2 and a
+ * Modes (docs/design/watari-usb/DESIGN-IN-THE-SMALL.md section 2): off (default), probe, host, dma. dma (gate G3) exists only in a
+ * G3 TEST BUILD of the layer (compile flag WEL2_USB_G3_TEST, `make -C el2/boot chain-usbg3`); every other build REFUSES it, and
+ * refuses the token wel2.usb.gate=G3, at boot. In a test build dma needs BOTH wel2.usb.gate=G3 and wel2.usb.powered=0x7: the DWC3
+ * window and both DART windows are then mapped READ/WRITE (provisional DART bypass route, docs/adr/draft-usb-dma-route.md item 7;
+ * the controller can then reach ALL RAM, the layer included: docs/adr/draft-usb-bypass-isolation.md). host (gate G2) is accepted ONLY with wel2.usb.gate=G2 and a
  * wel2.usb.powered mask with all three blocks set (0x7): it maps the DWC3 window READ/WRITE Device memory, the two DART windows
  * stay READ-ONLY (a guest write there is the fatal stage-2 permission fault), no PHY window, no xHCI registered by the layer.
  *
@@ -19,7 +22,9 @@
  *   wel2.usb.powered=<hex mask>   set by the loader after its ADT power check; REQUIRED for every mode but off.
  *                                 bit 0 = usb-drd (DWC3), bit 1 = dart-usb stream 0, bit 2 = dart-usb stream 1.
  *                                 A window whose bit is clear is NOT mapped (a read of an unpowered block can hang the SoC).
- *   wel2.usb.gate=G2              REQUIRED by wel2.usb=host, refused with every other mode; G3 (and any other value) is refused.
+ *   wel2.usb.gate=G2|G3           G2 REQUIRED by wel2.usb=host, G3 (test build only) by wel2.usb=dma; refused with every other mode.
+ *   wel2.usb.dmatype=coherent|noncoherent   only with wel2.usb=dma; default coherent [hypothesis, TEST-STRATEGY section 8]; it only
+ *                                 tells the EDK2 test driver which DMA type to use (watari,dma-type in the guest FDT).
  *
  * Source of the addresses: re/usb-route.md 1.2 and re/m3b-usb-display-windows.md [verified: ehw2.py table DWC3/DARTS, the
  * bench model patch 0010 uses the same]: DWC3 0x3_8228_0000 / 0x5_0228_0000, DART streams 0x3_82f0_0000, 0x3_82f8_0000 /
@@ -54,6 +59,8 @@ struct wel2_usb_cfg {
 	uint32_t powered;                  /* wel2.usb.powered */
 	bool have_powered;
 	bool gate_g2;                      /* wel2.usb.gate=G2 was given (accepted only with mode host) */
+	bool gate_g3;                      /* wel2.usb.gate=G3 was given (test build only, accepted only with mode dma) */
+	bool noncoherent;                  /* wel2.usb.dmatype=noncoherent (mode dma only) */
 };
 
 /* One window as the guest FDT states it (filled by usb_windows_gfdt_fill). */
@@ -67,15 +74,16 @@ struct wel2_gfdt_usb_win {
 struct wel2_gfdt_usb {
 	unsigned nwin;
 	struct wel2_gfdt_usb_win win[WEL2_USB_NWIN];
-	const char *mode;                  /* "probe" (later "host", "dma") */
+	const char *mode;                  /* "probe", "host" or (test build) "dma" */
+	const char *dma_type;              /* mode dma only: "coherent" | "noncoherent" (watari,dma-type; route "bypass"); else NULL */
 	uint32_t ctl;
 	uint32_t gsiv;                     /* WEL2_USB_GSIV */
 	uint32_t powered;                  /* the mask the loader found powered */
 };
 
 /* Scan the whole boot-argument string (tokens separated by spaces) for wel2.usb*, fill *cfg (zeroed first).
- * Returns NULL, or a static message for a FATAL stop (never guess): a bad value, a repeated option, wel2.usb=dma (refused: gate G3
- * is not implemented), wel2.usb=host without wel2.usb.gate=G2 or with a powered mask other than 0x7, wel2.usb.gate= with a mode
+ * Returns NULL, or a static message for a FATAL stop (never guess): a bad value, a repeated option, wel2.usb=dma outside a G3 test
+ * build (or without wel2.usb.gate=G3 and powered 0x7 inside one), wel2.usb=host without wel2.usb.gate=G2 or with a powered mask other than 0x7, wel2.usb.gate= with a mode
  * other than host or with a value other than G2, a mode other than off without wel2.usb.powered=, wel2.usb.ctl or .powered
  * without a mode other than off, a powered mask with bits outside WEL2_USB_POWERED_ALL. A NULL cmdline is "". "" is off. */
 const char *usb_windows_parse(const char *cmdline, struct wel2_usb_cfg *cfg);
@@ -101,9 +109,15 @@ int usb_windows_map(struct wel2_pt *pt, const struct wel2_usb_cfg *cfg, unsigned
  * selected window: *out is zeroed (nwin = 0, no node). 0, or -1 on a bad argument. */
 int usb_windows_gfdt_fill(struct wel2_gfdt_usb *out, const struct wel2_usb_cfg *cfg);
 
-/* True when window w is mapped read/write for cfg: mode host and the DWC3 block. Everything else is read-only. */
+/* True when window w is mapped read/write for cfg: mode host and the DWC3 block, or (G3 test build) mode dma with gate G3, every
+ * block. Everything else is read-only. */
 bool usb_windows_is_rw(const struct wel2_usb_cfg *cfg, const struct wel2_usb_win *w);
 
 const char *usb_windows_mode_name(enum wel2_usb_mode m);
+
+/* True only in a layer built with WEL2_USB_G3_TEST. usb_windows_g3_marker() is the string such a binary carries (the loader looks
+ * for it in the layer image before it sends wel2.usb=dma); NULL in every other build. */
+bool usb_windows_g3_build(void);
+const char *usb_windows_g3_marker(void);
 
 #endif

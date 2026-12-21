@@ -3,7 +3,7 @@
 """Host test of the watari-usb G1b loader side: tools/m3a/usb_power.py and `watari-load.py --usb probe` and `--usb host --gate G2` (U-8).
 Run: python3 -I tools/m3a/test_usb_load.py   (no device, no m1n1 checkout, nothing downloaded)
 Asserts: the power check reads and never writes; the mask; every refusal happens before the first proxy write; the boot arguments are
-exactly `wel2.usb=probe wel2.usb.ctl=N wel2.usb.powered=0x7` (probe) or `wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=N wel2.usb.powered=0x7` (host + --gate G2); wel2.usb* in --args and host|dma|gate tokens are refused unless the loader generated them (host needs --gate G2, dma never); D0 sends no wel2
+exactly `wel2.usb=probe wel2.usb.ctl=N wel2.usb.powered=0x7` (probe) or `wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=N wel2.usb.powered=0x7` (host + --gate G2); wel2.usb* in --args and host|dma|gate tokens are refused unless the loader generated them (host needs --gate G2, dma only from a G3 test bundle with --gate G3); D0 sends no wel2
 argument; the argument-length guard."""
 import contextlib
 import hashlib
@@ -45,9 +45,9 @@ def image(size_hdr, body=b""):
     return bytes(d)
 
 
-def make_bundle(tmp):
+def make_bundle(tmp, chain=b"CHAIN"):
     files = {
-        "wel2-m1.bin": image(0x100000, b"M1"), "wel2-chain.bin": image(0x100000, b"CHAIN"), "m1guest.bin": image(0x20000, b"GUEST"),
+        "wel2-m1.bin": image(0x100000, b"M1"), "wel2-chain.bin": image(0x100000, chain), "m1guest.bin": image(0x20000, b"GUEST"),
         "j293-minimal.dtb": b"\xd0\x0d\xfe\xed" + struct.pack(">I", 64) + b"\0" * 56,
         "WATARI_M1_EFI.fd": image(0x300000, b"EDK2"),
     }
@@ -242,6 +242,13 @@ with tempfile.TemporaryDirectory() as tmp:
     t = Fake()
     rc, out = run(EDK + ["--usb", "dma"], t, tmp)
     check("G3" in out and "not implemented" in out, "--usb dma names G3")
+    check(not any(x in names(t) for x in ("ps_read", "malloc", "kboot_boot")), "a production bundle: --usb dma stops before any proxy call")
+    for argv in (["--usb", "host", "--gate", "G3"], ["--usb", "probe", "--gate", "G3"], ["--gate", "G3"],
+                 ["--usb", "host", "--gate", "G2", "--usb-dma-type", "noncoherent"], ["--usb-dma-type", "coherent"],
+                 ["--args", "wel2.usb.dmatype=coherent"], ["--args", "wel2.usb=dma wel2.usb.gate=G3 wel2.usb.powered=0x7"]):
+        t = Fake()
+        rc, out = run(EDK + argv, t, tmp)
+        check(rc == 2 and t.calls == [], "production bundle: %r refused, no proxy call" % (argv,))
     for bad in ("wel2.usb=host", "wel2.usb.gate=G2", "wel2.usb.powered=7", "wel2.usb=host wel2.usb.gate=G2", "wel2.usb=dma"):
         t = Fake()
         rc, out = run(EDK + ["--usb", "host", "--gate", "G2", "--args", bad], t, tmp)
@@ -311,10 +318,53 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, out = run(EDK + ["--args", "wel2.test=" + "x" * 200], t, tmp)
     check(rc == 0, "the length guard applies only to --usb probe (other runs are as before)")
 
+# ---- gate G3: a G3 TEST bundle (its wel2-chain.bin carries the marker of the test build) --------------------------------------
+with tempfile.TemporaryDirectory() as tmp:
+    files = make_bundle(tmp, chain=b"CHAIN " + wl.USB_G3_MARKER)
+    EDK = ["--rung", "D2", "--edk2", "WATARI_M1_EFI.fd", "--go", "--no-smp"]
+    DMA = ["--usb", "dma", "--gate", "G3"]
+
+    t = Fake()
+    rc, out = run(EDK + DMA, t, tmp)
+    n = names(t)
+    ba = [c for c in t.calls if c[0] == "kboot_set_chosen"]
+    check(rc == 0 and len(ba) == 1, "G3 test bundle: D2 --usb dma --gate G3 exits 0")
+    check(ba and "wel2.usb=dma wel2.usb.gate=G3 wel2.usb.ctl=0 wel2.usb.powered=0x7" in ba[0][2] and "dmatype" not in ba[0][2],
+          "dma+G3 tokens exactly: %r" % (ba[0][2] if ba else None))
+    check(n.count("ps_read") == 3 and max(i for i, x in enumerate(n) if x == "ps_read") < n.index("malloc"), "dma+G3: power reads before the first write")
+    t = Fake()
+    rc, out = run(EDK + DMA + ["--usb-ctl", "1", "--usb-dma-type", "noncoherent"], t, tmp)
+    ba = [c for c in t.calls if c[0] == "kboot_set_chosen"]
+    check(rc == 0 and ba and "wel2.usb.ctl=1 wel2.usb.powered=0x7 wel2.usb.dmatype=noncoherent" in ba[0][2], "dma type and controller 1")
+    for argv, why in ((["--usb", "dma"], "no --gate"), (["--usb", "dma", "--gate", "G2"], "--gate G2"), (DMA + ["--args", "wel2.usb=dma"], "--args duplicate"),
+                      (DMA + ["--args", "wel2.usb.dmatype=noncoherent"], "--args dmatype")):
+        t = Fake()
+        rc, out = run(EDK + argv, t, tmp)
+        check(rc == 2 and not any(x in names(t) for x in ("malloc", "writemem", "kboot_set_chosen", "kboot_boot")), "G3 bundle: %s refused" % why)
+    t = Fake()
+    t.ps_values = {addr("atc0_usb"): 0x44}
+    rc, out = run(EDK + DMA, t, tmp)
+    check(rc == 2 and "not ACTIVE" in out and "kboot_boot" not in names(t), "G3 bundle, unpowered block: refused")
+    t = Fake()
+    rc, out = run(["--rung", "L3", "--go"] + DMA, t, tmp)
+    check(rc == 2 and t.calls == [], "dma without --edk2 is refused")
+    rd = os.path.join(tmp, "winram.img")
+    with open(rd, "wb") as f:
+        f.write(b"\0" * (1 << 20))
+    with open(rd + ".sha256", "w") as f:
+        f.write(hashlib.sha256(b"\0" * (1 << 20)).hexdigest() + "  winram.img\n")
+    t = Fake()
+    rc, out = run(EDK + DMA + ["--ramdisk", rd], t, tmp)
+    check(rc == 2 and "RAM disk" in out and "kboot_boot" not in names(t), "dma with --ramdisk is refused")
+    t = Fake()
+    rc, out = run(["--rung", "D0", "--edk2", "WATARI_M1_EFI.fd"] + DMA, t, tmp)
+    check(rc == 0 and "kboot_set_chosen" not in names(t) and "kboot_boot" not in names(t), "D0 preview with dma: checks only, no jump")
+
 # the pure helpers
 check(wl.build_bootargs(None, None, None, "", usb=(1, 5)) == "wel2.usb=probe wel2.usb.ctl=1 wel2.usb.powered=0x5", "build_bootargs formats the usb arguments")
 check(wl.build_bootargs(None, None, None, "", usb=(1, 5, "host", "G2")) == "wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=1 wel2.usb.powered=0x5", "build_bootargs formats host+G2")
 check(wl.build_bootargs(None, None, None, "") == "", "build_bootargs without usb is unchanged")
+check(wl.build_bootargs(None, None, None, "", usb=(0, 7, "dma", "G3", None)) == "wel2.usb=dma wel2.usb.gate=G3 wel2.usb.ctl=0 wel2.usb.powered=0x7", "build_bootargs formats dma+G3")
 check(wl.usb_arg_tokens("a wel2.usb=probe b wel2.usb.ctl=0 wel2.us=3") == ["wel2.usb=probe", "wel2.usb.ctl=0"], "usb_arg_tokens finds the wel2.usb* tokens")
 
 print("\n%s" % ("ALL PASSED" if not FAILED else "%d FAILED" % len(FAILED)))

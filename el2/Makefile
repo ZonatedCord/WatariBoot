@@ -6,7 +6,7 @@ WARN    := -std=c11 -Wall -Wextra -Werror
 INC     := -Iinclude
 BUILD   := build
 LIBSRC  := vgic/vgic.c vgic/vcif.c vgic/intr_map.c vgic/pirq.c vgic/pirq_guard.c vgic/pirq_aic.c vgic/v2m.c vgic/ram_map.c vgic/pt.c vgic/maps.c vgic/uart.c vgic/fb.c vgic/cpu_start.c vgic/apple_fiq.c vgic/idreg_tbl.c vgic/guest_place.c vgic/fdt_build.c vgic/pmlog.c vgic/fbshadow.c vgic/sysreg_catch.c vgic/vpmu_pmc0.c vgic/diag.c vgic/canary.c
-TESTS   := vgic_dist vgic_redist vgic_delivery vgic_sgi vgic_smp vgic_lpi vcif intr_map ram_map pirq_guard pirq_aic v2m pirq_eoi pt core_index uart_s5l fb fdt_m1 cpu_start apple_fiq hvc_vendor plat idreg chk guest_place fdt_build vmpidr pmlog sysreg_catch vpmu_pmc0 fbshadow diag usb_windows canary spi_windows
+TESTS   := vgic_dist vgic_redist vgic_delivery vgic_sgi vgic_smp vgic_lpi vcif intr_map ram_map pirq_guard pirq_aic v2m pirq_eoi pt core_index uart_s5l fb fdt_m1 cpu_start apple_fiq hvc_vendor plat idreg chk guest_place fdt_build vmpidr pmlog sysreg_catch vpmu_pmc0 fbshadow diag usb_windows usb_windows_g3 canary spi_windows
 
 .PHONY: test clean
 test: $(addprefix $(BUILD)/test_,$(TESTS)) $(BUILD)/fdt_m1_dump
@@ -99,6 +99,13 @@ $(BUILD)/fdt_build.o: vgic/fdt_build.c include/wel2_fdt_build.h include/wel2_map
 # watari-usb G1b: boot/usb_windows.c is plain C (runs in the layer, builds for the host).
 $(BUILD)/usb_windows.o: boot/usb_windows.c include/wel2_usb.h include/wel2_maps.h include/wel2_pt.h | $(BUILD)
 	$(CC) $(WARN) -ffreestanding -O2 $(INC) -Iboot -c $< -o $@
+
+# watari-usb U-1: the same file built as a G3 test build, for test_usb_windows_g3 only (test_usb_windows stays the production build).
+$(BUILD)/usb_windows_g3.o: boot/usb_windows.c include/wel2_usb.h include/wel2_maps.h include/wel2_pt.h | $(BUILD)
+	$(CC) $(WARN) -ffreestanding -O2 $(INC) -Iboot -DWEL2_USB_G3_TEST=1 -c $< -o $@
+
+$(BUILD)/test_usb_windows_g3: tests/test_usb_windows_g3.c tests/test.h $(BUILD)/usb_windows_g3.o $(LIBOBJ) | $(BUILD)
+	$(CC) $(WARN) -O1 -g $(INC) -pthread -Itests -Iboot $< $(BUILD)/usb_windows_g3.o $(filter-out $(BUILD)/usb_windows.o,$(LIBOBJ)) -o $@
 
 # watari-spi-kbd K-5: boot/spi_windows.c is plain C too.
 $(BUILD)/spi_windows.o: boot/spi_windows.c include/wel2_spi.h include/wel2_maps.h include/wel2_pt.h | $(BUILD)

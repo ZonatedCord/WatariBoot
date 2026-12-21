@@ -55,6 +55,7 @@
   DEFINE WATARI_M1_BENCH_RAMDISK = FALSE
   DEFINE WATARI_M1_USBPROBE      = FALSE
   DEFINE WATARI_M1_USBHOST       = FALSE
+  DEFINE WATARI_M1_USB           = FALSE
   DEFINE WATARI_M1_SPIKBD        = FALSE
   DEFINE WATARI_M1_SPIKBD_G2     = FALSE
   DEFINE WATARI_M1_SPIKBD_WORDS_ALL = FALSE
@@ -100,6 +101,10 @@
   # No jump tables in SEC modules, so that the PE/COFF self-relocation code itself is
   # guaranteed to be position independent.
   GCC:*_*_*_CC_FLAGS = -fno-jump-tables
+!if $(WATARI_M1_USB) == TRUE
+  # watari-usb G3 test build: WatariM1BootManagerLib calls the G3 read after ConnectAll.
+  GCC:*_*_*_CC_FLAGS = -DWATARI_M1_USB_G3=1
+!endif
 
 ################################################################################
 #
@@ -309,6 +314,9 @@
 [LibraryClasses.common.DXE_DRIVER]
   # watari-usb P-4c: built only when a module lists it in [LibraryClasses] (the --usbprobe / --usbhost test builds); a production build never does.
   WatariUsbPlatformLib|WatariM1Pkg/Library/WatariUsbPlatformLib/WatariUsbPlatformLib.inf
+  # watari-usb G3 (--usbg3 test build only: nothing else lists these).
+  NonDiscoverableDeviceRegistrationLib|MdeModulePkg/Library/NonDiscoverableDeviceRegistrationLib/NonDiscoverableDeviceRegistrationLib.inf
+  UefiUsbLib|MdePkg/Library/UefiUsbLib/UefiUsbLib.inf
   # watari-spi-kbd K-7: likewise built only when a module of a --spikbd build lists it.
   WatariSpiKbdPlatformLib|WatariM1Pkg/Library/WatariSpiKbdPlatformLib/WatariSpiKbdPlatformLib.inf
   SecurityManagementLib|MdeModulePkg/Library/DxeSecurityManagementLib/DxeSecurityManagementLib.inf
@@ -603,6 +611,12 @@
 !endif
 !if $(WATARI_M1_USBHOST) == TRUE
   WatariM1Pkg/Drivers/WatariDwc3HostDxe/WatariDwc3HostDxe.inf
+!endif
+!if $(WATARI_M1_USB) == TRUE
+  MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
+  MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf
+  MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf
+  WatariM1Pkg/Drivers/WatariUsbRoReadDxe/WatariUsbRoReadDxe.inf
 !endif
 !if $(WATARI_M1_SPIKBD) == TRUE
   WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe/WatariSpiKbdSsdtDxe.inf

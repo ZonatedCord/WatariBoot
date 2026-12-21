@@ -1,0 +1,5 @@
+# host test binaries
+test_bot
+test_dart
+test_ring
+*.dSYM/

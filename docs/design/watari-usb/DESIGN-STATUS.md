@@ -72,3 +72,23 @@ Documents: [G5-PRD](G5-PRD.md), [G5-ARCHITECTURE](G5-ARCHITECTURE.md) (also desi
 - Q5-7 The approval of bypass reads "gate days G3 and the first install". Does it cover G5a (write test), G5b (boot and first boot) and G5c, as this design infers? G5d needs a new decision in any case.
 - Q5-8 Is editing documented registry settings in an offline Windows image on the bench acceptable under F-01 (configuration only, no binary analysis)?
 - Q5-9 Should the G4 text "read-only media" be corrected to "disposable stick", since nothing enforces read-only?
+
+## Gate G3 code (task U-1, 2026-12-21): bench only, nothing run on hardware
+What exists: layer mode `dma` in a test build only (`make -C el2/boot chain-usbg3`, `wel2.usb=dma wel2.usb.gate=G3`), loader `--gate G3 --usb dma`, firmware `tools/build-edk2-m1.sh --usbg3` with `WatariUsbRoReadDxe`, bench `tools/m1bench/run-usb-g3.sh`.
+
+Deviations from the design:
+- One module (`WatariUsbRoReadDxe`) does the DART step, the host init (it reuses `WatariDwc3HostCore.c`), the NonDiscoverable registration and the read. `gWatariDmaRouteProtocolGuid` and the separate modules are not built.
+- No `UsbKbDxe` (FR-7 lists it): there is no USB keyboard to try (G3a skipped).
+- The read is not a ReadyToBoot notification: the boot manager of this test build calls it after `ConnectAll`, at TPL_APPLICATION (`WatariM1BootManagerLib`, compiled in only with `-D WATARI_M1_USB=TRUE`; production has no such code). Only there do EDK2's hub timers run. The driver waits up to 30 s for a mass-storage interface, plus 3 s with no new interface, so a stick behind hubs is found [verified: bench, two nested `usb-hub`, 2026-12-21]. The stick behind a dock is on the M1's real high-speed hubs; QEMU's `usb-hub` is full speed only [hypothesis: EDK2 handles the real ones].
+- After the read the driver disconnects the controller (XhciDxe halts and resets it) and removes the xHCI handle's protocol; the line `USB: stop ... halted` shows it. The DART bypass bits stay set until power off. If the line says `NOT HALTED: POWER OFF`, or never appears (a hang), power the M1 off after the photo (rule for the H-3 abort list).
+- With several mass-storage devices (a card reader in a dock) the first one with a readable medium is read; its `vid:pid` is on screen. Check it is the intended stick.
+- `WatariXhciRingCore.c` only reads the event ring for evidence; the rings are built and run by EDK2's `XhciDxe`. The event totals are lower bounds (the ring wraps).
+
+New hypotheses (only the M1 can answer them):
+- [hypothesis] Writing a stream's TCR as exactly `0x1100` (translate bit cleared) is the right bypass setting; no public statement says what a set translate bit does next to the two bypass bits.
+- [hypothesis] A 0x8000-byte BAR is enough for the registers `XhciDxe` touches on the M1's DWC3 (doorbells and runtime offsets come from its capability registers).
+- [hypothesis] The M1 reports `HCCPARAMS1.AC64 = 1`; the driver stops if not.
+- [hypothesis] The M1's DART is in a state the verdict accepts (not locked, bypass supported, streams 0/1 enabled).
+- The coherency probe cannot fail on the bench: QEMU TCG has no caches. Its PASS there shows only that the probe runs.
+
+Open for Marco: the coherency probe wants block 2048 of the stick filled with `0x55` (`tools/m1bench/usb-g3-stick.py` makes such an image). Writing that image to a real stick erases it and is a separate, confirmed step; without it the probe line says `NO-PATTERN` and the read checks still work against a hash of the stick's first 64 MiB taken on the Mac. The steps are in `docs/procedures/m3a-day6.md` section 4b (task H-3: firmware `473e464`, bundle `day6b-usbg3`, not run on hardware).
