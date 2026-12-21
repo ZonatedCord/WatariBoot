@@ -30,6 +30,7 @@
 #define STEP_MS           100
 #define SCAN_PERIOD_100NS 10000000ULL   /* 1 s */
 #define MAX_HANDLES       32
+#define USB_HUB_CLASS_CODE  0x09   /* USB 2.0 table 9-8, base class 9 (UsbBusDxe/UsbHub.h defines the same) */
 
 STATIC_ASSERT (sizeof (WATARI_USB_DISK_IDENT) == sizeof (WGC_IDENT), "ident layout");
 STATIC_ASSERT (WATARI_USB_DISK_PATH_MAX == WGC_PATH_MAX, "path size");
