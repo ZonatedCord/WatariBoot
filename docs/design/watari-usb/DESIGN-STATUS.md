@@ -91,4 +91,4 @@ New hypotheses (only the M1 can answer them):
 - [hypothesis] The M1's DART is in a state the verdict accepts (not locked, bypass supported, streams 0/1 enabled).
 - The coherency probe cannot fail on the bench: QEMU TCG has no caches. Its PASS there shows only that the probe runs.
 
-Open for Marco: the coherency probe wants block 2048 of the stick filled with `0x55` (`tools/m1bench/usb-g3-stick.py` makes such an image). Writing that image to a real stick erases it and is a separate, confirmed step; without it the probe line says `NO-PATTERN` and the read checks still work against a hash of the stick's first 64 MiB taken on the Mac.
+Open for Marco: the coherency probe wants block 2048 of the stick filled with `0x55` (`tools/m1bench/usb-g3-stick.py` makes such an image). Writing that image to a real stick erases it and is a separate, confirmed step; without it the probe line says `NO-PATTERN` and the read checks still work against a hash of the stick's first 64 MiB taken on the Mac. The steps are in `docs/procedures/m3a-day6.md` section 4b (task H-3: firmware `473e464`, bundle `day6b-usbg3`, not run on hardware).

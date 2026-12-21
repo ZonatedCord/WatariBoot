@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
-# M3a day 6: soak again, G1 again (F-45), G1b with the F-46 firmware, G2 (DWC3 host init, no Run/Stop)
+# M3a day 6: soak again, G1 again (F-45), G1b with the F-46 firmware, G2 (DWC3 host init, no Run/Stop), then G3 only if G2 passes (DMA, stick read only)
 
-Status: **prepared 2026-12-13, G2 parts revised 2026-12-14 (DCTL reset), bundles rebuilt 2026-12-21 (`day6b-*`, host tools universal x86_64+arm64), never run on hardware.** The day runs on Marco's own M1 (13", j293). The host that drives m1n1 on 2026-12-22 is an **Intel MacBook Air**; this text says "the host". **Every `day6-*` bundle built before 2026-12-21 is DO NOT USE**: its host tools are arm64-only with minimum macOS 26.0 and cannot run on an Intel Mac (F-47). Repository text is English; **talk to Marco in Italian.** Claims are tagged **[verified: source]**, **[hypothesis]** or **[check]** (a name or command to confirm on the day). The G2 loader option, the layer host mode and the test drivers are merged on `ralph/g2-night` (1444ad0). Where this text disagrees with `docs/procedures/m3a-day5-ciani.md`, `m3a-monday-runbook.md` or `m3a-usb-g1b.md` for a rung they describe, those win. The day-5 text is the model: it explains the gates, the photo discipline and the exit codes in more detail.
+Status: **prepared 2026-12-13, G2 parts revised 2026-12-14 (DCTL reset), bundles rebuilt 2026-12-21 (`day6b-*`, host tools universal x86_64+arm64), G3 step added 2026-12-21 (section 4b, bundle `day6b-usbg3`), never run on hardware.** The day runs on Marco's own M1 (13", j293). The host that drives m1n1 on 2026-12-22 is an **Intel MacBook Air**; this text says "the host". **Every `day6-*` bundle built before 2026-12-21 is DO NOT USE**: its host tools are arm64-only with minimum macOS 26.0 and cannot run on an Intel Mac (F-47). Repository text is English; **talk to Marco in Italian.** Claims are tagged **[verified: source]**, **[hypothesis]** or **[check]** (a name or command to confirm on the day). The G2 loader option, the layer host mode and the test drivers are merged on `ralph/g2-night` (1444ad0). Where this text disagrees with `docs/procedures/m3a-day5-ciani.md`, `m3a-monday-runbook.md` or `m3a-usb-g1b.md` for a rung they describe, those win. The day-5 text is the model: it explains the gates, the photo discipline and the exit codes in more detail.
 
 Sources: `m3a-day5-ciani.md` (sections 0, 1, 2, 4), `m3a-usb-g1b.md`, `docs/sessions/2026-12-11-marco-01.md` (G2 plan), `2026-12-11-ciani-01.md` (day-5 results), `ralph/PROGRESS-g2.md` (G2-1 choices), `docs/design/watari-usb/TEST-STRATEGY.md` (row G2), `tools/m3a/` (`monday.py`, `watari-load.py`, `ehw3.py`, `usb_power.py`, `build-m1-payload.sh`).
 
@@ -17,6 +17,7 @@ Sources: `m3a-day5-ciani.md` (sections 0, 1, 2, 4), `m3a-usb-g1b.md`, `docs/sess
 | 2 | G1 again: `ehw3.py --ctl 1`, then `--ctl 0` (read-only, no jump) | 40 min |
 | 3 | G1b again, controller 1, F-46 firmware | 50 min |
 | 4 | **G2**, controller 1, receiver plugged before boot, bundle `day6b-usbhost-p1b` (GATE in section 4) | 50 min |
+| 5 | **G3**, only after G2 passes and with Marco's own go: controller 1, the dock with the stick, bundle `day6b-usbg3` (section 4b) | 50 min |
 | 6 | Collect, zip, store (section 6; abort rules are section 5) | 20 min |
 
 **The day with the keyboard blocks, one step per power cycle** (the keyboard rows are optional, Marco decides on the day; rules in `m3a-day6-keyboard.md`). Between any two rows: list the photos on the host, power off (hold about 10 s), boot macOS once, boot m1n1 again.
@@ -29,6 +30,7 @@ Sources: `m3a-day5-ciani.md` (sections 0, 1, 2, 4), `m3a-usb-g1b.md`, `docs/sess
 | 4 | Keyboard K-G1 S2 (PMGR) | `day6b-spikbd-g1b` | no | S1 exit 0 | exit 2/3: all later keyboard rows |
 | 5 | USB G1b (section 3) | `day6b-usbprobe` | yes | step 2 exit 0, Marco's go | section 5 |
 | 6 | USB G2 (section 4) | `day6b-usbhost-p1b` | yes | G1b verdict read, Marco's go | section 5 |
+| 6b | **USB G3** (section 4b), optional | `day6b-usbg3` | yes | G2 PASS, Marco's separate go for G3 | section 4b abort rules |
 | 7 | Keyboard G1b S1 (PMGR again) | `day6b-spikbd-g1b` | no | the five conditions of `m3a-day6-keyboard.md` item 3 | anything but `0xf` |
 | 8 | Keyboard G1b S2 (preview) | `day6b-spikbd-g1b` | no | S1 passed | loader exit 2 |
 | 9 | Keyboard G1b S3 (first run, pins only) | `day6b-spikbd-g1b` | yes | S2 as expected, Marco's go | `m3a-spikbd-g1b.md` abort rules |
@@ -38,11 +40,11 @@ Sources: `m3a-day5-ciani.md` (sections 0, 1, 2, 4), `m3a-usb-g1b.md`, `docs/sess
 
 Photos rule (applies to every row): the photos of the previous step are listed on the host before the next step or any power-off (section 0b).
 
-Between jumps: power off (hold about 10 s), boot macOS once, boot m1n1 again. **One change per power cycle.** Plan a full day. Steps 1, 3 and 4 each need their own jump go.
+Between jumps: power off (hold about 10 s), boot macOS once, boot m1n1 again. **One change per power cycle.** Plan a full day. Steps 1, 3, 4 and 5 each need their own jump go.
 
-**Keyboard (optional, Marco decides on the day):** `docs/procedures/m3a-day6-keyboard.md` says where its steps fit in this day, with its own bundles and stop rules; nothing in it changes steps 1 to 4 above.
+**Keyboard (optional, Marco decides on the day):** `docs/procedures/m3a-day6-keyboard.md` says where its steps fit in this day, with its own bundles and stop rules; nothing in it changes steps 1 to 5 above.
 
-**Not on this day:** G3 (`--usb dma`; the loader refuses it anyway), any DART write, any PHY or PMGR write, any `USBCMD` write (Run/Stop, HCRST, INTE), no ring, no xHCI registered with the guest, no Windows install, no disk access (NVMe, ANS, USB stick), no internal-keyboard work **unless Marco adds the optional keyboard blocks of `m3a-day6-keyboard.md` to the day** (keyboard G1 read-only, then G1b first run; **never keyboard G2/G3**), no RAM post-mortem (DRAM is not retained, memory `m1-dram-not-retained`), no `m1n1.setup`, no downloads or installs on any Mac.
+**Not on this day** (the one exception is step 5, G3, section 4b: DART bypass, DWC3 and `USBCMD` writes, a ring and one stick read, all in that step only): any other DART write, any PHY or PMGR write, any `USBCMD` write (Run/Stop, HCRST, INTE), no ring, no xHCI registered with the guest, no Windows install, no disk access (NVMe, ANS, USB stick), no internal-keyboard work **unless Marco adds the optional keyboard blocks of `m3a-day6-keyboard.md` to the day** (keyboard G1 read-only, then G1b first run; **never keyboard G2/G3**), no RAM post-mortem (DRAM is not retained, memory `m1-dram-not-retained`), no `m1n1.setup`, no downloads or installs on any Mac.
 
 ## 0. Before (nothing starts until all are true)
 
@@ -63,7 +65,15 @@ Between jumps: power off (hold about 10 s), boot macOS once, boot m1n1 again. **
 
    [verified on Marco's Mac, 2026-12-21: `shasum -a 256 -c SHA256SUMS` 0 failures in all six; `lipo -archs` of `gfdt_dump` and `fdt_m1_dump` = `x86_64 arm64`; preflight fails only on `HOSTDIR`, both natively and as x86_64 under Rosetta; the loader `--dry-run` of each gate exits 0.] Rosetta on an Apple Silicon Mac is **not** an Intel Mac: the bundles have never run on a real one [hypothesis]. The six bundles differ only in `WATARI_M1_EFI.fd` and its manifest (same layer). The bundler guards are `WATARI_M1_USBPROBE_OK=1`, `WATARI_M1_USBHOST_OK=1`, `WATARI_M1_SPIKBD_OK=1`, `WATARI_M1_SPIKBD_G2_OK=1`. **Never mix firmwares.** The layer is newer than the one of day 5 and of the `day6-*` bundles; `el2/` has not changed since the bench runs of 2026-12-16 [verified: `git log -- el2`, last commit 05:54, `run-usb-g2.sh all` ALL PASS at 09:27, `$WATARI_DATA/logs/kbd-n5g-usbg2.log`]; the old firmwares with this layer were not run together on the bench [hypothesis].
 
-   **On the host** each `bundle/` folder is copied (AirDrop or stick) to a folder named like its source: `$HOSTDIR/work/day6b-j293`, `day6b-usbprobe`, `day6b-usbhost-p1b`, `day6b-spikbd-g1b` (`mv ~/Downloads/bundle "$HOSTDIR/work/day6b-..."`; move each away before receiving the next). Copy `day6b-j293` with its `winram/` folder (about 700 MB). If it came by AirDrop or a browser, macOS may kill the two dump tools (quarantine): with the host owner's OK only, `xattr -d com.apple.quarantine gfdt_dump fdt_m1_dump` in that folder, then `shasum -c` again [verified on a day-2 bundle, `m3a-day2-hardware.md` 2.2].
+   **The G3 bundle (step 5 only, section 4b), built separately on 2026-12-21** from commit `473e464`, `dirty=0`, no tag. Unlike the others it has the **G3 test layer** in `wel2-chain.bin` and the current loader and tools, not only another firmware.
+
+   | Bundle folder | Firmware SHA-256 | `SHA256SUMS` SHA-256 (65 files) |
+   |---|---|---|
+   | `day6b-usbg3` | `b658e9c8d14bf7d81d2610a94665909d8dbadfb29e534aa72e29c85c52293b4c` | `cb8088332c43df8b95b651498663dbb7b57a727a439ef53670e20a71cd4b493a` |
+
+   [verified on Marco's Mac, 2026-12-21: `shasum -a 256 -c SHA256SUMS` 0 failures; `gfdt_dump` and `fdt_m1_dump` = `x86_64 arm64`; preflight fails only on `HOSTDIR`, natively and as x86_64 under Rosetta; the loader `--dry-run` of gate G3 exits 0 both ways.]
+
+   **On the host** each `bundle/` folder is copied (AirDrop or stick) to a folder named like its source: `$HOSTDIR/work/day6b-j293`, `day6b-usbprobe`, `day6b-usbhost-p1b`, `day6b-spikbd-g1b`, and `day6b-usbg3` if G3 may run (`mv ~/Downloads/bundle "$HOSTDIR/work/day6b-..."`; move each away before receiving the next). Copy `day6b-j293` with its `winram/` folder (about 700 MB). If it came by AirDrop or a browser, macOS may kill the two dump tools (quarantine): with the host owner's OK only, `xattr -d com.apple.quarantine gfdt_dump fdt_m1_dump` in that folder, then `shasum -c` again [verified on a day-2 bundle, `m3a-day2-hardware.md` 2.2].
 
    **Host precondition:** `~/WatariBoot-host` (env.sh, venv with `serial` and `construct`, `work/m1n1-main`) must already exist on the Intel Air. Building it downloads software: that is the backup rule of `CLAUDE.md` and Marco's and the owner's decision **before** the day (`m3a-day1-hardware.md` section 2). Without it nothing here runs. A Mac that was never a host (the Intel Air): set it up the evening before with `m3a-host-setup.md`.
 5. **Per bundle, on the host:** `shasum -a 256 -c SHA256SUMS` all OK, then
@@ -87,7 +97,7 @@ Why: on day 5 the soak was first reported as arriving, but its photos never reac
    mkdir -p "$HOSTDIR/work/photos"
    ```
    Nothing stays only on the phone. At the end the folder is part of the zip and is stored on Marco's Mac under `$WATARI_DATA/hw-photos/2026-12-<day>-m3a-day6/` (section 6).
-2. **Name with the time:** `HHMMSS-<step>-<what>.jpg` (or `.mov`), step = `soak`, `g1`, `g1b`, `g2`, for example `103806-soak-band-20min.jpg`. The phone's original name may stay as a suffix. The time is the phone clock, the same as the clock note in frame [hypothesis: the phone clock is close enough to the host clock; note any offset in the log].
+2. **Name with the time:** `HHMMSS-<step>-<what>.jpg` (or `.mov`), step = `soak`, `g1`, `g1b`, `g2`, `g3`, for example `103806-soak-band-20min.jpg`. The phone's original name may stay as a suffix. The time is the phone clock, the same as the clock note in frame [hypothesis: the phone clock is close enough to the host clock; note any offset in the log].
 3. **List and hash on the host** after each soak checkpoint (0, 5, 10, 15, 20 min), after each other step, and before any power-off:
    ```sh
    ls -l "$HOSTDIR/work/photos/"
@@ -181,7 +191,7 @@ python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb host --
 python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --fb band --usb host --gate G2 --usb-ctl 1 --m1n1 "$HOSTDIR/work/m1n1-main"        # preview, never jumps
 python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb host --gate G2 --usb-ctl 1 --go --args wel2.hold=1 --m1n1 "$HOSTDIR/work/m1n1-main"
 ```
-[verified: `--rung`, `--edk2`, `--fb`, `--usb host`, `--gate G2`, `--usb-ctl`, `--dry-run`, `--args`, `--go`, `--m1n1` are in the current `watari-load.py` argparse; `--gate G2` is required with `--usb host` and refused with any other `--usb`. The loader runs the read-only power check, then adds `wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=<N> wel2.usb.powered=<mask>` itself; **hand-written `wel2.usb*` tokens in `--args` are refused** (never type one), and `--usb dma` is refused always.] Dry run expected: `boot arguments: "... wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=1 wel2.usb.powered=0x7 wel2.hold=1"`, under 250 characters [verified: `watari-load.py` token order]. Abort before the jump on: a `wel2.usb=dma` token, a missing gate token, a missing mask, exit 2 from the power check. Fresh m1n1 boot, stopwatch video, Marco's "go", then the jump.
+[verified: `--rung`, `--edk2`, `--fb`, `--usb host`, `--gate G2`, `--usb-ctl`, `--dry-run`, `--args`, `--go`, `--m1n1` are in the current `watari-load.py` argparse; `--gate G2` is required with `--usb host` and refused with any other `--usb`. The loader runs the read-only power check, then adds `wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=<N> wel2.usb.powered=<mask>` itself; **hand-written `wel2.usb*` tokens in `--args` are refused** (never type one), and the loader in this G2 bundle refuses `--usb dma` (G3 has its own loader, bundle and gate token, section 4b).] Dry run expected: `boot arguments: "... wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=1 wel2.usb.powered=0x7 wel2.hold=1"`, under 250 characters [verified: `watari-load.py` token order]. Abort before the jump on: a `wel2.usb=dma` token, a missing gate token, a missing mask, exit 2 from the power check. Fresh m1n1 boot, stopwatch video, Marco's "go", then the jump.
 
 **Expected on the layer ticker/UART:** `wel2.usb = host, controller 0x0000000000000001`, `powered mask = 0x0000000000000007`, `USB win dwc3 ... RW`, `USB win dart0/dart1 ... RO` [verified: PROGRESS G2-3].
 
@@ -226,20 +236,104 @@ On the M1 read: GSNPSID `0x33313130` (day-5 value), `HCH=1 CNR=0`, `usbcmd=00000
 - **PASS:** `USB: dwc3 host ok`, `HCH=1`, the `hcsparams1`/`hccparams1` line readable, at least one `portN portsc=` line, no `FATAL`, no reset; read on **several photos** during the hold. `CCS=1` is the good outcome, not the criterion.
 - **Photographs:** the stopwatch video of the jump; the ticker lines during boot (a photo every few seconds); **at least four sharp photos across the hold** of the whole block, one close-up of the `portN` and `hcsparams1` lines; the final screen; the loader console log; the UART if connected. A note of which physical port held the receiver.
 
-## 5. Abort rules (for steps 3 and 4)
+## 4b. G3 (optional): DMA on controller 1, the stick behind the dock, read only (about 50 min)
+
+**GATE (all five, or skip).** (1) G2 passed today, read from the photos (section 4). (2) **Marco's separate go for G3**, and his acceptance of the isolation risk: with the DART in bypass the USB controller can reach all RAM, the layer's included (`docs/adr/draft-usb-bypass-isolation.md`); the layer prints `USB dma mode: bypass, layer RAM reachable by DMA`. (3) The G1b verdict was `can-set-bypass`. (4) A fresh power cycle: power off, macOS once, m1n1 again; **one step per power cycle**. (5) The bundle `day6b-usbg3` with the hashes of section 0.4. If G2 saw `CCS=0` on every port with the receiver plugged, a stick will probably not be seen either [hypothesis]: Marco decides whether the jump is worth it.
+
+**What it does.** Reads the two DARTs; runs the G2 host init; sets the DART bypass; lets EDK2's xHCI and USB bus drivers run the controller (first `USBCMD` Run/Stop on the M1); waits up to 30 s for a mass-storage interface, also behind hubs; reads block 0, block 2048 and the first 64 MiB three times; disconnects the controller; holds the result 60 s; then the self-test **resets the Mac (expected, like G2)**. It sends no SCSI write command (opcodes `00 03 12 25 28` only) [verified: `WatariUsbRoReadDxe`; bench]. **Bench only:** the released firmware passed `g3-ok`, `g3-hubs`, `g3-noncoherent` and `g3-setbypass` on the QEMU M1-like model on 2026-12-21 with the G3 layer of the same sources (the bench build of the layer, not the bundle's binary). QEMU has no caches, only full-speed hubs and a model DART: nothing here is verified on the M1.
+
+**The device.** Marco's SanDisk Cruzer Blade 8 GB in the dock (two hubs in front of it), the dock in the **controller-1 port** used for G2, plugged before macOS and m1n1 boot and left there. Instead of the receiver, not together with it. **Take any SD card out of the dock** and plug nothing else into it. Whether the port powers the dock without the PD controller is [hypothesis].
+
+```sh
+cd "$HOSTDIR/work/day6b-usbg3"
+grep -E '^(usbg3|commit|dirty|fd_sha256)=' WATARI_M1_EFI.fd.build.txt     # usbg3=1, commit=473e464..., dirty=0
+shasum -a 256 WATARI_M1_EFI.fd SHA256SUMS                                  # the two hashes of section 0.4
+shasum -a 256 -c SHA256SUMS
+python3 monday.py preflight
+python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb dma --gate G3 --usb-ctl 1 --dry-run --args wel2.hold=1 | grep -E 'boot arguments|USB power'
+python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --fb band --usb dma --gate G3 --usb-ctl 1 --m1n1 "$HOSTDIR/work/m1n1-main"        # preview, never jumps
+python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb dma --gate G3 --usb-ctl 1 --go --args wel2.hold=1 --m1n1 "$HOSTDIR/work/m1n1-main"
+```
+Dry run expected: `boot arguments: "... wel2.usb=dma wel2.usb.gate=G3 wel2.usb.ctl=1 wel2.usb.powered=0x7 wel2.hold=1"`. Never type a `wel2.usb*` token by hand. Do not add `--usb-dma-type` on the first run (default: coherent). Exit 2 from the power check: no jump. Stopwatch video, Marco's "go", then the last command.
+
+**Layer lines:** `WEL2-USB-G3-TEST-BUILD`, `USB dma mode: bypass, layer RAM reachable by DMA`, `wel2.usb = dma, controller 0x0000000000000001`, `powered mask = 0x0000000000000007`, three `USB win ... RW`.
+
+**What to photograph.** Film from the jump to the reset. The result block is at the bottom of the panel, title `WATARI USB G3 (DMA, READ ONLY)`; the footer says `LOOKING FOR THE STICK`, `READING`, then counts down from 60. During the countdown take **at least four sharp photos of the whole block** and close-ups of the `b0=`, `h1=`, `h2=`, `h3=`, `stick`, `coherency` and `stop` lines. All letters may show in upper case.
+
+**What each line means** (all start with `USB:`):
+
+| Line | Meaning |
+|---|---|
+| `g3 ctl= dwc3= dma-type=` | the driver started; expect `ctl=1`, `dma-type=coherent` |
+| `dart0/1 pre p2= cfg= en= err=…@… tcr=a,b` | DART before any write. `err` should be `00000000` |
+| `dart verdict=` | `can-set-bypass` (expected) or `already-bypass`: goes on. Anything else (`locked-translating`, `error-pending`, `no-bypass-support`, `no-enabled-stream`): stops |
+| `g3 STOP (dart)` / `(host init)` / `AC64=0` / `dart bypass rc=` | stopped with no xHCI registered, no DMA. A result; no retry. No `stop` line follows these, which is normal |
+| `dwc3 host ok` | G2's init worked again; a `dwc3 host FAIL …` line reads as in section 4 |
+| `bypass set, xhci registered Success` | DART bypass written, controller handed to EDK2 |
+| `noncoherent FAIL …` | only in a noncoherent run |
+| `enum interfaces= hubs= storage= after … ms` | what was found. `hubs` at least 2 behind the dock [hypothesis]. `interfaces` above 0 means DMA carried descriptors |
+| `stick vvvv:pppp bcdusb= bulk in= out=` | **the vendor must be `0781` (SanDisk)**. Another vendor: the dock's card reader or another device was read, not the stick |
+| `stick FAIL no mass storage found` | no mass-storage device. **Alone it is not a DMA failure** (power, dock, PHY, hubs can cause it); look at `interfaces`, `events` and `dart … post err=` |
+| `scsi '…' lastlba= bs=` / `scsi FAIL …` | the SCSI identity and size; `FAIL` = that device did not answer (a reader without a card does this, the next one is tried). `rc=`: -2 command not sent, -3 data, -4 bad status, -5 command failed, -6 short |
+| `block0 buf= first16= sig=` , `b0=`, `block0 crc32=` | block 0 and its SHA-256. `buf` above 4 GB (`8xxxxxxxx`) = the DMA went through the bypass. `sig=55AA` on a partitioned stick |
+| `coherency … PASS / FAIL / NO-PATTERN` | PASS: block 2048 holds `0x55` and arrived whole over dirty `0xAA` lines. NO-PATTERN: the block is not the `0x55` block (stick not prepared): **no information**, not a failure. FAIL: stale or lost data with coherent DMA: stop, record the four counts |
+| `region lba=0 blocks= bytes=, 3 runs` | what is hashed: expect 67108864 bytes |
+| `runN crc32= bytes= sha256:` then `hN=` | the hash of each run. `runN FAIL rc= at lba=`: the read stopped there; record it |
+| `xhci usbcmd= usbsts= dcbaap= erstba=` | the running controller; addresses above 4 GB expected |
+| `events>=N xfer= cmd= port= err= cc= hiptr=` | the event ring (a lower bound). `err=0` expected; else `cc` is the first xHCI completion code |
+| `dart0/1 post …` | DART after the reads. A non-zero `err` is a translation fault: record it, no retry |
+| `stop … halted` | controller disconnected, Run/Stop 0 and HCH 1 |
+| `stop … NOT HALTED: POWER OFF` | it may still be doing DMA: see abort |
+| `g3 done` | the end; the 60 s hold follows |
+
+**PASS:** verdict `can-set-bypass` or `already-bypass`, vendor `0781`, `h1` = `h2` = `h3`, **equal to the Mac's reference**, `coherency PASS`, `err=00000000` pre and post, `stop … halted`, `g3 done`. Without the reference and the pattern (below) the most it can show is: DMA works through the bypass, the dock's hubs enumerate, three reads of 64 MiB agree with each other. It does **not** show that the bytes are right (an error that repeats identically stays hidden) nor anything about coherency (`NO-PATTERN`); G3c is then not passed. Unequal `h1`/`h2`/`h3`, or a difference from the Mac: stop; a second run with `--usb-dma-type noncoherent` only on a new power cycle with Marco's go.
+
+**Abort (in addition to section 5).**
+- `NOT HALTED`, or `bypass set` on screen and the `stop` line never appears, or the screen freezes: photograph, then **power off at once** (hold about 10 s). Do not wait for the reset.
+- **The DART bypass stays set until power off.** After every G3 outcome, the clean one included, power off fully before anything else; do not count on the automatic reset to clear it [hypothesis].
+- **No result block at all** = the boot did not reach the driver's screen; it is **not a DMA verdict**. If the screen is frozen, treat it as a hang (power off). Record the last lines seen.
+- A layer `FATAL`, a permission fault, or a reset before `g3 done`: photograph, power off, no retry today, repeat G1 (step 2) for controller 1 before anything else.
+
+### 4b optional: a reference from the Mac (Marco only, at his own keyboard)
+
+Not needed to run G3. It needs `sudo` on the raw disk, on Marco's Mac, **where the Time Machine disk and the data disk "Arthur Fonzarelli" are also plugged in. A wrong disk number destroys one of them.** Claude and the other agents never run these commands.
+
+**Immediately before every command that names a disk**, find the stick again (numbers change at every replug), and check the media name (Cruzer Blade), the size (about 8 GB, not hundreds) and the volume names:
+
+    diskutil list external physical
+    diskutil info /dev/diskN
+
+**Preparing the stick ERASES IT** (partition table and data; copy away anything wanted). It writes the 80 MiB bench image, which has `0x55` in block 2048 and known hashes. Run from the repository folder; replace `N` only after the check above:
+
+    python3 tools/m1bench/usb-g3-stick.py make ~/usb-g3-stick.img
+    diskutil unmountDisk /dev/diskN
+    sudo dd if=$HOME/usb-g3-stick.img of=/dev/rdiskN bs=1m
+
+If macOS then says the disk is not readable, choose **Ignore**, never Initialize.
+
+**The reference hash** (reads only; this works on an unprepared stick too, without erasing it, but then `coherency` stays `NO-PATTERN`). Take it last, and do not mount the stick again between this and the run, or take it again:
+
+    diskutil unmountDisk /dev/diskN
+    sudo dd if=/dev/rdiskN of=$HOME/usb-g3-first64m.bin bs=1m count=64
+    python3 tools/m1bench/usb-g3-stick.py expect ~/usb-g3-first64m.bin
+    diskutil eject /dev/diskN
+
+Write down `b0=` and `region=`: the screen's `b0=` must equal `b0`, and `h1`, `h2`, `h3` must equal `region` (ignore upper and lower case). The file of an unprepared stick holds Marco's data: it stays on Marco's Mac, never in the repository or the results zip.
+
+## 5. Abort rules (for steps 3 and 4; step 5 adds its own in section 4b)
 - **A reset or a hang:** record the photo and the time, **stop**. Power off (hold about 10 s), boot macOS once, then **G1 again (step 2) before anything else.** No retry of G2 the same day [verified: TEST-STRATEGY row G2].
 - **A layer `FATAL`, an `unhandled guest data abort` or any permission-fault line:** photograph it (IPA, ESR, ELR if shown), stop, power off. A fault on a DART window means the guest wrote into a read-only window: do not repeat.
 - **A hang with no `USB:` line:** stop the day's USB work; likely a block that lost power between the loader's check and the first access [hypothesis, as G1b].
-- **Nothing on this day starts G3.** `--usb dma` is refused by the loader and by the layer; G3 needs the DART verdict, the isolation acceptance and Marco's separate yes.
+- **Nothing in steps 1 to 4 starts G3.** In their bundles `--usb dma` is refused by the loader and by the layer. G3 runs only as section 4b, which needs the DART verdict, the isolation acceptance and Marco's separate yes.
 
 ## 6. End of day: what to bring back and where it goes
 
 **Zip as `m3a-day6-results.zip` from `$HOSTDIR`** (never serial numbers, never `prepared-fdt.dtb`, never a Microsoft binary):
-- Photos and videos of steps 1, 3 and 4 (panel photos with the clock note; the `USB:` blocks; the stopwatch videos).
+- Photos and videos of steps 1, 3, 4 and 5 (panel photos with the clock note; the `USB:` blocks; the stopwatch videos).
 - `work/photos/` (all of it, including the step-2 terminal photos) and `work/photos-manifest.txt`.
 - `$MONDAY_OUT` (`results.md`, the logs of every rung, `ehw2-out.txt`).
 - `ehw3-ctl1.txt/.json`, `ehw3-ctl0.txt/.json` (and the `.txt` of any run that ended 2 or 3).
-- The loader console logs of steps 3 and 4 (no `prepared-fdt.dtb` from `--out`; it holds device data) and any UART capture.
+- The loader console logs of steps 3, 4 and 5 (no `prepared-fdt.dtb` from `--out`; it holds device data) and any UART capture.
 - The notes: bundle, layer and firmware hashes, the port that held the receiver, every power cycle with its time.
 
 **Store on Marco's Mac** under `$WATARI_DATA`, git-excluded (as day 5 section 4): `hw-photos/2026-12-<day>-m3a-day6/` and `hw-results/day6/`. Never commit photos, `ehw2-out.txt` or Microsoft content. The winram image in `day6b-j293` is deleted from the host after the zip is verified and Marco says OK (run any `rm` by hand; no destructive command goes into a runnable block, memory `no-runnable-destructive-commands`).
@@ -251,6 +345,7 @@ On the M1 read: GSNPSID `0x33313130` (day-5 value), `HCH=1 CNR=0`, `usbcmd=00000
 | G1 again, no F-45 errors | F-45 validated on the real ADT; the bundled tools replace the host patch |
 | G1b verdict steady `can-set-bypass` | G2 may go on; the day-5 verdict was one frame |
 | G2 `host ok`, `HCH=1`, `PORTSC` | writes to the DWC3 core are safe; `CCS` answers USB-J; `gfladj`/`sbus` and the untouched `u3` record reset values (`u2` is after the SUSPHY write); a `timeout dwc3-reset dctl=` points to the reset path; `CCS=0` with the receiver plugged points to VBUS/PD (USB-J) or the PHY windows (Q-2), the USB3 opt-ins need a code change and rebuild; Marco decides |
-| G3 | **not decided here**; needs Marco's separate yes |
+| G3 three equal hashes, equal to the Mac's, `halted` | DMA through the DART bypass and reading behind the dock work; next is G4 (Windows), its own decision |
+| G3 three equal hashes, no Mac reference | DMA reads work and repeat; content not proven (G3c not passed) |
 
 **End of session (project rule):** diary `docs/sessions/2026-12-<day>-<author>-NN.md` (per-step PASS/FAIL with photo names), `docs/STATUS.md`, new failures in `docs/FAILURES.md` (F-NN), token counter `python3 -I tools/token-usage.py --autore <marco|ciani>`, branch and PR to `main` (never push to `main`).
