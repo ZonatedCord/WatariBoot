@@ -42,6 +42,30 @@ WusDecide (
   return StillApproved ? WusInstall : WusSkipRevoked;
 }
 
+WUS_DECISION
+WusOnApproval (
+  const WUS_STATE  *State,
+  int              HaveApproval,
+  int              StillApproved
+  )
+{
+  if ((State != 0) && State->Installed) {
+    return WusSkipAlready;
+  }
+
+  return WusDecide (HaveApproval, StillApproved);
+}
+
+void
+WusMarkInstalled (
+  WUS_STATE  *State
+  )
+{
+  if (State != 0) {
+    State->Installed = 1;
+  }
+}
+
 int
 WusBuildSsdt (
   unsigned       Cid,

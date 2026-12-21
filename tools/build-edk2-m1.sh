@@ -33,6 +33,7 @@
 #              U-40: a --usbboot build ALSO contains WatariUsbSsdtDxe (the xHCI SSDT, installed only when the guard approved a disk). It needs two REQUIRED
 #              build inputs, no defaults: WATARI_M1_USB_CID=PNP0D10|PNP0D15 (Q-3) and WATARI_M1_USB_CCA=0|1 (Q-4); without them the script stops (exit 2) before
 #              any work. The script fills the template (tools/fill-usb-ssdt.py), runs tools/check-dsdt-usb.py --filled and iasl on it, and records usb_cid/usb_cca
+#              and usb_inputs=decided (only with WATARI_M1_USB_INPUTS_DECIDED=1, i.e. Q-3/Q-4 are Marco's decisions) or usb_inputs=placeholder
 #              in the manifest. No other flavour contains the module (the guard exists only here).
 #   --spikbd   watari-spi-kbd K-7, TEST BUILD ONLY: -D WATARI_M1_SPIKBD=TRUE adds WatariSpiKbdSsdtDxe (edk2-apple/WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe), which installs the
 #              internal keyboard's SSDT at EndOfDxe when the /watari-spi-kbd node says poll or irq (and nothing otherwise). Not together with --usbprobe or --usbhost.
@@ -283,6 +284,7 @@ cp "$FD" "$DEST"
     echo "usbboot=$USBBOOT"
     echo "usb_cid=$([ "$USBBOOT" = 1 ] && echo "$WATARI_M1_USB_CID")"
     echo "usb_cca=$([ "$USBBOOT" = 1 ] && echo "$WATARI_M1_USB_CCA")"
+    echo "usb_inputs=$([ "$USBBOOT" = 1 ] && { [ "${WATARI_M1_USB_INPUTS_DECIDED:-}" = 1 ] && echo decided || echo placeholder; })"
     echo "spikbd=$SPIKBD"
     echo "spikbd_g2=$SPIKBD_G2"
     echo "spikbd_words=$SPIKBD_WORDS"

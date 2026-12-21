@@ -22,8 +22,17 @@
 typedef enum {
   WusInstall = 0,        /* approved and still approved */
   WusSkipNoApproval,     /* no approved protocol: no disk was approved (or the guard is not in the firmware) */
-  WusSkipRevoked         /* the protocol exists but StillApproved says no */
+  WusSkipRevoked,        /* the protocol exists but StillApproved says no */
+  WusSkipAlready         /* a table was already installed by an earlier notification: never a second one */
 } WUS_DECISION;
+
+/* One-shot state of the driver: the approved protocol is installed by Guard->Decide(), long after EndOfDxe, so the driver reacts to the
+   protocol's installation and must install at most one table. */
+typedef struct { int Installed; } WUS_STATE;
+
+/* Same table as WusDecide, plus the one-shot rule. Call WusMarkInstalled only after InstallAcpiTable succeeded. */
+WUS_DECISION WusOnApproval (const WUS_STATE *State, int HaveApproval, int StillApproved);
+void WusMarkInstalled (WUS_STATE *State);
 
 WUS_DECISION WusDecide (int HaveApproval, int StillApproved);
 

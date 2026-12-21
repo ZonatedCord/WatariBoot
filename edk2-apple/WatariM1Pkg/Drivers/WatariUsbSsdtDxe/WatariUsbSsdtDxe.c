@@ -1,8 +1,8 @@
 /** @file
-  Watari Boot, watari-usb G5 U-40: WatariUsbSsdtDxe. At EndOfDxe it installs the xHCI SSDT only when the disk guard's approved protocol exists and its
+  Watari Boot, watari-usb G5 U-40: WatariUsbSsdtDxe. When the disk guard installs the approved protocol (Guard->Decide(), after EndOfDxe) it installs the xHCI SSDT only when the disk guard's approved protocol exists and its
   StillApproved says yes; no approval, no table (a log line says which). _CID and _CCA are BUILD INPUTS (WATARI_USB_CID, WATARI_USB_CCA, from
   -D WATARI_M1_USB_CID / WATARI_M1_USB_CCA of tools/build-edk2-m1.sh): this file does not compile without them.
-  Not yet gated on a bring-up result: the xHCI ready protocol does not exist yet (hypothesis: the approval itself proves the controller enumerated the disk;
+  A static one-shot state prevents a second table. Not yet gated on a bring-up result: the xHCI ready protocol does not exist yet (hypothesis: the approval itself proves the controller enumerated the disk;
   the ready gate is added with the DWC3 driver's protocol).
   Design: docs/design/watari-usb/G5-ARCHITECTURE.md 2.3, 4.1; DESIGN-IN-THE-SMALL 3.4.
 
@@ -16,6 +16,7 @@
 
 #include <Library/DebugLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Library/UefiLib.h>
 
 #include "WatariUsbSsdtCore.h"
 
@@ -26,10 +27,15 @@
 #error "WATARI_USB_CCA is a required build input (0 or 1)"
 #endif
 
+STATIC WUS_STATE  mState;
+STATIC EFI_EVENT  mNotifyEvent;
+
+/* Runs when gWatariUsbDiskApprovedProtocolGuid is installed (by Guard->Decide(), after EndOfDxe, from the boot manager's WbsAskGuard) and once at
+   entry in case it already exists. No protocol yet: silent return. */
 STATIC
 VOID
 EFIAPI
-OnEndOfDxe (
+OnApproved (
   IN EFI_EVENT  Event,
   IN VOID       *Context
   )
@@ -42,17 +48,14 @@ OnEndOfDxe (
   UINTN                              Key;
   WUS_DECISION                       Decision;
 
-  gBS->CloseEvent (Event);
-
   Approved = NULL;
   Status   = gBS->LocateProtocol (&gWatariUsbDiskApprovedProtocolGuid, NULL, (VOID **)&Approved);
-  if (EFI_ERROR (Status)) {
-    Approved = NULL;
+  if (EFI_ERROR (Status) || (Approved == NULL)) {
+    return;
   }
 
-  Decision = WusDecide (Approved != NULL, (Approved != NULL) && (Approved->StillApproved != NULL) && Approved->StillApproved (Approved));
-  if (Decision == WusSkipNoApproval) {
-    DEBUG ((DEBUG_INFO, "USB: ssdt skipped (no approved disk)\n"));
+  Decision = WusOnApproval (&mState, 1, (Approved->StillApproved != NULL) && Approved->StillApproved (Approved));
+  if (Decision == WusSkipAlready) {
     return;
   }
 
@@ -80,6 +83,7 @@ OnEndOfDxe (
     return;
   }
 
+  WusMarkInstalled (&mState);
   DEBUG ((DEBUG_INFO, "USB: ssdt installed (%u bytes, _CID 0x%x, _CCA %u)\n", (UINT32)Len, (UINT32)WATARI_USB_CID, (UINT32)WATARI_USB_CCA));
 }
 
@@ -90,13 +94,15 @@ WatariUsbSsdtEntry (
   IN EFI_SYSTEM_TABLE  *SystemTable
   )
 {
-  EFI_STATUS  Status;
-  EFI_EVENT   Event;
+  VOID  *Registration;
 
-  Status = gBS->CreateEventEx (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, OnEndOfDxe, NULL, &gEfiEndOfDxeEventGroupGuid, &Event);
-  if (EFI_ERROR (Status)) {
-    DEBUG ((DEBUG_ERROR, "USB: ssdt driver: CreateEventEx FAIL %r\n", Status));
+  mNotifyEvent = EfiCreateProtocolNotifyEvent (&gWatariUsbDiskApprovedProtocolGuid, TPL_CALLBACK, OnApproved, NULL, &Registration);
+  if (mNotifyEvent == NULL) {
+    DEBUG ((DEBUG_ERROR, "USB: ssdt driver: protocol notify FAIL (no table will be installed)\n"));
+  } else {
+    DEBUG ((DEBUG_INFO, "USB: ssdt waiting for a disk approval\n"));
   }
 
+  OnApproved (NULL, NULL);                      /* the protocol may already exist */
   return EFI_SUCCESS;                           /* never block the boot */
 }

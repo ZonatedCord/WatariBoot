@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """U-40: the core's AML == iasl's output of the filled template, for every (CID, CCA). Usage: compare_aml.py <aml dir> <scratch dir>.
-Masked: checksum (byte 9) and the compiler id/revision (bytes 28..35); everything else must be equal. Skipped (exit 0, says so) without iasl."""
+Masked: checksum (byte 9) and the compiler id/revision (bytes 28..35); everything else must be equal. Without iasl it FAILS, unless WUS_ALLOW_NO_IASL=1."""
 import importlib.util, os, shutil, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", "..", "..", ".."))
@@ -9,7 +9,9 @@ spec = importlib.util.spec_from_file_location("fill", os.path.join(REPO, "tools"
 fill = importlib.util.module_from_spec(spec); spec.loader.exec_module(fill)
 aml_dir, scratch = sys.argv[1], sys.argv[2]
 if not shutil.which("iasl"):
-    print("compare_aml: iasl not found, SKIPPED"); sys.exit(0)
+    if os.environ.get("WUS_ALLOW_NO_IASL") == "1":
+        print("compare_aml: iasl not found, SKIPPED (WUS_ALLOW_NO_IASL=1)"); sys.exit(0)
+    print("FAIL compare_aml: iasl not found: the byte-for-byte check cannot run (WUS_ALLOW_NO_IASL=1 only on a machine that never builds usbboot)"); sys.exit(1)
 os.makedirs(scratch, exist_ok=True)
 bad = 0
 for cid, byte in (("PNP0D10", 0x10), ("PNP0D15", 0x15)):

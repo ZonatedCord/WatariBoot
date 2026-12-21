@@ -87,5 +87,9 @@ S="$REPO/edk2-apple/WatariM1Pkg/Drivers/WatariUsbSsdtDxe/WatariUsbSsdtDxe.c"
 grep -q '^#error "WATARI_USB_CID' "$S" && grep -q '^#error "WATARI_USB_CCA' "$S" && ok "ssdt driver: #error without the build inputs" || bad "ssdt driver #error"
 python3 -I "$HERE/fill-usb-ssdt.py" >/dev/null 2>&1; [ "$?" = 2 ] && ok "NEGATIVE: fill-usb-ssdt.py without --cid/--cca: usage error" || bad "fill tool without inputs"
 python3 -I "$HERE/fill-usb-ssdt.py" --cid PNP0D10 --cca 1 -o "$T/f.asl" && python3 -I "$HERE/check-dsdt-usb.py" "$T/f.asl" --filled --base 0x382280000 --len 0x8000 --gsiv 809 --uid 0 >/dev/null && ok "filled template passes check-dsdt-usb.py --filled" || bad "check-dsdt-usb --filled"
+# U-40b: the manifest says whether CID/CCA are decided; the usbboot test path needs iasl (compare_aml.py fails without it)
+grep -q 'usb_inputs=\$(\[ "\$USBBOOT" = 1 \]' "$B" && grep -q 'WATARI_M1_USB_INPUTS_DECIDED:-}" = 1 \] && echo decided || echo placeholder' "$B" && ok "build script: manifest usb_inputs=decided only with WATARI_M1_USB_INPUTS_DECIDED=1, else placeholder" || bad "manifest usb_inputs"
+if command -v iasl >/dev/null; then PATH_NOIASL="/usr/bin:/bin"; else PATH_NOIASL="$PATH"; fi
+mkdir -p "$T/aml"; PATH="$PATH_NOIASL" python3 -I "$REPO/edk2-apple/WatariM1Pkg/Drivers/WatariUsbSsdtDxe/tests/compare_aml.py" "$T/aml" "$T/ref" >/dev/null 2>&1; [ "$?" = 1 ] && ok "NEGATIVE: compare_aml.py without iasl fails (not skipped)" || bad "compare_aml.py without iasl"
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

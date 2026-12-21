@@ -21,6 +21,27 @@ int main (int argc, char **argv)
   CHECK (WusDecide (0, 1) == WusSkipNoApproval);      /* a stale "yes" without a protocol is still no table */
   CHECK (WusDecide (1, 0) == WusSkipRevoked);
 
+  /* ordering flow: the driver starts first (no approval yet), the guard's Decide() installs the protocol later */
+  {
+    WUS_STATE  st = { 0 };
+
+    /* approval installed after start -> table, once */
+    CHECK (WusOnApproval (&st, 1, 1) == WusInstall);
+    WusMarkInstalled (&st);
+    CHECK (WusOnApproval (&st, 1, 1) == WusSkipAlready);   /* a second notification: no second table */
+    CHECK (WusOnApproval (&st, 1, 0) == WusSkipAlready);
+    /* never installed -> no table (the notify never fires; an explicit poll says no approval) */
+    st.Installed = 0;
+    CHECK (WusOnApproval (&st, 0, 0) == WusSkipNoApproval);
+    /* revoked before the notify ran -> no table, and a later good notification may still install */
+    CHECK (WusOnApproval (&st, 1, 0) == WusSkipRevoked);
+    CHECK (st.Installed == 0);
+    CHECK (WusOnApproval (&st, 1, 1) == WusInstall);
+    /* a failed InstallAcpiTable (no MarkInstalled) leaves the state open */
+    CHECK (st.Installed == 0);
+    CHECK (WusOnApproval (NULL, 1, 1) == WusInstall);
+  }
+
   /* build inputs are validated */
   CHECK (WusBuildSsdt (0x11, 1, b, sizeof b, &len) == 1 && len == 7);
   CHECK (WusBuildSsdt (0x00, 1, b, sizeof b, &len) == 1);

@@ -1,5 +1,5 @@
 ## @file
-#  Watari Boot, watari-usb G5 U-40: installs the xHCI SSDT at EndOfDxe only when the disk guard approved a disk (approved protocol present and
+#  Watari Boot, watari-usb G5 U-40: installs the xHCI SSDT, when the guard installs the approved protocol (not at EndOfDxe: Decide() runs later), only when the disk guard approved a disk (approved protocol present and
 #  StillApproved). _CID/_CCA are required build inputs (-D WATARI_M1_USB_CID=PNP0D10|PNP0D15, -D WATARI_M1_USB_CCA=0|1). TEST BUILD ONLY: part of the
 #  --usbboot flavour (the one with the guard); production does not contain it.
 #
@@ -28,14 +28,12 @@
   BaseLib
   DebugLib
   UefiBootServicesTableLib
+  UefiLib
   UefiDriverEntryPoint
 
 [Protocols]
   gEfiAcpiTableProtocolGuid                     ## CONSUMES
   gWatariUsbDiskApprovedProtocolGuid            ## CONSUMES
-
-[Guids]
-  gEfiEndOfDxeEventGroupGuid                    ## CONSUMES
 
 [Depex]
   gEfiAcpiTableProtocolGuid
