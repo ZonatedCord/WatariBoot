@@ -21,6 +21,10 @@
 #   --usbhost  watari-usb gate G2, TEST BUILD ONLY: -D WATARI_M1_USBHOST=TRUE adds WatariDwc3HostDxe (edk2-apple/WatariM1Pkg/Drivers/WatariDwc3HostDxe), WatariDwc3HostInit:
 #              with `wel2.usb=host` it resets the DWC3, sets PRTCAPDIR = host, waits for HCH/CNR and reads the xHCI registers. It never writes USBCMD.
 #              Not together with --usbprobe. Output name gets "-usbhost", separate WORKSPACE. A build WITHOUT the flag must not contain it.
+#   --usbg3    watari-usb gate G3, TEST BUILD ONLY: -D WATARI_M1_USB=TRUE adds WatariUsbRoReadDxe plus EDK2's NonDiscoverablePciDeviceDxe, XhciDxe and UsbBusDxe.
+#              With `wel2.usb=dma` (which only a G3 layer test build accepts) it sets the DART bypass, registers the xHCI (XhciDxe RUNS it) and reads
+#              a stick, read only: no UsbMassStorageDxe, no write opcode. In any other mode it touches nothing. Not together with the other test flags.
+#              Output name gets "-usbg3", separate WORKSPACE. A build WITHOUT the flag must contain none of the four (check 2).
 #   --spikbd   watari-spi-kbd K-7, TEST BUILD ONLY: -D WATARI_M1_SPIKBD=TRUE adds WatariSpiKbdSsdtDxe (edk2-apple/WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe), which installs the
 #              internal keyboard's SSDT at EndOfDxe when the /watari-spi-kbd node says poll or irq (and nothing otherwise). Not together with --usbprobe or --usbhost.
 #              Output name gets "-spikbd", separate WORKSPACE. A build WITHOUT the flag must not contain WatariSpiKbd* (check 2); a build WITH it must contain the driver.
@@ -58,6 +62,7 @@ BGR8=0
 RAMDISK=0
 USBPROBE=0
 USBHOST=0
+USBG3=0
 SPIKBD=0
 SPIKBD_G2=0
 SPIKBD_WORDS=0
@@ -70,16 +75,18 @@ while [ $# -gt 0 ]; do
         --ramdisk) RAMDISK=1 ;;
         --usbprobe) USBPROBE=1 ;;
         --usbhost) USBHOST=1 ;;
+        --usbg3) USBG3=1 ;;
         --spikbd) SPIKBD=1 ;;
         --spikbd-g2) SPIKBD=1; SPIKBD_G2=1 ;;
         --spikbd-words) SPIKBD=1; SPIKBD_WORDS=1 ;;
         --model) MODEL="$2"; shift ;;
         DEBUG|RELEASE|NOOPT) TARGET="$1" ;;
-        *) echo "usage: $0 [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--spikbd [--spikbd-g2] [--spikbd-words]] [--model <name>] [DEBUG|RELEASE]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--usbg3|--spikbd [--spikbd-g2] [--spikbd-words]] [--model <name>] [DEBUG|RELEASE]" >&2; exit 2 ;;
     esac
     shift
 done
 if [ "$USBPROBE" = 1 ] && [ "$USBHOST" = 1 ]; then echo "ERROR: --usbprobe and --usbhost are mutually exclusive (one test firmware per gate)" >&2; exit 2; fi
+if [ "$USBG3" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ] || [ "$SPIKBD" = 1 ]; }; then echo "ERROR: --usbg3 cannot be combined with another test firmware flag (one test firmware per gate)" >&2; exit 2; fi
 if [ "$SPIKBD" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ]; }; then echo "ERROR: --spikbd cannot be combined with --usbprobe or --usbhost (one test firmware per gate)" >&2; exit 2; fi
 if [ "$SPIKBD_G2" = 1 ]; then
     # G2 writes to the enable pin and SPI3 with UNMEASURED rows: the clock rates must come from G1 (A5), never from this script.
@@ -95,6 +102,7 @@ fi
 [ "$RAMDISK" = 1 ] && SUFFIX="${SUFFIX}-ramdisk"
 [ "$USBPROBE" = 1 ] && SUFFIX="${SUFFIX}-usbprobe"
 [ "$USBHOST" = 1 ] && SUFFIX="${SUFFIX}-usbhost"
+[ "$USBG3" = 1 ] && SUFFIX="${SUFFIX}-usbg3"
 [ "$SPIKBD" = 1 ] && SUFFIX="${SUFFIX}-spikbd"
 [ "$SPIKBD_G2" = 1 ] && SUFFIX="${SUFFIX}-g2"
 [ "$SPIKBD_WORDS" = 1 ] && SUFFIX="${SUFFIX}-words"
@@ -155,6 +163,7 @@ fi
 [ "$RAMDISK" = 1 ] && DEFS+=(-D WATARI_M1_BENCH_RAMDISK=TRUE)
 [ "$USBPROBE" = 1 ] && DEFS+=(-D WATARI_M1_USBPROBE=TRUE)
 [ "$USBHOST" = 1 ] && DEFS+=(-D WATARI_M1_USBHOST=TRUE)
+[ "$USBG3" = 1 ] && DEFS+=(-D WATARI_M1_USB=TRUE)
 [ "$SPIKBD" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD=TRUE)
 [ "$SPIKBD_G2" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD_G2=TRUE -D WATARI_M1_SPIKBD_REFCLK_HZ="$WATARI_M1_SPIKBD_REFCLK_HZ" -D WATARI_M1_SPIKBD_BUS_HZ="$WATARI_M1_SPIKBD_BUS_HZ")
 [ "$SPIKBD_WORDS" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD_WORDS_ALL=TRUE)
@@ -188,6 +197,17 @@ if [ "$USBPROBE" = 0 ]; then FORBID="$FORBID|WatariUsbProbe"; else BUILT="$(echo
 if [ "$USBHOST" = 0 ]; then FORBID="$FORBID|WatariDwc3Host"; fi
 # watari-usb P-4c: the shared helper library of those two test drivers has `Usb` in its name; it is built only because one of them links it.
 if [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ]; then BUILT="$(echo "$BUILT" | grep -v 'Library/WatariUsbPlatformLib' || true)"; fi
+# watari-usb G3: the USB stack and the read driver exist only in a --usbg3 build, which must really contain them. UsbMassStorageDxe (and
+# every other Usb/Xhci module) stays forbidden there too: only the exact directory names below are let through.
+G3_MODULES='WatariUsbRoReadDxe NonDiscoverablePciDeviceDxe XhciDxe UsbBusDxe'
+if [ "$USBG3" = 0 ]; then
+    FORBID="$FORBID|WatariUsbRoRead|NonDiscoverable|UsbBus"
+else
+    for m in $G3_MODULES; do
+        echo "$BUILT" | grep -qE "(^|/)$m(/|\$)" || { echo "ERROR: --usbg3 build does not contain $m" >&2; exit 1; }
+    done
+    BUILT="$(echo "$BUILT" | grep -vE '/(WatariUsbRoReadDxe|XhciDxe|UsbBusDxe|UefiUsbLib|WatariUsbPlatformLib)$' || true)"
+fi
 # watari-spi-kbd K-7: the keyboard SSDT driver and its platform library exist only in a --spikbd build, and a --spikbd build must really contain the driver.
 if [ "$SPIKBD" = 0 ]; then
     FORBID="$FORBID|WatariSpiKbd"
@@ -231,6 +251,7 @@ cp "$FD" "$DEST"
     echo "ramdisk_standin=$RAMDISK"
     echo "usbprobe=$USBPROBE"
     echo "usbhost=$USBHOST"
+    echo "usbg3=$USBG3"
     echo "spikbd=$SPIKBD"
     echo "spikbd_g2=$SPIKBD_G2"
     echo "spikbd_words=$SPIKBD_WORDS"
