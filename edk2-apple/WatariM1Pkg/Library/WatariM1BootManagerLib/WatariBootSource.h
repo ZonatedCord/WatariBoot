@@ -12,9 +12,10 @@
 #define WATARI_BOOT_SOURCE_H_
 
 typedef enum {
-  WbsUsbNotAsked = 0,   /* not consulted (a RAM disk is present: the USB disk is never asked and never counted) */
+  WbsUsbNotAsked = 0,   /* not consulted (the glue always asks; kept as the closed default) */
   WbsUsbApproved,       /* Decide() succeeded AND the approved protocol exists AND StillApproved() is TRUE */
-  WbsUsbDenied,         /* Decide() returned EFI_ACCESS_DENIED, or no approved protocol, or StillApproved() is FALSE */
+  WbsUsbDenied,         /* (with a RAM disk present this only means: no SSDT, no writes; it never stops the RAM disk boot)
+                           Decide() returned EFI_ACCESS_DENIED, or no approved protocol, or StillApproved() is FALSE */
   WbsUsbNoGuard         /* the guard protocol is not installed at all */
 } WBS_USB_STATE;
 
@@ -29,7 +30,8 @@ typedef enum {
   WbsMsgUsbApproved,
   WbsMsgNoRamDiskUsbRefused,
   WbsMsgNoRamDiskNoGuard,
-  WbsMsgBootFailedNoFallback
+  WbsMsgBootFailedRamDisk,
+  WbsMsgBootFailedUsb
 } WBS_MSG;
 
 typedef struct {
@@ -37,7 +39,8 @@ typedef struct {
   WBS_MSG       Msg;
 } WBS_DECISION;
 
-/* The decision. RamDiskPresent wins whatever Usb says (and Usb is then not consulted by the caller). */
+/* The decision. RamDiskPresent wins whatever Usb says. The caller asks the guard in EVERY boot (G5-ARCHITECTURE 2.7 step 4: the final
+   decision runs before the SSDT and the boot, the RAM disk is not counted) but a denial only halts when there is no RAM disk. */
 WBS_DECISION
 WbsDecide (
   int            RamDiskPresent,
@@ -57,6 +60,17 @@ WbsPathAllowed (
   WBS_SOURCE  Chosen,
   int         PathIsRamDisk,
   int         PathIsApprovedUsb
+  );
+
+/* Is [Ident, Ident+IdentLen) a whole-node prefix of the device path [Path, Path+PathSize)? Ident is the approved unit's path WITHOUT the end
+   node. Both are walked node by node (type, subtype, little-endian length >= 4): Ident must be whole non-end nodes, malformed or truncated
+   paths and IdentLen 0 give 0, and the path must continue at a node boundary right after the prefix (so USB(1,0) never matches USB(10,0)). */
+int
+WbsPrefixMatch (
+  const unsigned char  *Path,
+  unsigned long        PathSize,
+  const unsigned char  *Ident,
+  unsigned long        IdentLen
   );
 
 /* One-line ASCII message for the panel/serial console. Never NULL. */

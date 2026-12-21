@@ -298,8 +298,7 @@ VolumeHasFile (
 #ifdef WATARI_M1_USBBOOT
 //
 // watari-usb U-34 (--usbboot flavour only): the boot-source policy. The decision itself is WbsDecide () (WatariBootSource.c, host
-// tested); this is the glue: find out whether a RAM disk exists, ask the disk guard (Decide, EFI_ACCESS_DENIED, StillApproved) only when
-// there is none, and then let only boot options of the chosen source start. Never a fallback from one source to the other.
+// tested); this is the glue: find out whether a RAM disk exists, ask the disk guard (Decide, EFI_ACCESS_DENIED, StillApproved) in every boot, and then let only boot options of the chosen source start. Never a fallback from one source to the other.
 //
 STATIC WBS_SOURCE                         mWbsSource     = WbsSourceNone;
 STATIC WATARI_USB_DISK_APPROVED_PROTOCOL  *mWbsApproved  = NULL;
@@ -358,7 +357,7 @@ WbsRamDiskPresent (
 }
 
 /**
-  Ask the disk guard for the final decision (call only after ConnectAll, and only when there is no RAM disk).
+  Ask the disk guard for the final decision (call only after ConnectAll; in every boot: the RAM disk is not counted and a denial then only means no SSDT, no writes).
   Contract of the guard (U-32b): Decide () is EFI_SUCCESS only for exactly one approved disk, EFI_ACCESS_DENIED otherwise; the approved
   protocol exists only then; StillApproved () is checked, not the protocol's presence.
 **/
@@ -392,8 +391,8 @@ WbsAskGuard (
 }
 
 /**
-  TRUE if the path lies on the approved USB disk: the approved unit's device path (without the end node) is a byte prefix of it, and the
-  approval still holds right now.
+  TRUE if the path lies on the approved USB disk: the approved unit's device path (without the end node) is a whole-node prefix of it
+  (WbsPrefixMatch), and the approval still holds right now.
 **/
 STATIC
 BOOLEAN
@@ -401,18 +400,15 @@ WbsPathIsApprovedUsb (
   IN EFI_DEVICE_PATH_PROTOCOL  *Path
   )
 {
-  UINT32  Len;
-
   if ((mWbsApproved == NULL) || !mWbsApproved->StillApproved (mWbsApproved)) {
     return FALSE;
   }
 
-  Len = mWbsApproved->Ident.PathLen;
-  if ((Len == 0) || (Len > WATARI_USB_DISK_PATH_MAX) || (GetDevicePathSize (Path) < Len)) {
+  if (mWbsApproved->Ident.PathLen > WATARI_USB_DISK_PATH_MAX) {
     return FALSE;
   }
 
-  return CompareMem (Path, mWbsApproved->Ident.Path, Len) == 0;
+  return WbsPrefixMatch ((CONST UINT8 *)Path, GetDevicePathSize (Path), mWbsApproved->Ident.Path, mWbsApproved->Ident.PathLen) != 0;
 }
 
 /**
@@ -455,7 +451,7 @@ WbsChooseSource (
   WBS_DECISION   D;
 
   Ram = WbsRamDiskPresent ();
-  Usb = Ram ? WbsUsbNotAsked : WbsAskGuard ();   // with a RAM disk the USB disk is not asked and not counted
+  Usb = WbsAskGuard ();   // every boot, RAM disk or not (G5-ARCHITECTURE 2.7 step 4); a denial only halts when there is no RAM disk
   D   = WbsDecide (Ram, Usb);
   AsciiPrint ("%a\n", WbsMessage (D.Msg));
   DEBUG ((DEBUG_INFO, "%a: %a\n", __func__, WbsMessage (D.Msg)));
@@ -669,7 +665,7 @@ PlatformBootManagerUnableToBoot (
   //
   // Every option of the chosen source returned: no fallback to the other source, no Shell, no self-test, no menu.
   //
-  WbsHalt (WbsMsgBootFailedNoFallback);
+  WbsHalt ((mWbsSource == WbsSourceRamDisk) ? WbsMsgBootFailedRamDisk : WbsMsgBootFailedUsb);
 #endif
 
   if (FixedPcdGetBool (PcdUefiShellDefaultBootEnable)) {

@@ -65,6 +65,62 @@ WbsPathAllowed (
   return 0;
 }
 
+int
+WbsPrefixMatch (
+  const unsigned char  *Path,
+  unsigned long        PathSize,
+  const unsigned char  *Ident,
+  unsigned long        IdentLen
+  )
+{
+  unsigned long  Off;
+  unsigned long  Len;
+
+  if ((Path == 0) || (Ident == 0) || (IdentLen == 0)) {
+    return 0;
+  }
+
+  /* Ident: whole nodes, no end node (type 0x7F) inside, exactly IdentLen bytes */
+  for (Off = 0; Off < IdentLen;) {
+    if (IdentLen - Off < 4) {
+      return 0;
+    }
+
+    Len = (unsigned long)Ident[Off + 2] | ((unsigned long)Ident[Off + 3] << 8);
+    if ((Ident[Off] == 0x7F) || (Len < 4) || (Len > IdentLen - Off)) {
+      return 0;
+    }
+
+    Off += Len;
+  }
+
+  /* Path: walk to the node boundary at IdentLen */
+  for (Off = 0; Off < IdentLen;) {
+    if ((PathSize < 4) || (PathSize - Off < 4)) {
+      return 0;
+    }
+
+    Len = (unsigned long)Path[Off + 2] | ((unsigned long)Path[Off + 3] << 8);
+    if ((Len < 4) || (Len > PathSize - Off)) {
+      return 0;
+    }
+
+    Off += Len;
+  }
+
+  if (Off != IdentLen) {
+    return 0;   /* the path's node straddles the end of the prefix */
+  }
+
+  for (Off = 0; Off < IdentLen; Off++) {
+    if (Path[Off] != Ident[Off]) {
+      return 0;
+    }
+  }
+
+  return 1;
+}
+
 const char *
 WbsMessage (
   WBS_MSG  Msg
@@ -75,7 +131,8 @@ WbsMessage (
     case WbsMsgUsbApproved:         return "BOOT: no RAM disk, source approved USB disk";
     case WbsMsgNoRamDiskUsbRefused: return "BOOT: no RAM disk and no approved USB disk: not booting from USB, halting";
     case WbsMsgNoRamDiskNoGuard:    return "BOOT: no RAM disk and no USB disk guard in this firmware: halting";
-    case WbsMsgBootFailedNoFallback: return "BOOT: the chosen source failed to boot; no fallback to another source: halting";
+    case WbsMsgBootFailedRamDisk:   return "BOOT: the RAM disk failed to boot; no fallback to USB: halting";
+    case WbsMsgBootFailedUsb:       return "BOOT: the approved USB disk failed to boot; no fallback to the RAM disk: halting";
   }
 
   return "BOOT: internal error: halting";
