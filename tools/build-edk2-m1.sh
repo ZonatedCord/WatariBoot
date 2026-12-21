@@ -3,7 +3,7 @@
 # Build of edk2-apple/WatariM1Pkg/WatariM1Pkg.dsc: the EDK2 firmware for the Apple M1 (j293) at EL1
 # on top of Watari EL2 (docs/design/watari-edk2-m1/, PLAN E1-E4).
 #
-# Usage: tools/build-edk2-m1.sh [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--spikbd] [--model <acpigen model>] [DEBUG|RELEASE]
+# Usage: tools/build-edk2-m1.sh [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--usbboot|--spikbd] [--model <acpigen model>] [DEBUG|RELEASE]
 #   (default)  production configuration: no UART of any kind, ACPI tables of acpigen model j293.
 #              Output: $WATARI_DATA/build-m1/WATARI_M1_EFI.fd
 #   --bench    QEMU bench configuration (-D WATARI_M1_BENCH_PL011=TRUE): serial and debug through
@@ -25,6 +25,11 @@
 #              With `wel2.usb=dma` (which only a G3 layer test build accepts) it sets the DART bypass, registers the xHCI (XhciDxe RUNS it) and reads
 #              a stick, read only: no UsbMassStorageDxe, no write opcode. In any other mode it touches nothing. Not together with the other test flags.
 #              Output name gets "-usbg3", separate WORKSPACE. A build WITHOUT the flag must contain none of the four (check 2).
+#   --usbboot  watari-usb G5 U-33, TEST BUILD ONLY: -D WATARI_M1_USBBOOT=TRUE adds WatariUsbDiskGuardDxe, WatariUsbMassStorageDxe (the guarded project copy of the
+#              mass-storage driver) and the library class WatariDiskClassifyLib. The stock UsbMassStorageDxe is in NO flavour (check 2 refuses it everywhere), and a build
+#              WITHOUT the flag must contain none of the three (tools/check-m1-usbboot.sh). The USB stack and bring-up drivers of G5-PRD FR-3 follow with U-34 and later.
+#              Not together with another test flag. Output name gets "-usbboot", separate WORKSPACE. Manifest: usbboot=1 here, usbboot=0 in EVERY other build (U-36 reads it);
+#              tools/m3a/build-m1-payload.sh refuses it without WATARI_M1_USBBOOT_OK=1.
 #   --spikbd   watari-spi-kbd K-7, TEST BUILD ONLY: -D WATARI_M1_SPIKBD=TRUE adds WatariSpiKbdSsdtDxe (edk2-apple/WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe), which installs the
 #              internal keyboard's SSDT at EndOfDxe when the /watari-spi-kbd node says poll or irq (and nothing otherwise). Not together with --usbprobe or --usbhost.
 #              Output name gets "-spikbd", separate WORKSPACE. A build WITHOUT the flag must not contain WatariSpiKbd* (check 2); a build WITH it must contain the driver.
@@ -63,6 +68,7 @@ RAMDISK=0
 USBPROBE=0
 USBHOST=0
 USBG3=0
+USBBOOT=0
 SPIKBD=0
 SPIKBD_G2=0
 SPIKBD_WORDS=0
@@ -76,18 +82,20 @@ while [ $# -gt 0 ]; do
         --usbprobe) USBPROBE=1 ;;
         --usbhost) USBHOST=1 ;;
         --usbg3) USBG3=1 ;;
+        --usbboot) USBBOOT=1 ;;
         --spikbd) SPIKBD=1 ;;
         --spikbd-g2) SPIKBD=1; SPIKBD_G2=1 ;;
         --spikbd-words) SPIKBD=1; SPIKBD_WORDS=1 ;;
         --model) MODEL="$2"; shift ;;
         DEBUG|RELEASE|NOOPT) TARGET="$1" ;;
-        *) echo "usage: $0 [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--usbg3|--spikbd [--spikbd-g2] [--spikbd-words]] [--model <name>] [DEBUG|RELEASE]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--usbg3|--usbboot|--spikbd [--spikbd-g2] [--spikbd-words]] [--model <name>] [DEBUG|RELEASE]" >&2; exit 2 ;;
     esac
     shift
 done
 if [ "$USBPROBE" = 1 ] && [ "$USBHOST" = 1 ]; then echo "ERROR: --usbprobe and --usbhost are mutually exclusive (one test firmware per gate)" >&2; exit 2; fi
 if [ "$USBG3" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ] || [ "$SPIKBD" = 1 ]; }; then echo "ERROR: --usbg3 cannot be combined with another test firmware flag (one test firmware per gate)" >&2; exit 2; fi
 if [ "$SPIKBD" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ]; }; then echo "ERROR: --spikbd cannot be combined with --usbprobe or --usbhost (one test firmware per gate)" >&2; exit 2; fi
+if [ "$USBBOOT" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ] || [ "$USBG3" = 1 ] || [ "$SPIKBD" = 1 ] || [ "$BENCH" = 1 ] || [ "$RAMDISK" = 1 ]; }; then echo "ERROR: --usbboot cannot be combined with another test flag, --bench or --ramdisk (one test firmware per gate)" >&2; exit 2; fi
 if [ "$SPIKBD_G2" = 1 ]; then
     # G2 writes to the enable pin and SPI3 with UNMEASURED rows: the clock rates must come from G1 (A5), never from this script.
     case "${WATARI_M1_SPIKBD_REFCLK_HZ:-}" in ''|*[!0-9]*|0) echo "ERROR: --spikbd-g2 needs WATARI_M1_SPIKBD_REFCLK_HZ=<decimal Hz, the G1 A5 reference clock>" >&2; exit 2 ;; esac
@@ -103,6 +111,7 @@ fi
 [ "$USBPROBE" = 1 ] && SUFFIX="${SUFFIX}-usbprobe"
 [ "$USBHOST" = 1 ] && SUFFIX="${SUFFIX}-usbhost"
 [ "$USBG3" = 1 ] && SUFFIX="${SUFFIX}-usbg3"
+[ "$USBBOOT" = 1 ] && SUFFIX="${SUFFIX}-usbboot"
 [ "$SPIKBD" = 1 ] && SUFFIX="${SUFFIX}-spikbd"
 [ "$SPIKBD_G2" = 1 ] && SUFFIX="${SUFFIX}-g2"
 [ "$SPIKBD_WORDS" = 1 ] && SUFFIX="${SUFFIX}-words"
@@ -164,6 +173,7 @@ fi
 [ "$USBPROBE" = 1 ] && DEFS+=(-D WATARI_M1_USBPROBE=TRUE)
 [ "$USBHOST" = 1 ] && DEFS+=(-D WATARI_M1_USBHOST=TRUE)
 [ "$USBG3" = 1 ] && DEFS+=(-D WATARI_M1_USB=TRUE)
+[ "$USBBOOT" = 1 ] && DEFS+=(-D WATARI_M1_USBBOOT=TRUE)
 [ "$SPIKBD" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD=TRUE)
 [ "$SPIKBD_G2" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD_G2=TRUE -D WATARI_M1_SPIKBD_REFCLK_HZ="$WATARI_M1_SPIKBD_REFCLK_HZ" -D WATARI_M1_SPIKBD_BUS_HZ="$WATARI_M1_SPIKBD_BUS_HZ")
 [ "$SPIKBD_WORDS" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD_WORDS_ALL=TRUE)
@@ -216,6 +226,11 @@ else
         echo "$BUILT" | grep -q "$m" || { echo "ERROR: --spikbd build does not contain $m" >&2; exit 1; }
     done
 fi
+# watari-usb G5 U-33: the guard, the guarded mass-storage driver and the disk classifier exist only in a --usbboot build, which must contain all three;
+# the stock UsbMassStorageDxe is in no flavour. Done by tools/check-m1-usbboot.sh (host-tested: tools/test-usbboot-flavour.sh), on the list BEFORE the
+# exact names are let through the unanchored `Usb` pattern below.
+"$HERE/check-m1-usbboot.sh" "$WORKSPACE/built-modules.txt" "$USBBOOT"
+if [ "$USBBOOT" = 1 ]; then BUILT="$(echo "$BUILT" | grep -vE '(^|/)(WatariUsbDiskGuardDxe|WatariUsbMassStorageDxe|WatariDiskClassifyLib)$' || true)"; fi
 if echo "$BUILT" | grep -E "$FORBID"; then
     echo "ERROR: forbidden module(s) listed above are part of this build (bench=$BENCH)" >&2
     exit 1
@@ -252,6 +267,7 @@ cp "$FD" "$DEST"
     echo "usbprobe=$USBPROBE"
     echo "usbhost=$USBHOST"
     echo "usbg3=$USBG3"
+    echo "usbboot=$USBBOOT"
     echo "spikbd=$SPIKBD"
     echo "spikbd_g2=$SPIKBD_G2"
     echo "spikbd_words=$SPIKBD_WORDS"

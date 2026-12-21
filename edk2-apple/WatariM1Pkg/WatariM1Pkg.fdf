@@ -153,6 +153,10 @@ READ_LOCK_STATUS   = TRUE
   INF MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf
   INF WatariM1Pkg/Drivers/WatariUsbRoReadDxe/WatariUsbRoReadDxe.inf
 !endif
+!if $(WATARI_M1_USBBOOT) == TRUE
+  INF WatariM1Pkg/Drivers/WatariUsbDiskGuardDxe/WatariUsbDiskGuardDxe.inf
+  INF WatariM1Pkg/Drivers/WatariUsbMassStorageDxe/WatariUsbMassStorageDxe.inf
+!endif
 !if $(WATARI_M1_SPIKBD) == TRUE
   INF WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe/WatariSpiKbdSsdtDxe.inf
   INF WatariM1Pkg/Drivers/WatariSpiKbdProbeDxe/WatariSpiKbdProbeDxe.inf
