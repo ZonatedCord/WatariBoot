@@ -45,6 +45,21 @@ WgcIdentEqual (
 
 /* ---- guard ---- */
 
+static void CopyIdent (WGC_IDENT *To, const WGC_IDENT *From)
+{
+  WDC_U32  I;
+
+  To->TotalLba = From->TotalLba;
+  To->PathLen  = From->PathLen;
+  for (I = 0; I < 16; I++) {
+    To->DiskGuid[I] = From->DiskGuid[I];
+  }
+
+  for (I = 0; I < WGC_PATH_MAX; I++) {
+    To->Path[I] = From->Path[I];
+  }
+}
+
 void WgcGuardInit (WGC_GUARD *G)
 {
   Clear (G, (WDC_U32)sizeof (*G));
@@ -159,7 +174,7 @@ void WgcGuardUnit (WGC_GUARD *G, WDC_U64 Key, WATARI_DISK_VERDICT Verdict, const
   if (D->UnitCount == 0) {
     D->UnitVerdict = Verdict;
     if (Verdict == DiskApproved && Ident != 0) {
-      D->UnitIdent = *Ident;
+      CopyIdent (&D->UnitIdent, Ident);
     } else if (Verdict == DiskApproved) {
       D->UnitVerdict = DiskUnreadable;   /* approved without an identity cannot be bound: refuse */
     }
@@ -244,7 +259,7 @@ WGC_STATE WgcGuardDecide (WGC_GUARD *G, int Settled)
   } else {
     G->State    = WgcApproved;
     G->Reason   = WgcrNone;
-    G->Approved = D->UnitIdent;
+    CopyIdent (&G->Approved, &D->UnitIdent);
   }
 
   return G->State;
