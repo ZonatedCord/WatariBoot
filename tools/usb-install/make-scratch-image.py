@@ -81,10 +81,10 @@ def header(my, alt, first, last, disk_guid, ent_lba, ecrc):
 
 def build(path, size_mib, data_mib, seed):
     if os.path.realpath(path).startswith("/dev/") or path.startswith("/dev/"):
-        raise SystemExit("refusing a /dev path: this tool writes regular files only")
+        raise ValueError("refusing a /dev path: this tool writes regular files only")
     scratch_mib = size_mib - 1 - data_mib - TAG_MIB - 1
     if data_mib < 1 or scratch_mib < 1:
-        raise SystemExit("size too small: need head 1 + data + tag 1 + scratch >= 1 + tail 1 MiB")
+        raise ValueError("size too small: need head 1 + data + tag 1 + scratch >= 1 + tail 1 MiB")
     total = size_mib * MIB // SECTOR
     d_start = 2048
     d_end = d_start + data_mib * MIB // SECTOR - 1
@@ -143,5 +143,13 @@ def main(argv):
     return 0
 
 
+def run(argv):
+    try:
+        return main(argv)
+    except (OSError, ValueError) as e:
+        print("make-scratch-image: %s" % e, file=sys.stderr)
+        return 1
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(run(sys.argv[1:]))

@@ -64,15 +64,41 @@ class Determinism(Base):
         self.assertNotEqual(sha(self.build("a.img")), sha(self.build("b.img", seed=0x57415242)))
 
     def test_refuses_dev_and_existing(self):
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(ValueError):
             mk.build("/dev/null", 8, 2, 1)
         p = self.build()
         with self.assertRaises(FileExistsError):
             mk.build(p, 8, 2, 1)
 
     def test_too_small(self):
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(ValueError):
             mk.build(os.path.join(self.d.name, "x.img"), 4, 2, 1)
+
+
+class Cli(Base):
+    def test_no_tracebacks(self):
+        import contextlib, io
+        p = self.build()
+        for argv in (["--check", os.path.join(self.d.name, "missing.img")],
+                     ["--check", "/dev/null"],
+                     ["--out", p],
+                     ["--out", "/dev/null"],
+                     ["--out", os.path.join(self.d.name, "s.img"), "--size", "3"]):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(mk.run(argv), 1, argv)
+            self.assertEqual(len(err.getvalue().strip().splitlines()), 1, argv)
+
+    def test_entry_array_overlap_unreadable(self):
+        p = self.build()
+        b = bytearray(rd(p))
+        struct.pack_into("<Q", b, S + 72, 40)       # entries LBA inside usable area
+        struct.pack_into("<I", b, S + 16, 0)
+        struct.pack_into("<I", b, S + 16, zlib.crc32(bytes(b[S:S + 92])))
+        q = os.path.join(self.d.name, "ov.img")
+        with open(q, "wb") as f:
+            f.write(b)
+        self.assertEqual(wtag.classify(q)[0], wtag.UNREADABLE)
 
 
 class Gpt(Base):

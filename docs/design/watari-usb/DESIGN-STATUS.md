@@ -100,3 +100,6 @@ Open for Marco: the coherency probe wants block 2048 of the stick filled with `0
 - Tag sector (4.1/4.2): ASCII `WATARI-TARGET 1 <uppercase GPT disk GUID>`, no newline, zeros to 512 bytes; the validator requires the whole sector to match, so every byte change is refused (`DiskUntagged`). Verdict order as in 4.1.
 - Disk and partition GUIDs: first 16 bytes of SHA-256 of `WATARI-U45 | seed | label`, version-4 bits set; types from the 4.1 table.
 - The four Windows type GUIDs remain [hypothesis] as in 4.1; unchanged here. Not done: the C classifier (U-32); a run against the real G3 bench (`run-usb-g3.sh` still uses `usb-g3-stick.py`).
+
+### U-45 review: checks for the C classifier (U-32)
+Beyond 4.1, the classifier should decide on (the Python reference `wtag.py` does not yet check the first four): tag partition size (1 MiB, [hypothesis]); unique partition GUIDs; protective MBR start LBA 1 and size fields; nonzero unused entries (a gap in the array); partitions inside `FirstUsable..LastUsable` and not overlapping (done in `wtag.py`); the entry array outside the usable area (done).

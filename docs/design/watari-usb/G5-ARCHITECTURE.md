@@ -187,7 +187,9 @@ Apple types (APFS, HFS+, Core Storage, Apple boot) are therefore refused. That c
 ### 4.2 Tag partition
 One partition of the Watari tag type, 1 MiB. First sector, ASCII, then zeros: `WATARI-TARGET 1 <GPT disk GUID>`. Written by the image builders, checked by `usb-write` and by the guard. It guards against mistakes, not against an attacker.
 
-The **scratch partition** (Watari scratch type, name `WATARI-SCRATCH`) has no file system. The write test may write only inside the LBA range of its GPT entry. The G3/G5a scratch image holds a tag partition, a basic-data partition filled with a seeded pattern (for the G3 raw reads) and a scratch partition of at least 1.5 GiB.
+The **scratch partition** (Watari scratch type, name `WATARI-SCRATCH`) has no file system. The write test may write only inside the LBA range of its GPT entry. The G3/G5a scratch image (`tools/usb-install/make-scratch-image.py`, U-45) holds a tag partition, a basic-data partition filled with a seeded pattern (for the G3 raw reads) and a scratch partition of at least 1.5 GiB.
+
+**Order in the G3/G5a image (U-45):** the data partition comes first and starts at LBA 2048, then the tag partition, then the scratch partition. The G3 reader probes LBA 2048 for a block of `0x55` (`PATTERN_LBA` in `edk2-apple/WatariM1Pkg/Drivers/WatariUsbRoReadDxe/WatariUsbRoReadDxe.c`) [verified: that file, line 60], so the first partition must start there. The tag is found **by its type GUID, not by position**: the guard must not depend on partition order. The image's bytes differ from the bench stick of `tools/m1bench/usb-g3-stick.py`: there the stream starts at byte 0 and block 0 is not a real MBR; here block 0 is a protective MBR and the pattern stream starts at LBA 2048 [verified: both tools]. Hashes of the two are therefore not comparable.
 
 ### 4.3 `usb-write` refusal rules
 The image is first copied to the **internal storage of the writing Mac**, and the data disk "Arthur Fonzarelli" is ejected before writing; otherwise the one-external-disk rule below refuses (images are built on Arthur). The copy is deleted afterwards and never enters the repository.

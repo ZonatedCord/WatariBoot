@@ -76,6 +76,8 @@ def _load_copy(f, hdr_lba):
         return None
     size = h["n"] * ENTRY_SIZE
     nsec = (size + SECTOR - 1) // SECTOR
+    if h["ent_lba"] < 2 or not (h["ent_lba"] + nsec <= h["first"] or h["ent_lba"] > h["last"]):
+        return None      # entry array overlaps the usable partition area
     try:
         ents = _read(f, h["ent_lba"], nsec)[:size]
     except ValueError:
@@ -134,7 +136,7 @@ def classify(path):
     with open(path, "rb") as f:
         try:
             hdr, ents = read_gpt(f, size // SECTOR)
-        except ValueError as e:
+        except (ValueError, OSError) as e:
             return UNREADABLE, str(e)
         if not ents:
             return UNTAGGED, "zero partitions"
@@ -145,7 +147,10 @@ def classify(path):
         if len(tags) != 1:
             return UNTAGGED, "%d tag partitions" % len(tags)
         t = tags[0]
-        sec = _read(f, t["start"])
+        try:
+            sec = _read(f, t["start"])
+        except (ValueError, OSError) as e:
+            return UNREADABLE, str(e)
         if not tag_ok(sec, guid_text(hdr["guid"])):
             return UNTAGGED, "tag line wrong or names another disk"
     return APPROVED, "ok"
