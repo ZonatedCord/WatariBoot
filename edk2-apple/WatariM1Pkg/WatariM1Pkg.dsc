@@ -105,6 +105,10 @@
   # No jump tables in SEC modules, so that the PE/COFF self-relocation code itself is
   # guaranteed to be position independent.
   GCC:*_*_*_CC_FLAGS = -fno-jump-tables
+!if $(WATARI_M1_USBBOOT) == TRUE
+  # watari-usb U-34: WatariM1BootManagerLib's boot-source policy (WatariBootSource.c) is compiled only with this define.
+  GCC:*_*_*_CC_FLAGS = -DWATARI_M1_USBBOOT=1
+!endif
 !if $(WATARI_M1_USB) == TRUE
   # watari-usb G3 test build: WatariM1BootManagerLib calls the G3 read after ConnectAll.
   GCC:*_*_*_CC_FLAGS = -DWATARI_M1_USB_G3=1
