@@ -29,7 +29,7 @@ What **can** be done today, with no device: sections 3 and 4 (build the scratch 
 ## 2. Rules for the whole day
 1. **Backup first (absolute, `CLAUDE.md`).** Time Machine finished today, confirmed by Marco in chat, before any step. Nothing is downloaded or installed on any Mac. Ask: *"Marco, conferma che il backup Time Machine di oggi e' completato e verificato. Senza il tuo si', non parte niente."*
 2. **Marco's written go of the day** naming G5a or G5b, and **a separate go for each jump and each disk write.** A go from another day does not carry over. Marco is present at every step.
-3. **Which disks.** The M1 gets exactly **one** USB disk, attached **before** boot and never unplugged while the machine runs [verified: G5-PRD standing rules]. It is a **disposable** stick or SSD, never the data disk "Arthur Fonzarelli", never a Time Machine or APFS disk (R5-1, R5-2). Windows may write to it, and an unclean stop may damage NTFS (R5-14): treat the whole disk as lost every time.
+3. **Which disks.** The M1 gets exactly **one** USB disk, attached **before** boot and never unplugged while the machine runs, **with one sole exception: G5b step 3** (unplug and replug after the held restart, before the re-push, only with Marco's go) [verified: G5-PRD standing rules]. It is a **disposable** stick or SSD, never the data disk "Arthur Fonzarelli", never a Time Machine or APFS disk (R5-1, R5-2). Windows may write to it, and an unclean stop may damage NTFS (R5-14): treat the whole disk as lost every time.
 4. **One change per power cycle.** After any hang, reset or `FATAL`: photograph, power off (hold about 10 s), boot macOS once, then repeat the read-only G1 of the controller (`m3a-day6.md` step 2) before anything else. **No retry of a failed step the same day.**
 5. **BOT-only device first** (a stick or an enclosure that does not use UAS) to remove one variable [verified: G5-ARCHITECTURE 2.4]. A low-power device or a self-powered SSD: no current is negotiated by us [hypothesis].
 6. Photos and videos: the rules of `m3a-day6.md` section 0b apply unchanged (one folder on the host, name with the time, list and hash before any power-off). Step names: `g5a`, `g5b`.
@@ -77,6 +77,7 @@ Replace `<N>` by hand, and **look again at every replug** (numbers change). Read
 
 **Step 5.2: dry run (read-only).**
 ```sh
+# DRY RUN ONLY: never add --write here
 python3 -I tools/usb-install/write-image.py "$WATARI_DATA/usb-g5/scratch.img" /dev/rdisk<N>
 ```
 (The path form is `/dev/diskN` or `/dev/rdiskN`; the tool reads through the `rdisk` node. Reading a raw device may need `sudo` [hypothesis]; the tool is still a dry run.) Without `--write` it only reads the target and prints, in this order [verified: `write-image.py`]:
@@ -89,15 +90,17 @@ python3 -I tools/usb-install/write-image.py "$WATARI_DATA/usb-g5/scratch.img" /d
 **Step 5.4: eject** the target (`diskutil eject` on the target, by hand), delete the image copy from the writing Mac, plug the stick into the M1's dock/port **before** the boot. If macOS on the M1 says the disk is not readable at that boot, choose **Ignore**, never Initialize [as `m3a-day6.md` 4b].
 
 ## 6. G5a: write proof on the tagged scratch stick -- blocked until U-34, U-35, U-38 and the bundler change
-Prerequisites: G2, G3 and G4 passed on the M1 on earlier days with Marco's yes, the DMA type and `_CCA`/`_CID` decided (U-50); Q5-7 and Q5-10 answered; sections 2 to 5 done; a **fresh power cycle** (power off, macOS once, m1n1 again).
+Prerequisites: G2, G3 and G4 passed on the M1 on earlier days with Marco's yes, the DMA type and `_CCA`/`_CID` decided (U-50); Q5-7 and Q5-10 answered (**if Marco answers Q5-10 that G5a comes before G4, the prerequisites change: G4 drops out of this list and G5a runs right after G3; record his answer**); sections 2 to 5 done; a **fresh power cycle** (power off, macOS once, m1n1 again).
 
-Read-only preparation on the host (these send nothing):
+**Copy the bundle to the host first:** `bundle/` of `$WATARI_DATA/m3a-payload-g5` goes (AirDrop or stick) to `$HOSTDIR/work/m3a-payload-g5` (as `m3a-day6.md` section 0.4), then `shasum -a 256 -c SHA256SUMS` again there.
+
+Read-only preparation on the host (the dry run sends nothing; the D0 preview reads PMGR power state read-only over the proxy and is covered by Marco's go of the day):
 ```sh
 cd "$HOSTDIR/work/m3a-payload-g5"
 grep -E '^(usbboot|commit|dirty|fd_sha256)=' WATARI_M1_EFI.fd.build.txt      # usbboot=1, dirty=0
 shasum -a 256 -c SHA256SUMS
 python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb dma --gate G5 --usb-ctl <N> --dry-run --args wel2.hold=1 | grep -E 'boot arguments|USB power'
-python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --fb band --usb dma --gate G5 --usb-ctl <N> --m1n1 "$HOSTDIR/work/m1n1-main"      # preview, never jumps
+python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --fb band --usb dma --gate G5 --usb-ctl <N> --args wel2.hold=1 --m1n1 "$HOSTDIR/work/m1n1-main"      # preview, never jumps
 ```
 - `--usb dma --gate G5` needs a bundle whose layer is the test build **and** a firmware manifest with exactly one line `usbboot=1`; otherwise the loader exits 2 before anything is sent [verified: `tools/m3a/README.md`]. `--usb-ctl` is 0 or 1: the controller whose port holds the disk and is **not** the proxy-cable port, chosen from the G1 table and the physical cable, never from the loader's PASS (as G1b). Never type a `wel2.usb*` token by hand (refused).
 - Dry run expected: `boot arguments: "... wel2.usb=dma wel2.usb.gate=G5 wel2.usb.ctl=<N> wel2.usb.powered=0x7 wel2.hold=1"` [verified in form: README; exact line **[check]** at run]. D0 reads the PMGR power state of the blocks and exits 2 before sending anything if one is not ACTIVE.
@@ -105,7 +108,7 @@ python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --fb band --usb dma --g
 
 What the screen must show, in order (the test driver and the guard lines are defined by U-32/U-38; the lines here are the design's, exact text **[check]**): the guard line `USB: disk approved` (any other verdict, or `USB: disk REFUSED (<reason>)`, is a stop: no SSDT, no writes), the DART verdict `can-set-bypass` or `already-bypass`, the write of a 1 GiB seeded pattern **without** cache maintenance and then **with** it, `USB: ... ok` per step, then the hold. Photograph the whole block several times during the hold (at least four sharp photos).
 
-Then, **power off fully** (the bypass stays set until power off [hypothesis]), eject nothing while it runs, move the stick to a Mac and compare the SHA-256 of the written region with the expected one. **The Mac-side read command is not given here: blocked until U-38 provides the reviewed recipe** (no `dd` appears in this file). Pass: equal SHA-256, three runs, repeated twice after power cycles [G5-TEST-STRATEGY G5a-2, G5a-3]. Result lines to record: verdict, both patterns (without/with cache maintenance), DART `ERROR` pre/post.
+Then, **power off fully** (the bypass stays set until power off [hypothesis]), eject nothing while it runs, move the stick to a Mac and compare the SHA-256 of the written region with the expected one. **The Mac-side read command is not given here: blocked until U-38 provides the reviewed recipe** (no `dd` appears in this file). Pass: equal SHA-256 in **three runs in total** (the first, then two repeats, each after a full power cycle) [G5-TEST-STRATEGY G5a-2, G5a-3]. Result lines to record: verdict, both patterns (without/with cache maintenance), DART `ERROR` pre/post.
 
 **Abort (G5a):** a guard line other than approved; DART `ERROR` set; checksum differs; SoC reset; a layer `FATAL`, `LAYER CRC BAD`, permission fault or `unhandled guest data abort`; the screen frozen. Photograph, **power off at once** (hold about 10 s), no retry today, no G5b [verified: G5-PRD gate table]. A mismatch means: the stick is not trusted, repeat G3 reads (G3 first, as `m3a-day6.md` 4b) before anything else.
 
@@ -125,6 +128,8 @@ Photograph every screen (bugcheck codes, lock screen, the panel at the hold). Th
 **Abort and next action (G5b):** hold the power button; take the disk to the bench and inspect **a copy**; **change one thing per attempt** [verified: G5-PRD]. A foreign disk ever approved, a checksum mismatch at G5a, or two unexplained SoC resets stop the whole G5 line [verified: G5-RISKS 6].
 
 ## 8. Abort rules (summary, all steps)
+- **Wrong or extra disk on the M1 side, or a guard approval of a disk Marco did not intend:** power off at once, unplug, do not boot, record model and size (R5-2); the G5 line stops until Marco decides.
+- **Time limit for G5a:** 15 minutes without progress on the panel (as G5b); then photograph and power off. **If m1n1 or the proxy is lost mid-run** (no reply, device gone): do not retry the loader; photograph the panel, power off (about 10 s), boot macOS once, G1 again before anything else.
 - Stop at the first failed item. Any hang, reset, `FATAL`, `LAYER CRC BAD`, DART `ERROR`, guard line other than approved, or freeze: photograph, power off (about 10 s), no retry the same day, G1 again before anything else.
 - `NOT HALTED` on a stop line, or the screen frozen while a disk is attached: **power off at once**, do not wait for the reset (stray DMA, R5-6).
 - Nothing on the day may download or install; no command that erases or writes a disk is run by an agent.
