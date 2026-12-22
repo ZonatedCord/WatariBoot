@@ -80,7 +80,7 @@ run_qemu() {
 
     ARGS="wel2.usb=dma wel2.usb.gate=G5 wel2.usb.ctl=0 wel2.usb.powered=0x7"
     DISKS=(good); EXTRA=(); STUBDEF=""; BOOTPATH="EFI/BOOT/BOOTAA64.EFI"; RD=""
-    DONE_RE="Watari EL2: halted|G5STUB EBS done|halting"
+    DONE_RE="Watari EL2: halted|G5STUB EBS done|halting|ASSERT \\[BdsDxe\\] BmBoot"
     case "$CASE" in
         g5-bootmgfw)    BOOTPATH="EFI/Microsoft/Boot/bootmgfw.efi" ;;
         g5-ebs)         STUBDEF="-DG5_EBS" ;;
@@ -225,7 +225,10 @@ ndisks() { grep -c . "$RUN/disks.sha.before"; }
 [ -n "$(counter usbcmd_writes)" ] || verdict FAIL "no 'WM1-DWC3 xhci_reads=' counter line in qemu.err"
 has "unhandled guest data abort" && verdict FAIL "a guest abort"
 forbid "Watari EL2: FATAL"
-forbid "ASSERT "
+# g5-toolate only: pulling the boot disk while EDK2 loads from it can end in this stock ASSERT (a halt); any other ASSERT fails
+STOCK_ASSERT='ASSERT [BdsDxe] BmBoot.c('
+[ "$CASE" = g5-toolate ] && grep -aF 'ASSERT ' "$LOG" | grep -qvF -- "$STOCK_ASSERT" && verdict FAIL "another ASSERT: $(grep -aF 'ASSERT ' "$LOG" | head -1)"
+[ "$CASE" = g5-toolate ] || forbid "ASSERT "
 forbid "Synchronous Exception"
 grep -qx 'timed_out=0' "$RUN/meta.txt" || verdict FAIL "timed out (last: $(tail -1 "$LOG"))"
 # QEMU ends by the stand-in's reset (-no-reboot) or by our SIGTERM: status 0 both ways; anything else is a crash or a kill -9
@@ -291,14 +294,18 @@ case "$CASE" in
         need "USB: disk approved"
         need "BOOT: no RAM disk, source approved USB disk"
         grep -aqi 'error' "$RUN/qemu.out" && verdict FAIL "monitor error: $(grep -ai error "$RUN/qemu.out" | head -1)"
-        before "USB: disk approved" "device disconnected event"
-        [ "$(grep -ac 'UsbMassGuardClassify: ' "$LOG")" -ge 2 ] || verdict FAIL "the second disk was never enumerated and classified: nothing shown"
+        last() { grep -anF -- "$1" "$LOG" | tail -1 | cut -d: -f1; }
+        D="$(lineof "source approved USB disk")"; N="$(last "UsbEnumeratePort: new device connected")"; C="$(last "UsbMassGuardClassify: ")"
+        [ -n "$D" ] && [ -n "$N" ] && [ -n "$C" ] && [ "$N" -gt "$D" ] && [ "$C" -gt "$N" ] ||
+            verdict FAIL "the second disk was not enumerated and classified after the decision: nothing shown"
         forbid "SECOND-DISK"
         [ "$(ndisks)" = 2 ] || verdict FAIL "expected two disk files"
         has_read || verdict FAIL "no READ(10): $(ops)"
         read_only; unchanged
         if has "G5STUB BOOTED source=usb"; then O="the first disk's stand-in, already loading, ran"
-        else need "BOOT: the approved USB disk failed to boot; no fallback"; O="halted: the approved disk was gone"; fi
+        elif has "BOOT: the approved USB disk failed to boot; no fallback"; then O="halted: the approved disk was gone"
+        elif has "$STOCK_ASSERT"; then O="halted in a stock EDK2 ASSERT (BmBoot.c): the approved disk was pulled during the load"
+        else verdict FAIL "no outcome line"; fi
         verdict PASS "swap after the decision: $O; the second disk was classified, never booted, no write opcode, both disks byte-identical" ;;
     g5-apfs|g5-ntfs|g5-badprimary|g5-badbackup|g5-twodisks|g5-twoluns|g5-nodisk)
         need "USB: bypass set, xhci registered Success"
