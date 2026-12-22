@@ -9,6 +9,8 @@
 #     host-ok       HF-63=usb2-hs: expects "USB: dwc3 host ok", the lines "USB: dwc3 gfladj=... sbus0=... sbus1=..." and "USB: dwc3 u2=... u3=...",
 #                   HCH=1, a port line with CCS=1, usbcmd_writes=0 and rs_set=0, no USBCMD-WRITE line, and only the three allowed DWC3 writes
 #                   (DCTL 0xc704, GCTL 0xc110, GUSB2PHYCFG 0xc200) in the write log
+#     host-late     F-56: no device at host init; `device_add usb-mouse` through the monitor during the hold: expects first PORTSC without CCS,
+#                   then a port line "change@<ms>ms" and "CCS=1 ... ccs-seen=1", same write checks as host-ok
 #     reset-stuck   HF-55=core-reset-stuck (DCTL.CSFTRST never clears): expects "timeout dwc3-reset dctl=<v>" and usbcmd_writes=0
 #     bad-id        HF-51=unsupported-id: expects "FAIL unsupported" and dwc3_writes=0 (nothing written)
 #     refuse-dma    wel2.usb=dma: the layer refuses at boot (FATAL ... G3), no USB line
@@ -41,7 +43,7 @@ if [ -z "${WM1_CLEAN:-}" ]; then
     exec env -i "${PASS[@]}" bash "$0" "$@"
 fi
 
-CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,19p "$0"; exit 2; }
+CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,21p "$0"; exit 2; }
 shift
 LAYER_BIN=""; TMO=""; SHOT=""
 while [ $# -gt 0 ]; do
@@ -56,7 +58,7 @@ done
 
 if [ "$CASE" = all ]; then
     RC=0
-    for c in host-ok reset-stuck bad-id refuse-dma host-nogate; do
+    for c in host-ok host-late reset-stuck bad-id refuse-dma host-nogate; do
         bash "$0" "$c" ${LAYER_BIN:+--layer "$LAYER_BIN"} ${TMO:+--timeout "$TMO"} ${SHOT:+--$([ "$SHOT" = 1 ] && echo shot || echo noshot)} || RC=1
     done
     [ "$RC" = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
@@ -71,6 +73,7 @@ HOSTARGS="wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=0 wel2.usb.powered=0x7"
 VAR=""; ARGS="$HOSTARGS"; JUDGE=""
 case "$CASE" in
     host-ok)     VAR="HF-63=usb2-hs"; JUDGE=hostok ;;
+    host-late)   VAR="HF-63=none"; JUDGE=hostlate ;;
     reset-stuck) VAR="HF-55=core-reset-stuck"; JUDGE=stuck ;;
     bad-id)      VAR="HF-51=unsupported-id"; JUDGE=badid ;;
     refuse-dma)  ARGS="wel2.usb=dma wel2.usb.powered=0x7"; JUDGE=fatal:G3 ;;
@@ -79,6 +82,7 @@ case "$CASE" in
 esac
 TMO=${TMO:-900}
 [ -z "$SHOT" ] && { [ "$CASE" = host-ok ] && SHOT=1 || SHOT=0; }
+[ "$CASE" = host-late ] && SHOT=1      # it needs the monitor (hot add)
 FBARG="wel2.fb=layer"; FBDTB=(); MONOPT=(-monitor none); SOCK=""
 VERDICT_RE="Watari EL2: halted|USB: dwc3 host ok|USB: dwc3 host FAIL"
 if [ "$SHOT" = 1 ]; then
@@ -134,6 +138,11 @@ for i in $(seq 1 $(( TMO * 10 ))); do
         # the layer halts after a FATAL; the host driver prints its verdict and EDK2 would boot on: stop once the verdict (or the halt) is in the log
         if [ "$SHOT" = 1 ] && [ "$SHOTDONE" = 0 ] && grep -qaF "USB: host init done, holding" "$RUN/uart.txt" 2>/dev/null; then
             sleep 2   # the block is painted before the hold line; give the panel a moment anyway
+            if [ "$CASE" = host-late ]; then
+                /usr/bin/python3 -I "$HERE/qmon.py" "$SOCK" "device_add usb-mouse" "info usb" >"$RUN/monitor.log" 2>&1
+                for _ in $(seq 1 30); do grep -qaF "change@" "$RUN/uart.txt" && break; sleep 0.5; done
+                sleep 3
+            fi
             U() { tr -d '\r' <"$RUN/uart.txt"; }
             FB=$(U | sed -n 's/^Watari EL2: framebuffer at \(0x[0-9a-fA-F]*\).*/\1/p' | head -1)
             FW=$(U | sed -n 's/^Watari EL2:   width  = \([0-9]*\).*/\1/p' | head -1)
@@ -167,6 +176,12 @@ tr -d '\r' <"$RUN/uart.txt" >"$RUN/uart.tmp" && mv "$RUN/uart.tmp" "$RUN/uart.tx
 LOG="$RUN/uart.txt"; ERR="$RUN/qemu.err"
 
 verdict() { echo "CASE $CASE $1 $2"; echo "run: $RUN"; [ "$1" = PASS ]; exit $(( $? )); }
+dwc3_offsets_ok() {
+    local bad
+    bad="$(grep -a '^WM1-DWC3 W off=' "$ERR" | sed -n 's/^WM1-DWC3 W off=0x\([0-9a-fA-F]*\) .*/\1/p' | tr 'A-F' 'a-f' | sort -u | grep -vxE '(0)*c704|(0)*c110|(0)*c200' | tr '\n' ' ')"
+    [ -z "$bad" ] || verdict FAIL "writes at offsets other than 0xc704, 0xc110, 0xc200: $bad"
+    grep -aq '^WM1-DWC3 W off=0x' "$ERR" || verdict FAIL "no write log line in qemu.err (wm1-trace)"
+}
 has() { grep -aqF -- "$1" "$LOG"; }
 hasre() { grep -aqE -- "$1" "$LOG"; }
 # value of a counter of the model's exit line (WM1-DWC3 xhci_reads=... usbcmd_writes=N ...); empty when the line is missing
@@ -191,13 +206,21 @@ case "$JUDGE" in
         hasre "USB: dwc3 gfladj=[^ ]+ sbus0=[^ ]+ sbus1=[^ ]+" || verdict FAIL "no 'USB: dwc3 gfladj=... sbus0=... sbus1=...' line"
         hasre "USB: dwc3 u2=[^ ]+ u3=[^ ]+" || verdict FAIL "no 'USB: dwc3 u2=... u3=...' line"
         has "HCH=1" || verdict FAIL "no 'HCH=1' in the xhci line"
-        hasre "port[0-9]+ portsc=[0-9a-fA-Fx]+ CCS=1" || verdict FAIL "no port line with CCS=1 (HF-63=usb2-hs should show a device)"
+        hasre "port[0-9]+ CCS=1" || verdict FAIL "no port line with CCS=1 (HF-63=usb2-hs should show a device)"
         has "FAIL" && verdict FAIL "a FAIL line: $(grep -aF 'FAIL' "$LOG" | head -1)"
-        BAD="$(grep -a '^WM1-DWC3 W off=' "$ERR" | sed -n 's/^WM1-DWC3 W off=0x\([0-9a-fA-F]*\) .*/\1/p' | tr 'A-F' 'a-f' | sort -u | grep -vxE '(0)*c704|(0)*c110|(0)*c200' | tr '\n' ' ')"
-        [ -z "$BAD" ] || verdict FAIL "writes at offsets other than 0xc704, 0xc110, 0xc200: $BAD"
-        grep -aq '^WM1-DWC3 W off=0x' "$ERR" || verdict FAIL "no write log line in qemu.err (wm1-trace)"
+        dwc3_offsets_ok
         [ "$SHOT" = 1 ] && { [ -s "$RUN/screen-hold.png" ] || verdict FAIL "no screenshot (see $RUN/shot.log)"; }
         verdict PASS "host ok, HCH=1, CCS=1 on a port, usbcmd_writes=0, rs_set=0, DWC3 writes only at c704/c110/c200 (dwc3_writes=$(counter dwc3_writes), core_resets=$(counter core_resets), phy_resets=$(counter phy_resets))" ;;
+    hostlate)
+        common
+        has "USB: dwc3 host ok" || verdict FAIL "no 'USB: dwc3 host ok' line (see $LOG)"
+        hasre "port[0-9]+ usb2 first=[0-9a-f]{8} latest=[0-9a-f]{8} no change" || verdict FAIL "no first 'usb2 ... no change' line"
+        hasre "port[0-9]+ usb2 first=[0-9a-f]{8} latest=[0-9a-f]{8} change@[0-9]+ms" || verdict FAIL "the hot-added device was not reported (see $RUN/monitor.log)"
+        hasre "port[0-9]+ CCS=1 .*ccs-seen=1" || verdict FAIL "no 'CCS=1 ... ccs-seen=1' line"
+        has "FAIL" && verdict FAIL "a FAIL line: $(grep -aF 'FAIL' "$LOG" | head -1)"
+        dwc3_offsets_ok
+        [ -s "$RUN/screen-hold.png" ] || verdict FAIL "no screenshot (see $RUN/shot.log)"
+        verdict PASS "late connect seen: $(grep -aE 'change@[0-9]+ms' "$LOG" | head -1 | sed 's/^.*USB: //')" ;;
     stuck)
         common
         has "timeout dwc3-reset dctl=" || verdict FAIL "no 'timeout dwc3-reset dctl=' line (see $LOG)"
