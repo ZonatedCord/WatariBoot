@@ -8,9 +8,9 @@ Written 2026-12-22 after day 6 (`docs/sessions/2026-12-22-marco-01.md`). **Statu
 ## Decisions for Marco
 | # | Question | Recommendation |
 |---|---|---|
-| D-1 | May we read the USB-C power controller (CD3217) over I2C from m1n1? It is a bus transaction: it writes the I2C controller and the register address. Today `docs/design/watari-usb/PRD.md` and `tools/m3a/README.md` forbid it | **Decided yes 2026-12-22: ADR and tool** (`docs/adr/draft-usb-port-reads.md`, `tools/m3a/usbport.py`); running it needs a yes that day, before every run |
+| D-1 | May we read the USB-C power controller (CD3217) over I2C from m1n1? It is a bus transaction: it writes the I2C controller and the register address. `docs/design/watari-usb/PRD.md` and `tools/m3a/README.md` forbade it until the ADR | **Decided yes 2026-12-22: ADR and tool** (`docs/adr/draft-usb-port-reads.md`, `tools/m3a/usbport.py`); running it needs a yes that day, before every run |
 | D-2 | Q-2: may the layer open the USB2 PHY window to the G2 test driver, with writes? | Decide after the reads of part B step 5; ADR drafted: `docs/adr/draft-usb2-phy-host-window.md` (recommends not opening the window yet) |
-| D-3 | Keyboard: run the 13-word read (`day6b-spikbd-g1b-words`)? | Yes. It writes nothing and gives the clock divider. Day-7 bundle: `day7-spikbd-g1b-words` |
+| D-3 | Keyboard: run the 13-word read (`day7-spikbd-g1b-words`)? | Yes. It writes nothing and gives the clock divider |
 | D-4 | Keyboard G2 (first writes to SPI3 and the enable pin)? | **Marco's decision, not taken.** Possible on day 7 as the last step, only if the 13 words match `re/m3a-spikbd-measurements.md` and every precondition of `m3a-spikbd-g2.md` holds. Main risk: a wrong pin offset drives another pin (R-6) |
 
 ## Part A: before the day, no M1 needed

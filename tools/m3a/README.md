@@ -16,13 +16,20 @@ None of them imports `m1n1.setup` (it writes the PMU). Results: `re/m3a-ehw0-mea
 | `build-m1-payload.sh`, `watari-load.py`, `test_watari_load.py`, `j293-minimal.dts` | day-2 bundle (layer, guest, minimal DTB, loader, `fdt_m1_dump` source, SHA256SUMS), the host loader (rungs L0-L5, `--dry-run`), its fake-proxy test (`python3 -I tools/m3a/test_watari_load.py`); see `README-m1-payload.md` | RAM only: DTB, images, m1n1's FDT copy; the jump rungs leave m1n1 |
 | `ehw3.py`, `test_ehw3.py` | G1 USB/DART read-only measurement of one controller (`--ctl 0` or `1`), per-block ADT power guards, DART verdict, `--dry-run`; see the section below | none (proxy wrapper whose write methods raise) |
 | `colour_gate.py`, `test_colour_gate.py` | automatic colour gate (F-44): `shot-NNNN.png` against an 8-bit reference, PASS/FAIL + JSON, exit 1 on FAIL; see the section below | none (reads two PNG files) |
+| `usbport.py`, `test_usbport.py` | state of one USB-C port: USB2 PHY and pipehandler words, with `--cd3217` also CD3217 status; see the section below; each run needs Marco's yes | none by default; with `--cd3217` the I2C0 controller (volatile) |
+| `ehw2.py`, `test_ehw2.py` | E-HW2 read-only inventory of the state the firmware leaves (PMGR, ASC, SART, DART, DWC3); USB2 PHY only with `--phy` | none |
+| `ehw4.py`, `test_ehw4.py` | internal keyboard read-only measurement (gate G1); see the section below | none |
+| `usb_power.py`, `test_usb_power.py` | read-only PMGR power check the loader runs before `--usb` | none |
+| `spi_power.py` | read-only PMGR power check the loader runs before `--spi` | none |
+| `make-stub-wim.py` | host only: writes the empty stub `install.wim` used by `build-winram-image.sh --setup-media` | none (host file) |
 | `demo/scimmietta.py` | screen demo of 2026-11-10: dancing monkey in a nappy eating bananas | framebuffer RAM |
 
 ## `build-winram-image.sh`: WinPE/Setup disk image for the RAM-disk boot (T22/T23)
 
 Builds a raw disk image from the Windows 11 ARM64 ISO for the "Windows from RAM" path (no storage driver on the M1: EDK2 holds the image in RAM). Host-only, macOS built-ins (`hdiutil`, `diskutil`, `newfs_msdos`, `cp`, `shasum`); the ISO is attached read-only and only copied, never analysed.
 
-- Contents: `efi\`, `boot\`, `bootmgfw.efi`, `bootmgr.efi` and `sources\boot.wim` only (no `install.wim`/`install.esd`, no other `sources\` files, no `setup.exe`/`support\`).
+- Contents by default: `efi\`, `boot\`, `bootmgfw.efi`, `bootmgr.efi` and `sources\boot.wim` only (no `install.wim`/`install.esd`, no other `sources\` files, no `setup.exe`/`support\`). `--setup-media` (below) adds `sources\SetupHost.exe` and a stub `sources\install.wim`.
+- `winpe-answer/autounattend.xml`: answer file tried in QEMU only, not part of the built image (`re/driver-page-tests.md`).
 - Layouts: `--gpt` (default; GPT, one FAT32 partition typed as EFI System Partition), `--mbr` (MBR + one FAT32 partition), `--superfloppy` (FAT32 directly on the disk, no partition table).
 - Options: `--iso PATH`, `--out PATH` (default `$WATARI_DATA/winram/winram.img`; any path inside the repo is refused), `--force` (overwrite; otherwise an existing output is an error), `--verify-only`.
 - `--setup-media` (off by default, GPT only): Windows Setup passes the "load driver" page (`re/driver-page-tests.md`, 2026-12-22): basic-data partition type, `sources\\SetupHost.exe` from the ISO, stub `sources\\install.wim` (`make-stub-wim.py`). Pass it with `--verify-only` too.
@@ -77,7 +84,7 @@ python3 -I ehw3.py --ctl 1 --dry-run
 PATH="$HOSTDIR/venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" PYTHONPATH="$HOSTDIR/work/m1n1-main/proxyclient" python3 ehw3.py --ctl 1 --out "$HOSTDIR/work/photos/ehw3-ctl1.json" 2>&1 | tee "$HOSTDIR/work/photos/ehw3-ctl1.txt"
 echo "exit=${pipestatus[1]}"      # zsh; in bash: set -o pipefail first, then echo $?
 ```
-Run `--ctl 1` **first**, then `--ctl 0` (the same block with `ctl0` in the file names; the controller carrying the proxy cable is not known yet [hypothesis: ctl0]; if it is in use by m1n1, its values are the live device-mode state; the reads are still plain reads). After exit 3 (a faulting read) or a hang: stop, power-cycle into m1n1 (section 4), do not repeat the same read. **The `.txt` is the primary record**; the JSON is written only after exit 0 or 2 (never after exit 1, exit 3 or an exception). The stderr trail (`[read] <address> <register>`) is inside the `.txt` because of `2>&1`: after a hang its last line is the register read last. Show Marco the `.txt`, never the device name.
+Run `--ctl 1` **first**, then `--ctl 0` (the same block with `ctl0` in the file names; on day 6 the proxy cable was on controller 0 [verified: read from m1n1, `docs/sessions/2026-12-22-marco-01.md`], still check each time; if it is in use by m1n1, its values are the live device-mode state; the reads are still plain reads). After exit 3 (a faulting read) or a hang: stop, power-cycle into m1n1 (section 4), do not repeat the same read. **The `.txt` is the primary record**; the JSON is written only after exit 0 or 2 (never after exit 1, exit 3 or an exception). The stderr trail (`[read] <address> <register>`) is inside the `.txt` because of `2>&1`: after a hang its last line is the register read last. Show Marco the `.txt`, never the device name.
 
 ## `ehw2.py --phy`
 

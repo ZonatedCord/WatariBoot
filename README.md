@@ -7,7 +7,7 @@
 > **Watari Boot: Native Windows on Apple Silicon**: an open research project to dual-boot Windows 11 ARM64 on Apple Silicon Macs, starting from the M1.
 
 > [!WARNING]
-> **Not usable yet.** Watari Boot is an early-stage research project. On a real M1, Windows now starts on top of our layer and reaches the first page of Windows Setup with the right colours (2026-12-11), but with no keyboard or storage yet. Those runs need a second Mac connected over USB as a debug host, and the runs themselves write nothing to the M1's disk (they load into RAM; a one-time Asahi installer step on 2026-11-10 created a small m1n1 partition on the test Mac, see [F-29](docs/FAILURES.md)). Everything you can try yourself runs in **QEMU** on a Mac and never touches your Mac's disk or boot configuration. Do not expect a usable Windows install on Apple Silicon from this repository today.
+> **Not usable yet.** Watari Boot is an early-stage research project. On a real M1, Windows now starts on top of our layer and reaches the first page of Windows Setup (first on 2026-11-24, with the right colours since 2026-12-11), but with no keyboard or storage yet. Those runs need a second Mac connected over USB as a debug host, and the runs themselves write nothing to the M1's disk (they load into RAM; a one-time Asahi installer step on 2026-11-10 created a small m1n1 partition on the test Mac, see [F-29](docs/FAILURES.md)). Everything you can try yourself runs in **QEMU** on a Mac and never touches your Mac's disk or boot configuration. Do not expect a usable Windows install on Apple Silicon from this repository today.
 
 Questions? See the [FAQ](docs/FAQ.md).
 
@@ -40,6 +40,12 @@ Everything else stays native: cores, memory, and real peripherals (which still n
 
 ## Where we are
 
+As of 2026-12-22:
+
+- **On a real M1:** Windows gets as far as Setup's first page, the "load driver" page (with our old disk image). The USB controller goes into host mode, but no device is seen on the port. Of the internal keyboard only addresses and pins have been read. The 20-minute soak test is still open.
+- **On the QEMU bench only, not tried on the M1:** with a new disk image Setup gets past the driver page to the language page (nothing can be installed from that image), and our test firmware reads keys from a simulated keyboard.
+- **Next:** M1 day 7 ([plan](docs/procedures/m3a-day7.md), nothing in it is approved for hardware yet).
+
 | Milestone | Result |
 |---|---|
 | Phase 0: research (11 studies on Windows ARM64, ACPI, M1 interrupts and timers, prior art) | ✅ done, in [re/](re/) |
@@ -61,8 +67,8 @@ Everything else stays native: cores, memory, and real peripherals (which still n
 | · **Windows Setup's first page on the real M1**, with one core and with eight; no input or storage | ✅ 2026-11-24 |
 | · day 5: **colours right on the M1 panel** (F-44, shadow framebuffer), with one core and with eight | ✅ 2026-12-11 |
 | · day 5: **USB, read-only gates**: the DART of both USB controllers allows bypass (G1), confirmed from inside the layer on controller 1 (G1b). | ✅ 2026-12-11 |
-| · day 6: **USB controller in host mode** on the real M1 (G2, first register writes), but no device seen on the port yet; first read-only look at the internal keyboard. The 20-minute soak is still to be done | ✅ 2026-12-22 |
-| Watari EL2: **M3b**: USB input and storage, then past Setup's driver page on the real M1. Next steps: find out why the port sees no device, then G3 (DMA). DART bypass is the **provisional** route; the definitive one is a dedicated DART driver ([ADR](docs/adr/draft-usb-dma-route.md)) | ⏭️ next |
+| · day 6: **USB controller in host mode** on the real M1 (G2, first register writes), but no device seen on the port yet; first read-only look at the internal keyboard (addresses and pins only, no key data). The 20-minute soak is still to be done | ✅ 2026-12-22 |
+| Watari EL2: **M3b**: Windows on the real M1 to the lock screen (framebuffer, USB keyboard); needs USB input and storage on the M1. Next steps: find out why the port sees no device, then G3 (DMA). DART bypass is the **provisional** route; the definitive one is a dedicated DART driver ([ADR](docs/adr/draft-usb-dma-route.md)) | ⏭️ next |
 
 Current state and next steps: [docs/STATUS.md](docs/STATUS.md). Estimated time to a usable Windows on a real M1 (desktop, storage, keyboard, USB): months, not weeks.
 
@@ -106,7 +112,7 @@ Paths, options and caveats: [tools/](tools/) and the [plan](docs/PLAN.md).
 
 ## How this is built
 
-Watari Boot is developed by **Marco** ([@ZonatedCord](https://github.com/ZonatedCord)) and **Flavio** ([@FloshDev](https://github.com/FloshDev)) with AI agents doing much of the research and implementation: Claude Opus plans and verifies, Claude Sonnet agents execute, and long tasks run in autonomous "Ralph" loops (see [CLAUDE.md](CLAUDE.md) and [ralph/](ralph/)). Every technical claim in the docs is marked **verified** (with its source) or **hypothesis**. For transparency, the cost of this work is tracked below; each contributor updates their own share with `python3 -I tools/token-usage.py --autore <name>`.
+Watari Boot is developed by **Marco** ([@ZonatedCord](https://github.com/ZonatedCord)) and **Flavio** ([@FloshDev](https://github.com/FloshDev)) with AI agents doing much of the research and implementation: Claude Haiku agents scan (read-only), Claude Sonnet agents write and review, Claude Opus plans and verifies, and long tasks run in autonomous "Ralph" loops (see [CLAUDE.md](CLAUDE.md) and [ralph/](ralph/)). Every technical claim in the docs is marked **verified** (with its source) or **hypothesis**. For transparency, the cost of this work is tracked below; each contributor updates their own share with `python3 -I tools/token-usage.py --autore <name>`.
 
 ## Tokens and costs
 <!-- TOKEN-COUNTER:START -->

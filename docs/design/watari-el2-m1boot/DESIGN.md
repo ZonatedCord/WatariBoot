@@ -73,7 +73,7 @@ Needed by path B only: `ARM\x64` at offset `0x38`, `image_size` at offset 16 [ve
 
 ### 2.5 The loader script (ours)
 
-`tools/m3a/boot_wel2.py`, modelled on the sequence of `linux.py` but **without `from m1n1.setup import *`**, which writes the PMU [verified: R:docs/procedures/m3a-day1-hardware.md section 4 step 5]:
+`tools/m3a/boot_wel2.py` (planned, never written; the loader that exists is `tools/m3a/watari-load.py`), modelled on the sequence of `linux.py` but **without `from m1n1.setup import *`**, which writes the PMU [verified: R:docs/procedures/m3a-day1-hardware.md section 4 step 5]:
 
 1. Build `UartInterface` / `M1N1Proxy` / `ProxyUtils` as `tools/m3a/ehw0.py` does [verified: R:tools/m3a/ehw0.py].
 2. Allocate first: the DTB buffer `u.malloc(len)`, the layer block `u.memalign(32 MB, 32 MB)`, the guest block `u.memalign(32 MB, 32 MB)`; write the three; `p.dc_cvau` + `p.ic_ivau` on both images.
