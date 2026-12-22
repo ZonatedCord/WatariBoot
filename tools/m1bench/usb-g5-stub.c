@@ -53,6 +53,9 @@ static void report(void *image, void *bs)
         if (dp[0] == 4 && dp[1] == 9) src = "ramdisk";      /* media / RAM disk */
         if ((dp[2] | (dp[3] << 8)) < 4) break;
     }
+#ifdef G5_DISK2
+    s("G5STUB SECOND-DISK ");                                /* the disk swapped in after the decision (g5-toolate) */
+#endif
     s("G5STUB BOOTED source="); s(src); s(" file=");
     if (fp && fp[0] == 4 && fp[1] == 4) {                    /* media / file path: CHAR16 string */
         const u8 *p = fp + 4;

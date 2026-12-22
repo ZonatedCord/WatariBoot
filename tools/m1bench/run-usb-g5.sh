@@ -11,6 +11,9 @@
 #     g5-bootmgfw    the same with only \EFI\Microsoft\Boot\bootmgfw.efi
 #     g5-ebs         the stand-in calls ExitBootServices: USBCMD.R/S=0 and USBSTS.HCH=1 read from the controller after it
 #     g5-ramdisk     a RAM disk AND an approved USB disk: the RAM disk boots
+#     g5-late        the disk is plugged in 2 s after the firmware banner: approved and the stand-in boots from it
+#     g5-toolate     after the decision the approved disk is swapped for a second one while the boot file loads: the second disk
+#                    is never booted nor written (the model has one root port, so "a second disk" is a swap)
 #     g5-apfs g5-ntfs g5-badprimary g5-badbackup g5-twodisks g5-twoluns g5-nodisk   refused: halt, no write opcode, disks
 #                    byte-identical, no SSDT. g5-twodisks goes through a usb-hub (the DWC3 model has ONE root port, so the hub is counted
 #                    as a device too); g5-twoluns is one usb-bot device with two approvable units
@@ -34,8 +37,8 @@ if [ -z "${WM1_CLEAN:-}" ]; then
     exec env -i "${PASS[@]}" bash "$0" "$@"
 fi
 
-CASES="g5-boot g5-bootmgfw g5-ebs g5-ramdisk g5-apfs g5-ntfs g5-badprimary g5-badbackup g5-twodisks g5-twoluns g5-nodisk g5-refuse-gate"
-CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,28p "$0"; exit 2; }
+CASES="g5-boot g5-bootmgfw g5-ebs g5-ramdisk g5-late g5-toolate g5-apfs g5-ntfs g5-badprimary g5-badbackup g5-twodisks g5-twoluns g5-nodisk g5-refuse-gate"
+CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,31p "$0"; exit 2; }
 shift
 JUDGE_ONLY=""
 if [ "$CASE" = judge ]; then CASE="${1:-}"; JUDGE_ONLY="${2:-}"; [ -d "$JUDGE_ONLY" ] || { echo "judge <case> <run dir>" >&2; exit 2; }; shift 2; fi
@@ -82,6 +85,7 @@ run_qemu() {
         g5-bootmgfw)    BOOTPATH="EFI/Microsoft/Boot/bootmgfw.efi" ;;
         g5-ebs)         STUBDEF="-DG5_EBS" ;;
         g5-ramdisk)     RD=1 ;;
+        g5-toolate)     DISKS=(good good) ;;
         g5-apfs)        DISKS=(apfs) ;;
         g5-ntfs)        DISKS=(ntfs) ;;
         g5-badprimary)  DISKS=(badprimary) ;;
@@ -96,17 +100,26 @@ run_qemu() {
         -c "$HERE/usb-g5-stub.c" -o "$RUN/stub.obj" && lld-link /subsystem:efi_application /entry:efi_main /nodefaultlib "/out:$RUN/stub.efi" "$RUN/stub.obj" ||
         { echo "ERROR: stand-in build" >&2; exit 2; }
     py "$HERE/usb-g5-disk.py" fat --out "$RUN/esp.fat" "$BOOTPATH=$RUN/stub.efi" || { echo "ERROR: ESP image" >&2; exit 2; }
+    if [ "$CASE" = g5-toolate ]; then
+        clang -target aarch64-unknown-windows -ffreestanding -fno-stack-protector -mno-stack-arg-probe -fno-builtin -O1 -Wall -Wno-unused-function -DG5_DISK2 \
+            -c "$HERE/usb-g5-stub.c" -o "$RUN/stub2.obj" && lld-link /subsystem:efi_application /entry:efi_main /nodefaultlib "/out:$RUN/stub2.efi" "$RUN/stub2.obj" &&
+        py "$HERE/usb-g5-disk.py" fat --out "$RUN/esp2.fat" "$BOOTPATH=$RUN/stub2.efi" &&
+        cp "$RUN/stub.efi" "$RUN/stub-big.efi" && truncate -s 24M "$RUN/stub-big.efi" && rm "$RUN/esp.fat" &&   # slow to load: a window for the swap
+        py "$HERE/usb-g5-disk.py" fat --out "$RUN/esp.fat" "$BOOTPATH=$RUN/stub-big.efi" || { echo "ERROR: second stand-in" >&2; exit 2; }
+    fi
     USBDEV=(); : >"$RUN/disks.sha.before"
     i=0
     for k in ${DISKS[@]+"${DISKS[@]}"}; do
         i=$(( i + 1 ))
-        py "$HERE/usb-g5-disk.py" disk --kind "$k" --fat "$RUN/esp.fat" --out "$RUN/disk$i.img" --seed $(( 0x57415240 + i )) >>"$RUN/disks.txt" || { echo "ERROR: disk $k" >&2; exit 2; }
+        py "$HERE/usb-g5-disk.py" disk --kind "$k" --fat "$RUN/$([ "$CASE" = g5-toolate ] && [ "$i" = 2 ] && echo esp2.fat || echo esp.fat)" --out "$RUN/disk$i.img" --seed $(( 0x57415240 + i )) >>"$RUN/disks.txt" || { echo "ERROR: disk $k" >&2; exit 2; }
         sha "$RUN/disk$i.img" >>"$RUN/disks.sha.before"
         USBDEV+=(-drive "if=none,id=d$i,file=$RUN/disk$i.img,format=raw")
         case "$CASE" in
             g5-twodisks) USBDEV+=(-device "usb-storage,drive=d$i,port=1.$i") ;;
             # scsi_version=2: EDK2 puts the LUN in CDB byte 1, which QEMU would refuse as RDPROTECT for LUN 1 on a newer device
             g5-twoluns)  USBDEV+=(-device "scsi-hd,bus=bot.0,scsi-id=0,lun=$(( i - 1 )),drive=d$i,scsi_version=2") ;;
+            g5-late)     ;;                                                  # plugged in by hotplug()
+            g5-toolate)  [ "$i" = 1 ] && USBDEV+=(-device usb-storage,id=u1,drive=d1,port=1) ;;
             *)           USBDEV+=(-device "usb-storage,drive=d$i,port=$i") ;;
         esac
     done
@@ -114,6 +127,7 @@ run_qemu() {
     [ "$CASE" = g5-twodisks ] && USBDEV=(-device usb-hub,port=1 "${USBDEV[@]}")
     MON=(-monitor none)
     [ "$CASE" = g5-twoluns ] && { USBDEV=(-device usb-bot,id=bot,port=1 "${USBDEV[@]}"); MON=(-monitor stdio); }
+    case "$CASE" in g5-late|g5-toolate) MON=(-monitor stdio) ;; esac
     LD=()
     if [ -n "$RD" ]; then
         # a 64 MiB FAT32 volume with the stand-in + the 4 KiB trailer, padded to 64 KiB (as el2/boot/run-winram-stub.sh), at 0x820000000
@@ -145,11 +159,10 @@ open(sys.argv[1], 'wb').write(d[:-4096] + b'\\0' * (n - len(d)) + d[-4096:])" "$
         echo "command=${CMD[*]}"
     } >"$RUN/meta.txt"
     : >"$RUN/uart.txt"; : >"$RUN/trace.log"
-    if [ "$CASE" = g5-twoluns ]; then
-        "${CMD[@]}" < <(echo "qom-set /machine/peripheral/bot attached true") >"$RUN/qemu.out" 2>"$RUN/qemu.err" &
-    else
-        "${CMD[@]}" >"$RUN/qemu.out" 2>"$RUN/qemu.err" &
-    fi
+    case "$CASE" in
+        g5-twoluns|g5-late|g5-toolate) "${CMD[@]}" < <(hotplug) >"$RUN/qemu.out" 2>"$RUN/qemu.err" & ;;
+        *) "${CMD[@]}" >"$RUN/qemu.out" 2>"$RUN/qemu.err" & ;;
+    esac
     QPID=$!
     TIMED_OUT=1
     for i in $(seq 1 "$TMO"); do
@@ -164,10 +177,29 @@ open(sys.argv[1], 'wb').write(d[:-4096] + b'\\0' * (n - len(d)) + d[-4096:])" "$
         kill -0 "$QPID" 2>/dev/null && kill -9 "$QPID" 2>/dev/null
     fi
     wait "$QPID" 2>/dev/null
-    echo "qemu_rc=$?" >>"$RUN/meta.txt"; echo "timed_out=$TIMED_OUT" >>"$RUN/meta.txt"
+    echo "qemu_rc=$?" >>"$RUN/meta.txt"
+    : >"$RUN/qemu.done"; echo "timed_out=$TIMED_OUT" >>"$RUN/meta.txt"
     tr -d '\r' <"$RUN/uart.txt" >"$RUN/uart.tmp" && mv "$RUN/uart.tmp" "$RUN/uart.txt"
     : >"$RUN/disks.sha.after"
     for f in "$RUN"/disk[0-9].img; do [ -f "$f" ] && sha "$f" >>"$RUN/disks.sha.after"; done
+}
+
+# monitor commands of the cases that change the hardware while the firmware runs (stdin of QEMU)
+wait_log() {
+    local n
+    for n in $(seq 1 $(( TMO * 50 ))); do
+        grep -qaF -- "$1" "$RUN/uart.txt" 2>/dev/null && return 0
+        [ -e "$RUN/qemu.done" ] && return 1
+        sleep 0.02
+    done
+    return 1
+}
+hotplug() {
+    case "$CASE" in
+        g5-twoluns) echo "qom-set /machine/peripheral/bot attached true" ;;
+        g5-late)    wait_log "Watari M1 firmware" && sleep 2 && echo "device_add usb-storage,id=u1,drive=d1,port=1" && echo "hotplug=attached" >>"$RUN/meta.txt" ;;
+        g5-toolate) wait_log "source approved USB disk" && { echo stop; echo "device_del u1"; echo "device_add usb-storage,id=u2,drive=d2,port=1"; echo cont; echo "hotplug=swapped" >>"$RUN/meta.txt"; } ;;
+    esac
 }
 
 if [ -n "$JUDGE_ONLY" ]; then RUN="$JUDGE_ONLY"; else run_qemu; fi
@@ -196,6 +228,8 @@ forbid "Watari EL2: FATAL"
 forbid "ASSERT "
 forbid "Synchronous Exception"
 grep -qx 'timed_out=0' "$RUN/meta.txt" || verdict FAIL "timed out (last: $(tail -1 "$LOG"))"
+# QEMU ends by the stand-in's reset (-no-reboot) or by our SIGTERM: status 0 both ways; anything else is a crash or a kill -9
+grep -qx 'qemu_rc=0' "$RUN/meta.txt" || verdict FAIL "QEMU status: $(grep '^qemu_rc=' "$RUN/meta.txt" || echo missing)"
 
 approved_run() {
     need "USB: dart verdict="
@@ -239,10 +273,33 @@ case "$CASE" in
         forbid "G5STUB BOOTED source=usb"
         before "BOOT: source RAM disk" "G5STUB BOOTED"
         need "USB: bypass set, xhci registered Success"
+        need "USB: disk approved"
+        forbid "USB: disk REFUSED"
+        need "USB: ssdt installed"
         read_only; unchanged
-        D="no decision line"; has "USB: disk approved" && D="disk approved"; has "USB: disk REFUSED" && D="$(grep -ao 'USB: disk REFUSED.*' "$LOG" | head -1)"
-        S="ssdt not installed"; has "USB: ssdt installed" && S="ssdt installed"
-        verdict PASS "stand-in from the RAM disk; the guard still decided: $D, $S; SCSI $(ops); $(CHG)" ;;
+        verdict PASS "stand-in from the RAM disk; the guard still approved the USB disk, ssdt installed; SCSI $(ops); $(CHG)" ;;
+    g5-late)
+        grep -qx 'hotplug=attached' "$RUN/meta.txt" || verdict FAIL "the disk was never plugged in"
+        approved_run
+        before "Watari M1 firmware" "UsbEnumeratePort: new device connected"
+        need "BOOT: no RAM disk, source approved USB disk"
+        grep -aiqF -- 'G5STUB BOOTED source=usb file=\EFI\BOOT\BOOTAA64.EFI' "$LOG" || verdict FAIL "the stand-in did not run from USB: $(grep -aE 'G5STUB|^BOOT:' "$LOG" | tail -1)"
+        read_only; unchanged
+        verdict PASS "disk plugged in after the banner: approved, stand-in from USB; SCSI $(ops); $(CHG)" ;;
+    g5-toolate)
+        grep -qx 'hotplug=swapped' "$RUN/meta.txt" || verdict FAIL "the disk was never swapped"
+        need "USB: disk approved"
+        need "BOOT: no RAM disk, source approved USB disk"
+        grep -aqi 'error' "$RUN/qemu.out" && verdict FAIL "monitor error: $(grep -ai error "$RUN/qemu.out" | head -1)"
+        before "USB: disk approved" "device disconnected event"
+        [ "$(grep -ac 'UsbMassGuardClassify: ' "$LOG")" -ge 2 ] || verdict FAIL "the second disk was never enumerated and classified: nothing shown"
+        forbid "SECOND-DISK"
+        [ "$(ndisks)" = 2 ] || verdict FAIL "expected two disk files"
+        has_read || verdict FAIL "no READ(10): $(ops)"
+        read_only; unchanged
+        if has "G5STUB BOOTED source=usb"; then O="the first disk's stand-in, already loading, ran"
+        else need "BOOT: the approved USB disk failed to boot; no fallback"; O="halted: the approved disk was gone"; fi
+        verdict PASS "swap after the decision: $O; the second disk was classified, never booted, no write opcode, both disks byte-identical" ;;
     g5-apfs|g5-ntfs|g5-badprimary|g5-badbackup|g5-twodisks|g5-twoluns|g5-nodisk)
         need "USB: bypass set, xhci registered Success"
         need "USB: ssdt waiting for a disk approval"        # proves the ssdt driver's log lines reach this log
