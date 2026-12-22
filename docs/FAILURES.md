@@ -353,8 +353,8 @@ First boot ever of the `--usbboot` test firmware (QEMU, bench B, task U-39; issu
 ## F-52 · Applied Windows image does not boot from a UAS disk (2026-12-22; renumber at merge if the number is taken)
 - **Tried:** U-30, the applied image (no tweak) with the disk on QEMU `usb-uas` when Windows takes the xHCI.
 - **What happened:** `INACCESSIBLE_BOOT_DEVICE (0x7B)` at every boot [verified: `$WATARI_DATA/run-u30/A3-uas-20261222T031722Z`]. The same swap with `usb-storage` boots on [verified: `A3-control-swap-storage-20261222T032236Z`].
-- **UAS commands:** none in the trace, but the `usb_uas_command` trace point has never been shown to fire; a run with a UAS data disk is the pending control.
-- **Why (hypothesis):** `uaspstor` is not boot-start in an image applied with DISM, while `usbstor` is. Alternative not yet excluded: Windows does not work with QEMU's `usb-uas`, or with a hot swap to a different device type.
+- **Control (05:57):** a second, empty disk on `usb-uas` beside a `usb-storage` boot disk also got no `usb_uas_command` in two full Windows sessions [verified: `A5-uasdata-20261222T035859Z/trace.log`]. The bench therefore cannot tell a missing boot-start driver from Windows not driving this device model at all; the trace point itself has never been seen to fire.
+- **Why:** unknown. [hypothesis] Windows does not bind QEMU's `usb-uas`; [hypothesis] `uaspstor` is not boot-start in an image applied with DISM. Next check: Device Manager in the guest with the data disk attached.
 - **For now:** BOT-only target disk. The tweak needs an offline registry edit (question Q5-8).
 
 ## F-53 · WinPE of ISO 26300 has no findstr; applying over usb-storage is far too slow on the data disk (2026-12-22; renumber at merge if the number is taken)
