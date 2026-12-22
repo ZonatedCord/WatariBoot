@@ -67,7 +67,7 @@ run_qemu() {
     [ -d "$WATARI_DATA" ] || { echo "ERROR: $WATARI_DATA not found" >&2; exit 2; }
     GUESTBIN="${FD:-$WATARI_DATA/build-m1/WATARI_M1_EFI-usbboot-u39b.fd}"
     [ -f "$GUESTBIN" ] || { echo "ERROR: $GUESTBIN missing (see the header)" >&2; exit 2; }
-    pgrep -f qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time)" >&2; exit 2; }
+    pgrep qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time)" >&2; exit 2; }
     RUNS="${WM1_RUNS:-$WATARI_DATA/run-g5-u39}"
     LOCK="$WATARI_DATA/run/m1like.lock"
     mkdir -p "$WATARI_DATA/run" "$RUNS"
@@ -80,7 +80,7 @@ run_qemu() {
 
     ARGS="wel2.usb=dma wel2.usb.gate=G5 wel2.usb.ctl=0 wel2.usb.powered=0x7"
     DISKS=(good); EXTRA=(); STUBDEF=""; BOOTPATH="EFI/BOOT/BOOTAA64.EFI"; RD=""
-    DONE_RE="Watari EL2: halted|G5STUB EBS done|halting|ASSERT \\[BdsDxe\\] BmBoot"
+    DONE_RE="Watari EL2: halted|G5STUB EBS done|halting|ASSERT \\[BdsDxe\\] BmBoot\\.c\\(1166\\)"
     case "$CASE" in
         g5-bootmgfw)    BOOTPATH="EFI/Microsoft/Boot/bootmgfw.efi" ;;
         g5-ebs)         STUBDEF="-DG5_EBS" ;;
@@ -225,8 +225,9 @@ ndisks() { grep -c . "$RUN/disks.sha.before"; }
 [ -n "$(counter usbcmd_writes)" ] || verdict FAIL "no 'WM1-DWC3 xhci_reads=' counter line in qemu.err"
 has "unhandled guest data abort" && verdict FAIL "a guest abort"
 forbid "Watari EL2: FATAL"
+# What g5-toolate does NOT prove: that the boot-option filter would reject the second disk (no boot option is ever built for it here).
 # g5-toolate only: pulling the boot disk while EDK2 loads from it can end in this stock ASSERT (a halt); any other ASSERT fails
-STOCK_ASSERT='ASSERT [BdsDxe] BmBoot.c('
+STOCK_ASSERT='ASSERT [BdsDxe] BmBoot.c(1166):'
 [ "$CASE" = g5-toolate ] && grep -aF 'ASSERT ' "$LOG" | grep -qvF -- "$STOCK_ASSERT" && verdict FAIL "another ASSERT: $(grep -aF 'ASSERT ' "$LOG" | head -1)"
 [ "$CASE" = g5-toolate ] || forbid "ASSERT "
 forbid "Synchronous Exception"
