@@ -234,10 +234,13 @@ def manifest_claims_usbboot(data):
     return any(l.strip() == "usbboot=1" for l in data.decode("utf-8", "replace").splitlines())
 
 
+def usbwrite_values(data):
+    return [l.strip()[len("usbwrite="):] for l in data.decode("utf-8", "replace").splitlines() if l.strip().startswith("usbwrite=")]
+
+
 def manifest_usbwrite(data):
-    """Strictly one line `usbwrite=1` (the U-38 write-test firmware). A manifest without the field (an old build) is usbwrite=0."""
-    vals = [l.strip()[len("usbwrite="):] for l in data.decode("utf-8", "replace").splitlines() if l.strip().startswith("usbwrite=")]
-    return vals == ["1"]
+    """Strictly one line `usbwrite=1` (the U-38 write-test firmware)."""
+    return usbwrite_values(data) == ["1"]
 
 
 def usbwrite_manifest_name(args, edk2_name):
@@ -250,9 +253,13 @@ def usbwrite_manifest_name(args, edk2_name):
 
 def refuse_usbwrite(args, name, data):
     """A firmware that WRITES to the disk runs only under --usb dma --gate G5 --allow-usb-write; the flag runs only with it.
-    data is the verified manifest or None. Fail closed: ANY line `usbwrite=1` counts as a write firmware."""
+    data is the verified manifest or None. Fail closed: ANY line `usbwrite=1` counts as a write firmware, and under G5 a
+    usbboot=1 manifest must say usbwrite=0 or usbwrite=1 exactly once (a removed line must not pass as read-only)."""
     claims = data is not None and any(l.strip() == "usbwrite=1" for l in data.decode("utf-8", "replace").splitlines())
     g5 = args.usb == "dma" and args.gate == "G5"
+    if g5 and data is not None and manifest_claims_usbboot(data) and usbwrite_values(data) not in (["0"], ["1"]):
+        raise LoadError("--gate G5 is refused: %s says usbboot=1 and must have exactly one usbwrite=0 or usbwrite=1 line "
+                        "(found %r): rebuild with tools/build-edk2-m1.sh --usbboot" % (name, usbwrite_values(data)), 2)
     if args.allow_usb_write:
         if not g5:
             raise LoadError("--allow-usb-write is only for --usb dma --gate G5", 2)

@@ -109,7 +109,7 @@ WATARI_M1_USBG3_OK=1 run
 
 # 3d. watari-usb G5 U-33: the --usbboot firmware needs its own switch, is never a fallback, and its manifest (usbboot=1) reaches the bundle
 # unchanged (U-36 reads it there); a production manifest with usbboot=0 is bundled with usbboot=0.
-mkfd "$T/ub.fd" 13; mkman "$T/ub.fd" j293 0 0 1 "" "" 0 $C; echo "usbboot=1" >> "$T/ub.fd.build.txt"
+mkfd "$T/ub.fd" 13; mkman "$T/ub.fd" j293 0 0 1 "" "" 0 $C; printf 'usbboot=1\nusbwrite=0\n' >> "$T/ub.fd.build.txt"
 FIRM="$T/ub.fd" refuse "--usbboot firmware without WATARI_M1_USBBOOT_OK" "is a --usbboot TEST build"
 FIRM="$T/ub.fd" WATARI_M1_USBG3_OK=1 WATARI_M1_SPIKBD_OK=1 refuse "--usbboot firmware with other gates' switches" "is a --usbboot TEST build"
 mkfd "$T/fbub.fd" 14; mkman "$T/fbub.fd" j293-e4 0 0 1 e4 "" 0 $C; echo "usbboot=1" >> "$T/fbub.fd.build.txt"
@@ -117,7 +117,7 @@ refuse "a --usbboot build as a fallback" "a --usbboot test build cannot be a fal
 FIRM="$T/ub.fd" WATARI_M1_USBBOOT_OK=1 run
 [ "$RC" = 0 ] && echo "$OUTTXT" | grep -q "USB SSDT _CID/_CCA are PLACEHOLDERS" && ok "--usbboot firmware without usb_inputs=decided: loud placeholder NOTE (not refused)" || bad "placeholder NOTE missing"
 [ "$RC" = 0 ] && echo "$OUTTXT" | grep -q "NOTE: --usbboot test firmware" && grep -qx "usbboot=1" "$OUT/bundle/WATARI_M1_EFI.fd.build.txt" && grep -qa "WEL2-USB-G3-TEST-BUILD" "$OUT/bundle/wel2-chain.bin" && ok "--usbboot firmware with the switch: bundled, manifest carries usbboot=1, G3 test layer (issue 114)" || { bad "--usbboot bundle"; echo "$OUTTXT" | tail -3; }
-mkfd "$T/ubd.fd" 16; mkman "$T/ubd.fd" j293 0 0 1 "" "" 0 $C; printf 'usbboot=1\nusb_inputs=decided\nusb_cid=PNP0D10\nusb_cca=1\n' >> "$T/ubd.fd.build.txt"
+mkfd "$T/ubd.fd" 16; mkman "$T/ubd.fd" j293 0 0 1 "" "" 0 $C; printf 'usbboot=1\nusbwrite=0\nusb_inputs=decided\nusb_cid=PNP0D10\nusb_cca=1\n' >> "$T/ubd.fd.build.txt"
 FIRM="$T/ubd.fd" WATARI_M1_USBBOOT_OK=1 run
 [ "$RC" = 0 ] && ! echo "$OUTTXT" | grep -q "PLACEHOLDERS" && ok "--usbboot firmware with usb_inputs=decided: no placeholder note" || bad "decided manifest still noted as placeholder"
 # U-38: the --usbwrite firmware needs a SECOND switch, needs usbboot=1, is never a fallback; an old manifest without the field is usbwrite=0.
@@ -130,6 +130,16 @@ mkfd "$T/uw0.fd" 18; mkman "$T/uw0.fd" j293 0 0 1 "" "" 0 $C; echo "usbwrite=1" 
 FIRM="$T/uw0.fd" WATARI_M1_USBWRITE_OK=1 refuse "usbwrite=1 without usbboot=1" "without usbboot=1"
 mkfd "$T/fbuw.fd" 19; mkman "$T/fbuw.fd" j293-e4 0 0 1 e4 "" 0 $C; echo "usbwrite=1" >> "$T/fbuw.fd.build.txt"
 refuse "a --usbwrite build as a fallback" "a --usbwrite test build cannot be a fallback" --fallback-efi "e4=$T/fbuw.fd"
+# a usbboot=1 manifest must say usbwrite=0|1 exactly once; conflicting duplicates of either field are refused
+mkfd "$T/uwx.fd" 20
+for v in 'usbboot=1\n' 'usbboot=1\nusbwrite=0\nusbwrite=0\n' 'usbboot=1\nusbwrite=yes\n' 'usbboot=1\nusbwrite=\n'; do
+    mkman "$T/uwx.fd" j293 0 0 1 "" "" 0 $C; printf "$v" >> "$T/uwx.fd.build.txt"
+    FIRM="$T/uwx.fd" WATARI_M1_USBBOOT_OK=1 WATARI_M1_USBWRITE_OK=1 refuse "usbboot=1 with usbwrite missing/duplicate/garbage [$v]" "exactly one usbwrite"
+done
+for v in 'usbboot=1\nusbwrite=0\nusbwrite=1\n' 'usbboot=0\nusbboot=1\nusbwrite=0\n'; do
+    mkman "$T/uwx.fd" j293 0 0 1 "" "" 0 $C; printf "$v" >> "$T/uwx.fd.build.txt"
+    FIRM="$T/uwx.fd" WATARI_M1_USBBOOT_OK=1 WATARI_M1_USBWRITE_OK=1 refuse "conflicting manifest lines [$v]" "conflicting"
+done
 mkfd "$T/ub0.fd" 15; mkman "$T/ub0.fd" j293 0 0 1 "" "" 0 $C; echo "usbboot=0" >> "$T/ub0.fd.build.txt"
 FIRM="$T/ub0.fd" run
 [ "$RC" = 0 ] && grep -qx "usbboot=0" "$OUT/bundle/WATARI_M1_EFI.fd.build.txt" && ! grep -qa "WEL2-USB-G3-TEST-BUILD" "$OUT/bundle/wel2-chain.bin" && ok "usbboot=0 firmware: bundled without any switch, manifest keeps usbboot=0, production layer" || { bad "usbboot=0 bundle"; echo "$OUTTXT" | tail -3; }

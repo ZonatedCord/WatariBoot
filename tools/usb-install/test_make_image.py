@@ -6,6 +6,7 @@ import importlib.util
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -91,9 +92,10 @@ class NoQemu(unittest.TestCase):
         FakeQemu.mode = mode
         a = argparse.Namespace(image=os.path.join(self.d, "i.img"), case=mode, input=False, dev="storage",
                                uas_data=False, minutes=1, every=30)
+        self.rc = None
         with mock.patch.object(usbimage.subprocess, "run"):
             try:
-                usbimage.boot(a)
+                self.rc = usbimage.boot(a)
             except KeyboardInterrupt:
                 pass
         runs = os.path.join(self.d, "run-u30")
@@ -106,6 +108,18 @@ class NoQemu(unittest.TestCase):
         self.assertIn("result=aborted", self.boot("exit"))
         self.assertIn("result=aborted", self.boot("crash"))
         self.assertEqual(self.boot("ctrl-c"), "result=aborted")
+
+    def test_exit_status(self):
+        self.boot("guest-off")
+        self.assertEqual(self.rc, 0)
+        for mode in ("exit", "crash"):
+            time.sleep(1.1)  # run folders are named by the second
+            self.boot(mode)
+            self.assertEqual(self.rc, 1, mode)
+        with mock.patch.object(usbimage, "boot", return_value=1), mock.patch.object(usbimage.signal, "signal"), \
+                self.assertRaises(SystemExit) as e:
+            usbimage.main(["boot", "x.img", "--case", "c"])
+        self.assertEqual(e.exception.code, 1)
 
     def test_not_approved_image_gets_no_manifest(self):
         FakeQemu.mode = "exit"

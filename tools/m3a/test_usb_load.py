@@ -393,7 +393,7 @@ with tempfile.TemporaryDirectory() as tmp:
         t = Fake()
         rc, out = run(EDK + G5, t, tmp)
         check(rc == 2 and "usbboot=1" in out and sent(t), "G5 refused: %s" % why)
-    add_manifest(tmp, "tag=u36\nusbboot=1\n")
+    add_manifest(tmp, "tag=u36\nusbboot=1\nusbwrite=0\n")
     t = Fake()
     rc, out = run(EDK + G5, t, tmp)
     ba = [c for c in t.calls if c[0] == "kboot_set_chosen"]
@@ -416,7 +416,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # a production bundle (no test marker) with a usbboot=1 manifest is still refused
     with tempfile.TemporaryDirectory() as tmp2:
         make_bundle(tmp2, chain=b"CHAIN")
-        add_manifest(tmp2, "usbboot=1\n")
+        add_manifest(tmp2, "usbboot=1\nusbwrite=0\n")
         t = Fake()
         rc, out = run(EDK + G5, t, tmp2)
         check(rc == 2 and "test build" in out and sent(t), "G5: production layer refused even with usbboot=1")
@@ -547,12 +547,23 @@ with tempfile.TemporaryDirectory() as tmp:
             check(False, "prevalidate: usbwrite=1 without the flag refused (%s)" % why)
         except wl.LoadError as e:
             check(e.code == 2 and "usbwrite=1" in str(e), "prevalidate: usbwrite=1 without the flag refused before connect (%s)" % why)
-    for text, why in (("usbboot=1\n", "old manifest without the field"), ("usbboot=1\nusbwrite=0\n", "usbwrite=0"),
+    for text, why in (("usbboot=1\n", "usbwrite line missing"), ("usbboot=1\nusbwrite=0\n", "usbwrite=0"),
                       ("usbboot=1\nusbwrite=1\nusbwrite=0\n", "conflicting fields")):
         add_manifest(tmp, text)
         t = Fake()
         rc, out = run(EDK + G5 + FLAG, t, tmp)
         check(rc == 2 and sent(t), "--allow-usb-write refused: %s" % why)
+    for text, why in (("usbboot=1\n", "missing"), ("usbboot=1\nusbwrite=0\nusbwrite=0\n", "duplicate"), ("usbboot=1\nusbwrite=yes\n", "garbage"),
+                      ("usbboot=1\nusbwrite=\n", "empty")):
+        add_manifest(tmp, text)
+        t = Fake()
+        rc, out = run(EDK + G5, t, tmp)
+        check(rc == 2 and "exactly one usbwrite" in out and sent(t), "G5 refused, nothing sent: usbwrite %s" % why)
+        try:
+            wl.prevalidate(wl.parse_args(["--bundle", tmp] + EDK + G5))
+            check(False, "prevalidate: usbwrite %s refused" % why)
+        except wl.LoadError as e:
+            check(e.code == 2 and "exactly one usbwrite" in str(e), "prevalidate: usbwrite %s refused before connect" % why)
     add_manifest(tmp, "usbboot=1\nusbwrite=1\nusbwrite=0\n")
     t = Fake()
     rc, out = run(EDK + G5, t, tmp)
@@ -567,7 +578,7 @@ with tempfile.TemporaryDirectory() as tmp:
     t = Fake()
     rc, out = run(EDK + FLAG, t, tmp)
     check(rc == 2 and sent(t), "--allow-usb-write with no manifest: refused")
-    add_manifest(tmp, "usbboot=1\n")
+    add_manifest(tmp, "usbboot=1\nusbwrite=0\n")
     # prevalidate (before connect): the G5 manifest is checked without a device
     add_manifest(tmp, "usbboot=0\n")
     pa = wl.parse_args(["--bundle", tmp] + EDK + G5)
@@ -576,7 +587,7 @@ with tempfile.TemporaryDirectory() as tmp:
         check(False, "prevalidate: usbboot=0 manifest refused")
     except wl.LoadError as e:
         check(e.code == 2 and "usbboot=1" in str(e), "prevalidate: usbboot=0 manifest refused before connect")
-    add_manifest(tmp, "usbboot=1\n")
+    add_manifest(tmp, "usbboot=1\nusbwrite=0\n")
     try:
         wl.prevalidate(pa)
         check(True, "prevalidate: usbboot=1 manifest passes")
