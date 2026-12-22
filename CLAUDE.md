@@ -30,7 +30,7 @@
 - `edk2-apple/`: `WatariQemuPkg/` (EDK2 drivers for the QEMU bench) and `WatariM1Pkg/` (platform and drivers for the real M1)
 - `tools/`: `acpigen` (ACPI table generator + tests), `m3a/` (M1 host tools and bundles), `m1bench/` (M1-like QEMU bench), `qemu-watari/` (our QEMU patches), build/run scripts, `autounattend/`
 - `ralph/`: Ralph-loop prompts, task lists and progress logs
-- `drivers/`: keyboard library and Windows driver (`spi-hid/`, `windows/WatariSpiHid/`, never loaded on the M1); the other folders hold only a README
+- `drivers/`: keyboard library and Windows driver (`spi-hid/`, `windows/WatariSpiHid/`, never loaded on the M1); the other folders are empty placeholders
 - `halext-aic/`: placeholder (plan A, unused)
 - Large data (EDK2 sources/builds, ISO, VM disk, logs): `/Volumes/Arthur Fonzarelli/WatariBoot-data/`, never in the repo
 
