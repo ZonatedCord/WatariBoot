@@ -41,6 +41,20 @@ Bench B is run by `tools/m1bench/run-usb-g5.sh` (U-39; cases and limits in its h
 | A5 | restart from Windows, then boot again | reaches the desktop; `chkdsk` clean |
 | A6 | `usb-storage,removable=on` | record differences (page file) |
 
+### 3.1 Bench A results (U-30, 2026-12-22)
+Image: `tools/usb-install/make-image.sh`; runs: `usbimage.py boot`, folders in `$WATARI_DATA/run-u30/`. **[verified: screenshots of each run]** unless marked.
+
+| Case | Result |
+|---|---|
+| A1 `usb-storage`, no tweak | no 0x7B: first boot runs from the USB disk (table below the case list is updated with the furthest screen) |
+| A3 `usb-uas`, no tweak | `INACCESSIBLE_BOOT_DEVICE (0x7B)`, repeated at every boot; Windows sent no UAS command |
+| A3 control | the same unplug/plug with `usb-storage` in place of `usb-uas` boots on: the swap itself is not the cause |
+| A6 `removable=on` | no 0x7B, same screens as A1 up to "Avvio dei servizi"; page file difference not measured |
+
+Bench-only: the xHCI is the PCIe one of the QEMU `virt` machine (ours is ACPI), HVF, stock ArmVirtQemu firmware, no cache model. EDK2 has no UAS driver and QEMU's `usb-uas` has no BOT alternate setting, so A3 boots from `usb-storage` and swaps the device when the firmware halts the xHCI at `ExitBootServices`; a real UAS disk with a BOT alternate setting needs no such step **[hypothesis]**.
+
+What A2 would need (waits for Q5-8; nothing was edited): in the offline `SYSTEM` hive of the applied image, make `uaspstor` boot-start (`ControlSet001\Services\uaspstor`, `Start=0`), and if that is not enough add the `HardwareConfig\...\BootDriverFlags` / `PortableOperatingSystem` candidates of ARCHITECTURE 2.4 one at a time **[hypothesis]**. The xHCI chain and `usbstor` need no tweak on this bench. A BOT-only target (ARCHITECTURE 2.4) avoids the question for G5a and the first G5b.
+
 Guard scenarios on bench B (task U-39): APFS disk, untagged NTFS disk, damaged primary GPT, damaged backup GPT, two disks, no disk. Expected in each: no SSDT, halt line, **empty write log**, backing files byte-identical.
 
 Write-test cases on bench B (U-38, `run-usb-g5.sh all-write`): coherent and noncoherent DMA type (verifier PASS, every WRITE of the SCSI trace inside the region, tiling it once), two runs on one image (different seeds), untagged disk (no write opcode, file unchanged), and a negative that doctors a passing run (flipped byte inside and outside, WRITE outside the region: all judged FAIL). No caches in QEMU: the coherency variants are only exercised, not measured.

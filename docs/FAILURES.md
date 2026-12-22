@@ -349,3 +349,13 @@ First boot ever of the `--usbboot` test firmware (QEMU, bench B, task U-39; issu
 - **Fixed** (7de1817): the usbboot flavour runs the policy at the end of `PlatformBootManagerAfterConsole()`, before any load option is processed; it never returns to BdsDxe.
 - Only this test flavour is concerned; it never ran on hardware.
 - **Lesson:** the host tests of the policy were all green; they could not see that BDS never asked it. A boot policy needs a boot test.
+
+## F-52 · Applied Windows image does not boot from a UAS disk (2026-12-22; renumber at merge if the number is taken)
+- **Tried:** U-30, the applied image (no tweak) with the disk on QEMU `usb-uas` when Windows takes the xHCI.
+- **What happened:** `INACCESSIBLE_BOOT_DEVICE (0x7B)` at every boot, no UAS command from Windows [verified: `$WATARI_DATA/run-u30/A3-uas-20261222T031722Z`]. The same swap with `usb-storage` boots on [verified: `A3-control-swap-storage-20261222T032236Z`].
+- **Why (hypothesis):** `uaspstor` is not boot-start in an image applied with DISM; `usbstor` evidently is.
+- **For now:** BOT-only target disk. The tweak needs an offline registry edit (question Q5-8).
+
+## F-53 · WinPE of ISO 26300 has no findstr; applying over usb-storage is far too slow on the data disk (2026-12-22; renumber at merge if the number is taken)
+- `findstr` is not in this Windows PE: checks written with it silently matched nothing; use `for /f` and `!VAR:text=!`. The `list disk` status column is localised and can be two words ("In linea"). No `\\.\COM1` in PE [verified: screens of the `build-*` runs].
+- `dism /Apply-Image` to a `usb-storage` disk on the external USB hard disk reached 8 % in 3.5 minutes; NVMe with `cache=unsafe` took about 17 minutes in total.
