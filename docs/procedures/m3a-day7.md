@@ -3,27 +3,36 @@
 
 Written 2026-12-22 after day 6 (`docs/sessions/2026-12-22-marco-01.md`). **Status: plan. Nothing here is approved for hardware**; each jump needs Marco's explicit go.
 
-**Goal:** find out why the USB controller sees no device (F-56), and close the 20-minute soak. G3 (DMA) waits until a port shows `CCS=1`.
+**Goal (Marco, 2026-12-22):** get past Setup's driver page, and have the internal keyboard almost working. On this day that means: find out why the USB controller sees no device (F-56), read the first keys in our own firmware (needs D-3 and D-4), and close the 20-minute soak. USB G3 (DMA) waits until a port shows `CCS=1`.
 
 ## Decisions for Marco
 | # | Question | Recommendation |
 |---|---|---|
 | D-1 | May we read the USB-C power controller (CD3217) over I2C from m1n1? It is a bus transaction: it writes the I2C controller and the register address. Today `docs/design/watari-usb/PRD.md` and `tools/m3a/README.md` forbid it | Yes, status registers only, through an ADR that amends both files **before** the tool is written. It tells whether the port supplies 5 V The same ADR must cover the PHY reads of part A item 4: the README also excludes PHY power-up registers |
 | D-2 | Q-2: may the layer open the USB2 PHY window to the G2 test driver, with writes? | Decide after the reads of part B step 5; prepare the ADR now |
-| D-3 | Keyboard: run the 13-word read (`day6b-spikbd-g1b-words`)? | Yes. It writes nothing and gives the clock divider |
-| D-4 | Keyboard G2 (first writes to SPI3 and the enable pin)? | Not on day 7; decide after the 13 words |
+| D-3 | Keyboard: run the 13-word read (`day6b-spikbd-g1b-words`)? | Yes. It writes nothing and gives the clock divider. Day-7 bundle: `day7-spikbd-g1b-words` |
+| D-4 | Keyboard G2 (first writes to SPI3 and the enable pin)? | **Marco's decision, not taken.** Possible on day 7 as the last step, only if the 13 words match `re/m3a-spikbd-measurements.md` and every precondition of `m3a-spikbd-g2.md` holds. Main risk: a wrong pin offset drives another pin (R-6) |
 
 ## Part A: before the day, no M1 needed
 Connect the data disk first: bundles and two test suites need it.
 
-1. **Virtual power gates (F-54).** `resolve_gate` in `tools/m3a/ehw2.py` keeps refusing a gate with no real ancestor. The callers (`ehw3.py`, `usb_power.py`) may skip such a gate only when its whole parent chain is virtual and complete **and** the same node has at least one real gate; every real gate must still be ACTIVE. The result must not depend on the order of the gates in the ADT, and the skip must appear in the JSON `warnings` (the host script did neither). A missing id, a cycle or a duplicate stays a refusal. Add the real chains `[261, 346]` and `[260, 345]` with parent 294 as fixtures. Independent review.
-2. **Read-back in small blocks (F-55).** The rate test reads 256 KiB at a time. Test with the fake proxy.
+1. **Virtual power gates (F-54).** **Done 2026-12-22, reviewed; not yet run on the M1.** `resolve_gate` in `tools/m3a/ehw2.py` keeps refusing a gate with no real ancestor. The callers (`ehw3.py`, `usb_power.py`) may skip such a gate only when its whole parent chain is virtual and complete **and** the same node has at least one real gate; every real gate must still be ACTIVE. The result must not depend on the order of the gates in the ADT, and the skip must appear in the JSON `warnings` (the host script did neither). A missing id, a cycle or a duplicate stays a refusal. Add the real chains `[261, 346]` and `[260, 345]` with parent 294 as fixtures. Independent review.
+2. **Read-back in small blocks (F-55).** **Done 2026-12-22, reviewed; not yet run on the M1.** The rate test reads 256 KiB at a time. Test with the fake proxy.
 3. **G2 driver: read `PORTSC` again.** At least 500 ms after host init and then during the whole hold, printing every change. Bench test with a device that connects late. This is the cheapest explanation of F-56 and must be excluded first.
-   **Code done 2026-12-22** (branch `marco/day7-portsc`; bench `tools/m1bench/run-usb-g2.sh host-late`). Only the `--usbhost` firmware has it (`WatariDwc3PortWatch.c`; G3 and G5 are unchanged). The block shows `ports read N times to T ms; longest not sampled a-b ms`, then per port `portN usb2|usb3 first=<PORTSC> latest=<PORTSC> no change|change@<ms>ms` and `portN CCS= PED= speed= PLS= ccs-seen= csc-seen= nodata-seen=` (ports numbered from 1; times count from host init). `no change` covers only the reads made: look at the `not sampled` interval too; `csc-seen=1` means the port logged a connect change, also one between two reads. If `first=` already has CSC (bit 17) set, `csc-seen=1` says nothing about later changes (the bit is sticky and never cleared).
+   **Code done 2026-12-22** (reviewed; all 6 bench cases pass; bench `tools/m1bench/run-usb-g2.sh host-late`). Only the `--usbhost` firmware has it (`WatariDwc3PortWatch.c`; G3 and G5 are unchanged). The block shows `ports read N times to T ms; longest not sampled a-b ms`, then per port `portN usb2|usb3 first=<PORTSC> latest=<PORTSC> no change|change@<ms>ms` and `portN CCS= PED= speed= PLS= ccs-seen= csc-seen= nodata-seen=` (ports numbered from 1; times count from host init). `no change` covers only the reads made: look at the `not sampled` interval too; `csc-seen=1` means the port logged a connect change, also one between two reads. If `first=` already has CSC (bit 17) set, `csc-seen=1` says nothing about later changes (the bit is sticky and never cleared).
 4. **USB port reader, read only.** A host tool that, before the jump, prints for one controller: the USB2 PHY control and host-signal registers, the pipehandler mux, and (only with D-1) the CD3217 status. Addresses: `re/m3b-usb-display-windows.md` 2.2 and 2.3. Same power check as `ehw3.py`; dry-run golden file; independent review. Limit: before the jump the hardware is still as m1n1 left it (device mode), so these reads show the starting point, not what G2 sees.
 5. **ADR draft for the PHY window (Q-2):** which registers, which writes, what the layer refuses. Code only after D-2.
-6. **Run the two suites skipped on 12-22:** `tools/m3a/test_fallback_guard.sh`, `tools/test-usbboot-flavour.sh`.
+6. **Run the two suites skipped on 12-22:** `tools/m3a/test_fallback_guard.sh`, `tools/test-usbboot-flavour.sh`. **Done 2026-12-22:** 61 and 56 passed, 0 failed.
 7. **Rebuild the bundles as `day7-*`**, with new hashes in this file. The `day6b-*` tools still stop at G1.
+   **Five of six built 2026-12-22**, all from commit `e12fa06`; `SHA256SUMS` checks OK. `day7-j293` waits for the driver-page tests. The preflight must still run on the host Mac: on the build Mac only its host-environment checks (m1n1, Python modules) fail.
+
+   | Bundle | Use | SHA-256 of `WATARI_M1_EFI.fd` | SHA-256 of `SHA256SUMS` |
+   |---|---|---|---|
+   | `day7-usbprobe` | USB G1b | `a3fa9c30a947d54fe82de77b9c83ba2f37d41d117d70cee93d3be93bf0dd06ad` | `8f113f1014b01ebf72f37614b2e7f34a20ecc4e3c0b1370662eda4dddfad1fd5` |
+   | `day7-usbhost` | USB G2, repeated port reads | `811cc1ab2a36882d43236eac187c8ff5880a544d2a064ae7f6d1764fcd18c355` | `28113313c81d6b998f23ab557e723f90ffd2734bcd561656d06087e25ebd6541` |
+   | `day7-spikbd-g1b` | keyboard G1b, pin levels | `8208956801fa4476a1c4cb8ee17bc2c665ff29a3c4df6d177e03bfe7e4233a98` | `e4a459a40b972a2b87b5995590e2a9f9166e4d6f0eb8f5f0fbe9ddbe48e25d45` |
+   | `day7-spikbd-g1b-words` | keyboard G1b, 13 words (D-3) | `159ddbab8341e57a9f1a7afc1bacb9c3d60a4b385a953c11b68c2c6d997c4b88` | `6a30536acbb18b9e5528d8f1a7914c47242b3d6c005ba491b95d34632942bc3f` |
+   | `day7-spikbd-g2` | keyboard G2/G3, **writes** (D-4) | `70dcabc0a9cd62ab3c1a674c5b80168c08c27c547f162641e0d9dee4dfc58073` | `e6d178dcd1ed7053bfd01394773dee8dc14de43bb3bb46c1b0fff8fdeebe0ffc` |
 
 **Ready for the day when:** items 1, 2, 3, 4, 6 and 7 are done and reviewed, preflight passes on the host Mac, and a backup of the M1 is confirmed.
 
@@ -34,7 +43,8 @@ Connect the data disk first: bundles and two test suites need it.
 4. **G1b on controller 1.** PASS: `CAN-SET-BYPASS` steady during the hold. G2 requires it.
 5. **Port reads on controller 1 (part A, item 4)**, three times, each from a fresh power-on: nothing plugged; a USB stick with a light; the hub of day 6. Write down each time whether the light is on.
 6. **G2 on controller 1** with the stick plugged before power-on, directly or through a plain adapter, no hub. Video from the jump to the end of the hold; write down whether the light is on **during the hold**. PASS: `dwc3 host ok`, `HCH=1`, the `hcsparams1` line, at least one `portN usb2|usb3|usb? first=` line. Photograph also the `ports read ... longest not sampled` line.
-7. **Keyboard 13-word read**, if D-3 is yes.
+7. **Keyboard 13-word read**, if D-3 is yes: bundle `day7-spikbd-g1b-words`. Compare with `re/m3a-spikbd-measurements.md`.
+8. **Keyboard G2 and key echo**, only if D-4 is yes in chat that day and step 7 matches: bundle `day7-spikbd-g2`, procedure and abort rules in `m3a-spikbd-g2.md`. Last step of the day.
 
 ## How to read the USB result
 | Light / 5 V | G2 port | Meaning and next step |
@@ -47,4 +57,4 @@ Connect the data disk first: bundles and two test suites need it.
 A stick without a light proves nothing about power; use one whose light is known to work in macOS.
 
 ## Not on this day
-USB G3 to G5, keyboard G2, any write to the CD3217 or to the PHY, any disk write on the M1.
+USB G3 to G5, keyboard writes without D-4, any write to the CD3217 or to the PHY, any disk write on the M1.
