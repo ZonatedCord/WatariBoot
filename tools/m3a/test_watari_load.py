@@ -622,7 +622,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check(rc == 1 and "read-back differs" in out and "kboot_boot" not in names(t), "a read-back mismatch aborts the transfer (no jump)")
     t = Fake()
     rc, out = run(["--rung", "D2", "--go", "--gfdt-dump", GD2, "--ramdisk-verify", "full"] + RD_ARGS, t, tmp)
-    check(rc == 0 and sum(1 for c in t.calls if c[0] == "readmem" and c[2] > 4096) == 3, "--ramdisk-verify full reads every slice back whole")
+    check(rc == 0 and sum(c[2] for c in t.calls if c[0] == "readmem" and c[2] > 4096) >= RD_BYTES, "--ramdisk-verify full reads every slice back whole")
     t = Fake()
     rc, out = run(["--rung", "D2", "--go", "--gfdt-dump", GD2, "--ramdisk-verify", "none"] + RD_ARGS, t, tmp)
     check(rc == 0 and not any(c[0] == "readmem" and c[2] == 16 * MIB for c in t.calls) and
@@ -630,6 +630,52 @@ with tempfile.TemporaryDirectory() as tmp:
     t = Fake()
     rc, out = run(["--rung", "D2", "--go", "--no-data-csums", "--gfdt-dump", GD2] + RD_ARGS, t, tmp)
     check(rc == 0 and idx(t, "disable_data_csums") < idx(t, "memalign"), "--no-data-csums is applied before the first allocation")
+
+    # F-55: the Intel host loses large proxy reads: every read-back goes in 256 KiB blocks
+    class Small(Fake):
+        def read(self, addr, n):
+            if n > 256 * 1024:
+                self._log("readmem-timeout", addr, n)
+                raise TimeoutError("UartTimeout: read of %d bytes" % n)
+            return super().read(addr, n)
+
+    def attempt(f):
+        try:
+            return f(), ""
+        except Exception as e:
+            return None, "%s: %s" % (type(e).__name__, e)
+
+    KB = 1024
+    t = Small()
+    r, err = attempt(lambda: run(["--ramdisk-test", "20"], t, tmp))
+    sizes = [c[2] for c in t.calls if c[0] == "readmem"]
+    check(r and r[0] == 0 and "read-back identical" in r[1] and sum(sizes) == 20 * MIB and max(sizes) == 256 * KB,
+          "F-55 rate test: everything read back in 256 KiB blocks %s" % err)
+    t = Small()
+    r, err = attempt(lambda: run(["--rung", "D2", "--go", "--gfdt-dump", GD2, "--ramdisk-verify", "full"] + RD_ARGS, t, tmp))
+    check(r and r[0] == 0 and sum(c[2] for c in t.calls if c[0] == "readmem") >= RD_BYTES, "F-55 D2 full verify: no read over 256 KiB, whole image read %s" % err)
+
+    size = 3 * 256 * KB + 123
+    data = wl.test_pattern(0, size)
+    t = Small()
+    t.write(0x1000, data)
+    r, err = attempt(lambda: wl.read_back(t, 0x1000, size, data))
+    check(r == data and [c[2] for c in t.calls if c[0] == "readmem"] == [256 * KB] * 3 + [123], "F-55 read_back: size not a multiple of the block %s" % err)
+    for pos in (2 * 256 * KB + 7, size - 1):
+        bad = bytearray(data)
+        bad[pos] ^= 1
+        t.write(0x1000, bytes(bad))
+        r, err = attempt(lambda: wl.read_back(t, 0x1000, size, data, "x", base=0x100000))
+        check("LoadError" in err and "differs at offset 0x%x" % (0x100000 + pos) in err, "F-55 read_back: mismatch in a later block reports its offset (%s)" % err)
+
+    class Short(Fake):
+        def read(self, addr, n):
+            d = super().read(addr, n)
+            return d[:-5] if addr >= 0x1000 + 256 * KB else d
+    t = Short()
+    t.write(0x1000, data)
+    r, err = attempt(lambda: wl.read_back(t, 0x1000, size, label="x"))
+    check("LoadError" in err and "short read at offset 0x%x" % (512 * KB - 5) in err, "F-55 read_back: a short read reports its offset (%s)" % err)
 
     # write_sliced directly: progress text, ETA, slice sizes
     class Clock:
@@ -674,7 +720,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check([c[2] for c in wr] == [16 * MIB, 16 * MIB, 8 * MIB], "rate test: 16 + 16 + 8 MiB slices")
     base = min(c[1] for c in wr)
     check(all(base <= c[1] and c[1] + c[2] <= base + 40 * MIB for c in wr) and base % wl.BLOCK == 0, "rate test: no write outside its own 40 MiB block")
-    check(sum(1 for c in t.calls if c[0] == "readmem") == 3, "rate test: every slice read back")
+    check(sum(c[2] for c in t.calls if c[0] == "readmem") == 40 * MIB, "rate test: every slice read back")
     t = Fake()
     rc, out = run(["--ramdisk-test", "20", "--ramdisk-slice", "4", "--no-data-csums"], t, tmp)
     check(rc == 0 and sum(1 for c in t.calls if c[0] == "writemem") == 5 and "disable_data_csums" in names(t), "rate test: --ramdisk-slice and --no-data-csums")

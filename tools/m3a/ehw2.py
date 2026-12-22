@@ -221,11 +221,45 @@ def pmgr_devices(adt, say):
         return PmgrDevs()
 
 
+class VirtualOnly(str):
+    """resolve_gate's refusal reason for exactly one case: the whole parent chain of the gate is in the table, acyclic, unambiguous
+    and every member is virtual (F-54: there is no power register to read anywhere). .gate_id, .chain ((id, name), ...). Every
+    other refusal is a plain str. Only resolve_node_gates may skip such a gate."""
+
+    def __new__(cls, gate_id, chain):
+        s = super().__new__(cls, "clock-gate id %d: virtual device with no real PMGR ancestor" % gate_id)
+        s.gate_id, s.chain = gate_id, tuple(chain)
+        return s
+
+
+def resolve_node_gates(devs, gate_ids, skipped=None):
+    """All clock-gates of ONE ADT node: ([(id, name, PS register address)], "") or (None, reason). Without `skipped`, any gate that
+    resolve_gate refuses refuses the node. With a list, a VirtualOnly gate is left out and described in the list, but only if the
+    same node yields at least one real device (whatever the order of the gates); else the node is refused."""
+    out, virtual = [], {}
+    for g in gate_ids:
+        g = int(g)
+        if (g >> 28) != 0:
+            return None, "clock-gate 0x%x is not on die 0" % g
+        res, why = resolve_gate(devs, g & 0xffff, out)
+        if res is None:
+            if skipped is None or not isinstance(why, VirtualOnly):
+                return None, why
+            virtual[why.gate_id] = why
+    if not out:
+        return None, next(iter(virtual.values()), "no clock-gates")
+    for why in virtual.values():
+        skipped.append("%s (all-virtual chain %s): gate skipped, the node also has real gates" % (
+            why, " -> ".join("%s(%d)" % (nm, i) for i, nm in why.chain)))
+    return out, ""
+
+
 def resolve_gate(devs, gate_id, out=None):
     """The REAL PMGR devices that gate `gate_id`: ([(id, name, PS register address)], "") or (None, reason).
     A real device is itself plus every real ancestor (a parent that is off keeps the child off, so all of them must be ACTIVE).
     A VIRTUAL device has no PS register: it stands for its parents. Refused (None): id not in the table, an id that appears twice with
-    different content, a real device without a usable PS register, a cycle, a virtual device with no real ancestor at all.
+    different content, a real device without a usable PS register, a cycle, a virtual device with no real ancestor at all (that last
+    case alone gives a VirtualOnly reason).
     `devs` without .parents (a bare dict) can only resolve real devices directly."""
     out = [] if out is None else out
     parents = getattr(devs, "parents", None)
@@ -235,7 +269,7 @@ def resolve_gate(devs, gate_id, out=None):
         out.append((gate_id, devs[gate_id][0], devs[gate_id][1]))
         return out, ""
     ambiguous = getattr(devs, "ambiguous", ())
-    done, path, hit = set(), [], []
+    done, path, hit, chain = set(), [], [], []
 
     def walk(j):
         if j in path:
@@ -254,6 +288,7 @@ def resolve_gate(devs, gate_id, out=None):
             if all(o[0] != j for o in out):
                 out.append((j, devs[j][0], devs[j][1]))
         path.append(j)
+        chain.append((j, nm))
         for k in par:
             if k == 0 and 0 not in parents:
                 continue                                  # 0 = no parent (unless a device 0 exists)
@@ -272,7 +307,7 @@ def resolve_gate(devs, gate_id, out=None):
     if err:
         return None, "clock-gate id %d: %s" % (gate_id, err)
     if not hit:
-        return None, "clock-gate id %d: virtual device with no real PMGR ancestor" % gate_id
+        return None, VirtualOnly(gate_id, chain)
     return out, ""
 
 

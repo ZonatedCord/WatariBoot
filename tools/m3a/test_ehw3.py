@@ -332,6 +332,43 @@ p, adt = virtual_machine(ctl=1)
 code, rep, txt = go(p, adt, ctl=1)
 check(code == 0, "virtual gates on controller 1: exit 0 (got %d)" % code)
 
+# F-54: the real M1 PMGR table (testdata/m1_usb_gates.py); the atc-phy gate is not from the M1, any real domain serves here
+fspec = importlib.util.spec_from_file_location("m1_usb_gates", os.path.join(HERE, "testdata", "m1_usb_gates.py"))
+m1 = importlib.util.module_from_spec(fspec)
+fspec.loader.exec_module(m1)
+
+
+def m1_machine(ctl=0, gates=None, order=1, off=()):
+    p, adt = machine(ctl=ctl)
+    rows, ps = m1.table()
+    pm = adt.nodes["/arm-io/pmgr"]
+    pm._properties["devices"] = DevType().build([Cont(flags=f, addr_off=o, psidx=x, id2=i, name=n.encode(), parents=pa) for i, n, f, pa, x, o in rows])
+    pm._properties["ps-regs"] = PsType().build([Cont(ridx=r, roff=o) for r, o in ps])
+    for kind, g in (("drd", gates or m1.CLOCK_GATES["usb-drd%d" % ctl][::order]), ("dart", m1.CLOCK_GATES["dart-usb%d" % ctl]), ("phy", [(221, 226)[ctl]])):
+        adt.nodes[e3.ADT_NODES[kind] % ctl]._properties["clock-gates"] = g
+    for i, dev in m1.DEVICES.items():
+        if dev[3] is not None:
+            p.mem[dev[3]] = OFF if i in off else ACT
+    return p, adt
+
+
+for ctl, ids, virt in ((0, (260, 258, 221), 345), (1, (261, 259, 226), 346)):
+    win = e3.CTL[ctl]["dwc3"]
+    for order in (1, -1):
+        p, adt = m1_machine(ctl=ctl, order=order)
+        code, rep, txt = go(p, adt, ctl=ctl)
+        check(code == 0 and any(inwin(a, win, 0x10000) for a in reads(p)), "F-54 ctl %d order %d: exit 0 and DWC3 read (got %d)" % (ctl, order, code))
+        check(len(rep["warnings"]) == 1 and str(virt) in rep["warnings"][0] and "M0 WARNING: " + rep["warnings"][0] in txt,
+              "F-54 ctl %d: the skipped gate is printed and in the JSON warnings" % ctl)
+    for i in ids:
+        p, adt = m1_machine(ctl=ctl, off=(i,))
+        code, rep, txt = go(p, adt, ctl=ctl)
+        check(code == 2 and not any(inwin(a, win, 0x10000) for a in reads(p)), "F-54 ctl %d: %s not ACTIVE: refused" % (ctl, m1.DEVICES[i][0]))
+    p, adt = m1_machine(ctl=ctl, gates=[virt])
+    code, rep, txt = go(p, adt, ctl=ctl)
+    check(code == 2 and "HARD STOP" in txt and not rep["warnings"] and not any(inwin(a, win, 0x10000) for a in reads(p)),
+          "F-54 ctl %d: a node with only a virtual gate is a hard stop" % ctl)
+
 # a block merely not ACTIVE is a SOFT refusal: not flagged hard, no hard_stop
 rep, txt = guard_case("dart-usb0 unpowered (soft)", dict(dart=False), dart_w, [(t0["dwc3"], 0x10000)], "dart-usb gate")
 check(rep["hard_stop"] is None and not rep["refused"][0]["hard"] and "SKIPPED" not in txt, "soft refusal: no hard stop, nothing skipped")

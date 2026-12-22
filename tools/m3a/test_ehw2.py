@@ -353,5 +353,51 @@ d = e2.pmgr_devices(u8adt, lambda s: None)
 r, why = e2.resolve_gate(d, 3)
 check(r == [(2, "REAL", e2.PMGR0 + 0x500)], "8-bit id layout: virtual 3 -> parent byte 2")
 
+# 9. F-54: the real M1 chains. A node may skip a gate whose whole chain is virtual, only if it also has a real gate
+fspec = importlib.util.spec_from_file_location("m1_usb_gates", os.path.join(HERE, "testdata", "m1_usb_gates.py"))
+m1 = importlib.util.module_from_spec(fspec)
+fspec.loader.exec_module(m1)
+
+
+def m1devs(**kw):
+    devs, ps = m1.table(**kw)
+    rows = [tdev(i, n.encode(), flags=f, parents=p, psidx=x, addr_off=o) for i, n, f, p, x, o in devs]
+    return e2.pmgr_devices(ptable(rows, ps), lambda s: None)
+
+
+def node(gates, strict=False, **kw):
+    skipped = None if strict else []
+    ents, why = e2.resolve_node_gates(m1devs(**kw), gates, skipped)
+    return (None if ents is None else {(x[0], x[2]) for x in ents}), skipped, why
+
+
+A = lambda *ids: {(i, m1.DEVICES[i][3]) for i in ids}
+d = m1devs()
+r, why = e2.resolve_gate(d, 345)
+check(r is None and isinstance(why, e2.VirtualOnly) and why.gate_id == 345 and why.chain == ((345, "ATC0-USB-AUD-V"), (294, "USB-AUDIO-V")),
+      "F-54: an all-virtual chain is refused by resolve_gate with a structured VirtualOnly reason")
+for ctl, ids, virt in ((0, (260, 258, 221), 345), (1, (261, 259, 226), 346)):
+    g = m1.CLOCK_GATES["usb-drd%d" % ctl]
+    for order in (g, g[::-1]):
+        got, sk, why = node(order)
+        check(got == A(*ids) and len(sk) == 1 and str(virt) in sk[0] and "skipped" in sk[0],
+              "usb-drd%d %s: real chain resolved, virtual gate %d skipped and reported" % (ctl, order, virt))
+        check(node(order, strict=True)[0] is None, "usb-drd%d %s without a skip list: still refused" % (ctl, order))
+    got, sk, why = node(m1.CLOCK_GATES["dart-usb%d" % ctl])
+    check(got == A(*ids) and sk == [], "dart-usb%d: virtual gate with a real parent resolves, nothing skipped" % ctl)
+for gates in ([345], [345, 346], [346, 345]):
+    got, sk, why = node(gates)
+    check(got is None and "no real PMGR ancestor" in why, "only virtual gates %s: refused (%s)" % (gates, why))
+for lab, kw, word in (
+        ("missing parent", dict(drop=(294,)), "not in the table"),
+        ("cycle", dict(change={294: ("USB-AUDIO-V", True, (345, 0), None)}), "cycle"),
+        ("duplicate id", dict(extra=[(294, "OTHER-V", True, (0, 0), None)]), "twice"),
+        ("real parent without PS register", dict(change={294: ("NOPS", False, (0, 0), None)}), "no usable PS register")):
+    for order in ([260, 345], [345, 260]):
+        got, sk, why = node(order, **kw)
+        check(got is None and word in why, "%s %s: refused (%s)" % (lab, order, why))
+for order in ([260, 999], [999, 260], [345, 999], [999, 345]):
+    check(node(order)[0] is None, "gate id not in the table %s: refused" % order)
+
 print("\n%s: %d failure(s)" % ("FAIL" if FAILED else "PASS", len(FAILED)))
 sys.exit(1 if FAILED else 0)

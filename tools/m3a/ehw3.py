@@ -187,8 +187,9 @@ def dart_verdict(insts):
 
 
 # ---------------------------------------------------------------- power gates from the ADT
-def gate_entries(adt, path, devs):
-    """[(device id, name, PS register address)] of the die-0 clock-gates of an ADT node, or (None, reason). Unresolvable = refuse."""
+def gate_entries(adt, path, devs, skipped=None):
+    """[(device id, name, PS register address)] of the die-0 clock-gates of an ADT node, or (None, reason). Unresolvable = refuse.
+    With a `skipped` list, ehw2.resolve_node_gates may leave out an all-virtual gate next to real ones (F-54) and describes it there."""
     try:
         node = adt[path]
     except Exception:
@@ -199,15 +200,10 @@ def gate_entries(adt, path, devs):
     cg = list(cg) if hasattr(cg, "__len__") else [cg]
     if not cg:
         return None, "%s clock-gates empty" % path
-    out = []
-    for g in cg:
-        g = int(g)
-        if (g >> 28) != 0:
-            return None, "%s clock-gate 0x%x is not on die 0" % (path, g)
-        # a virtual PMGR device has no PS register: it resolves to its real ancestors, ALL of which must be ACTIVE (see ehw2.resolve_gate)
-        res, why = e2.resolve_gate(devs, g & 0xffff, out)
-        if res is None:
-            return None, "%s %s" % (path, why)
+    # a virtual PMGR device has no PS register: it resolves to its real ancestors, ALL of which must be ACTIVE (see ehw2.resolve_gate)
+    out, why = e2.resolve_node_gates(devs, cg, skipped)
+    if out is None:
+        return None, "%s %s" % (path, why)
     return out, ""
 
 
@@ -232,7 +228,12 @@ def step_m0(rd, adt, devs, ctl, ps_base, say, rows):
     say("== M0 power (each block has its own gate; ACTIVE required; M0 reads only PMGR PS words) ==")
     for key, kind in (("dart-usb", "dart"), ("usb-drd", "drd"), ("atc-phy", "phy")):
         path = ADT_NODES[kind] % ctl
-        ents, why = gate_entries(adt, path, devs)
+        skipped = []
+        ents, why = gate_entries(adt, path, devs, skipped)
+        for w in skipped:
+            w = "%s %s" % (path, w)
+            say("  M0 WARNING: " + w)
+            pw.warnings.append(w)
         blk = {"ok": False, "why": why, "gates": [], "path": path}
         if ents:
             allok, reasons = True, []
