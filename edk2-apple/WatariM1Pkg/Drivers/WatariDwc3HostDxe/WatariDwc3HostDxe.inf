@@ -43,6 +43,7 @@
   IoLib
   MemoryAllocationLib
   PrintLib
+  TimerLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
   UefiLib

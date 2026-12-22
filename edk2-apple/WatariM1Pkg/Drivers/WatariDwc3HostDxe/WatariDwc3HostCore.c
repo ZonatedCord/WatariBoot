@@ -51,19 +51,25 @@ static void LDec (LINE *L, unsigned V)
   }
 }
 
-static LINE NewLine (WUH_RESULT *R)
+static LINE LineAt (WUH_RESULT *R, unsigned Index)
 {
   LINE  L;
 
-  if (R->NumLines >= WUH_MAX_LINES) {
-    R->NumLines = WUH_MAX_LINES - 1;           /* never happens (the budget is 26, the longest run uses 25), and a full table overwrites the last line */
-  }
-
-  L.P    = R->Lines[R->NumLines++];
+  L.P    = R->Lines[Index];
   L.N    = 0;
   L.P[0] = 0;
   LStr (&L, "USB: ");
   return L;
+}
+
+static LINE NewLine (WUH_RESULT *R)
+{
+
+  if (R->NumLines >= WUH_MAX_LINES) {
+    R->NumLines = WUH_MAX_LINES - 1;           /* never happens (the budget is 42, the longest run uses 41), and a full table overwrites the last line */
+  }
+
+  return LineAt (R, R->NumLines++);
 }
 
 /* The one place a register is written. DCTL, GCTL and GUSB2PHYCFG are allowed; GUSB3PIPECTL only with Cfg->Usb3Susphy and the three vendor
@@ -230,6 +236,12 @@ const char *WuhParseNode (WUH_CFG *Cfg, const unsigned char *Reg, unsigned RegSi
   return 0;
 }
 
+static void PortName (LINE *L, unsigned I)
+{
+  LStr (L, "port");
+  LDec (L, I + 1);                                 /* 1-based, as macOS and the xHCI specification count root ports */
+}
+
 static const char *SpeedName (unsigned S)
 {
   switch (S) {
@@ -241,6 +253,120 @@ static const char *SpeedName (unsigned S)
     case 0:  return "none";
     default: return "?";
   }
+}
+
+/* The two lines of port I, rewritten in place (the block stays still: the same number of lines for the whole hold). */
+static void PortLines (WUH_RESULT *R, unsigned I)
+{
+  WUH_U32  V = R->PortSc[I];
+  LINE     L;
+
+  L = LineAt (R, R->PortLine + 2 * I);
+  PortName (&L, I);
+  LStr (&L, R->PortProto[I] == 2 ? " usb2" : (R->PortProto[I] == 3 ? " usb3" : " usb?"));
+  LStr (&L, " first=");
+  LHex (&L, R->PortFirst[I], 8);
+  LStr (&L, " latest=");
+  LHex (&L, V, 8);
+  if (R->PortChangeMs[I] == WUH_NO_CHANGE) {
+    LStr (&L, " no change");
+  } else {
+    LStr (&L, " change@");
+    LDec (&L, R->PortChangeMs[I]);
+    LStr (&L, "ms");
+  }
+
+  L = LineAt (R, R->PortLine + 2 * I + 1);
+  PortName (&L, I);
+  if (V == WUH_ALL_ONES) {
+    LStr (&L, " reads all-ones (no data)");
+  } else {
+    LStr (&L, " CCS=");
+    LDec (&L, V & 1);
+    LStr (&L, " PED=");
+    LDec (&L, (V >> 1) & 1);
+    LStr (&L, " speed=");
+    LStr (&L, SpeedName ((V >> 10) & 0xf));
+    LStr (&L, " PLS=");
+    LDec (&L, (V >> 5) & 0xf);
+  }
+
+  LStr (&L, " ccs-seen=");
+  LDec (&L, R->PortCcsSeen[I]);
+}
+
+/* xHCI extended capabilities, Supported Protocol (ID 2) [verified: xHCI 1.2 sections 7 and 7.2]: which root ports are USB2 and which
+ * USB3. Reads only. Every dword read lies in [0x20, limit), limit = the start of the DWC3 global block (or the window's end if lower);
+ * at most WUH_XECP_MAX capabilities are followed; the pointer only moves forward. */
+static void ReadProtocols (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
+{
+  unsigned  Limit;
+  unsigned  Off;
+  unsigned  N;
+  unsigned  P;
+
+  Limit = (Cfg->Dwc3Len < WUH_DWC3_GSBUSCFG0) ? (unsigned)Cfg->Dwc3Len : WUH_DWC3_GSBUSCFG0;
+  Off   = (R->Hccparams1 >> 16) * 4;
+  for (N = 0; N < WUH_XECP_MAX; N++) {
+    WUH_U32   Head;
+    unsigned  Next;
+
+    if ((Off < WUH_XHCI_CAPLENGTH_MIN) || (Off + 4 > Limit)) {
+      return;
+    }
+
+    Head = Rd (Cfg, Io, Off);
+    if (Head == WUH_ALL_ONES) {
+      return;
+    }
+
+    if (((Head & 0xff) == WUH_XECP_PROTOCOL) && (Off + 12 <= Limit) && (Rd (Cfg, Io, Off + 4) == WUH_XECP_NAME_USB)) {
+      WUH_U32   Range = Rd (Cfg, Io, Off + 8);
+      unsigned  First = Range & 0xff;                      /* 1-based */
+      unsigned  Count = (Range >> 8) & 0xff;
+
+      for (P = First; (First != 0) && (P < First + Count) && (P <= R->PortsRead); P++) {
+        R->PortProto[P - 1] = (unsigned char)(Head >> 24);
+      }
+    }
+
+    Next = (Head >> 8) & 0xff;
+    if (Next == 0) {
+      return;
+    }
+
+    Off += Next * 4;
+  }
+}
+
+unsigned WuhPortsWatch (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R, WUH_U32 ElapsedMs)
+{
+  unsigned  I;
+  unsigned  Changed = 0;
+
+  if (!R->Ok) {
+    return 0;
+  }
+
+  for (I = 0; I < R->PortsRead; I++) {
+    WUH_U32  V = Rd (Cfg, Io, R->CapLength + WUH_OP_PORTSC + 0x10 * I);
+
+    if (V != R->PortSc[I]) {
+      Changed |= 1u << I;
+    }
+
+    R->PortSc[I] = V;
+    if (V != WUH_ALL_ONES) {
+      R->PortCcsSeen[I] |= (unsigned char)(V & 1);
+      if ((V != R->PortFirst[I]) && (R->PortChangeMs[I] == WUH_NO_CHANGE)) {
+        R->PortChangeMs[I] = ElapsedMs;
+      }
+    }
+
+    PortLines (R, I);
+  }
+
+  return Changed;
 }
 
 void WuhRun (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
@@ -400,8 +526,14 @@ void WuhRun (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
   R->MaxPorts   = R->Hcsparams1 >> 24;
   R->PortsRead  = (R->MaxPorts < WUH_MAX_PORTS_READ) ? R->MaxPorts : WUH_MAX_PORTS_READ;
   for (I = 0; I < R->PortsRead; I++) {
-    R->PortSc[I] = Rd (Cfg, Io, Op + WUH_OP_PORTSC + 0x10 * I);
+    V                  = Rd (Cfg, Io, Op + WUH_OP_PORTSC + 0x10 * I);
+    R->PortSc[I]       = V;
+    R->PortFirst[I]    = V;
+    R->PortChangeMs[I] = WUH_NO_CHANGE;
+    R->PortCcsSeen[I]  = (V != WUH_ALL_ONES) ? (unsigned char)(V & 1) : 0;
   }
+
+  ReadProtocols (Cfg, Io, R);
 
   /* 7. the lines */
   L = NewLine (R);
@@ -424,19 +556,11 @@ void WuhRun (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
   LHex (&L, R->Usbsts, 8);
   LStr (&L, " ports=");
   LDec (&L, R->MaxPorts);
+  R->PortLine = R->NumLines;
   for (I = 0; I < R->PortsRead; I++) {
-    V = R->PortSc[I];
-    L = NewLine (R);
-    LStr (&L, "port");
-    LDec (&L, I);
-    LStr (&L, " portsc=");
-    LHex (&L, V, 8);
-    LStr (&L, " CCS=");
-    LDec (&L, V & 1);
-    LStr (&L, " PED=");
-    LDec (&L, (V >> 1) & 1);
-    LStr (&L, " speed=");
-    LStr (&L, SpeedName ((V >> 10) & 0xf));
+    (void)NewLine (R);
+    (void)NewLine (R);
+    PortLines (R, I);
   }
 
   L = NewLine (R);
