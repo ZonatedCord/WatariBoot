@@ -206,7 +206,7 @@ static WSKP_BOOL RegmapOk (WSKP_CONST char *S)
   return 0;                                       /* no NUL inside the field */
 }
 
-WSKP_STATUS WsskBuildSsdt (WSKP_CONST WATARI_SPIKBD_NODE *Node, WSKP_U8 *Buf, WSKP_UINTN Cap, WSKP_UINTN *Len)
+WSKP_STATUS WsskBuildSsdt (WSKP_CONST WATARI_SPIKBD_NODE *Node, WSKP_CONST WSSK_CLOCKS *Clocks, WSKP_U8 *Buf, WSKP_UINTN Cap, WSKP_UINTN *Len)
 {
   AMLW        W;
   WSKP_UINTN  Scope;
@@ -225,13 +225,22 @@ WSKP_STATUS WsskBuildSsdt (WSKP_CONST WATARI_SPIKBD_NODE *Node, WSKP_U8 *Buf, WS
     0x14, 0xD8, 0xFF, 0xDA, 0xBA, 0x6E, 0x8C, 0x4D, 0x8A, 0x91, 0xBC, 0x9B, 0xBF, 0x4A, 0xA3, 0x01
   };
 
-  if ((Node == 0) || (Buf == 0) || (Len == 0)) {
+  if ((Node == 0) || (Clocks == 0) || (Buf == 0) || (Len == 0)) {
     return WSKP_INVALID_PARAMETER;
   }
 
   /* policy first: the OS may use the windows of this node at all */
   if (!WskpNodeOsUsable (Node) || (Node->NumGsiv > WSKP_MAX_GSIV) || (Node->EnablePin >= WSKP_PIN_LIMIT) ||
       (Node->ReadyPin >= WSKP_PIN_LIMIT) || !RegmapOk (Node->Regmap))
+  {
+    return WSKP_UNSUPPORTED;
+  }
+
+  /* what the Windows driver accepts (wshdrv_check_props): poll only, non-zero clocks, the two pins on memory resources 1 and 2 */
+  if ((Node->Mode != WATARI_SPIKBD_MODE_POLL) || (Clocks->RefClkHz == 0) || (Clocks->BusHz == 0) ||
+      (Node->EnableRole == WATARI_SPIKBD_ROLE_SPI3) || (Node->EnableRole >= WATARI_SPIKBD_ROLES) ||
+      (Node->ReadyRole == WATARI_SPIKBD_ROLE_SPI3) || (Node->ReadyRole >= WATARI_SPIKBD_ROLES) ||
+      (Node->EnableRole == Node->ReadyRole))
   {
     return WSKP_UNSUPPORTED;
   }
@@ -310,11 +319,16 @@ WSKP_STATUS WsskBuildSsdt (WSKP_CONST WATARI_SPIKBD_NODE *Node, WSKP_U8 *Buf, WS
   PkgEnd (&W, Uuid);
   PutByte (&W, 0x12);
   Props  = PkgBegin (&W);
-  NProps = Node->HasLayout ? 4 : 3;
+  NProps = Node->HasLayout ? 9 : 8;
   PutByte (&W, (WSKP_U8)NProps);
   PutProp (&W, "wsh,regmap", Node->Regmap, 0);
   PutProp (&W, "wsh,enable-pin", 0, Node->EnablePin);
   PutProp (&W, "wsh,ready-pin", 0, Node->ReadyPin);
+  PutProp (&W, "wsh,mode", "poll", 0);
+  PutProp (&W, "wsh,ref-clk-hz", 0, Clocks->RefClkHz);
+  PutProp (&W, "wsh,bus-hz", 0, Clocks->BusHz);
+  PutProp (&W, "wsh,enable-res", 0, Node->EnableRole);
+  PutProp (&W, "wsh,ready-res", 0, Node->ReadyRole);
   if (Node->HasLayout) {
     PutProp (&W, "wsh,layout", 0, Node->Layout);
   }

@@ -6,3 +6,5 @@ test_layer
 test_layer.dSYM/
 test_ssdt
 test_ssdt.dSYM/
+test_contract
+test_contract.dSYM/

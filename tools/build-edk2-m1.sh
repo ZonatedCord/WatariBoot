@@ -42,13 +42,15 @@
 #              (size limit, default 1024; the partition limits it further); the pattern seed is chosen at run time and printed. Suffix
 #              "-usbwrite", manifest usbwrite=1 (usbwrite=0 in EVERY other build); build-m1-payload.sh needs WATARI_M1_USBWRITE_OK=1.
 #   --spikbd   watari-spi-kbd K-7, TEST BUILD ONLY: -D WATARI_M1_SPIKBD=TRUE adds WatariSpiKbdSsdtDxe (edk2-apple/WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe), which installs the
-#              internal keyboard's SSDT at EndOfDxe when the /watari-spi-kbd node says poll or irq (and nothing otherwise). Not together with --usbprobe or --usbhost.
+#              internal keyboard's SSDT at EndOfDxe when the /watari-spi-kbd node says poll (and nothing otherwise). Not together with --usbprobe or --usbhost.
 #              Output name gets "-spikbd", separate WORKSPACE. A build WITHOUT the flag must not contain WatariSpiKbd* (check 2); a build WITH it must contain the driver.
+#              REQUIRED for every --spikbd build, no default: WATARI_M1_SPIKBD_REFCLK_HZ and WATARI_M1_SPIKBD_BUS_HZ (decimal Hz), emitted in the
+#              SSDT's _DSD. Manifest: spikbd_inputs=measured (only with WATARI_M1_SPIKBD_INPUTS_MEASURED=1, i.e. both come from the G1 A5
+#              measurement) or spikbd_inputs=placeholder.
 #              It also adds WatariSpiKbdProbeDxe (K-8): in a plain --spikbd build only the READ-ONLY probe of gate G1b (pin levels; a guard refuses every write).
 #   --spikbd-words  (implies --spikbd) the G1b probe also reads the 13 whitelist words of the controller; without it, pin levels only (first run). Suffix "-words".
 #   --spikbd-g2     (implies --spikbd) DELIBERATE G2 build: the probe driver makes a local usable copy of the UNMEASURED v1 tables and WRITES (enable pin, SPI3):
-#              reset pulse, discovery, key echo. Marco's G2 scope decision. Needs WATARI_M1_SPIKBD_REFCLK_HZ and WATARI_M1_SPIKBD_BUS_HZ (decimal Hz,
-#              G1 A5), no default. Suffix "-g2"; manifest spikbd_g2=1; tools/m3a/build-m1-payload.sh refuses it without WATARI_M1_SPIKBD_G2_OK=1.
+#              reset pulse, discovery, key echo. Marco's G2 scope decision. Uses the same two clock inputs (G1 A5). Suffix "-g2"; manifest spikbd_g2=1; tools/m3a/build-m1-payload.sh refuses it without WATARI_M1_SPIKBD_G2_OK=1.
 #   --bgr8     -D WATARI_FB_REPORT_BGR8=TRUE (E11): the 10-bit panel is reported as 8-bit BGR GOP (untruthful,
 #              DESIGN 8.5 stage 2). Output name gets "-bgr8", separate WORKSPACE.
 #   --model m  override the acpigen model.
@@ -124,10 +126,13 @@ if [ "$USBBOOT" = 1 ]; then
     python3 -I "$HERE/check-dsdt-usb.py" "$FILLED" --filled --base 0x382280000 --len 0x8000 --gsiv 809 --uid 0
     ( cd "$(dirname "$FILLED")" && iasl -p WatariUsb0 "$FILLED" >/dev/null ) || { echo "ERROR: iasl rejects the filled USB SSDT" >&2; exit 1; }
 fi
-if [ "$SPIKBD_G2" = 1 ]; then
-    # G2 writes to the enable pin and SPI3 with UNMEASURED rows: the clock rates must come from G1 (A5), never from this script.
-    case "${WATARI_M1_SPIKBD_REFCLK_HZ:-}" in ''|*[!0-9]*|0) echo "ERROR: --spikbd-g2 needs WATARI_M1_SPIKBD_REFCLK_HZ=<decimal Hz, the G1 A5 reference clock>" >&2; exit 2 ;; esac
-    case "${WATARI_M1_SPIKBD_BUS_HZ:-}" in ''|*[!0-9]*|0) echo "ERROR: --spikbd-g2 needs WATARI_M1_SPIKBD_BUS_HZ=<decimal Hz, the bus rate>" >&2; exit 2 ;; esac
+if [ "$SPIKBD" = 1 ]; then
+    # The SSDT carries the clock rates (and G2 writes hardware with them): explicit inputs, never a default of this script.
+    # A leading 0 is refused (octal in C); the SSDT property and the driver take 32 bits.
+    for v in WATARI_M1_SPIKBD_REFCLK_HZ WATARI_M1_SPIKBD_BUS_HZ; do
+        case "${!v:-}" in ''|*[!0-9]*|0*) echo "ERROR: --spikbd needs $v=<decimal Hz>, no default" >&2; exit 2 ;; esac
+        { [ "$(printf '%s' "${!v}" | wc -c)" -le 10 ] && [ "${!v}" -le 4294967295 ]; } || { echo "ERROR: $v does not fit in 32 bits" >&2; exit 2; }
+    done
 fi
 if [ "$BENCH" = 1 ]; then
     SUFFIX="-bench"; MODEL="${MODEL:-qemu-virt}"
@@ -204,8 +209,8 @@ fi
 [ "$USBG3" = 1 ] && DEFS+=(-D WATARI_M1_USB=TRUE)
 [ "$USBBOOT" = 1 ] && DEFS+=(-D WATARI_M1_USBBOOT=TRUE -D WATARI_M1_USB_CID="$WATARI_M1_USB_CID" -D WATARI_M1_USB_CCA="$WATARI_M1_USB_CCA")
 [ "$USBWRITE" = 1 ] && DEFS+=(-D WATARI_M1_USBWRITE=TRUE -D WATARI_M1_USBWRITE_MIB="$USBWRITE_MIB")
-[ "$SPIKBD" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD=TRUE)
-[ "$SPIKBD_G2" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD_G2=TRUE -D WATARI_M1_SPIKBD_REFCLK_HZ="$WATARI_M1_SPIKBD_REFCLK_HZ" -D WATARI_M1_SPIKBD_BUS_HZ="$WATARI_M1_SPIKBD_BUS_HZ")
+[ "$SPIKBD" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD=TRUE -D WATARI_M1_SPIKBD_REFCLK_HZ="$WATARI_M1_SPIKBD_REFCLK_HZ" -D WATARI_M1_SPIKBD_BUS_HZ="$WATARI_M1_SPIKBD_BUS_HZ")
+[ "$SPIKBD_G2" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD_G2=TRUE)
 [ "$SPIKBD_WORDS" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD_WORDS_ALL=TRUE)
 # T22 experiments: WATARI_M1_BUILD_PCD="gWatariM1TokenSpaceGuid.PcdWatariRamDiskType=0" (RAM disk as Reserved, NFIT published)
 [ -n "${WATARI_M1_BUILD_PCD:-}" ] && DEFS+=(--pcd "$WATARI_M1_BUILD_PCD")
@@ -316,8 +321,9 @@ cp "$FD" "$DEST"
     echo "spikbd=$SPIKBD"
     echo "spikbd_g2=$SPIKBD_G2"
     echo "spikbd_words=$SPIKBD_WORDS"
-    echo "spikbd_refclk_hz=$([ "$SPIKBD_G2" = 1 ] && echo "$WATARI_M1_SPIKBD_REFCLK_HZ")"
-    echo "spikbd_bus_hz=$([ "$SPIKBD_G2" = 1 ] && echo "$WATARI_M1_SPIKBD_BUS_HZ")"
+    echo "spikbd_refclk_hz=$([ "$SPIKBD" = 1 ] && echo "$WATARI_M1_SPIKBD_REFCLK_HZ")"
+    echo "spikbd_bus_hz=$([ "$SPIKBD" = 1 ] && echo "$WATARI_M1_SPIKBD_BUS_HZ")"
+    echo "spikbd_inputs=$([ "$SPIKBD" = 1 ] && { [ "${WATARI_M1_SPIKBD_INPUTS_MEASURED:-}" = 1 ] && echo measured || echo placeholder; })"
     echo "bgr8=$BGR8"
     echo "target=$TARGET"
     echo "build_tag=${WATARI_M1_BUILD_TAG:-}"

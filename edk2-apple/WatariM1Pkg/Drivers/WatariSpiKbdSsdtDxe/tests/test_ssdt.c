@@ -6,6 +6,9 @@
 #include <string.h>
 #include "WatariSpiKbdSsdtCore.h"
 
+/* test values only: not measured, not defaults */
+static const WSSK_CLOCKS CLK = { 120000000u, 8000000u };
+
 static int t_checks, t_fail;
 #define CHECK(c) do { t_checks++; if (!(c)) { t_fail++; printf("    FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
@@ -53,12 +56,36 @@ static void t_probe_builds_nothing (void)
   uint8_t             buf[WSSK_SSDT_MAX];
   size_t              len = 77;
 
-  CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_UNSUPPORTED);
+  CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_UNSUPPORTED);
   CHECK (len == 77);
   N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0);
-  CHECK (WsskBuildSsdt (NULL, buf, sizeof buf, &len) == WSKP_INVALID_PARAMETER);
-  CHECK (WsskBuildSsdt (&N, NULL, sizeof buf, &len) == WSKP_INVALID_PARAMETER);
-  CHECK (WsskBuildSsdt (&N, buf, sizeof buf, NULL) == WSKP_INVALID_PARAMETER);
+  CHECK (WsskBuildSsdt (NULL, &CLK, buf, sizeof buf, &len) == WSKP_INVALID_PARAMETER);
+  CHECK (WsskBuildSsdt (&N, &CLK, NULL, sizeof buf, &len) == WSKP_INVALID_PARAMETER);
+  CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, NULL) == WSKP_INVALID_PARAMETER);
+}
+
+static void t_irq_and_bad_inputs_refused (void)
+{
+  uint8_t             buf[WSSK_SSDT_MAX];
+  size_t              len = 77;
+  WATARI_SPIKBD_NODE  N = MkNode (WATARI_SPIKBD_MODE_IRQ, 0, 0);
+  WSSK_CLOCKS         C = CLK;
+
+  CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_UNSUPPORTED);
+  N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0);
+  CHECK (WsskBuildSsdt (&N, NULL, buf, sizeof buf, &len) == WSKP_INVALID_PARAMETER);
+  C.RefClkHz = 0;
+  CHECK (WsskBuildSsdt (&N, &C, buf, sizeof buf, &len) == WSKP_UNSUPPORTED);
+  C = CLK; C.BusHz = 0;
+  CHECK (WsskBuildSsdt (&N, &C, buf, sizeof buf, &len) == WSKP_UNSUPPORTED);
+  /* the driver takes memory resource 1 or 2 for a pin, and not the same one twice */
+  N.EnableRole = WATARI_SPIKBD_ROLE_SPI3;
+  CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_UNSUPPORTED);
+  N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); N.ReadyRole = N.EnableRole;
+  CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_UNSUPPORTED);
+  N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); N.ReadyRole = 3;
+  CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_UNSUPPORTED);
+  CHECK (len == 77);
 }
 
 static void t_header_and_checksum (void)
@@ -66,13 +93,12 @@ static void t_header_and_checksum (void)
   uint8_t  buf[WSSK_SSDT_MAX];
   size_t   len = 0;
 
-  for (unsigned m = WATARI_SPIKBD_MODE_POLL; m <= WATARI_SPIKBD_MODE_IRQ; m++)
-    for (unsigned g = 0; g <= 2; g++)
+  for (unsigned g = 0; g <= 2; g++)
       for (int l = 0; l <= 1; l++) {
-        WATARI_SPIKBD_NODE N = MkNode (m, m == WATARI_SPIKBD_MODE_IRQ ? g : 0, l);
+        WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, g, l);
 
         memset (buf, 0xEE, sizeof buf);
-        CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_SUCCESS);
+        CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_SUCCESS);
         CHECK (len > 100 && len < WSSK_SSDT_MAX);
         CHECK (!memcmp (buf, "SSDT", 4) && Le (buf + 4, 4) == len && buf[8] == 2);
         CHECK (Sum0 (buf, len));
@@ -86,14 +112,14 @@ static void t_header_and_checksum (void)
 
 static void t_resources (void)
 {
-  WATARI_SPIKBD_NODE  N = MkNode (WATARI_SPIKBD_MODE_IRQ, 2, 1);
+  WATARI_SPIKBD_NODE  N = MkNode (WATARI_SPIKBD_MODE_POLL, 2, 1);
   uint8_t             buf[WSSK_SSDT_MAX];
   size_t              len = 0;
   long                crs;
   const uint8_t       *r;
   const uint64_t      base[3] = { SPI3_PA, AP_PA, NUB_PA };
 
-  CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_SUCCESS);
+  CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_SUCCESS);
   crs = Find (buf, len, "_CRS", 4);
   CHECK (crs > 0 && buf[crs - 1] == 0x08 && buf[crs + 4] == 0x11);
   /* "_CRS" 0x11 PkgLength(1 or 2 bytes) BufferSize(0x0A n) data: the PkgLength here is two bytes (content above 63) */
@@ -120,19 +146,19 @@ static void t_interrupt_counts (void)
   uint8_t  buf[WSSK_SSDT_MAX], buf2[WSSK_SSDT_MAX];
   size_t   len0 = 0, len1 = 0, len2 = 0;
 
-  WATARI_SPIKBD_NODE N0 = MkNode (WATARI_SPIKBD_MODE_IRQ, 0, 0), N1 = MkNode (WATARI_SPIKBD_MODE_IRQ, 1, 0), N2 = MkNode (WATARI_SPIKBD_MODE_IRQ, 2, 0);
+  WATARI_SPIKBD_NODE N0 = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0), N1 = MkNode (WATARI_SPIKBD_MODE_POLL, 1, 0), N2 = MkNode (WATARI_SPIKBD_MODE_POLL, 2, 0);
 
-  CHECK (WsskBuildSsdt (&N0, buf, sizeof buf, &len0) == WSKP_SUCCESS);
-  CHECK (WsskBuildSsdt (&N1, buf, sizeof buf, &len1) == WSKP_SUCCESS);
-  CHECK (WsskBuildSsdt (&N2, buf2, sizeof buf2, &len2) == WSKP_SUCCESS);
+  CHECK (WsskBuildSsdt (&N0, &CLK, buf, sizeof buf, &len0) == WSKP_SUCCESS);
+  CHECK (WsskBuildSsdt (&N1, &CLK, buf, sizeof buf, &len1) == WSKP_SUCCESS);
+  CHECK (WsskBuildSsdt (&N2, &CLK, buf2, sizeof buf2, &len2) == WSKP_SUCCESS);
   CHECK (len1 == len0 + 9 && len2 == len0 + 18);
   /* poll with the same node but a stale gsiv in the struct: the builder trusts NumGsiv, which the parser keeps at 0 outside irq */
   {
     WATARI_SPIKBD_NODE P = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0);
     P.Gsiv[0] = 649;
-    CHECK (WsskBuildSsdt (&P, buf, sizeof buf, &len0) == WSKP_SUCCESS && Find (buf, len0, "\x89\x06\x00", 3) < 0);
+    CHECK (WsskBuildSsdt (&P, &CLK, buf, sizeof buf, &len0) == WSKP_SUCCESS && Find (buf, len0, "\x89\x06\x00", 3) < 0);
   }
-  { WATARI_SPIKBD_NODE B = MkNode (WATARI_SPIKBD_MODE_IRQ, 3, 0); CHECK (WsskBuildSsdt (&B, buf, sizeof buf, &len0) == WSKP_UNSUPPORTED); }
+  { WATARI_SPIKBD_NODE B = MkNode (WATARI_SPIKBD_MODE_POLL, 3, 0); CHECK (WsskBuildSsdt (&B, &CLK, buf, sizeof buf, &len0) == WSKP_UNSUPPORTED); }
 }
 
 static void t_dsd (void)
@@ -142,24 +168,29 @@ static void t_dsd (void)
   static const uint8_t uuid[16] = { 0x14, 0xd8, 0xff, 0xda, 0xba, 0x6e, 0x8c, 0x4d, 0x8a, 0x91, 0xbc, 0x9b, 0xbf, 0x4a, 0xa3, 0x01 };
 
   WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 1);
-  CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_SUCCESS);
+  CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_SUCCESS);
   CHECK (Find (buf, len, "_DSD", 4) > 0 && Find (buf, len, uuid, 16) > 0);
   CHECK (Find (buf, len, "\x0d" "wsh,regmap\x00\x0d" "v1\x00", 16) > 0);
   CHECK (Find (buf, len, "\x0d" "wsh,enable-pin\x00\x0a\xc3", 18) > 0);       /* 195 */
   CHECK (Find (buf, len, "\x0d" "wsh,ready-pin\x00\x0a\x0d", 17) > 0);        /* 13 */
   CHECK (Find (buf, len, "\x0d" "wsh,layout\x00\x0a\x2a", 14) > 0);
+  CHECK (Find (buf, len, "\x0d" "wsh,mode\x00\x0d" "poll\x00", 16) > 0);
+  CHECK (Find (buf, len, "wsh,ref-clk-hz\x00\x0c\x00\x0e\x27\x07", 20) > 0);   /* 120000000 */
+  CHECK (Find (buf, len, "wsh,bus-hz\x00\x0c\x00\x12\x7a\x00", 16) > 0);       /* 8000000 */
+  CHECK (Find (buf, len, "wsh,enable-res\x00\x01", 16) > 0);
+  CHECK (Find (buf, len, "wsh,ready-res\x00\x0a\x02", 16) > 0);
   N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0);
-  CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_SUCCESS && Find (buf, len, "wsh,layout", 10) < 0);
+  CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_SUCCESS && Find (buf, len, "wsh,layout", 10) < 0);
   /* integer encodings: 0, 1, byte, word, dword */
   N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 1);
   N.ReadyPin = 0;  N.Layout = 0x1234;
-  CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_SUCCESS);
+  CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_SUCCESS);
   CHECK (Find (buf, len, "wsh,ready-pin\x00\x00", 15) > 0 && Find (buf, len, "wsh,layout\x00\x0b\x34\x12", 14) > 0);
   N.ReadyPin = 1; N.Layout = 0x12345678;
-  CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_SUCCESS);
+  CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_SUCCESS);
   CHECK (Find (buf, len, "wsh,ready-pin\x00\x01", 15) > 0 && Find (buf, len, "wsh,layout\x00\x0c\x78\x56\x34\x12", 16) > 0);
   N.Layout = 0;
-  CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_SUCCESS && Find (buf, len, "wsh,layout\x00\x00", 12) > 0);
+  CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_SUCCESS && Find (buf, len, "wsh,layout\x00\x00", 12) > 0);
 }
 
 static void t_refusals (void)
@@ -167,32 +198,32 @@ static void t_refusals (void)
   uint8_t  buf[WSSK_SSDT_MAX];
   size_t   len = 5;
 
-  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); N.Regmap[0] = 0;              CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
-  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); strcpy (N.Regmap, "v\"1");    CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
-  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); strcpy (N.Regmap, "v\\1");    CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
-  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); strcpy (N.Regmap, "v\x01");   CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
-  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); memset (N.Regmap, 'a', WSKP_REGMAP_MAX); CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
-  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); N.EnablePin = 512;            CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
-  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); N.ReadyPin = 9999;            CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
-  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); N.NumWindows = 2;             CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
-  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); N.Window[1].Rw = 0;          CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
-  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); N.Window[0].Size = 0;        CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
-  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); N.Window[2].Base = 0xffffffffffffc000ULL; N.Window[2].Size = 0x8000; CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
+  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); N.Regmap[0] = 0;              CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
+  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); strcpy (N.Regmap, "v\"1");    CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
+  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); strcpy (N.Regmap, "v\\1");    CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
+  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); strcpy (N.Regmap, "v\x01");   CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
+  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); memset (N.Regmap, 'a', WSKP_REGMAP_MAX); CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
+  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); N.EnablePin = 512;            CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
+  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); N.ReadyPin = 9999;            CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
+  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); N.NumWindows = 2;             CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
+  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); N.Window[1].Rw = 0;          CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
+  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); N.Window[0].Size = 0;        CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
+  { WATARI_SPIKBD_NODE N = MkNode (WATARI_SPIKBD_MODE_POLL, 0, 0); N.Window[2].Base = 0xffffffffffffc000ULL; N.Window[2].Size = 0x8000; CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) == WSKP_UNSUPPORTED); }
   CHECK (len == 5);
 }
 
 static void t_buffer_too_small (void)
 {
-  WATARI_SPIKBD_NODE  N = MkNode (WATARI_SPIKBD_MODE_IRQ, 2, 1);
+  WATARI_SPIKBD_NODE  N = MkNode (WATARI_SPIKBD_MODE_POLL, 2, 1);
   uint8_t             buf[WSSK_SSDT_MAX];
   size_t              len = 0, full = 0;
 
-  CHECK (WsskBuildSsdt (&N, buf, sizeof buf, &full) == WSKP_SUCCESS);
+  CHECK (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &full) == WSKP_SUCCESS);
   len = 9;
-  CHECK (WsskBuildSsdt (&N, buf, full - 1, &len) == WSKP_BUFFER_TOO_SMALL && len == 9);
-  CHECK (WsskBuildSsdt (&N, buf, 0, &len) == WSKP_BUFFER_TOO_SMALL);
+  CHECK (WsskBuildSsdt (&N, &CLK, buf, full - 1, &len) == WSKP_BUFFER_TOO_SMALL && len == 9);
+  CHECK (WsskBuildSsdt (&N, &CLK, buf, 0, &len) == WSKP_BUFFER_TOO_SMALL);
   /* the builder reserves 3 bytes per open package while it writes: a Cap a few bytes above the final size is enough */
-  CHECK (WsskBuildSsdt (&N, buf, full + 16, &len) == WSKP_SUCCESS && len == full);
+  CHECK (WsskBuildSsdt (&N, &CLK, buf, full + 16, &len) == WSKP_SUCCESS && len == full);
   /* the largest table is well below the bound */
   CHECK (full < WSSK_SSDT_MAX / 2);
 }
@@ -220,12 +251,12 @@ static void t_pkglength_boundaries (void)
 
 static void t_deterministic (void)
 {
-  WATARI_SPIKBD_NODE  N = MkNode (WATARI_SPIKBD_MODE_IRQ, 1, 1);
+  WATARI_SPIKBD_NODE  N = MkNode (WATARI_SPIKBD_MODE_POLL, 1, 1);
   uint8_t             a[WSSK_SSDT_MAX], b[WSSK_SSDT_MAX];
   size_t              la = 0, lb = 0;
 
   memset (a, 1, sizeof a); memset (b, 2, sizeof b);
-  CHECK (WsskBuildSsdt (&N, a, sizeof a, &la) == WSKP_SUCCESS && WsskBuildSsdt (&N, b, sizeof b, &lb) == WSKP_SUCCESS);
+  CHECK (WsskBuildSsdt (&N, &CLK, a, sizeof a, &la) == WSKP_SUCCESS && WsskBuildSsdt (&N, &CLK, b, sizeof b, &lb) == WSKP_SUCCESS);
   CHECK (la == lb && !memcmp (a, b, la));
 }
 
@@ -233,7 +264,7 @@ static void Dump (const char *dir)
 {
   static const struct { const char *name; unsigned mode, gsiv; int layout; } c[] = {
     { "poll", WATARI_SPIKBD_MODE_POLL, 0, 0 }, { "poll-layout", WATARI_SPIKBD_MODE_POLL, 0, 1 },
-    { "irq0", WATARI_SPIKBD_MODE_IRQ, 0, 0 }, { "irq1-layout", WATARI_SPIKBD_MODE_IRQ, 1, 1 }, { "irq2", WATARI_SPIKBD_MODE_IRQ, 2, 0 },
+    { "gsiv1-layout", WATARI_SPIKBD_MODE_POLL, 1, 1 }, { "gsiv2", WATARI_SPIKBD_MODE_POLL, 2, 0 },
   };
 
   for (unsigned i = 0; i < sizeof c / sizeof c[0]; i++) {
@@ -243,7 +274,7 @@ static void Dump (const char *dir)
     char path[256];
     FILE *f;
 
-    if (WsskBuildSsdt (&N, buf, sizeof buf, &len) != WSKP_SUCCESS) { printf ("dump: build failed for %s\n", c[i].name); exit (1); }
+    if (WsskBuildSsdt (&N, &CLK, buf, sizeof buf, &len) != WSKP_SUCCESS) { printf ("dump: build failed for %s\n", c[i].name); exit (1); }
     snprintf (path, sizeof path, "%s/%s.aml", dir, c[i].name);
     f = fopen (path, "wb");
     if (!f || fwrite (buf, 1, len, f) != len) { printf ("dump: cannot write %s\n", path); exit (1); }
@@ -257,6 +288,7 @@ int main (int argc, char **argv)
 {
   if (argc == 3 && !strcmp (argv[1], "--dump")) { Dump (argv[2]); return 0; }
   RUN (t_probe_builds_nothing);
+  RUN (t_irq_and_bad_inputs_refused);
   RUN (t_header_and_checksum);
   RUN (t_resources);
   RUN (t_interrupt_counts);

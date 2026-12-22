@@ -82,3 +82,4 @@ From K-G1 and the pins-only G1b run; `docs/sessions/2026-12-22-marco-01.md`. No 
 - 2026-12-14 v0.1: first draft by a design session (documents only). No review feedback yet; the section "Decisions made during review" starts when Marco answers.
 
 **Update 2026-12-14 (N-2 review):** the `pinctrl_nub` window is no longer unknown: base 0x23d1f0000, length 0x4000, interrupts AIC 330..336 [verified: Linux arch/arm64/boot/dts/apple/t8103.dtsi, facts only]. The layer table (`el2/boot/spi_windows.c`) carries it; the interrupts are not routed. G1 still compares it with the ADT `reg`.
+- 2026-12-22: the SSDT now emits every `_DSD` property the Windows driver reads (host contract test `WatariSpiKbdSsdtDxe/tests/test_contract.c`); the table is built in mode `poll` only (`irq` refused); `--spikbd` builds require the two clock inputs and record `spikbd_inputs=placeholder|measured`. Not built as firmware, not run on hardware.

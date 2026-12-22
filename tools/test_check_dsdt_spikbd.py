@@ -28,9 +28,10 @@ def template():
         return fh.read()
 
 
-def fill(irqs=(), layout=False, wins=WINS, regmap="v1", enable=195, ready=13):
+def fill(irqs=(), layout=False, wins=WINS, regmap="v1", enable=195, ready=13, ref=120000000, bus=8000000, enres=1, rdyres=2):
     t = re.sub(r"/\*.*?\*/", "", template(), count=1, flags=re.S)       # without the header comment: the variants edit the table only
     vals = {"REGMAP": regmap, "ENABLE_PIN": str(enable), "READY_PIN": str(ready),
+            "REF_CLK_HZ": str(ref), "BUS_HZ": str(bus), "ENABLE_RES": str(enres), "READY_RES": str(rdyres),
             "INTERRUPTS": "\n".join(IRQ % n for n in irqs), "LAYOUT_PROP": LAYOUT if layout else ""}
     for tag, (b, l) in zip(("SPI3", "AP", "NUB"), wins):
         vals[tag + "_BASE"] = "0x%X" % b
@@ -171,6 +172,23 @@ class TestBroken(unittest.TestCase):
         self.has(run(fill(layout=True).replace("0x2A", '"x"')), "wsh,layout")
         self.has(run(fill().replace('"wsh,enable-pin", 195', '"wsh,enable-pin", "195"')), "enable-pin")
         self.has(run(fill().replace("Name (_DSD", "Name (_DSX")), "_DSD missing")
+
+    def test_driver_properties(self):
+        for n in ("wsh,mode", "wsh,ref-clk-hz", "wsh,bus-hz", "wsh,enable-res", "wsh,ready-res"):
+            self.has(run(fill().replace('"%s"' % n, '"wsh,x"')), "%r missing" % n)
+        for bad in ('"irq"', '"probe"', '1'):
+            self.has(run(fill().replace('"wsh,mode", "poll"', '"wsh,mode", %s' % bad)), "wsh,mode")
+        self.has(run(fill(ref=0)), "wsh,ref-clk-hz")
+        self.has(run(fill(bus=0)), "wsh,bus-hz")
+        self.has(run(fill(ref=1 << 32)), "wsh,ref-clk-hz")
+        self.has(run(fill(enres=0)), "wsh,enable-res")
+        self.has(run(fill(rdyres=3)), "wsh,ready-res")
+        self.has(run(fill(enres=2)), "same memory resource")
+
+    def test_names_are_those_the_driver_reads(self):
+        with open(os.path.join(HERE, "..", "drivers", "windows", "WatariSpiHid", "wshdrv_glue.c"), encoding="utf-8") as fh:
+            read = re.findall(r's_eq\(name, "(wsh,[^"]+)"\)', fh.read())
+        self.assertEqual(sorted(read), sorted(chk.PROPS_ALLOWED))
 
     def test_leftover_placeholder(self):
         self.has(run(template()), "leftover placeholder")

@@ -1,6 +1,6 @@
 ## @file
 #  Watari Boot, watari-spi-kbd K-7: installs the SSDT of the internal keyboard (one device, WBHI0001, three QWordMemory windows, up to two
-#  interrupts, _DSD wsh,* properties) at EndOfDxe, only when the layer's /watari-spi-kbd node says poll or irq. Builds the AML with a pure,
+#  interrupts, _DSD wsh,* properties) at EndOfDxe, only when the layer's /watari-spi-kbd node says poll. Builds the AML with a pure,
 #  host-tested function (WatariSpiKbdSsdtCore.c); the readable form is AcpiTables/WatariSpiKbdSsdt.asl.template.
 #  TEST BUILD ONLY: part of the firmware only with `-D WATARI_M1_SPIKBD=TRUE` (tools/build-edk2-m1.sh --spikbd); the production build does not
 #  contain it and the build script's forbidden-module check enforces that.
