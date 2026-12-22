@@ -18,6 +18,7 @@ Claims are marked **[verified: source]** or **[hypothesis]**; everything not yet
 | `ehw2.py` | optional read-only inventory of the state inherited from iBoot/m1n1 (`docs/procedures/m3a-ehw2-rung.md`) |
 | `hacr_probe.py` | HACR_EL2[56] readback on the boot core (writes only HACR_EL2, restores it), rung `HACR0`; `--el1` also tries an EL1 PMU access (opt-in) |
 | `ehw3.py` | optional read-only USB/DART measurement of one controller for gate G1 (`tools/m3a/README.md`; imports `ehw2.py` from the same folder) |
+| `usbport.py` | USB port state before the jump: PHY and pipehandler reads; CD3217 status over I2C only with `--cd3217` (`docs/adr/draft-usb-port-reads.md`; imports `ehw3.py` and `ehw2.py`; each run needs Marco's yes) |
 | `ehw4.py` | optional read-only internal-keyboard measurement for gate G1 (PMGR power words plus ADT facts) and the S1 power check of G1b (`docs/procedures/m3a-spikbd-g1-readonly.md`; imports `ehw3.py`, which imports `ehw2.py`: they must stay in the same folder) |
 | `usb_power.py`, `spi_power.py` | read-only PMGR power checks imported by `watari-load.py` for `--usb probe|host` and `--spi probe|poll` (`spi_power.py` needs `usb_power.py` and `ehw2.py`) |
 | `idregs.py` | read-only dump and decode of the CPU ID/feature registers of the boot core, rung `ID0` (`docs/procedures/m3a-monday-runbook.md`) |

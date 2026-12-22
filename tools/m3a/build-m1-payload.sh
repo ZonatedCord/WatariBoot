@@ -25,6 +25,7 @@
 #   ehw2.py              optional read-only inherited-state inventory (docs/procedures/m3a-ehw2-rung.md)
 #   ehw3.py              optional read-only USB/DART measurement for gate G1 (tools/m3a/README.md; imports ehw2.py)
 #   usb_power.py         read-only PMGR power check of the USB blocks, imported by watari-load.py --usb probe (needs ehw2.py)
+#   usbport.py           USB port state before the jump (docs/adr/draft-usb-port-reads.md; imports ehw3.py, ehw2.py; needs Marco's yes)
 #   spi_power.py         read-only PMGR power check of the keyboard blocks, watari-load.py --spi probe|poll (needs usb_power.py, ehw2.py)
 #   ehw4.py              read-only internal-keyboard measurement for gate G1 and the S1 power check of G1b (docs/procedures/m3a-spikbd-g1-readonly.md;
 #                        imports ehw3.py, which imports ehw2.py: all three travel together)
@@ -353,6 +354,7 @@ cp "$HERE/ehw2.py" "$OUT/"
 cp "$HERE/ehw3.py" "$OUT/"
 cp "$HERE/ehw4.py" "$OUT/"
 cp "$HERE/usb_power.py" "$OUT/"
+cp "$HERE/usbport.py" "$OUT/"
 cp "$HERE/spi_power.py" "$OUT/"
 cp "$HERE/idregs.py" "$OUT/"
 cp "$HERE/hacr_probe.py" "$OUT/"

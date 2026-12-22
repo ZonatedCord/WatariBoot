@@ -188,7 +188,7 @@ First, **power gating**: reading a register of an unpowered block can hang or SE
 | M7 | ADT | `dart-usb0/1`, `atc-phy0/1`, `usb-drd0/1`: `reg`, `iommu` properties, any lock/bypass/coherency property | which DART and streams, the ADT's own coherency hint, which port is the DFU/proxy one |
 | M8 | memory map (ADT/EDK2) | Any usable RAM below 4 GB? (expected: none) | confirms the premise of 3.3 |
 
-Not read (writes, transactions or unknown side effects): I2C0/tipd, PHY power-up registers, the Apple vendor block (reads that may clear state are unknown), TLB/STREAM_COMMAND.
+Not read (writes, transactions or unknown side effects): I2C0/tipd, PHY power-up registers, the Apple vendor block (reads that may clear state are unknown), TLB/STREAM_COMMAND. (Amended 2026-12-22 for a closed list of PHY and CD3217 status reads: `docs/adr/draft-usb-port-reads.md`.)
 
 ### 6.2 Second step (writes, needs its own approval)
 After M1-M8: set bypass on the controller's two streams, run the EDK2 xHCI with a keyboard (DMA buffers above 4 GB by construction), then a stick, a copy test with checksums, and a coherency probe (the same buffer read with and without cache maintenance). A failure with all buffers above 4 GB and no DART fault points at truncation or non-coherency; a DART fault (ERROR flag, IRQ 781) points at the stream or the lock.
