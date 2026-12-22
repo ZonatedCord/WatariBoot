@@ -46,7 +46,6 @@ Exit codes: 0 ok / handed over, 1 error, 2 usage or bundle problem, 3 L0/D0: pre
 """
 import argparse
 import hashlib
-import json
 import os
 import re
 import shutil
