@@ -25,6 +25,7 @@
 #   SMP=8 MEM=4G     cores / guest RAM (the host has 8 GB: do not raise MEM; the image is 0.7 GB above 4 GB)
 #   CPUIF=hw|trap|trap-notc   virtual CPU interface (default trap, as the other TCG runs)
 #   TIMEOUT=3600 SHOT_EVERY=120   seconds;  STALL=N stop when the panel is unchanged for N shots (default 0 = never)
+#   STOP_ON=<ERE>    stop STOP_AFTER seconds (default 20) after the serial log first matches (the last shot is taken then); default never
 #   QEMU_EXTRA="-no-shutdown"  keep QEMU alive (paused) after the guest's SYSTEM_RESET: the panel and the registers can still be read
 #   PMLOG_READ=0x<base>,0x<size>  (T16l) after the run (TIMEOUT / STALL) and the last shot: monitor `system_reset` (needs QEMU_EXTRA=-no-shutdown:
 #                    with -no-reboot QEMU then stops with its RAM intact and the guest does not run again), `pmemsave` of the ring to a relative
@@ -144,10 +145,14 @@ PYEOF
     [ "$PANEL" = 10 ] && python3 -I ../../tools/m3a/fb-png.py build-chain/winram-last.raw "$OUT/shot-$n-as8.png" "$W" "$H" "$STRIDE" x2r10-as8 >/dev/null
 }
 
-T0=$(date +%s); N=0; NEXT=0; SAME=0; HPREV=''
+T0=$(date +%s); N=0; NEXT=0; SAME=0; HPREV=''; HIT=''
 while kill -0 "$QPID" 2>/dev/null; do
     NOW=$(( $(date +%s) - T0 ))
     if [ "$NOW" -ge "$TIMEOUT" ]; then echo "TIMEOUT after ${NOW}s"; break; fi
+    if [ -n "${STOP_ON:-}" ]; then
+        if [ -z "$HIT" ] && grep -aqE "$STOP_ON" "$LOG"; then HIT=$NOW; echo "STOP_ON matched at ${NOW}s"; fi
+        if [ -n "$HIT" ] && [ $((NOW - HIT)) -ge "${STOP_AFTER:-20}" ]; then echo "STOP: ${STOP_AFTER:-20}s after the match (now ${NOW}s)"; break; fi
+    fi
     if [ "$NOW" -ge "$NEXT" ]; then
         N=$((N + 1)); NEXT=$((NOW + SHOT_EVERY))
         shot "$N"
