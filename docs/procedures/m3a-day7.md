@@ -9,7 +9,7 @@ Written 2026-12-22 after day 6 (`docs/sessions/2026-12-22-marco-01.md`). **Statu
 | # | Question | Recommendation |
 |---|---|---|
 | D-1 | May we read the USB-C power controller (CD3217) over I2C from m1n1? It is a bus transaction: it writes the I2C controller and the register address. Today `docs/design/watari-usb/PRD.md` and `tools/m3a/README.md` forbid it | **Decided yes 2026-12-22: ADR and tool** (`docs/adr/draft-usb-port-reads.md`, `tools/m3a/usbport.py`); running it needs a yes that day, before every run |
-| D-2 | Q-2: may the layer open the USB2 PHY window to the G2 test driver, with writes? | Decide after the reads of part B step 5; prepare the ADR now |
+| D-2 | Q-2: may the layer open the USB2 PHY window to the G2 test driver, with writes? | Decide after the reads of part B step 5; ADR drafted: `docs/adr/draft-usb2-phy-host-window.md` (recommends not opening the window yet) |
 | D-3 | Keyboard: run the 13-word read (`day6b-spikbd-g1b-words`)? | Yes. It writes nothing and gives the clock divider. Day-7 bundle: `day7-spikbd-g1b-words` |
 | D-4 | Keyboard G2 (first writes to SPI3 and the enable pin)? | **Marco's decision, not taken.** Possible on day 7 as the last step, only if the 13 words match `re/m3a-spikbd-measurements.md` and every precondition of `m3a-spikbd-g2.md` holds. Main risk: a wrong pin offset drives another pin (R-6) |
 
@@ -27,7 +27,7 @@ Connect the data disk first: bundles and two test suites need it.
    python3 -I tools/m3a/usbport.py --ctl 1 --cd3217 --dry-run
    ```
    The `day7-*` bundles of item 7 **do not contain `usbport.py`**: rebuild the one used on the day (`tools/m3a/build-m1-payload.sh` now copies it and lists it in `SHA256SUMS`) and record the new hashes.
-5. **ADR draft for the PHY window (Q-2):** which registers, which writes, what the layer refuses. Code only after D-2.
+5. **ADR draft for the PHY window (Q-2):** which registers, which writes, what the layer refuses. Code only after D-2. **Draft written** (2026-12-22, not approved): `docs/adr/draft-usb2-phy-host-window.md`.
 6. **Run the two suites skipped on 12-22:** `tools/m3a/test_fallback_guard.sh`, `tools/test-usbboot-flavour.sh`. **Done 2026-12-22:** 61 and 56 passed, 0 failed.
 7. **Rebuild the bundles as `day7-*`**, with new hashes in this file. The `day6b-*` tools still stop at G1.
    **Five of six built 2026-12-22**, all from commit `e12fa06`; `SHA256SUMS` checks OK. `day7-j293` waits for the driver-page tests. The preflight must still run on the host Mac: on the build Mac only its host-environment checks (m1n1, Python modules) fail.
