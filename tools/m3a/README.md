@@ -80,12 +80,12 @@ Run `--ctl 1` **first**, then `--ctl 0` (the same block with `ctl0` in the file 
 
 ## `usbport.py`: state of one USB-C port before the jump (F-56)
 
-ADR: `docs/adr/draft-usb-port-reads.md` (registers, every write, what stays [hypothesis]). Reads the USB2 PHY and pipehandler words; with `--cd3217` (off by default) also five CD3217 status registers over I2C0. **An I2C read is not passive**: it writes the I2C controller and sends the register address on the bus. **Each run on the M1 needs Marco's yes that day.**
+ADR: `docs/adr/draft-usb-port-reads.md` (registers, every write, what stays [hypothesis]). Reads the USB2 PHY and pipehandler words; with `--cd3217` (off by default) also five CD3217 status registers over I2C0. **An I2C read is not passive**: it writes the I2C controller and sends the register address on the bus. **Ask for Marco's yes before every run (PHY reads included); without it, do not run.**
 
 ```
 usbport.py --ctl 0|1 [--cd3217] [--out report.json] [--dry-run]
 ```
-Exit codes as `ehw3.py`: 0 ok, 1 no proxy, 2 refused (gate off, ADT address differs, I2C bus not idle) or usage, 3 faulted read, NACK, time-out or short read (stop, no retry; no JSON). Every read and write is announced on stderr first. Host test: `python3 -I tools/m3a/test_usbport.py` (golden files `testdata/usbport-*.txt`, regenerate with `USBPORT_UPDATE_GOLDEN=1`).
+Exit codes as `ehw3.py`: 0 ok, 1 no proxy, 2 refused (gate off, ADT address differs or does not cover the PHY, HPM absent or different, I2C bus not idle) or usage, 3 faulted read, NACK, time-out, short read, CD3217 answer not accepted or Ctrl-C (stop, no retry; no JSON). Every read and write is announced on stderr first. Host test: `python3 -I tools/m3a/test_usbport.py` (golden files `testdata/usbport-*.txt`, regenerate with `USBPORT_UPDATE_GOLDEN=1`).
 
 ## `watari-load.py --gate G5` and `--repeat N` (watari-usb G5, U-36)
 

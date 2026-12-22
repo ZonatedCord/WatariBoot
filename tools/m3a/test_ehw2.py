@@ -127,6 +127,25 @@ check(not any(0x27bc50000 <= a < 0x27bc60000 for a in reads), "gated SART not re
 check(not any(0x27bcc0000 <= a < 0x27bcc0000 + 0x40000 for a in reads), "gated ANS NVMe not read")
 check("SKIP ANS ASC" in txt and "not ACTIVE" in txt, "skip reason printed")
 
+# 2b. ATC PHY words: ADT atc-phy<N> reg[0] is the USB2 PHY block (M1 device tree, ioreg 2026-12-22), read only with all gates ACTIVE
+def phy_case(off=(), reg0=0x382a90000):
+    p, adt = make()
+    adt.nodes["/arm-io/atc-phy0"] = Node("/arm-io/atc-phy0", [(reg0, 0x4000), (0x382800000, 0x4000)])
+    for nm in ("atc0_common", "atc0_usb", "atc0_usb_aon"):
+        k, o = e2.PS[nm]
+        p.mem[(e2.PMGR1 if k else e2.PMGR0) + o] = 0 if nm in off else 0xff
+    t = go(p, adt)
+    return [x[1] for x in p.log if x[0] == "r" and 0x382800000 <= x[1] < 0x383100000], t
+
+
+r_, t_ = phy_case()
+check(r_ == [0x382a90000 + o for o in (0, 4, 8, 0x1c)], "ATC PHY 0: the four words at 0x3_82a9_0000")
+for nm in ("atc0_common", "atc0_usb", "atc0_usb_aon"):
+    r_, t_ = phy_case(off=(nm,))
+    check(not r_ and "SKIP ATC PHY 0" in t_, "ATC PHY 0 not read with %s off" % nm)
+r_, t_ = phy_case(reg0=0x383000000)
+check(not r_ and "mismatch" in t_, "ATC PHY 0: another ADT reg[0] is skipped")
+
 # 3. ADT mismatch is skipped
 p, adt = make(ans_addr=0x277000000)
 txt = go(p, adt)

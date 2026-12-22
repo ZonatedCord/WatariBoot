@@ -137,7 +137,7 @@ def machine(ctl=0, drd=True, dart=True, phy=True, common=True, prtcapdir=1, dart
              "atc-phy": {"clock-gates": cg("atc-phy"), "compatible": "atc-phy,t8103"}}
     for key, kind in (("usb-drd", "drd"), ("dart-usb", "dart"), ("atc-phy", "phy")):
         pr = {k: v for k, v in props[key].items() if v is not None}
-        regs = {"usb-drd": drd_regs, "dart-usb": dart_adt if dart_adt is not None else [(t["dart"][0], 0x4000), (t["dart"][1], 0x4000)], "atc-phy": [(0x383000000 + ctl * 0x180000000, 0x4000)]}[key]
+        regs = {"usb-drd": drd_regs, "dart-usb": dart_adt if dart_adt is not None else [(t["dart"][0], 0x4000), (t["dart"][1], 0x4000)], "atc-phy": [(0x382a90000 + ctl * 0x180000000, 0x4000), (0x382800000 + ctl * 0x180000000, 0x4000)]}[key]
         nodes.append(Node(e3.ADT_NODES[kind] % ctl, regs, pr, children=[Node(e3.ADT_NODES[kind] % ctl + "/child", [], {"name": b"child"})] if key == "dart-usb" else ()))
     mm = {k: (a, s) for k, a, s in memmap}
     nodes.append(Node("/chosen", [], {"dram-base": dram_base, "dram-size": 0x400000000, "unique-chip-id": b"SECRET-CHIP"}))

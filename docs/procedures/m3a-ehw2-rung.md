@@ -11,6 +11,8 @@ To be included in the day-3 procedure. Read-only; it uses the m1n1 proxy session
 - Brightness to the maximum as usual.
 - Optional NVRAM look: in Terminal **on the M1 itself** run `nvram backlight-nits` and `nvram -p | head -40`, read them on the screen (or photograph it). Nothing is redirected into `$HOSTDIR`, nothing is copied off the M1 except by hand if Marco wants it; the output can hold network names and other private data, so it never goes into the repository. Read-only: never run `nvram` with an assignment.
 
+**Changed 2026-12-22:** `ehw2.py` now reads four USB2 PHY words per port (0x3_82a9_0000 / 0x5_02a9_0000, +0x00, +0x04, +0x08, +0x1c) that it skipped before because of a wrong expected address (`docs/adr/draft-usb-port-reads.md`). Read only, only with the three `atc<N>` domains ACTIVE. **Ask for Marco's yes before every run; without it, do not run.**
+
 ## Run (host, about 2 minutes)
 1. Dry run (no proxy at all): `cd "$HOSTDIR/work/m3a-payload" && python3 -I ehw2.py --dry-run`.
 2. Target in m1n1 proxy mode, as for the loader, with the bundle's venv `PATH` and the m1n1 proxyclient on `PYTHONPATH` (exactly the day-2 loader call):

@@ -30,11 +30,13 @@ CD_DATA = {0x03: b"APP ", 0x20: b"\x00", 0x1a: bytes([0x61, 0, 0x10, 0, 0, 0, 0,
 
 
 class FakeProxy:
-    """read32, write32, set_exc_guard, get_exc_count and nothing else. mode: ok | nack | timeout | short."""
+    """read32, write32, set_exc_guard, get_exc_count and nothing else. mode: ok | nack | timeout | tom | short.
+    `data` / `counts` override a register's bytes / length byte; `interrupt` = predicate(kind, addr, value) raising Ctrl-C once."""
 
-    def __init__(self, mem, mode="ok", smsta=u.ST_MTE, fault_at=(), fail_reg=None):
+    def __init__(self, mem, mode="ok", smsta=u.ST_MTE, fault_at=(), fail_reg=None, data=None, counts=None, interrupt=None):
         self.mem, self.mode, self.st, self.fault_at, self.fail_reg = mem, mode, smsta, set(fault_at), fail_reg
         self.log, self.exc, self.tx, self.rx, self.ctl = [], 0, [], [], CTL_FOUND
+        self.data, self.counts, self.interrupt = dict(CD_DATA, **{}) if data is None else {**CD_DATA, **data}, counts or {}, interrupt
 
     def __getattr__(self, name):
         raise AssertionError("forbidden proxy call: " + name)
@@ -46,7 +48,13 @@ class FakeProxy:
         c, self.exc = self.exc, 0
         return c
 
+    def ctrl_c(self, kind, a, v=None):
+        if self.interrupt and self.interrupt(self, kind, a, v):
+            self.interrupt = None
+            raise KeyboardInterrupt
+
     def read32(self, a):
+        self.ctrl_c("r", a)
         self.log.append(("r", a))
         if a in self.fault_at:
             self.exc += 1
@@ -60,6 +68,7 @@ class FakeProxy:
         return self.mem.get(a, 0)
 
     def write32(self, a, v):
+        self.ctrl_c("w", a, v)
         self.log.append(("w", a, v))
         if a == BASE + u.I2C_SMSTA:
             self.st &= ~v
@@ -75,9 +84,11 @@ class FakeProxy:
                 mode = self.mode if self.fail_reg in (None, reg) else "ok"
                 if mode == "nack":
                     self.st |= u.ST_MTN | u.ST_XEN
+                elif mode == "tom":
+                    self.st |= u.ST_TOM
                 elif mode != "timeout":
-                    d = CD_DATA[reg]
-                    self.rx = ([len(d)] + list(d) + [0] * n)[:n]
+                    d = self.data[reg]
+                    self.rx = ([self.counts.get(reg, len(d))] + list(d) + [0] * n)[:n]
                     if mode == "short":
                         self.rx = self.rx[:1]
                     self.st |= u.ST_XEN
@@ -86,8 +97,8 @@ class FakeProxy:
 
 
 class Node:
-    def __init__(self, path, regs, props=None):
-        self._path, self._regs = path, regs
+    def __init__(self, path, regs, props=None, children=()):
+        self._path, self._regs, self._children = path, regs, list(children)
         self._properties = dict(props or {})
         self._properties["reg"] = regs
 
@@ -103,7 +114,11 @@ class FakeAdt:
         return self.nodes[p]
 
     def walk_tree(self):
-        return iter(self.nodes.values())
+        todo = list(self.nodes.values())
+        while todo:
+            n = todo.pop(0)
+            yield n
+            todo += n._children
 
 
 IDS = [(100, b"USB_DRD", 0x600), (102, b"ATC_PHY", 0x610), (103, b"I2C0_X", 0x620)]
@@ -126,7 +141,22 @@ def ps_of(name):
     return (e2.PMGR1 if k else e2.PMGR0) + off
 
 
-def machine(ctl=1, off=(), i2c_reg=BASE, pipe=None, hpm=None, no_gate=(), **kw):
+def hpm_node(n, addr, compatible="usbc,cd3217"):
+    props = {"compatible": [compatible], "rid": n, "port-number": n + 1}
+    if addr is not None:
+        props["hpm-iic-addr"] = addr
+    return Node("/arm-io/i2c0/hpmBusManager/hpm%d" % n, [], props)
+
+
+def i2c0_node(i2c_reg, gates, hpms=None, manager="usbc,manager", mname="hpmBusManager"):
+    """/arm-io/i2c0 (raw reg 0x35010000, translated 0x2_3501_0000) -> hpmBusManager (reg 0x6b) -> hpm0 0x38, hpm1 0x3f."""
+    hpms = [hpm_node(0, 0x38), hpm_node(1, 0x3f)] if hpms is None else hpms
+    man = Node("/arm-io/i2c0/" + mname, [(0x6b, 0)], {"compatible": [manager]}, hpms)
+    return Node("/arm-io/i2c0", [(i2c_reg, 0x4000)], gates, [man])
+
+
+def machine(ctl=1, off=(), i2c_reg=BASE, pipe=None, no_gate=(), hpms=None, manager="usbc,manager", mname="hpmBusManager",
+            phy_reg=None, **kw):
     """`off` = names of PMGR domains that read power-gated: a static PS name, or usb-drd / atc-phy / i2c-adt."""
     t = u.CTL[ctl]
     mem = {e2.PMGR0 + 0x3f0: 0xff}
@@ -141,13 +171,12 @@ def machine(ctl=1, off=(), i2c_reg=BASE, pipe=None, hpm=None, no_gate=(), **kw):
     mem[t["pipe"] + 0x1c] = 0x1
     mem[t["pipe"] + 0x20] = 0x9332
     cg = lambda key, i: {} if key in no_gate else {"clock-gates": [i]}
-    drd_regs = [(0x382280000 + ctl * 0x120000000, 0x100000), (0, 0), (0, 0), pipe or (t["pipe"], 0x4000)]
+    drd_regs = [(0x382280000 + ctl * 0x180000000, 0x100000), (0, 0), (0, 0), pipe or (t["pipe"], 0x4000)]
+    phy0 = (0x382a90000 + ctl * 0x180000000, 0x4000) if phy_reg is None else phy_reg
     nodes = [pmgr_node(),
              Node("/arm-io/usb-drd%d" % ctl, drd_regs, cg("usb-drd", 100)),
-             Node("/arm-io/atc-phy%d" % ctl, [(0x383000000 + ctl * 0x180000000, 0x4000)], cg("atc-phy", 102)),
-             Node("/arm-io/i2c0", [(i2c_reg, 0x4000)], cg("i2c0", 103))]
-    if hpm is not None:
-        nodes.append(Node("/arm-io/i2c0/hpm%d" % ctl, [], {"hpm-iic-addr": hpm}))
+             Node("/arm-io/atc-phy%d" % ctl, [phy0, (0x382800000 + ctl * 0x180000000, 0x4000)], cg("atc-phy", 102)),
+             i2c0_node(i2c_reg, cg("i2c0", 103), hpms, manager, mname)]
     return FakeProxy(mem, **kw), FakeAdt(nodes)
 
 
@@ -221,7 +250,7 @@ for reg, _n, n in u.CD_REGS:
 check(tx == want, "full run: exactly address, register, address+read, read-count-stop for each listed register")
 check(all(v == u.ST_XEN for a, v in writes(p) if a == BASE + u.I2C_SMSTA), "full run: only XEN is cleared")
 check(p.ctl == CTL_FOUND and p.st == u.ST_MTE and not p.tx and not p.rx, "full run: controller left as found")
-check("data=41505020" in txt and "ascii='APP '" in txt and "power=source data=host(DFP) vbus=1" in txt, "raw bytes and hypothesis decode printed")
+check("data=41505020" in txt and "ascii='APP '" in txt and "power=source data=host(DFP) pp5v0=0(off) vbus=code1(vSafe5V, 5 V)" in txt, "raw bytes and hypothesis decode printed")
 golden("usbport-fake-ctl1.txt", txt)
 p0, adt0 = machine(ctl=0)
 code, _r, _t = go(p0, adt0, ctl=0)
@@ -255,9 +284,53 @@ check(code == 2 and not i2c_reads(p) and not writes(p), "ADT i2c0 address differ
 p, adt = machine(pipe=(0x502a88000, 0x4000))
 code, _r, _t = go(p, adt, cd=False)
 check(code == 2 and not any(a in reads(p) for a in PHY_ADDRS), "ADT pipehandler differs: refused")
-p, adt = machine(hpm=0x38)
-code, _r, txt = go(p, adt)
-check(code == 2 and "hpm-iic-addr" in txt and not writes(p), "ADT hpm address differs: refused")
+for label, kw in (("address differs", dict(hpms=[hpm_node(0, 0x38), hpm_node(1, 0x38)])),
+                  ("address absent", dict(hpms=[hpm_node(0, 0x38), hpm_node(1, None)])),
+                  ("port's HPM absent", dict(hpms=[hpm_node(0, 0x38)])),
+                  ("no HPM at all", dict(hpms=[])),
+                  ("other compatible", dict(hpms=[hpm_node(0, 0x38), hpm_node(1, 0x3f, "usbc,other")])),
+                  ("no manager", dict(manager="something,else")),
+                  ("two HPMs for the port", dict(hpms=[hpm_node(1, 0x3f), hpm_node(1, 0x3f)]))):
+    p, adt = machine(**kw)
+    code, _r, txt = go(p, adt)
+    check(code == 2 and "CD3217 REFUSED" in txt and not writes(p) and not i2c_reads(p), "hpm %s: refused, I2C0 untouched" % label)
+p, adt = machine(mname="renamed")
+check(go(p, adt)[0] == 0, "the manager is found by compatible, not by path")
+
+# ---- PHY address must be covered by an ADT reg entry
+p, adt = machine(phy_reg=(0x503000000, 0x4000))
+code, _r, txt = go(p, adt, cd=False)
+check(code == 2 and "PHY REFUSED" in txt and not any(a in reads(p) for a in PHY_ADDRS), "PHY address not in the ADT: refused, not read")
+
+# ---- an answer that is not believable: raw only, no decode, exit 3, nothing further
+for label, kw, first_bad in (
+        ("all 0xff", dict(data={r: b"\xff" * n for r, _n, n in u.CD_REGS}, counts={r: 0xff for r, _n, _b in u.CD_REGS}), 0x03),
+        ("count=1", dict(counts={0x1a: 1}), 0x1a),
+        ("count=255 on STATUS", dict(counts={0x1a: 255}), 0x1a),
+        ("wrong mode", dict(data={0x03: b"BOOT"}), 0x03),
+        ("DATA_STATUS short", dict(counts={0x5f: 3}), 0x5f)):
+    p, adt = machine(**kw)
+    code, rep, txt = go(p, adt)
+    tx = [v for a, v in writes(p) if a == BASE + u.I2C_MTXFIFO]
+    order = [r for r, _n, _b in u.CD_REGS]
+    check(code == 3 and "NOT ACCEPTED" in txt and "data=" in txt, "%s: exit 3, raw bytes printed" % label)
+    check(rep["cd3217"][[n for r, n, _b in u.CD_REGS if r == first_bad][0]]["decoded"] is None, "%s: no decode of the bad register" % label)
+    check(len(tx) == 4 * (order.index(first_bad) + 1), "%s: no further transaction" % label)
+    check(p.st == u.ST_MTE and p.ctl == CTL_FOUND, "%s: controller left as found" % label)
+p, adt = machine(data={0x1a: bytes([0x61, 0, 0x10, 0])})
+code, rep, _t = go(p, adt)
+check(code == 0 and rep["cd3217"]["STATUS"]["decoded"], "STATUS of 4 bytes is accepted")
+
+# ---- field decode
+def status(word):
+    return u.decode("STATUS", word.to_bytes(8, "little"))
+
+
+check("vbus=code0(vSafe0V, 0 V)" in status(0) and "vbus=code1(vSafe5V, 5 V)" in status(1 << 20), "VBUS is decoded as a code")
+check("pp5v0=2(" in status(2 << 8) and "pp5v0=0(off)" in status(0), "PP_5V0 bits 9:8 decoded")
+check("5V: " in status(2 << 8), "STATUS says what it means for the 5 V question")
+check("data-role=device" in u.decode("DATA_STATUS", b"\x81\0\0\0") and "data-role=host" in u.decode("DATA_STATUS", b"\x01\0\0\0"),
+      "DATA_STATUS bit 7: 1 = device")
 
 # ---- busy bus
 for label, st in (("XIP", u.ST_MTE | u.ST_XIP), ("JAM", u.ST_MTE | u.ST_JAM), ("old NACK", u.ST_MTE | u.ST_MTN),
@@ -267,7 +340,7 @@ for label, st in (("XIP", u.ST_MTE | u.ST_XIP), ("JAM", u.ST_MTE | u.ST_JAM), ("
     check(code == 2 and "not idle" in txt and not writes(p) and BASE + u.I2C_MRXFIFO not in reads(p), "busy (%s): refused, nothing written" % label)
 
 # ---- failures: NACK, time-out, short read
-for mode, word in (("nack", "NACK"), ("timeout", "time-out"), ("short", "short read")):
+for mode, word in (("nack", "NACK"), ("timeout", "time-out"), ("tom", "bus error"), ("short", "short read")):
     p, adt = machine(mode=mode, fail_reg=0x1a)
     code, rep, txt = go(p, adt)
     check(code == 3 and word in txt and "STOP" in txt, "%s: exit 3 (got %d)" % (mode, code))
@@ -282,6 +355,26 @@ for label, clk, limit in (("poll count", Clock(0.0), u.POLL_MAX), ("wall clock",
     code, _r, _t = go(p, adt, clock=clk)
     polls = sum(1 for a in reads(p) if a == BASE + u.I2C_SMSTA)
     check(code == 3 and polls <= limit + 5, "time-out bounded by %s (%d SMSTA reads)" % (label, polls))
+
+check(u.ST_TOM == 1 << 6 and u.ST_ERRORS & u.ST_TOM and u.ST_CLEARABLE & u.ST_TOM, "TOM (bit 6) is an error bit")
+p, adt = machine(smsta=u.ST_MTE | u.ST_TOM)
+code, _r, txt = go(p, adt)
+check(code == 2 and "not idle" in txt and not writes(p), "busy (old TOM): refused, nothing written")
+
+# ---- Ctrl-C: recover, restore, exit 3
+for label, pred in (
+        ("while polling", lambda p, k, a, v: k == "r" and a == BASE + u.I2C_SMSTA and p.st & u.ST_XEN),
+        ("while writing the FIFO", lambda p, k, a, v: k == "w" and a == BASE and v == 0x17f),
+        ("between transactions", lambda p, k, a, v: k == "w" and a == BASE and v == 0x17e and p.st & u.ST_XEN == 0 and len(p.log) > 60 and any(x[0] == "w" and x[1] == BASE + u.I2C_SMSTA for x in p.log)),
+        ("during a PHY read", lambda p, k, a, v: a == T["pipe"] + 0x0c)):
+    p, adt = machine(interrupt=pred)
+    try:
+        code, _r, txt = go(p, adt)
+    except KeyboardInterrupt:
+        code, txt = None, ""
+    check(code == 3 and "interrupted" in txt, "Ctrl-C %s: exit 3, no traceback (got %s)" % (label, code))
+    check(p.ctl == CTL_FOUND and not p.st & u.ST_CLEARABLE and not p.tx and not p.rx, "Ctrl-C %s: controller left as found" % label)
+    check(p.log[-1] == ("guard", "OFF"), "Ctrl-C %s: guard restored" % label)
 
 # ---- a faulting read stops; no recovery write after a fault
 p, adt = machine(fault_at=(BASE + u.I2C_MRXFIFO,))

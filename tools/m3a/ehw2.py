@@ -67,7 +67,10 @@ DARTS = [
     ("sio-dart", None, 0, 0x235004000, "sio_cpu"),
 ]
 DWC3 = [("DWC3 0", "/arm-io/usb-drd0", 0, 0x382280000, "atc0_usb"), ("DWC3 1", "/arm-io/usb-drd1", 0, 0x502280000, "atc1_usb")]
-PHY = [("ATC PHY 0", "/arm-io/atc-phy0", 0, 0x383000000, "atc0_usb"), ("ATC PHY 1", "/arm-io/atc-phy1", 0, 0x503000000, "atc1_usb")]
+# ADT atc-phy<N> reg[0] is the USB2 PHY block, not the Linux "core" block at 0x383000000 [verified: ioreg of the M1, 2026-12-22; m1n1
+# src/usb.c writes these four words at that reg]. All three domains must be ACTIVE.
+PHY = [("ATC PHY 0", "/arm-io/atc-phy0", 0, 0x382a90000, ("atc0_common", "atc0_usb", "atc0_usb_aon")),
+       ("ATC PHY 1", "/arm-io/atc-phy1", 0, 0x502a90000, ("atc1_common", "atc1_usb", "atc1_usb_aon"))]
 PIPE = [("Pipehandler 0", "/arm-io/usb-drd0", 3, 0x382a84000, "atc0_usb"), ("Pipehandler 1", "/arm-io/usb-drd1", 3, None, "atc1_usb")]
 ADT_FACT_PATHS = ["/arm-io/ans", "/arm-io/sart-ans", "/arm-io/dcp", "/arm-io/disp0", "/arm-io/dart-disp0", "/arm-io/dart-dcp",
                   "/arm-io/usb-drd0", "/arm-io/usb-drd1", "/arm-io/atc-phy0", "/arm-io/atc-phy1", "/arm-io/smc", "/arm-io/sep",

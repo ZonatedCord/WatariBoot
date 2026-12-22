@@ -5,7 +5,7 @@
   PS 0x2_3d28_0090 = 0x000000ff ACTIVE  static atc1_usb_aon
   PS 0x2_3b70_0610 = 0x000000ff ACTIVE  ADT /arm-io/atc-phy1 ATC_PHY
   PS 0x2_3b70_0600 = 0x000000ff ACTIVE  ADT /arm-io/usb-drd1 USB_DRD
-== USB2 PHY @0x5_02a9_0000 (WARNING: not covered by an ADT reg entry; address from the public DT only) ==
+== USB2 PHY @0x5_02a9_0000 (inside /arm-io/atc-phy1) ==
 PHY USB2PHY_USBCTL @0x5_02a9_0000 = 0x00000002
 PHY USB2PHY_CTL @0x5_02a9_0004 = 0x00000000
 PHY USB2PHY_SIG @0x5_02a9_0008 = 0x008c0000  sig_host[14:12]=0 (7 = host) [hypothesis]
@@ -17,12 +17,12 @@ PIPE NONSELECTED_OVERRIDE @0x5_02a8_4020 = 0x00009332
 == power for I2C0 ==
   PS 0x2_3b70_01f0 = 0x000000ff ACTIVE  static i2c0
   PS 0x2_3b70_0620 = 0x000000ff ACTIVE  ADT /arm-io/i2c0 I2C0_X
-  note: /arm-io/i2c0/hpm1 hpm-iic-addr not in the ADT: address 0x3f from re/m3b 2.3, pairing unchecked [hypothesis]
+  ADT: usbc,cd3217 rid 1 hpm-iic-addr 0x3f port-number 2 (match)
 == CD3217 hpm1 @I2C 0x3f (I2C0 found: CTL=0x00000873 SMSTA=0x00010000) ==
 CD3217 MODE (0x03) count=4 data=41505020  ascii='APP '
 CD3217 SYSTEM_POWER_STATE (0x20) count=1 data=00  S0 [hypothesis]
-CD3217 STATUS (0x1a) count=8 data=6100100000000000  word=0x100061 plug=1 conn=0 flipped=0 power=source data=host(DFP) vbus=1 [hypothesis]
+CD3217 STATUS (0x1a) count=8 data=6100100000000000  word=0x100061 plug=1 conn=0 flipped=0 power=source data=host(DFP) pp5v0=0(off) vbus=code1(vSafe5V, 5 V) [hypothesis]; 5V: VBUS has 5 V and the port is source, but not through PP_5V0: another path [hypothesis]
 CD3217 POWER_STATUS (0x3f) count=2 data=0100  word=0x1 connection=1 role=source [hypothesis]
-CD3217 DATA_STATUS (0x5f) count=4 data=01000000  word=0x1 data-connection=1 [hypothesis]
+CD3217 DATA_STATUS (0x5f) count=4 data=01000000  word=0x1 data-connection=1 data-role=host (data only: says nothing about 5 V)
 I2C0 at exit: CTL=0x00000873 SMSTA=0x00010000
 done: 53 reads, 0 block(s) refused
