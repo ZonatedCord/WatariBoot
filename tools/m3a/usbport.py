@@ -366,7 +366,7 @@ class Run:
 
 
 def decode(name, data):
-    """The raw bytes beside the result are the record. VBUS code 1 = 5 V and DATA_STATUS bit 7 = device [reviewer, Linux drivers/usb/typec/tipd/tps6598x.h]; every
+    """The raw bytes beside the result are the record. VBUS code 1 = 5 V [reviewer, Linux drivers/usb/typec/tipd/tps6598x.h] and DATA_STATUS bit 7 = device [reviewer, tipd/core.c]; every
     other field meaning is [hypothesis]."""
     w = int.from_bytes(data, "little")
     if name == "MODE":
@@ -375,11 +375,12 @@ def decode(name, data):
         return "S%d [hypothesis]" % w
     if name == "STATUS":
         vbus, pp = w >> 20 & 3, w >> 8 & 3
-        verdict = ("yes, from the chip's own 5 V switch" if pp == 2 else
+        verdict = ("yes, from the chip's own 5 V switch" if pp == 2 and vbus == 1 else
+                   "not decided: the switch and VBUS disagree" if pp == 2 else
                    "VBUS has 5 V and the port is source, but not through PP_5V0: another path [hypothesis]" if vbus == 1 and w >> 5 & 1 else
                    "VBUS has 5 V but the port is sink: it comes from the other side" if vbus == 1 else
                    "not shown (vSafe0V)" if vbus == 0 else "not decided by these fields")
-        return ("word=0x%x plug=%d conn=%d flipped=%d power=%s data=%s pp5v0=%d(%s) vbus=code%d(%s) [hypothesis]; 5V: %s"
+        return ("word=0x%x plug=%d conn=%d flipped=%d power=%s data=%s pp5v0=%d(%s) vbus=code%d(%s) [hypothesis]; 5V [hypothesis]: %s"
                 % (w, w & 1, w >> 1 & 7, w >> 4 & 1, "source" if w >> 5 & 1 else "sink", "host(DFP)" if w >> 6 & 1 else "device(UFP)",
                    pp, PP5V0[pp], vbus, VBUS[vbus], verdict))
     if name == "POWER_STATUS":

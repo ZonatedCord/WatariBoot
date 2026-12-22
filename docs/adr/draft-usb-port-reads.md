@@ -30,7 +30,7 @@ Bases [verified: `re/m3b-usb-display-windows.md` 2.2; the PHY one is also reg[0]
 | POWER_STATUS | 0x3f | 2 |
 | DATA_STATUS | 0x5f | 4 |
 
-Register addresses and the leading length byte [verified: reviewer, Linux `drivers/usb/typec/tipd/core.c`, m1n1 `src/tps6598x.c`]. A register is accepted only if the length byte is not 255 and at least 4 (MODE), 1 (SYSTEM_POWER_STATE), 4 (STATUS, what Linux reads), 2 (POWER_STATUS), 4 (DATA_STATUS), and MODE is `APP `; otherwise the raw bytes are printed, nothing is decoded, no further register is read and the tool exits 3. A read is assumed to clear nothing in the chip [hypothesis].
+Register addresses and the leading length byte [verified: reviewer, Linux `drivers/usb/typec/tipd/core.c`, m1n1 `src/i2c.c`]. A register is accepted only if the length byte is not 255 and at least 4 (MODE), 1 (SYSTEM_POWER_STATE), 4 (STATUS, what Linux reads), 2 (POWER_STATUS), 4 (DATA_STATUS), and MODE is `APP `; otherwise the raw bytes are printed, nothing is decoded, no further register is read and the tool exits 3. A read is assumed to clear nothing in the chip [hypothesis].
 
 What the fields say about "does the port supply 5 V" (field positions and value names [hypothesis] unless tagged):
 
@@ -38,7 +38,7 @@ What the fields say about "does the port supply 5 V" (field positions and value 
 |---|---|---|
 | STATUS bits 9:8, PP_5V0 | 0 off, 1 fault, 2 out, 3 in | 2: yes, the chip's own 5 V switch supplies the port. 0 or 1: this switch does not; another path is not excluded |
 | STATUS bits 21:20, VBUS (a code, not volts) | 0 vSafe0V, 1 vSafe5V [verified: reviewer, `tipd/tps6598x.h`], 2 PD voltage, 3 fault | 1: VBUS has 5 V, from whichever side; with STATUS bit 5 (power role) = sink it comes from the other side. 0: no voltage shown |
-| DATA_STATUS bit 7, data role | 1 device [verified: reviewer, `tipd/tps6598x.h`], 0 host | nothing: data role only |
+| DATA_STATUS bit 7, data role | 1 device [verified: reviewer, `tipd/core.c`], 0 host | nothing: data role only |
 
 ## An I2C read is not passive
 It writes the I2C controller, and the device address and the register address go out on the bus. These are **all** the writes, all in the I2C0 controller at 0x2_3501_0000 [verified: base: ioreg and reviewer, `t8103.dtsi`; offsets: reviewer, Linux `drivers/i2c/busses/i2c-pasemi-core.c`; bit positions: [hypothesis]; the tool refuses if the ADT `/arm-io/i2c0` reg[0] differs]:

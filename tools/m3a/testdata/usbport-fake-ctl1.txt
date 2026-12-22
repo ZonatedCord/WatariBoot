@@ -21,7 +21,7 @@ PIPE NONSELECTED_OVERRIDE @0x5_02a8_4020 = 0x00009332
 == CD3217 hpm1 @I2C 0x3f (I2C0 found: CTL=0x00000873 SMSTA=0x00010000) ==
 CD3217 MODE (0x03) count=4 data=41505020  ascii='APP '
 CD3217 SYSTEM_POWER_STATE (0x20) count=1 data=00  S0 [hypothesis]
-CD3217 STATUS (0x1a) count=8 data=6100100000000000  word=0x100061 plug=1 conn=0 flipped=0 power=source data=host(DFP) pp5v0=0(off) vbus=code1(vSafe5V, 5 V) [hypothesis]; 5V: VBUS has 5 V and the port is source, but not through PP_5V0: another path [hypothesis]
+CD3217 STATUS (0x1a) count=8 data=6100100000000000  word=0x100061 plug=1 conn=0 flipped=0 power=source data=host(DFP) pp5v0=0(off) vbus=code1(vSafe5V, 5 V) [hypothesis]; 5V [hypothesis]: VBUS has 5 V and the port is source, but not through PP_5V0: another path [hypothesis]
 CD3217 POWER_STATUS (0x3f) count=2 data=0100  word=0x1 connection=1 role=source [hypothesis]
 CD3217 DATA_STATUS (0x5f) count=4 data=01000000  word=0x1 data-connection=1 data-role=host (data only: says nothing about 5 V)
 I2C0 at exit: CTL=0x00000873 SMSTA=0x00010000

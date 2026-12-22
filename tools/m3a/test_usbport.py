@@ -328,7 +328,8 @@ def status(word):
 
 check("vbus=code0(vSafe0V, 0 V)" in status(0) and "vbus=code1(vSafe5V, 5 V)" in status(1 << 20), "VBUS is decoded as a code")
 check("pp5v0=2(" in status(2 << 8) and "pp5v0=0(off)" in status(0), "PP_5V0 bits 9:8 decoded")
-check("5V: " in status(2 << 8), "STATUS says what it means for the 5 V question")
+check("5V [hypothesis]: not decided: the switch and VBUS disagree" in status(2 << 8), "switch on but VBUS at 0 V: no yes")
+check("5V [hypothesis]: yes" in status(2 << 8 | 1 << 20), "switch on and VBUS at 5 V: yes")
 check("data-role=device" in u.decode("DATA_STATUS", b"\x81\0\0\0") and "data-role=host" in u.decode("DATA_STATUS", b"\x01\0\0\0"),
       "DATA_STATUS bit 7: 1 = device")
 
