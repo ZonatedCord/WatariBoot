@@ -105,7 +105,8 @@ run_qemu() {
         USBDEV+=(-drive "if=none,id=d$i,file=$RUN/disk$i.img,format=raw")
         case "$CASE" in
             g5-twodisks) USBDEV+=(-device "usb-storage,drive=d$i,port=1.$i") ;;
-            g5-twoluns)  USBDEV+=(-device "scsi-hd,bus=bot.0,scsi-id=0,lun=$(( i - 1 )),drive=d$i") ;;
+            # scsi_version=2: EDK2 puts the LUN in CDB byte 1, which QEMU would refuse as RDPROTECT for LUN 1 on a newer device
+            g5-twoluns)  USBDEV+=(-device "scsi-hd,bus=bot.0,scsi-id=0,lun=$(( i - 1 )),drive=d$i,scsi_version=2") ;;
             *)           USBDEV+=(-device "usb-storage,drive=d$i,port=$i") ;;
         esac
     done
