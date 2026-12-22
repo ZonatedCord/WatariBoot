@@ -15,6 +15,7 @@ import importlib.util
 import json
 import os
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -40,6 +41,31 @@ def _load(name):
 
 wtag = _load("wtag")
 scratch = _load("make-scratch-image")
+
+
+def refuse_comma(*values):
+    """Paths go into -drive/-blockdev strings, where a comma starts a new option."""
+    for v in values:
+        if "," in v:
+            raise SystemExit("refusing a comma in a path given to QEMU: " + v)
+
+
+def require_approved(image):
+    verdict, why = wtag.classify(image)
+    if verdict != wtag.APPROVED:
+        raise SystemExit("the built image is not approved: %s (%s); no manifest written" % (verdict, why))
+    return verdict, why
+
+
+def end_result(returncode, guest_off):
+    """How a QEMU that exited by itself ended."""
+    if returncode == 0 and guest_off:
+        return "guest powered off"
+    return "aborted (QEMU exit code %s, guest shutdown %s)" % (returncode, "seen" if guest_off else "not seen")
+
+
+def _terminate(signum, frame):
+    raise SystemExit(128 + signum)  # unwinds through the finally blocks, which stop our QEMU
 
 
 def make_blank(path, size_mib=SIZE_GIB * 1024):
@@ -83,6 +109,15 @@ class Qemu:
         self.cmd = ["qemu-system-aarch64"] + args + ["-qmp", "unix:%s,server,nowait" % sock, "-display", "none"]
         self.log = open(log, "wb")
         self.p = subprocess.Popen(self.cmd, stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log)
+        self.guest_off = False
+        try:
+            self._connect(sock, log)
+        except BaseException:
+            self.p.kill()
+            self.p.wait()
+            raise
+
+    def _connect(self, sock, log):
         self.s = socket.socket(socket.AF_UNIX)
         for _ in range(100):
             try:
@@ -107,7 +142,10 @@ class Qemu:
                 return None
             self.buf += d
         line, self.buf = self.buf.split(b"\n", 1)
-        return json.loads(line)
+        m = json.loads(line)
+        if m.get("event") == "SHUTDOWN" and m.get("data", {}).get("guest"):
+            self.guest_off = True
+        return m
 
     def qmp(self, execute, **arguments):
         try:
@@ -207,6 +245,7 @@ def esp_read(image, names):
 
 
 def build(a):
+    refuse_comma(a.out, a.iso, DATA)
     link_data()
     t0 = time.time()
     outdir = os.path.dirname(os.path.abspath(a.out))
@@ -222,6 +261,9 @@ def build(a):
         text = text.replace("@DISKGUID@", disk_guid).replace("@DISKGB@", str(SIZE_GIB))
         with open(os.path.join(src, name), "w", encoding="utf-8", newline="\r\n") as f:
             f.write(text)
+    if a.bench_flow:
+        with open(os.path.join(src, "bench-flow.txt"), "w") as f:
+            f.write("bench build: watari-boot.cmd may restart and shut down\r\n")
     cd = os.path.join(work, "watari-pe.iso")
     subprocess.run(["hdiutil", "makehybrid", "-iso", "-joliet", "-default-volume-name", "WATARIPE", "-o", cd, src],
                    check=True, capture_output=True)
@@ -261,13 +303,13 @@ def build(a):
     if "watari-apply-ok.txt" not in got:
         raise SystemExit("apply did not finish (no watari-apply-ok.txt on the ESP), see " + work)
     index = got["watari-apply-ok.txt"].decode().strip().split("=")[1]
-    verdict, why = wtag.classify(a.out)
+    verdict, why = require_approved(a.out)
     with open(a.out, "rb") as f:
         _, ents = wtag.read_gpt(f, os.path.getsize(a.out) // SECTOR)
     git = lambda *x: subprocess.run(["git", "-C", REPO] + list(x), capture_output=True, text=True).stdout.strip()
     commit = git("rev-parse", "HEAD") + ("+dirty" if git("status", "--porcelain", "tools/usb-install") else "")
     lines = ["iso=" + os.path.basename(a.iso), "iso_sha256=" + a.iso_sha256, "image_index=" + index,
-             "apply_bus=nvme",
+             "apply_bus=nvme", "bench_flow=%d" % a.bench_flow,
              "disk_size_bytes=%d" % os.path.getsize(a.out), "disk_guid=" + disk_guid]
     lines += ["partition%d=%s type=%s start=%d end=%d name=%s" % (i + 1, e["guid"], e["type"], e["start"],
               e["end"], e["name"]) for i, e in enumerate(ents)]
@@ -280,8 +322,9 @@ def build(a):
 
 
 def boot(a):
-    link_data()
     image = os.path.abspath(a.image)
+    refuse_comma(image, a.case, DATA)
+    link_data()
     run = os.path.join(DATA, "run-u30", "%s-%s" % (a.case, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())))
     os.makedirs(run)
     overlay = os.path.join(run, "overlay.qcow2")
@@ -318,7 +361,7 @@ def boot(a):
         time.sleep(0.3)
         q.poll_events()
 
-    result = "guest powered off"
+    result = "aborted"
     try:
         while q.p.poll() is None:
             el = time.time() - start
@@ -365,6 +408,9 @@ def boot(a):
                 result = "stopped at the time limit"
                 break
             time.sleep(0.05 if a.dev in ("uas", "swap-control") else 2)
+        else:
+            q.poll_events()  # the SHUTDOWN event may still be in the socket
+            result = end_result(q.p.returncode, q.guest_off)
     finally:
         q.stop()
         manifest = image + ".manifest.txt"
@@ -385,6 +431,7 @@ def main(argv):
     b.add_argument("--iso-sha256", required=True)
     b.add_argument("--out", required=True)
     b.add_argument("--minutes", type=int, default=40)
+    b.add_argument("--bench-flow", action="store_true", help="the image restarts and shuts down by itself")
     c = s.add_parser("boot")
     c.add_argument("image")
     c.add_argument("--case", required=True)
@@ -394,6 +441,7 @@ def main(argv):
     c.add_argument("--every", type=int, default=30)
     c.add_argument("--uas-data", action="store_true", help="attach a second, empty disk on usb-uas")
     a = p.parse_args(argv)
+    signal.signal(signal.SIGTERM, _terminate)
     (build if a.op == "build" else boot)(a)
 
 

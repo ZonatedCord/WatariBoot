@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Host tests of the make-image.sh refusals and of the blank GPT. No QEMU, no device."""
+import argparse
 import importlib.util
 import os
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("usbimage", os.path.join(HERE, "usbimage.py"))
@@ -46,6 +48,83 @@ class Refusals(unittest.TestCase):
     def test_link_to_dev(self):
         os.symlink("/dev/watari-nothing", self.out)
         self.refused(run("--iso", self.iso, "--out", self.out), "/dev")
+
+
+    def test_comma(self):
+        self.refused(run("--iso", self.iso, "--out", self.out + ",snapshot=off"), "comma")
+        for op in (lambda: usbimage.boot(argparse.Namespace(image=self.out + ",x", case="c")),
+                   lambda: usbimage.boot(argparse.Namespace(image=self.out, case="a,b")),
+                   lambda: usbimage.build(argparse.Namespace(out=self.out + ",x", iso=self.iso))):
+            with mock.patch.object(usbimage, "link_data") as link, self.assertRaisesRegex(SystemExit, "comma"):
+                op()
+            link.assert_not_called()
+
+
+class FakeQemu:
+    """Stands for usbimage.Qemu: no process is started."""
+    mode = "exit"
+
+    def __init__(self, args, log, sock):
+        self.cmd, self.guest_off = ["fake"], self.mode == "guest-off"
+        self.p = mock.Mock(pid=0, returncode=0)
+        if self.mode == "crash":
+            self.p.returncode = -9
+        self.p.poll = mock.Mock(side_effect=KeyboardInterrupt) if self.mode == "ctrl-c" else mock.Mock(return_value=0)
+
+    def poll_events(self):
+        return []
+
+    def stop(self):
+        pass
+
+
+class NoQemu(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        for name, new in (("Qemu", FakeQemu), ("link_data", lambda: None), ("DATA", self.d),
+                          ("base_args", lambda work: []), ("spacefree", lambda p: p)):
+            m = mock.patch.object(usbimage, name, new)
+            m.start()
+            self.addCleanup(m.stop)
+
+    def boot(self, mode):
+        FakeQemu.mode = mode
+        a = argparse.Namespace(image=os.path.join(self.d, "i.img"), case=mode, input=False, dev="storage",
+                               uas_data=False, minutes=1, every=30)
+        with mock.patch.object(usbimage.subprocess, "run"):
+            try:
+                usbimage.boot(a)
+            except KeyboardInterrupt:
+                pass
+        runs = os.path.join(self.d, "run-u30")
+        name = [n for n in os.listdir(runs) if n.startswith(mode + "-")][0]
+        with open(os.path.join(runs, name, "meta.txt")) as f:
+            return [x for x in f.read().splitlines() if x.startswith("result=")][0]
+
+    def test_results(self):
+        self.assertEqual(self.boot("guest-off"), "result=guest powered off")
+        self.assertIn("result=aborted", self.boot("exit"))
+        self.assertIn("result=aborted", self.boot("crash"))
+        self.assertEqual(self.boot("ctrl-c"), "result=aborted")
+
+    def test_not_approved_image_gets_no_manifest(self):
+        FakeQemu.mode = "exit"
+        out = os.path.join(self.d, "o.img")
+
+        def bad_blank(path):
+            with open(path, "xb") as f:
+                f.truncate(1024 * 1024)
+            return "0"
+
+        a = argparse.Namespace(out=out, iso="x.iso", iso_sha256="0", minutes=1, bench_flow=False)
+        ok = {"watari-apply-ok.txt": b"index=2"}
+        with mock.patch.object(usbimage, "make_blank", bad_blank), \
+                mock.patch.object(usbimage, "esp_read", lambda image, names: ok), \
+                mock.patch.object(usbimage.subprocess, "run"), \
+                mock.patch.object(usbimage.shutil, "disk_usage", return_value=mock.Mock(free=1 << 50)), \
+                self.assertRaisesRegex(SystemExit, "not approved"):
+            usbimage.build(a)
+        self.assertFalse(os.path.exists(out + ".manifest.txt"))
 
 
 class Blank(unittest.TestCase):

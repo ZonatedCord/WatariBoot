@@ -49,8 +49,8 @@ Image: `tools/usb-install/make-image.sh`; runs: `usbimage.py boot`, folders in `
 | A1 `usb-storage`, no tweak | no 0x7B: the applied image boots from the USB disk through specialize (one restart), OOBE and first logon |
 | A4 no keyboard, no pointer | desktop reached by autologon, first-logon script ran (about 24 minutes after power-on on the USB hard disk) |
 | A5 restart and boot again; `chkdsk` | **not completed**: the read-only `chkdsk` of the first desktop had not finished at the time limit, so no restart from the desktop and no verdict |
-| A3 `usb-uas`, no tweak | `INACCESSIBLE_BOOT_DEVICE (0x7B)`, repeated at every boot; Windows sent no UAS command |
-| A3 control | the same unplug/plug with `usb-storage` in place of `usb-uas` boots on: the swap itself is not the cause |
+| A3 `usb-uas`, no tweak | `INACCESSIBLE_BOOT_DEVICE (0x7B)`, repeated at every boot. No UAS command in the trace, but that trace point has not yet been shown to fire (positive control pending). Cause **[hypothesis]**: `uaspstor` not boot-start (while `usbstor` is); or Windows not working with QEMU's `usb-uas` or with the hot swap |
+| A3 control | the same unplug/plug with `usb-storage` in place of `usb-uas` boots on: the swap alone, with the same device type, does not cause it |
 | A6 `removable=on` | no 0x7B, same screens as A1 up to "Avvio dei servizi"; page file difference not measured |
 
 Bench-only: the xHCI is the PCIe one of the QEMU `virt` machine (ours is ACPI), HVF, stock ArmVirtQemu firmware, no cache model. EDK2 has no UAS driver and QEMU's `usb-uas` has no BOT alternate setting, so A3 boots from `usb-storage` and swaps the device when the firmware halts the xHCI at `ExitBootServices`; a real UAS disk with a BOT alternate setting needs no such step **[hypothesis]**.

@@ -1,7 +1,7 @@
 @echo off
 rem SPDX-License-Identifier: MIT
-rem Every logon (elevated, visible): record the boot, read-only chkdsk. Bench flow: restart after the first
-rem desktop, shut down after the second, so one unattended run covers "restart from Windows, boot again".
+rem Every logon (elevated, visible): record the boot, read-only chkdsk. Only with C:\watari\bench-flow.txt (bench
+rem builds): restart after the first desktop, shut down after the second. Off by default: a real disk stays on.
 setlocal enabledelayedexpansion
 title watari-boot
 set N=0
@@ -22,5 +22,6 @@ fsutil fsinfo drivetype C:
 wmic pagefile list 2>nul
 reg query "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management" /v ExistingPageFiles
 ping -n 100 127.0.0.1 >nul
+if not exist C:\watari\bench-flow.txt goto :eof
 if !N!==1 shutdown /r /t 0
 if !N!==2 shutdown /s /t 0

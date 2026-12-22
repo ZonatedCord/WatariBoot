@@ -24,10 +24,10 @@ for %%n in (0 1 2 3 4 5 6 7) do (
     )
   )
 )
-if not "%MATCH%"=="1" call :die "disks with our GUID: %MATCH%, want exactly 1"
-if errorlevel 1 goto :eof
+if not "%MATCH%"=="1" goto :badmatch
 >X:\dp.txt echo list disk
 diskpart /s X:\dp.txt >X:\list.txt 2>&1
+if !errorlevel! neq 0 goto :fail_list
 type X:\list.txt >>%LOG%
 set SIZEOK=
 rem the status column is localised and may be two words: match the disk number, then the size anywhere
@@ -58,6 +58,8 @@ set WIM=
 for %%d in (C D E F G H I J K L M) do if exist %%d:\sources\install.wim set WIM=%%d:\sources\install.wim
 if not defined WIM goto :fail_nowim
 dism /English /Get-ImageInfo /ImageFile:%WIM% >X:\wim.txt 2>&1
+rem "if errorlevel 1" lets negative exit codes (HRESULTs) through: compare with zero
+if !errorlevel! neq 0 goto :fail_noindex
 type X:\wim.txt >>%LOG%
 set IDX=
 set PRO=
@@ -70,17 +72,19 @@ set PRO=%PRO: =%
 call :say "image index=%PRO% from %WIM%"
 mkdir W:\scratch
 dism /English /Apply-Image /ImageFile:%WIM% /Index:%PRO% /ApplyDir:W:\ /ScratchDir:W:\scratch
-if errorlevel 1 goto :fail_apply
+if !errorlevel! neq 0 goto :fail_apply
 rmdir /s /q W:\scratch
 call :say "apply done"
 bcdboot W:\Windows /s S: /f UEFI
-if errorlevel 1 goto :fail_bcdboot
+if !errorlevel! neq 0 goto :fail_bcdboot
 call :say "bcdboot done"
 mkdir W:\Windows\Panther 2>nul
 mkdir W:\watari
 copy /y "%SRC%unattend.xml" W:\Windows\Panther\unattend.xml >>%LOG% || goto :fail_copy
 copy /y "%SRC%watari-first.cmd" W:\watari\ >>%LOG% || goto :fail_copy
 copy /y "%SRC%watari-boot.cmd" W:\watari\ >>%LOG% || goto :fail_copy
+rem only a bench build (make-image.sh --bench-flow) carries the marker that lets watari-boot.cmd restart and shut down
+if exist "%SRC%bench-flow.txt" copy /y "%SRC%bench-flow.txt" W:\watari\ >>%LOG% || goto :fail_copy
 call :say "APPLY-OK"
 copy /y %LOG% S:\watari-apply.log >nul
 >S:\watari-apply-ok.txt echo index=%PRO%
@@ -88,6 +92,12 @@ ping -n 20 127.0.0.1 >nul
 wpeutil shutdown
 goto :eof
 
+:badmatch
+call :die "disks with our GUID: %MATCH%, want exactly 1"
+goto :eof
+:fail_list
+call :die "diskpart list disk failed"
+goto :eof
 :badsize
 call :die "disk %DISK% is not @DISKGB@ GB"
 goto :eof
