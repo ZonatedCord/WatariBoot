@@ -88,7 +88,7 @@ fi
 GUESTBIN="${FD:-$WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-usbhost.fd}"
 [ -f "$GUESTBIN" ] || { echo "ERROR: $GUESTBIN missing: tools/build-edk2-m1.sh --bgr8 --usbhost (then FD=<the .fd>)" >&2; exit 2; }
 
-pgrep -f qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time)" >&2; exit 2; }
+pgrep qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time)" >&2; exit 2; }
 RUNS="${WM1_RUNS:-$WATARI_DATA/run/usb-g2}"
 LOCK="$WATARI_DATA/run/m1like.lock"
 mkdir -p "$RUNS"

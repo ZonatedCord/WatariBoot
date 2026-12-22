@@ -50,22 +50,19 @@ so a swap of the controllers (H-5) needs no rebuild). **`wsh,mode`, `wsh,ref-clk
 not yet in the SSDT template of DESIGN-IN-THE-SMALL 2.7**: the SSDT generator task must add them (the FDT node already has the mode and, by the layer, the pins).
 The reference clock has no source yet [hypothesis H-2].
 
-## Build in the VM (not yet run)
+## Build in the VM
 1. On the Mac: `drivers/windows/WatariSpiHid/stage.sh` (packs the driver, the libraries it builds from and `build.cmd` into `$WATARI_DATA/ewdk/watari-src.iso`).
 2. Start the build VM as in `BUILD-ENV.md` (EWDK ISO + this source ISO), log in, `LaunchBuildEnv.cmd` as administrator, then `<source drive>:\build.cmd`.
 3. `build.cmd` copies the tree to `C:\watari\spihid-src`, runs `msbuild WatariSpiHid.vcxproj /p:Configuration=Release /p:Platform=ARM64`, writes
    `C:\watari\build-spihid-log.txt`; the last line is `BUILD-RESULT: OK` or `BUILD-RESULT: FAIL`.
-
-Expected first-build fixes (listed so the reviewer looks there first, see the report of N-7): include of `hidport.h` / `vhf.h`, the `UseHighResolutionTimer`
-field, `ACPI_METHOD_*` macros, `_ARM64_BARRIER_SY`, MSVC warnings in the portable files (set to non-fatal for them), the `vhfkm.lib` path.
 
 ## Tests
 - Host (clang, ASan/UBSan, virtual time): `make -C drivers/windows/WatariSpiHid test` builds `wshdrv_glue.c` with the libraries and runs `tests/test_glue.c`:
   mode gate (every mode, missing property, bad values), error mapping, reset pulse with the minimum margin, chip-select setup/inactive timing and release on
   error, discovery against a silent device (named step, nothing clocked), poll step (idle line, keyboard packet, bad CRC, bus error, other device), report framing.
   `make -C drivers/spi-hid test` stays green (the libraries are unchanged).
-- Planned on the bench VM, after the first successful build and the owner's consent for tools (backup rule): **Code Analysis** (`/analyze` through the WDK
-  `RunCodeAnalysis` property, driver rule set) on all four Windows files; **Driver Verifier** (standard settings plus pool tracking, IRQL checking, I/O verification,
+- **Code Analysis** (`/analyze` through the WDK `RunCodeAnalysis` property, driver rule set) ran on 2026-12-21 (result at the top).
+- Planned on the bench VM: **Driver Verifier** (standard settings plus pool tracking, IRQL checking, I/O verification,
   DMA checking off: the driver has no DMA) on `WatariSpiHid.sys` during the bench scenarios S10-S12 of TEST-STRATEGY; a **PnP stop/start cycle** (disable/enable the device) and
   a **sleep-free unload** (`D0Exit` after typing: no bus access afterwards, `VhfDelete` returns); **Static Driver Verifier** if it is available in the EWDK.
   A Plug-and-Play query of the device must show the `vhf` lower filter and one HID keyboard child.

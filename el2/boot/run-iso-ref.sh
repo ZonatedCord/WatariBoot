@@ -12,7 +12,7 @@ source ../../tools/env.sh || { echo "FAIL: data disk not mounted"; exit 2; }
 FD="${FWDIR:-$WATARI_DATA/build-kernel}/QEMU_EFI-kernel.fd"
 ISO="${ISO:-$WATARI_DATA/iso/Windows11_Client_arm64_it-it_26300_9457.iso}"
 [ -f "$FD" ] && [ -f "$ISO" ] || { echo "FAIL: $FD or $ISO missing"; exit 2; }
-pgrep -f qemu-system >/dev/null && { echo "FAIL: another QEMU is running"; exit 2; }
+pgrep qemu-system >/dev/null && { echo "FAIL: another QEMU is running"; exit 2; }
 DISK="${DISK:-$WATARI_DATA/run/driver-page/scratch.qcow2}"
 DISKARGS=()
 if [ "$DISK" != none ]; then

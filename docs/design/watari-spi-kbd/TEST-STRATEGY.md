@@ -18,7 +18,7 @@
 **Common-mode risk (R-12 of watari-usb applies):** the bench model and the libraries are both written from the same hypotheses H-1..H-12. Rules: the model author does not read the libraries or the driver; each `ASM` row has at least one alternative selectable by a model option (CRC variant, discovery order, ready-pin polarity, FIFO depth, pop-on-read on/off); a row is "live" only if switching it changes a check; the bench report says "bench-consistent". The G1b/G2 values re-grade the rows.
 
 ## 2. Pyramid (counts are targets [hypothesis])
-- **About 60 host unit tests**, milliseconds each: `drivers/spi-hid/tests/` (core, ctrl, pin, hid-desc; run with `make -C drivers/spi-hid test`, same style as `make -C el2 test`), `el2/tests/test_spi_windows.c`, `tools/m3a/tests/test_ehw4.py`.
+- **About 60 host unit tests**, milliseconds each: `drivers/spi-hid/tests/` (core, ctrl, pin, hid-desc; run with `make -C drivers/spi-hid test`, same style as `make -C el2 test`), `el2/tests/test_spi_windows.c`, `tools/m3a/test_ehw4.py`.
 - **About 12 bench checks** (section 3), each a script with a declared expectation.
 - **One bench Windows PE run** (a typed phrase reaches a program) and **one EDK2 run** (key echo).
 - **Hardware steps** per gate (section 5), each with a precondition and a photo-able result line.
@@ -81,5 +81,5 @@ Cut line of part 4: if the whole SPI3 model is dropped, S4-S8 and S11-S12 move t
 | G6, G7 | G4 PASS | pointer moves; soak counters, zero hangs |
 
 ## 6. Determinism and reproducibility
-- Pinned toolchain per the project (clang/lld Homebrew LLVM for host and EDK2; the WDK version for the driver is pinned in `drivers/spi-hid/README.md` once chosen, Q-3). Fixed seed `0x57415241`. Fake register files and time are virtual: no sleeping, no wall clock. Fixtures carry a header line naming their source (`bench-model`, `hw-G2-<date>`, `synthetic`), and a hardware-derived fixture is added only after the corresponding gate.
+- Pinned toolchain per the project (clang/lld Homebrew LLVM for host and EDK2; the WDK version for the driver is recorded in `docs/design/watari-spi-kbd/BUILD-ENV.md`, Q-3). Fixed seed `0x57415241`. Fake register files and time are virtual: no sleeping, no wall clock. Fixtures carry a header line naming their source (`bench-model`, `hw-G2-<date>`, `synthetic`), and a hardware-derived fixture is added only after the corresponding gate.
 - Hardware-derived traces are **private data**: they contain nothing personal in principle (key reports of a typed test phrase), but they go to `$WATARI_DATA`, and only the typed fixed phrase is committed, as an expected sequence, never raw typing.

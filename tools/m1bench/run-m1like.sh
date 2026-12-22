@@ -64,7 +64,7 @@ if [ "$ICOUNT" = auto ]; then
 fi
 
 # one QEMU at a time (NFR-5)
-pgrep -f qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time: Windows VM, build window, another bench run)" >&2; exit 2; }
+pgrep qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time: Windows VM, build window, another bench run)" >&2; exit 2; }
 RUNS="${WM1_RUNS:-$WATARI_DATA/run/m1like}"      # WM1_RUNS: another run root (e.g. $WATARI_DATA/run/m1bench-step3)
 LOCK="$WATARI_DATA/run/m1like.lock"
 mkdir -p "$RUNS"

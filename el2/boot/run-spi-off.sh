@@ -37,7 +37,7 @@ OFF=$("$NM" $OUT/wel2.elf | awk '$3=="s2_pool"{print $1}')
 [ -n "$OFF" ] || { echo "FAIL: s2_pool not found in $OUT/wel2.elf"; exit 2; }
 POOLPA=$(printf '%d' $((LOAD + 0x$OFF)))
 echo "s2_pool: elf offset 0x$OFF, physical $(printf '0x%x' "$POOLPA"), $POOL_BYTES bytes"
-if pgrep -fl qemu-system >/dev/null; then echo "NOTE: other qemu-system processes exist (not touched):"; pgrep -fl qemu-system; fi
+if pgrep qemu-system >/dev/null; then echo "NOTE: other qemu-system processes exist (not touched):"; pgrep -l qemu-system; fi
 HOLDMSG="Watari EL2: HOLD: take the photo, then hold the power button"
 QPID=""
 trap '[ -n "$QPID" ] && kill "$QPID" 2>/dev/null' EXIT

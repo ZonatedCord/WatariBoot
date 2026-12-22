@@ -15,7 +15,7 @@
 | M1, Windows (G4) | USBXHCI on this controller | long-term stability (a soak run follows, like the 55-minute bench soak [verified: R: `docs/STATUS.md`]) |
 
 ## 2. Pyramid (counts are targets [hypothesis])
-- **About 40 host unit tests**, milliseconds each, in three places: `edk2-apple/WatariM1Pkg/tests/usb/` (EDK2 drivers' pure code on a fake MMIO), `el2/tests/test_usb_windows.c` (window table, modes, FDT), `tools/m3a/tests/test_ehw3.py` (tool).
+- **About 40 host unit tests**, milliseconds each, in three places: `edk2-apple/WatariM1Pkg/tests/usb/` (EDK2 drivers' pure code on a fake MMIO), `el2/tests/test_usb_windows.c` (window table, modes, FDT), `tools/m3a/test_ehw3.py` (tool).
 - **About 12 bench checks** (section 3), each a script with a declared expectation.
 - **One bench Windows run** (binding check) and **one EDK2-on-bench USB run** (keyboard + stick image).
 - **Hardware steps** per gate (section 5), each with a written precondition and a photo-able result line.
