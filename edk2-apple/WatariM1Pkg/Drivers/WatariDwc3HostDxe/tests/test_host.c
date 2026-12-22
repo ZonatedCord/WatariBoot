@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "WatariDwc3HostCore.h"
+#include "WatariDwc3PortWatch.h"
 
 static int t_checks, t_fail;
 #define CHECK(c) do { t_checks++; if (!(c)) { t_fail++; printf("    FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -489,6 +490,264 @@ static void t_refusals(void)
 	CHECK(r.Ok == 1);
 }
 
+/* ---- the port watch (F-56): PORTSC read again after host init, only by the --usbhost driver ---- */
+#define P1 ((0x20 + 0x400) / 4)
+#define P2 ((0x20 + 0x410) / 4)
+#define EMPTY  0x000002a0u                  /* PP, PLS 5 (RxDetect) */
+#define HS_IN  0x000202e1u                  /* CCS, CSC, PP, PLS 7 (Polling), speed 0 before the port reset */
+
+static WUH_WATCH W;
+
+static int whas(const char *s)
+{
+	for (unsigned i = 0; i < W.NumLines; i++) if (strstr(W.Lines[i], s)) return 1;
+	return 0;
+}
+
+static void wcheck_lines(void)
+{
+	CHECK(W.NumLines <= WUH_WATCH_MAX_LINES);
+	for (unsigned i = 0; i < W.NumLines; i++) {
+		CHECK(strlen(W.Lines[i]) <= 79);
+		CHECK(strncmp(W.Lines[i], "USB: ", 5) == 0);
+	}
+}
+
+static void start_ports(uint32_t p1, uint32_t p2, WUH_CFG *c, WUH_RESULT *r)
+{
+	fresh();
+	REG[P1] = p1; REG[P2] = p2;
+	*c = ok_cfg();
+	WuhRun(c, &IO, r);
+	CHECK(r->Ok == 1);
+	WuwStart(c, &IO, r, &W);
+}
+
+/* a sample is reads of the two PORTSC only */
+static void check_watch_reads_only(unsigned from)
+{
+	for (unsigned i = from; i < NLOG; i++) {
+		CHECK(!LOG[i].w);
+		CHECK(LOG[i].a == BASE + 0x420 || LOG[i].a == BASE + 0x430);
+	}
+}
+
+/* The shared core (also linked by the G3/G5 flavours) keeps its accesses: it never reads an extended capability and reads each PORTSC
+ * once. */
+static void t_core_unchanged(void)
+{
+	WUH_CFG c = ok_cfg(); WUH_RESULT r; unsigned n1 = 0, x = 0;
+
+	printf("  the core alone: no capability read, one read per port\n");
+	fresh();
+	WuhRun(&c, &IO, &r);
+	for (unsigned i = 0; i < NLOG; i++) {
+		if (LOG[i].w) continue;
+		n1 += LOG[i].a == BASE + 0x420;
+		x += LOG[i].a == BASE + 0x800;
+	}
+	CHECK(n1 == 1 && x == 0);
+	CHECK(has(&r, "USB: port0 portsc=00000e03 CCS=1 PED=1 speed=hs"));
+}
+
+static void t_watch_start(void)
+{
+	WUH_CFG c; WUH_RESULT r;
+
+	printf("  watch: the first block\n");
+	start_ports(EMPTY, EMPTY, &c, &r);
+	CHECK(W.NumLines == r.NumLines - 2 + 4 + 1);
+	CHECK(!whas("portsc=") && whas("USB: dwc3 reset ok") && whas("xhci usbcmd="));
+	CHECK(strcmp(W.Lines[W.NumLines - 1], "USB: dwc3 host ok") == 0);
+	CHECK(whas("USB: ports read 1 times to 0ms; longest not sampled 0-0ms"));
+	CHECK(whas("USB: port1 usb? first=000002a0 latest=000002a0 no change"));
+	CHECK(whas("USB: port2 CCS=0 PED=0 speed=none PLS=5 ccs-seen=0 csc-seen=0 nodata-seen=0"));
+	wcheck_lines();
+}
+
+static void t_watch_late(void)
+{
+	WUH_CFG c; WUH_RESULT r; unsigned from, n;
+
+	printf("  watch: connect appears late\n");
+	start_ports(EMPTY, EMPTY, &c, &r);
+	from = NLOG; n = W.NumLines;
+	CHECK(WuwSample(&c, &IO, &r, &W, 250) == 0);
+	REG[P1] = HS_IN;
+	CHECK(WuwSample(&c, &IO, &r, &W, 500) == 1);
+	CHECK(WuwSample(&c, &IO, &r, &W, 750) == 0);
+	CHECK(whas("port1 usb? first=000002a0 latest=000202e1 change@500ms"));
+	CHECK(whas("port1 CCS=1 PED=0 speed=none PLS=7 ccs-seen=1 csc-seen=1 nodata-seen=0"));
+	CHECK(whas("port2 usb? first=000002a0 latest=000002a0 no change"));
+	CHECK(W.NumLines == n && NLOG - from == 6);
+	check_watch_reads_only(from);
+	wcheck_lines();
+}
+
+static void t_watch_drop(void)
+{
+	WUH_CFG c; WUH_RESULT r;
+
+	printf("  watch: connect then disconnect; CSC from a pulse between two reads\n");
+	start_ports(EMPTY, EMPTY, &c, &r);
+	REG[P2] = HS_IN;
+	CHECK(WuwSample(&c, &IO, &r, &W, 500) == 2);
+	REG[P2] = EMPTY | (1u << 17);
+	CHECK(WuwSample(&c, &IO, &r, &W, 3500) == 2);
+	CHECK(whas("port2 usb? first=000002a0 latest=000202a0 change@500ms"));      /* the FIRST change time stays */
+	CHECK(whas("port2 CCS=0 PED=0 speed=none PLS=5 ccs-seen=1 csc-seen=1"));
+	/* CSC already in the first read */
+	start_ports(EMPTY | (1u << 17), EMPTY, &c, &r);
+	CHECK(whas("port1 CCS=0 PED=0 speed=none PLS=5 ccs-seen=0 csc-seen=1"));
+}
+
+static void t_watch_gap(void)
+{
+	WUH_CFG c; WUH_RESULT r;
+
+	printf("  watch: the longest interval without a read is printed\n");
+	start_ports(EMPTY, EMPTY, &c, &r);
+	WuwSample(&c, &IO, &r, &W, 250);
+	WuwSample(&c, &IO, &r, &W, 500);
+	WuwSample(&c, &IO, &r, &W, 4200);
+	WuwSample(&c, &IO, &r, &W, 4450);
+	CHECK(whas("USB: ports read 5 times to 4450ms; longest not sampled 500-4200ms"));
+	CHECK(whas("port1 usb? first=000002a0 latest=000002a0 no change"));
+	wcheck_lines();
+}
+
+static void t_watch_never(void)
+{
+	WUH_CFG c; WUH_RESULT r; unsigned from;
+
+	printf("  watch: never connects\n");
+	start_ports(EMPTY, EMPTY, &c, &r);
+	from = NLOG;
+	for (unsigned s = 1; s <= 80; s++) CHECK(WuwSample(&c, &IO, &r, &W, 250 * s) == 0);
+	CHECK(W.ChangeMs[0] == WUH_NO_CHANGE && W.ChangeMs[1] == WUH_NO_CHANGE);
+	CHECK(whas("port1 CCS=0 PED=0 speed=none PLS=5 ccs-seen=0 csc-seen=0"));
+	CHECK(whas("ports read 81 times to 20000ms; longest not sampled 0-250ms"));
+	CHECK(NWRITES == 3 && NLOG - from == 160);
+	check_watch_reads_only(from);
+	check_no_xhci_write();
+}
+
+static void t_watch_all_ones(void)
+{
+	WUH_CFG c; WUH_RESULT r;
+
+	printf("  watch: all-ones is not a connect and not a change, but is remembered\n");
+	start_ports(EMPTY, EMPTY, &c, &r);
+	REG[P1] = 0xffffffffu;
+	CHECK(WuwSample(&c, &IO, &r, &W, 500) == 1);
+	CHECK(whas("port1 usb? first=000002a0 latest=ffffffff no change"));
+	CHECK(whas("port1 reads all-ones (no data) ccs-seen=0 csc-seen=0 nodata-seen=1"));
+	REG[P1] = EMPTY;
+	CHECK(WuwSample(&c, &IO, &r, &W, 750) == 1);
+	CHECK(whas("port1 usb? first=000002a0 latest=000002a0 no change"));
+	CHECK(whas("port1 CCS=0 PED=0 speed=none PLS=5 ccs-seen=0 csc-seen=0 nodata-seen=1"));
+	wcheck_lines();
+	start_ports(0xffffffffu, EMPTY, &c, &r);
+	CHECK(whas("port1 reads all-ones (no data) ccs-seen=0 csc-seen=0 nodata-seen=1"));
+}
+
+static void t_watch_not_ok(void)
+{
+	WUH_CFG c = ok_cfg(); WUH_RESULT r; unsigned from;
+
+	printf("  watch: host init failed: the core's lines, no access\n");
+	fresh();
+	REG[0x20 / 4] = 1u;                                     /* USBCMD devfault */
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Ok == 0);
+	from = NLOG;
+	WuwStart(&c, &IO, &r, &W);
+	CHECK(WuwSample(&c, &IO, &r, &W, 500) == 0 && NLOG == from);
+	CHECK(W.NumLines == r.NumLines && memcmp(W.Lines, r.Lines, r.NumLines * WUH_LINE_SIZE) == 0);
+}
+
+static void t_watch_16(void)
+{
+	WUH_CFG c = ok_cfg(); WUH_RESULT r;
+
+	printf("  watch: 16 ports\n");
+	fresh();
+	REG[WUH_XHCI_HCSPARAMS1 / 4] = 255u << 24;
+	for (unsigned n = 0; n < 16; n++) REG[(0x20 + 0x400 + 0x10 * n) / 4] = 0xfffffffeu;
+	WuhRun(&c, &IO, &r);
+	WuwStart(&c, &IO, &r, &W);
+	WuwSample(&c, &IO, &r, &W, 4000000000u);
+	CHECK(whas("port16 usb? first=fffffffe") && !whas("port17"));
+	CHECK(strcmp(W.Lines[W.NumLines - 1], "USB: dwc3 host ok") == 0);
+	wcheck_lines();
+}
+
+/* Supported Protocol capabilities: a chain at byte 0x800 (HCCPARAMS1 31:16 = 0x200 dwords, the fake's default) */
+static void proto(unsigned at, unsigned major, unsigned next, unsigned first, unsigned count)
+{
+	REG[at / 4] = (major << 24) | (next << 8) | 2u;
+	REG[at / 4 + 1] = 0x20425355u;                          /* "USB " */
+	REG[at / 4 + 2] = (count << 8) | first;
+}
+
+static void t_protocols(void)
+{
+	WUH_CFG c = ok_cfg(); WUH_RESULT r;
+
+	printf("  Supported Protocol capabilities: labels, bad pointers, loops\n");
+	fresh();
+	REG[0x800 / 4] = (4u << 8) | 1u;                         /* another capability first */
+	proto(0x810, 2, 4, 1, 1);
+	proto(0x820, 3, 0, 2, 1);
+	WuhRun(&c, &IO, &r);
+	WuwStart(&c, &IO, &r, &W);
+	CHECK(r.Ok == 1 && whas("port1 usb2 first=") && whas("port2 usb3 first="));
+	check_no_xhci_write();
+
+	/* port offset 0 is ignored; a range beyond MaxPorts is cut */
+	fresh();
+	proto(0x800, 2, 4, 0, 1);
+	proto(0x810, 3, 0, 2, 255);
+	WuhRun(&c, &IO, &r);
+	WuwStart(&c, &IO, &r, &W);
+	CHECK(r.Ok == 1 && whas("port1 usb? ") && whas("port2 usb3 ") && !whas("port3"));
+
+	/* bad pointers: below the capability block, at or past the global registers: no read there */
+	uint32_t bad[4] = { 0x0001u, 0x3040u /* 0xc100 */, 0x303fu /* 0xc0fc: the name would be past it */, 0xffffu };
+	for (int i = 0; i < 4; i++) {
+		unsigned n4 = 0, ng0 = 0, ng1 = 0;
+		fresh();
+		REG[WUH_XHCI_HCCPARAMS1 / 4] = (bad[i] << 16) | 1u;
+		if (i == 2) REG[0xc0fc / 4] = (2u << 24) | 2u;       /* a protocol header whose name and ports lie in the global block */
+		WuhRun(&c, &IO, &r);
+	WuwStart(&c, &IO, &r, &W);
+		CHECK(r.Ok == 1 && whas("port1 usb? "));
+		check_no_xhci_write();
+		for (unsigned j = 0; j < NLOG; j++) {
+			uint64_t off = LOG[j].a - BASE;
+			CHECK(off < WINDOW);
+			if (LOG[j].w) continue;
+			n4 += off == 0x04; ng0 += off == WUH_DWC3_GSBUSCFG0; ng1 += off == WUH_DWC3_GSBUSCFG1;
+		}
+		CHECK(n4 == 1 && ng0 == 1 && ng1 == 1);              /* only the normal reads of HCSPARAMS1 and GSBUSCFG0/1 */
+	}
+
+	/* a long chain of capabilities with next = 1: the walk stops at the limit */
+	fresh();
+	for (unsigned a = 0x800; a < 0x1800; a += 4) REG[a / 4] = (1u << 8) | 1u;
+	WuhRun(&c, &IO, &r);
+	WuwStart(&c, &IO, &r, &W);
+	{ unsigned walked = 0; for (unsigned j = 0; j < NLOG; j++) if (!LOG[j].w && LOG[j].a >= BASE + 0x800 && LOG[j].a < BASE + 0x1800) walked++;
+	  CHECK(r.Ok == 1 && walked == WUH_XECP_MAX); }
+
+	/* all-ones capability: stop at once */
+	fresh();
+	REG[0x800 / 4] = 0xffffffffu;
+	WuhRun(&c, &IO, &r);
+	WuwStart(&c, &IO, &r, &W);
+	CHECK(r.Ok == 1 && whas("port1 usb? "));
+}
+
 int main(void)
 {
 	t_success();
@@ -505,6 +764,16 @@ int main(void)
 	t_window_bad();
 	t_parse();
 	t_refusals();
+	t_core_unchanged();
+	t_watch_start();
+	t_watch_late();
+	t_watch_drop();
+	t_watch_gap();
+	t_watch_never();
+	t_watch_all_ones();
+	t_watch_not_ok();
+	t_watch_16();
+	t_protocols();
 	printf("%d checks, %d failed\n", t_checks, t_fail);
 	return t_fail ? 1 : 0;
 }

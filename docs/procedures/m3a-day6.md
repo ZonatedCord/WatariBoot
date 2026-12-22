@@ -236,6 +236,7 @@ On the M1 read: GSNPSID `0x33313130` (day-5 value), `HCH=1 CNR=0`, `usbcmd=00000
 
 - **No enumeration happens in G2:** USBCMD is never written, so the receiver can only show as connected in `PORTSC`; it will not enumerate and the mouse will not move [hypothesis until seen]. `CCS=0` on every port is a valid result (VBUS or PHY not up without tipd or PHY work, USB-J) and goes to Marco; it is **not** a failure of the step.
 - **PASS:** `USB: dwc3 host ok`, `HCH=1`, the `hcsparams1`/`hccparams1` line readable, at least one `portN portsc=` line, no `FATAL`, no reset; read on **several photos** during the hold. `CCS=1` is the good outcome, not the criterion.
+- **Note (2026-12-22):** the `portN portsc=` lines of this section belong to the day6b firmware. The day7 `--usbhost` firmware replaces them with the port watch lines (`docs/procedures/m3a-day7.md`, part A item 3).
 - **Photographs:** the stopwatch video of the jump; the ticker lines during boot (a photo every few seconds); **at least four sharp photos across the hold** of the whole block, one close-up of the `portN` and `hcsparams1` lines; the final screen; the loader console log; the UART if connected. A note of which physical port held the receiver.
 
 ## 4b. G3 (optional): DMA on controller 1, the stick behind the dock, read only (about 50 min)

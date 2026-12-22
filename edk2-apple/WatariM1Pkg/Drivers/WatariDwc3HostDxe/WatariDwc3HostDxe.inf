@@ -25,6 +25,8 @@
   WatariDwc3HostDxe.c
   WatariDwc3HostCore.c
   WatariDwc3HostCore.h
+  WatariDwc3PortWatch.c
+  WatariDwc3PortWatch.h
   ../WatariUsbProbeDxe/WatariUsbProbeBlock.c
   ../WatariUsbProbeDxe/WatariUsbProbeBlock.h
   ../WatariUsbProbeDxe/WatariUsbProbeCore.h
@@ -43,6 +45,7 @@
   IoLib
   MemoryAllocationLib
   PrintLib
+  TimerLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
   UefiLib
