@@ -32,7 +32,7 @@ Night 2026-12-21/22, session 3 (last), 01:30-07:30. Sessions 1 and 2 are in the 
 
 **Next session, in order:** U-31 (A4/A5 on the v2 image), U-44, B-7, the exception row with a deliberate `UDF`, then what the hardware day shows.
 
-**U-31 rebuild:** running when this was written.
+**U-31 rebuild (07:02): built** with the fixed scripts, `$WATARI_DATA/usb-image/win11-usb-v2.img`, sha256 27ccf5f5a38a4fbcf51658dfbb0913b29cf68504710e5fc746ed207e182f5f57, `bench_flow=0` (no self-restart or shutdown), classifier DiskApproved. A 9-minute boot from `usb-storage` reaches Windows' first-boot setup ("Fase preliminare") with no 0x7B [verified: `run-u30/v2-smoke-20261222T061040Z`]. The desktop (A4) and restart (A5) were not run on this image, so U-31 stays open.
 
 ## HANDOFF
 **SESSION 3 (started 01:30 on 12-22, end 07:30, last; wrap-up from 06:45).** Weekly use 43 %, 5-hour window resets 06:20. Marco (00:05): the 60 % weekly stop does not apply to this session. Marco (12-22): never stop early; the finished `day6b-*` bundles are not changed unless a real defect is found.
@@ -41,7 +41,7 @@ Night 2026-12-21/22, session 3 (last), 01:30-07:30. Sessions 1 and 2 are in the 
 - **03:12 U-30 started:** Windows applied to a USB disk, booted on bench A (only what does not need Q5-8).
 - **04:58 U-30 merged:** `origin/ralph/kbd-night-u30` 61ccee3, image `$WATARI_DATA/usb-image/win11-usb.img` (sha256 f35f4fa6...1bb). Opus read the screens: with `usb-storage` the image reaches the desktop with no keyboard or pointer; with `usb-uas` it stops with 0x7B (F-52). Review PASS after one round (8 fixes: failed apply or QEMU crash could be recorded as good), **merged**. Not ticked: A5 and the smallest tweak set (A2, Q5-8) are open. The existing image restarts and shuts down by itself: rebuild it before any real disk. **A5 PASS** (05:57, Opus read the screens): desktop, restart, desktop, shutdown, `chkdsk` clean twice. UAS control: no command even to a data disk, so the A3 0x7B says nothing about boot-start (F-52 corrected). U-31 not ticked: the fixed `.cmd` files need one rebuild (31 min of QEMU).
 - **06:26 U-41 merged** (b81d802): numbers in the Final summary. **06:27 final-review fixes merged** (f4fbfab). **06:39 B-5 merged** (fbec6ba, negative result).
-- **06:40 U-31 rebuild running in QEMU** (`usb-image/win11-usb-v2.img`, fixed scripts, about 31 min). Result: end of the Final summary.
+- **07:20 end of the night:** no agent and no QEMU running, lock removed, everything merged into `ralph/kbd-night` and pushed. The rebuilt USB image is in the Final summary.
 - **Q5-8 (Marco):** may the bench edit documented registry settings in an offline Windows image (configuration only)? U-30 runs only the scenarios that do not need it until he answers.
 - **B-4 [x], P-5 [x]:** U-40 is P-5b (DXE only in the `--usbboot` test build, production module list unchanged, bundler refuses it without `WATARI_M1_USBBOOT_OK=1`). Opus ran `tools/test-usbboot-flavour.sh`: 45 passed, 0 failed.
 

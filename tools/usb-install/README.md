@@ -20,5 +20,5 @@ Host-side tools for the USB install path (design: `docs/design/watari-usb/G5-ARC
 - The apply uses an NVMe target with `cache=unsafe` (usb-storage was about ten times too slow on the data disk); the image does not depend on the bus.
 - `usbimage.py boot IMG --case NAME [--dev storage|removable|uas] [--input]`: boot a throw-away overlay as the only disk, screenshots and `meta.txt` in `$WATARI_DATA/run-u30/`.
 - First boot: account and autologon of `tools/autounattend` (test credentials, bench), `watari-boot.cmd` at each logon: read-only `chkdsk`. Only an image built with `--bench-flow` (marker `C:\watari\bench-flow.txt`, `bench_flow=1` in the manifest) restarts after the first desktop and shuts down after the second.
-- **Warning:** the image built on 2026-12-22 (SHA-256 `f35f4fa6...`) predates that gate and restarts and shuts down unconditionally. Rebuild it before writing it to any real disk.
+- **Warning:** the image built on 2026-12-22 (SHA-256 `f35f4fa6...`) predates that gate and restarts and shuts down unconditionally. Do not write it to any real disk; use `win11-usb-v2.img` (SHA-256 `27ccf5f5...`, `bench_flow=0`, booted only as far as first-boot setup).
 - Tests: `python3 -I tools/usb-install/test_make_image.py`
