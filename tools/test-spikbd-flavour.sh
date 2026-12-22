@@ -23,6 +23,8 @@ refuse "only the bus rate: refused" "" 8000000
 refuse "zero: refused" 0 8000000
 refuse "not a number: refused" 120MHz 8000000
 refuse "leading zero (octal in C): refused" 120000000 010
+refuse "MHz instead of Hz: refused" 120 8
+refuse "bus above the reference (swapped): refused" 8000000 120000000
 refuse "over 32 bits: refused" 4294967296 8000000
 
 line() { grep -qF "$1" "$B" && ok "$2" || bad "$2"; }

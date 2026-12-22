@@ -82,7 +82,7 @@ static unsigned Feed (const uint8_t *t, size_t len, wshdrv_props *P)
       return i;
     }
 
-    CHECK (strlen (name) < ACPI_NAME_MAX);
+    CHECK (strlen (name) + 1 < ACPI_NAME_MAX);
     CHECK (Value (&p, &str, &num));
     CHECK (wshdrv_props_set (P, name, str, num) == 1);      /* a name the driver knows, a value it accepts */
   }

@@ -177,11 +177,11 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
         # A --spikbd-g2 build also WRITES to the enable pin and SPI3 with unmeasured register rows: it needs its own, second switch.
         if [ "$(mval spikbd)" = 1 ]; then
             [ "${WATARI_M1_SPIKBD_OK:-0}" = 1 ] || die "firmware is a --spikbd TEST build ($MANIFEST): it is for the keyboard gates only (docs/procedures/m3a-spikbd-g1b.md); set WATARI_M1_SPIKBD_OK=1 to bundle it on purpose"
-            echo "  NOTE: --spikbd test firmware (gate G1b: reads the keyboard windows, never writes; words=$([ "$(mval spikbd_words)" = 1 ] && echo all || echo pins))"
+            echo "  NOTE: --spikbd test firmware (gate G1b: reads the keyboard windows, never writes; words=$([ "$(mval spikbd_words)" = 1 ] && echo all || echo pins); clock inputs $(mval spikbd_inputs))"
         fi
         if [ "$(mval spikbd_g2)" = 1 ]; then
             [ "${WATARI_M1_SPIKBD_G2_OK:-0}" = 1 ] || die "firmware is a --spikbd-g2 TEST build ($MANIFEST): it WRITES (enable pin, SPI3) with unmeasured register rows, gate G2 only, Marco's scope decision; set WATARI_M1_SPIKBD_G2_OK=1 to bundle it on purpose"
-            echo "  NOTE: --spikbd-g2 test firmware (gate G2: writes the enable pin and SPI3; ref clock $(mval spikbd_refclk_hz) Hz, bus $(mval spikbd_bus_hz) Hz)"
+            echo "  NOTE: --spikbd-g2 test firmware (gate G2: writes the enable pin and SPI3; ref clock $(mval spikbd_refclk_hz) Hz, bus $(mval spikbd_bus_hz) Hz, inputs $(mval spikbd_inputs))"
         fi
         [ -z "$(mval build_tag)" ] || die "firmware has a build tag '$(mval build_tag)' ($MANIFEST)"
         [ -z "$(mval build_pcd)" ] || die "firmware was built with WATARI_M1_BUILD_PCD ($MANIFEST)"

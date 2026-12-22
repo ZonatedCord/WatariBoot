@@ -133,6 +133,7 @@ if [ "$SPIKBD" = 1 ]; then
         case "${!v:-}" in ''|*[!0-9]*|0*) echo "ERROR: --spikbd needs $v=<decimal Hz>, no default" >&2; exit 2 ;; esac
         { [ "$(printf '%s' "${!v}" | wc -c)" -le 10 ] && [ "${!v}" -le 4294967295 ]; } || { echo "ERROR: $v does not fit in 32 bits" >&2; exit 2; }
     done
+    { [ "$WATARI_M1_SPIKBD_REFCLK_HZ" -ge 1000000 ] && [ "$WATARI_M1_SPIKBD_BUS_HZ" -ge 100000 ] && [ "$WATARI_M1_SPIKBD_BUS_HZ" -le "$WATARI_M1_SPIKBD_REFCLK_HZ" ]; } || { echo "ERROR: WATARI_M1_SPIKBD_REFCLK_HZ and WATARI_M1_SPIKBD_BUS_HZ must be in Hz: reference >= 1 MHz, bus >= 100 kHz and not above the reference" >&2; exit 2; }
 fi
 if [ "$BENCH" = 1 ]; then
     SUFFIX="-bench"; MODEL="${MODEL:-qemu-virt}"
