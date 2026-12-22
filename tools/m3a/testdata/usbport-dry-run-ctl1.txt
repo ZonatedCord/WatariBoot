@@ -1,0 +1,18 @@
+== usbport DRY RUN ctl1: nothing is sent to any proxy; this is the plan ==
+PHY power: every clock-gate of /arm-io/atc-phy1, /arm-io/usb-drd1; atc1_common, atc1_usb, atc1_usb_aon: all ACTIVE
+read PHY USB2PHY_USBCTL @0x5_02a9_0000
+read PHY USB2PHY_CTL @0x5_02a9_0004
+read PHY USB2PHY_SIG @0x5_02a9_0008
+read PHY USB2PHY_MISCTUNE @0x5_02a9_001c
+read PIPE MUX_CTRL @0x5_02a8_400c
+read PIPE AON_GEN @0x5_02a8_401c
+read PIPE NONSELECTED_OVERRIDE @0x5_02a8_4020
+I2C power: every clock-gate of /arm-io/i2c0 and the i2c0 domain: all ACTIVE; ADT i2c0 reg[0] = 0x2_3501_0000
+I2C reads: CTL, SMSTA (must be idle: XIP, errors, MRNE clear, MTE set), MRXFIFO
+I2C writes: MTXFIFO (the words below), SMSTA (clear XEN); only after a failure: CTL flush and restore, SMSTA error bits
+CD3217 MODE: MTXFIFO 0x17e 0x003 0x17f 0x605, then 5 MRXFIFO reads
+CD3217 SYSTEM_POWER_STATE: MTXFIFO 0x17e 0x020 0x17f 0x602, then 2 MRXFIFO reads
+CD3217 STATUS: MTXFIFO 0x17e 0x01a 0x17f 0x609, then 9 MRXFIFO reads
+CD3217 POWER_STATUS: MTXFIFO 0x17e 0x03f 0x17f 0x603, then 3 MRXFIFO reads
+CD3217 DATA_STATUS: MTXFIFO 0x17e 0x05f 0x17f 0x605, then 5 MRXFIFO reads
+never: any CD3217 register data write or 4CC command, any PHY, PMGR or power write

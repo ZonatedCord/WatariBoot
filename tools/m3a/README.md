@@ -64,7 +64,7 @@ ehw3.py --ctl 0|1 [--step M0|M1|M2|M3|M5|M4|M6|M7|M8 ...] [--out report.json] [-
 - **DART verdict:** `AlreadyBypass` / `CanSetBypass` / `LockedTranslating` / `ErrorPending` / `NoBypassSupport` / `NoEnabledStream` (neither stream 0 nor 1 enabled in STREAMS_ENABLE; enabled streams above 1 are listed; `Unmeasured` if a DART was not read; the in-guest G1b reader prints `not-read` for the same case), computed from M1+M2 with the precedence of DESIGN-IN-THE-SMALL 3.2; it is the pre-shutdown verdict.
 - **M7** dumps the ADT nodes `dart-usb<N>`, `usb-drd<N>`, `atc-phy<N>` (properties named like serial/mac/uuid/ecid/key are printed by name and length only); **M8** answers whether any RAM lies below 4 GB (ADT `/chosen` `dram-base`, `memory-map`).
 - **Every read is announced on stderr first** (`[read] 0x3_82f0_0060 DART0 CONFIG`): after a hang the last stderr line is the register read last. A faulting read stops the run (exit 3). Exit codes: 0 ok, 1 no proxy, 2 refused (soft or hard) or usage, 3 fault. The xHCI CAPLENGTH must be 0x20..0x100 and a multiple of 4, else the operational registers are not read.
-- Not read, ever: I2C/tipd, PHY power-up registers, the Apple vendor block, `STREAM_COMMAND`/`STREAM_SELECT`.
+- Never read by `ehw3.py`: I2C/tipd, PHY power-up registers, the Apple vendor block, `STREAM_COMMAND`/`STREAM_SELECT`. A closed list of PHY and CD3217 status registers is read by `usbport.py` only (below, ADR `docs/adr/draft-usb-port-reads.md`).
 - Host test: `python3 -I tools/m3a/test_ehw3.py` (fake proxy and ADT; golden files `testdata/ehw3-dry-run-ctl{0,1}.txt`, regenerate with `EHW3_UPDATE_GOLDEN=1`).
 
 Day sequence. **Runs only on a G1-approved day with the Time Machine backup confirmed by Marco** (CLAUDE.md; no download or install is involved). Target in m1n1 proxy mode, bundle in `$HOSTDIR/work/m3a-payload`, same environment as `ehw2.py` (`docs/procedures/m3a-day2-hardware.md` section 4, `docs/procedures/m3a-ehw2-rung.md`). zsh:
@@ -77,6 +77,19 @@ PATH="$HOSTDIR/venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" PYTHONPATH="$HOSTDIR/work
 echo "exit=${pipestatus[1]}"      # zsh; in bash: set -o pipefail first, then echo $?
 ```
 Run `--ctl 1` **first**, then `--ctl 0` (the same block with `ctl0` in the file names; the controller carrying the proxy cable is not known yet [hypothesis: ctl0]; if it is in use by m1n1, its values are the live device-mode state; the reads are still plain reads). After exit 3 (a faulting read) or a hang: stop, power-cycle into m1n1 (section 4), do not repeat the same read. **The `.txt` is the primary record**; the JSON is written only after exit 0 or 2 (never after exit 1, exit 3 or an exception). The stderr trail (`[read] <address> <register>`) is inside the `.txt` because of `2>&1`: after a hang its last line is the register read last. Show Marco the `.txt`, never the device name.
+
+## `ehw2.py --phy`
+
+`ehw2.py` reads the USB2 PHY words only with `--phy` (off by default; without it: `PHY: not read (needs --phy and Marco's yes)`). Ask for Marco's yes before every such run.
+
+## `usbport.py`: state of one USB-C port before the jump (F-56)
+
+ADR: `docs/adr/draft-usb-port-reads.md` (registers, every write, what stays [hypothesis]). Reads the USB2 PHY and pipehandler words; with `--cd3217` (off by default) also five CD3217 status registers over I2C0. **An I2C read is not passive**: it writes the I2C controller and sends the register address on the bus. **Ask for Marco's yes before every run (PHY reads included); without it, do not run.**
+
+```
+usbport.py --ctl 0|1 [--cd3217] [--out report.json] [--dry-run]
+```
+Exit codes as `ehw3.py`: 0 ok, 1 no proxy, 2 refused (gate off, ADT address differs or does not cover the PHY, HPM absent or different, I2C bus not idle) or usage, 3 faulted read, NACK, time-out, short read, CD3217 answer not accepted or Ctrl-C (stop, no retry; no JSON). Every read and write is announced on stderr first. Host test: `python3 -I tools/m3a/test_usbport.py` (golden files `testdata/usbport-*.txt`, regenerate with `USBPORT_UPDATE_GOLDEN=1`).
 
 ## `watari-load.py --gate G5` and `--repeat N` (watari-usb G5, U-36)
 

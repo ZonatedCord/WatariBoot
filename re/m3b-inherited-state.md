@@ -169,7 +169,7 @@ Per DART (`dart,t8020` style on the t8103): `PARAMS1` +0x00 (page shift bits 27:
 | Block | Registers (read32) | Gate | Source |
 |---|---|---|---|
 | DWC3 0 and 1 (ADT `/arm-io/usb-drd<N>` reg 0; asahi-dts shows 0x382280000 and 0x502280000) | `GCTL` +0xc110 (bits `PRTCAPDIR`: host / device / OTG), `GSTS` +0xc118 (current mode, bits 1:0: 0 device, 1 host; linux drivers/usb/dwc3/core.h:294-296), `DCTL` +0xc704 (RUN_STOP bit 31), `DSTS` +0xc70c (`DEVCTRLHLT` bit 22) | `atc0_usb` 0x98 / `atc1_usb` 0xa0 (mini PMGR) | src/usb_dwc3_regs.h:91-138; src/usb.c:114; asahi-dts t8103.dtsi:1648, 1797 |
-| ATC PHY 0 and 1 (ADT `/arm-io/atc-phy<N>` reg 0; 0x383000000 and 0x503000000) | the four words m1n1 writes: +0x00, +0x04, +0x08, +0x1c (record raw) | same | src/usb.c:149-153; asahi-dts t8103.dtsi:1682, 1831 |
+| ATC PHY 0 and 1 (ADT `/arm-io/atc-phy<N>` reg 0; 0x382a90000 and 0x502a90000, the USB2 PHY block [verified: ioreg of the M1, 2026-12-22]; 0x383000000 is the Linux "core" block, not this reg) | the four words m1n1 writes: +0x00, +0x04, +0x08, +0x1c (record raw) | same | src/usb.c:149-153; asahi-dts t8103.dtsi:1682, 1831 |
 | Pipehandler (ADT `/arm-io/usb-drd<N>` reg 3; cross-check 0x382a84000 for usb-drd0, per the verifier) | +0x0c MUX_CTRL, +0x1c AON_GEN, +0x20 NONSELECTED_OVERRIDE | same | src/usb.c:47-63, 118, 155-157 |
 | SPI3 controller 0x23510c000 | none beyond the PMGR states of `sio`, `spi_p`, `spi3` (the controller's register map is not documented publicly; reading unknown registers is not justified) | PMGR only | asahi-dts t8103.dtsi:862 |
 | GPIO 195 `spien` (pinctrl_ap 0x23c100000) | skip: the pin-control register layout is Linux-driver knowledge (`apple-pinctrl`), keep for a later read-only addition | n/a | asahi-dts j293 dts:93 |

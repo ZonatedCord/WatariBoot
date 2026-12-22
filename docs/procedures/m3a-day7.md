@@ -8,7 +8,7 @@ Written 2026-12-22 after day 6 (`docs/sessions/2026-12-22-marco-01.md`). **Statu
 ## Decisions for Marco
 | # | Question | Recommendation |
 |---|---|---|
-| D-1 | May we read the USB-C power controller (CD3217) over I2C from m1n1? It is a bus transaction: it writes the I2C controller and the register address. Today `docs/design/watari-usb/PRD.md` and `tools/m3a/README.md` forbid it | Yes, status registers only, through an ADR that amends both files **before** the tool is written. It tells whether the port supplies 5 V The same ADR must cover the PHY reads of part A item 4: the README also excludes PHY power-up registers |
+| D-1 | May we read the USB-C power controller (CD3217) over I2C from m1n1? It is a bus transaction: it writes the I2C controller and the register address. Today `docs/design/watari-usb/PRD.md` and `tools/m3a/README.md` forbid it | **Decided yes 2026-12-22: ADR and tool** (`docs/adr/draft-usb-port-reads.md`, `tools/m3a/usbport.py`); running it needs a yes that day, before every run |
 | D-2 | Q-2: may the layer open the USB2 PHY window to the G2 test driver, with writes? | Decide after the reads of part B step 5; prepare the ADR now |
 | D-3 | Keyboard: run the 13-word read (`day6b-spikbd-g1b-words`)? | Yes. It writes nothing and gives the clock divider. Day-7 bundle: `day7-spikbd-g1b-words` |
 | D-4 | Keyboard G2 (first writes to SPI3 and the enable pin)? | **Marco's decision, not taken.** Possible on day 7 as the last step, only if the 13 words match `re/m3a-spikbd-measurements.md` and every precondition of `m3a-spikbd-g2.md` holds. Main risk: a wrong pin offset drives another pin (R-6) |
@@ -20,7 +20,13 @@ Connect the data disk first: bundles and two test suites need it.
 2. **Read-back in small blocks (F-55).** **Done 2026-12-22, reviewed; not yet run on the M1.** The rate test reads 256 KiB at a time. Test with the fake proxy.
 3. **G2 driver: read `PORTSC` again.** At least 500 ms after host init and then during the whole hold, printing every change. Bench test with a device that connects late. This is the cheapest explanation of F-56 and must be excluded first.
    **Code done 2026-12-22** (reviewed; all 6 bench cases pass; bench `tools/m1bench/run-usb-g2.sh host-late`). Only the `--usbhost` firmware has it (`WatariDwc3PortWatch.c`; G3 and G5 are unchanged). The block shows `ports read N times to T ms; longest not sampled a-b ms`, then per port `portN usb2|usb3 first=<PORTSC> latest=<PORTSC> no change|change@<ms>ms` and `portN CCS= PED= speed= PLS= ccs-seen= csc-seen= nodata-seen=` (ports numbered from 1; times count from host init). `no change` covers only the reads made: look at the `not sampled` interval too; `csc-seen=1` means the port logged a connect change, also one between two reads. If `first=` already has CSC (bit 17) set, `csc-seen=1` says nothing about later changes (the bit is sticky and never cleared).
-4. **USB port reader, read only.** A host tool that, before the jump, prints for one controller: the USB2 PHY control and host-signal registers, the pipehandler mux, and (only with D-1) the CD3217 status. Addresses: `re/m3b-usb-display-windows.md` 2.2 and 2.3. Same power check as `ehw3.py`; dry-run golden file; independent review. Limit: before the jump the hardware is still as m1n1 left it (device mode), so these reads show the starting point, not what G2 sees.
+4. **USB port reader.** `tools/m3a/usbport.py --ctl 0|1 [--cd3217]`: PMGR power check, then the USB2 PHY and pipehandler words; only with `--cd3217`, five CD3217 status registers over I2C0 (ADR `docs/adr/draft-usb-port-reads.md`: an I2C read writes the controller and the register address). Limit: before the jump the hardware is still as m1n1 left it (device mode), so these reads show the starting point, not what G2 sees.
+   **Code and ADR done 2026-12-22** (host test with a fake proxy and golden files; **not reviewed, not run on the M1**). The I2C bit positions and most CD3217 field meanings are [hypothesis]. To check without a device:
+   ```
+   python3 -I tools/m3a/test_usbport.py
+   python3 -I tools/m3a/usbport.py --ctl 1 --cd3217 --dry-run
+   ```
+   The `day7-*` bundles of item 7 **do not contain `usbport.py`**: rebuild the one used on the day (`tools/m3a/build-m1-payload.sh` now copies it and lists it in `SHA256SUMS`) and record the new hashes.
 5. **ADR draft for the PHY window (Q-2):** which registers, which writes, what the layer refuses. Code only after D-2.
 6. **Run the two suites skipped on 12-22:** `tools/m3a/test_fallback_guard.sh`, `tools/test-usbboot-flavour.sh`. **Done 2026-12-22:** 61 and 56 passed, 0 failed.
 7. **Rebuild the bundles as `day7-*`**, with new hashes in this file. The `day6b-*` tools still stop at G1.
@@ -41,7 +47,18 @@ Connect the data disk first: bundles and two test suites need it.
 2. **Soak W2, 8 cores, 20 minutes.** Before the USB steps, so that nothing else cuts it short. Photos at 0, 5, 10, 15 and 20 minutes. **Nobody touches the M1 until the last photo**; put a note on the keyboard. PASS: page unchanged, `CATCH N` grows, no reset.
 3. **G1 on controllers 1 and 0 with the bundled tool, no workaround.** PASS: exit 0 and `CanSetBypass` on both. This validates F-54.
 4. **G1b on controller 1.** PASS: `CAN-SET-BYPASS` steady during the hold. G2 requires it.
-5. **Port reads on controller 1 (part A, item 4)**, three times, each from a fresh power-on: nothing plugged; a USB stick with a light; the hub of day 6. Write down each time whether the light is on.
+5. **Port reads on controller 1 (part A, item 4)**, three times, each from a fresh power-on: nothing plugged; a USB stick with a light; the hub of day 6. Write down each time whether the light is on. **Ask for Marco's yes before every run; without it, do not run.** This covers the PHY reads too, with or without `--cd3217`. On the host Mac, in zsh, from the rebuilt bundle, target in m1n1 proxy mode; set `CASE` to `empty`, `stick` or `hub`:
+   ```sh
+   source ~/WatariBoot-host/env.sh && cd "$HOSTDIR/work/m3a-payload"
+   shasum -a 256 -c SHA256SUMS
+   export M1N1DEVICE=$(ls /dev/cu.usbmodem*1)
+   [ -e "$M1N1DEVICE" ] && echo "device found" || echo "NO DEVICE: do not continue"
+   CASE=empty
+   python3 -I usbport.py --ctl 1 --cd3217 --dry-run
+   PATH="$HOSTDIR/venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" PYTHONPATH="$HOSTDIR/work/m1n1-main/proxyclient" python3 usbport.py --ctl 1 --cd3217 --out "$HOSTDIR/work/photos/usbport-ctl1-$CASE.json" 2>&1 | tee "$HOSTDIR/work/photos/usbport-ctl1-$CASE.txt"
+   echo "exit=${pipestatus[1]}"
+   ```
+   Exit 2: a part was refused; read why, do not force it. Exit 3 (fault, NACK, time-out, an answer not accepted, Ctrl-C): stop the port reads, do not retry, keep the `.txt`.
 6. **G2 on controller 1** with the stick plugged before power-on, directly or through a plain adapter, no hub. Video from the jump to the end of the hold; write down whether the light is on **during the hold**. PASS: `dwc3 host ok`, `HCH=1`, the `hcsparams1` line, at least one `portN usb2|usb3|usb? first=` line. Photograph also the `ports read ... longest not sampled` line.
 7. **Keyboard 13-word read**, if D-3 is yes: bundle `day7-spikbd-g1b-words`. Compare with `re/m3a-spikbd-measurements.md`.
 8. **Keyboard G2 and key echo**, only if D-4 is yes in chat that day and step 7 matches: bundle `day7-spikbd-g2`, procedure and abort rules in `m3a-spikbd-g2.md`. Last step of the day.

@@ -137,7 +137,7 @@ def machine(ctl=0, drd=True, dart=True, phy=True, common=True, prtcapdir=1, dart
              "atc-phy": {"clock-gates": cg("atc-phy"), "compatible": "atc-phy,t8103"}}
     for key, kind in (("usb-drd", "drd"), ("dart-usb", "dart"), ("atc-phy", "phy")):
         pr = {k: v for k, v in props[key].items() if v is not None}
-        regs = {"usb-drd": drd_regs, "dart-usb": dart_adt if dart_adt is not None else [(t["dart"][0], 0x4000), (t["dart"][1], 0x4000)], "atc-phy": [(0x383000000 + ctl * 0x180000000, 0x4000)]}[key]
+        regs = {"usb-drd": drd_regs, "dart-usb": dart_adt if dart_adt is not None else [(t["dart"][0], 0x4000), (t["dart"][1], 0x4000)], "atc-phy": [(0x382a90000 + ctl * 0x180000000, 0x4000), (0x382800000 + ctl * 0x180000000, 0x4000)]}[key]
         nodes.append(Node(e3.ADT_NODES[kind] % ctl, regs, pr, children=[Node(e3.ADT_NODES[kind] % ctl + "/child", [], {"name": b"child"})] if key == "dart-usb" else ()))
     mm = {k: (a, s) for k, a, s in memmap}
     nodes.append(Node("/chosen", [], {"dram-base": dram_base, "dram-size": 0x400000000, "unique-chip-id": b"SECRET-CHIP"}))
@@ -593,6 +593,12 @@ for n in ast.walk(tree):
             bad.append("import " + mod)
 check(not bad, "source: no write/NVRAM/setup calls %s" % bad)
 check(open(os.path.join(HERE, "ehw3.py")).read().startswith("#!/usr/bin/env python3\n# SPDX-License-Identifier: MIT"), "SPDX MIT header")
+
+# ---- the USB2 PHY blocks are never read by ehw3 (they sit behind usbport.py and ehw2.py --phy)
+for c in (0, 1):
+    p, adt = machine(ctl=c)
+    go(p, adt, ctl=c)
+    check(not any(b <= a < b + 0x4000 for a in reads(p) for b in (0x382a90000, 0x502a90000)), "ctl %d full run: zero reads in the USB2 PHY blocks" % c)
 
 print("\n%s: %d failure(s)" % ("FAIL" if FAILED else "PASS", len(FAILED)))
 sys.exit(1 if FAILED else 0)
