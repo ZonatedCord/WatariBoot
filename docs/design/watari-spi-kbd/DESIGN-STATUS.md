@@ -71,7 +71,7 @@ From K-G1 and the pins-only G1b run; `docs/sessions/2026-12-22-marco-01.md`. No 
 - **H-6:** enable reads 0 and ready reads 1. This fits a device held off with an active-low ready line; not proven.
 - **H-9:** the three windows and both interrupts are in the ADT: `spi3` `0x23510c000` (IRQ 617), AP GPIO `0x23c100000`, nub GPIO `0x23d1f0000` (pin 13).
 - **H-10:** the needed power domains are on when m1n1 hands over (mask `0xf`).
-- **H-2:** 120 MHz is still only a candidate; the 13-word run reads the divider.
+- **H-2:** the ADT clock table gives 120 MHz for SPI3 (`re/m3a-spikbd-measurements.md`); 8 MHz for the bus fits the `ipd` node. The divider register is not read yet.
 
 ## Revision log
 - 2026-12-21 N-7 review fixes: **deferred, not done:** `GetFeature`/`SetFeature`/`WriteReport` are refused with `STATUS_NOT_SUPPORTED` (design 2.6 says forwarded). **SSDT template (2.7) must add** `wsh,mode`, `wsh,ref-clk-hz`, `wsh,bus-hz`, `wsh,enable-res`, `wsh,ready-res`. **First-build checklist:** the `ACPI_EVAL_INPUT_BUFFER_SIGNATURE_EX` name, `KmdfLibraryVersion` in the INF against the installed WDK, `ACPI_METHOD_*` macros, `VHF_CONFIG` field names, `hidport.h`/`vhf.h` includes, `_ARM64_BARRIER_SY`, `vhfkm.lib` path, MSVC warnings in the portable files. No VHF callback may take `BusLock` (held across `VhfDelete(..., TRUE)`).
