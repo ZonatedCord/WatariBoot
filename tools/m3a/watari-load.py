@@ -351,6 +351,8 @@ def refuse_spi_firmware(gate, name, data):
         if [l for l in lines if l.startswith("spikbd_win=")] != ["spikbd_win=1"] or "spikbd=1" in lines or "spikbd_g2=1" in lines:
             raise LoadError("--gate G4 is refused: %s is not the --spikbd-win firmware (it must say spikbd_win=1 once and neither "
                             "spikbd=1 nor spikbd_g2=1)" % name, 2)
+        if [l for l in lines if l.startswith("spikbd_inputs=")] != ["spikbd_inputs=measured"]:
+            raise LoadError("--gate G4 is refused: %s does not say spikbd_inputs=measured (the clocks are placeholders)" % name, 2)
     elif "spikbd_win=1" in lines:
         raise LoadError("%s says spikbd_win=1: this firmware is for gate G4 only (--spi poll --gate G4)" % name, 2)
 
@@ -1288,6 +1290,8 @@ def run(args, target, expect_digest=None):
             raise LoadError(str(e), 2)
         spi = (args.spi, SPI_LAYER_GATE.get(spi_gate, spi_gate), powered, spi_power.read_layout(target, say))
         say("SPI power check: PASS, wel2.spi.powered=0x%x" % powered)
+        if spi_gate == "G4":
+            say("gate G4: the layer is given wel2.spi.gate=G2")
 
     # Payload identity for --repeat (U-36), computed BEFORE the first write so that a push that differs from push 1 sends nothing:
     # the verified bytes of every file sent, the firmware manifest and wel2-chain.bin (if in the bundle), the RAM-disk SHA-256, and

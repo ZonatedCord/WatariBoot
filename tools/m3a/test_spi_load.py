@@ -280,7 +280,7 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, out = run(EDK + G4, t, tmp)
     check(rc == 2 and untouched(t), "G4 without a firmware manifest is refused")
 
-    add_manifest(tmp, "spikbd=0\nspikbd_g2=0\nspikbd_win=1\n")
+    add_manifest(tmp, "spikbd=0\nspikbd_g2=0\nspikbd_win=1\nspikbd_inputs=measured\n")
     t = Fake()
     rc, out = run(EDK + G4, t, tmp)
     ba = bootargs(t)
@@ -318,7 +318,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
     for body, why in (("spikbd=0\nspikbd_win=0\n", "spikbd_win=0"), ("spikbd=1\nspikbd_g2=0\n", "a probe --spikbd firmware"),
                       ("spikbd=1\nspikbd_win=1\n", "spikbd=1 too"), ("spikbd_g2=1\nspikbd_win=1\n", "spikbd_g2=1 too"),
-                      ("spikbd_win=0\nspikbd_win=1\n", "conflicting spikbd_win lines"), ("model=j293\n", "no spikbd_win line")):
+                      ("spikbd_win=0\nspikbd_win=1\n", "conflicting spikbd_win lines"),
+                      ("spikbd_win=1\nspikbd_inputs=placeholder\n", "placeholder clocks"), ("model=j293\n", "no spikbd_win line")):
         add_manifest(tmp, body)
         t = Fake()
         rc, out = run(EDK + G4, t, tmp)
