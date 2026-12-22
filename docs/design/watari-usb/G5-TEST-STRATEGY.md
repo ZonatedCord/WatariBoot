@@ -46,7 +46,9 @@ Image: `tools/usb-install/make-image.sh`; runs: `usbimage.py boot`, folders in `
 
 | Case | Result |
 |---|---|
-| A1 `usb-storage`, no tweak | no 0x7B: first boot runs from the USB disk (table below the case list is updated with the furthest screen) |
+| A1 `usb-storage`, no tweak | no 0x7B: the applied image boots from the USB disk through specialize (one restart), OOBE and first logon |
+| A4 no keyboard, no pointer | desktop reached by autologon, first-logon script ran (about 24 minutes after power-on on the USB hard disk) |
+| A5 restart and boot again; `chkdsk` | **not completed**: the read-only `chkdsk` of the first desktop had not finished at the time limit, so no restart from the desktop and no verdict |
 | A3 `usb-uas`, no tweak | `INACCESSIBLE_BOOT_DEVICE (0x7B)`, repeated at every boot; Windows sent no UAS command |
 | A3 control | the same unplug/plug with `usb-storage` in place of `usb-uas` boots on: the swap itself is not the cause |
 | A6 `removable=on` | no 0x7B, same screens as A1 up to "Avvio dei servizi"; page file difference not measured |
