@@ -2,6 +2,9 @@
 # Keyboard night (2026-12-14/15): progress
 
 ## HANDOFF
+**SESSION 3 (started 01:30 on 12-22, end 07:30, last; wrap-up from 06:45).** Weekly use 43 %, 5-hour window resets 06:20. Marco (00:05): the 60 % weekly stop does not apply to this session. Marco (12-22): never stop early; the finished `day6b-*` bundles are not changed unless a real defect is found.
+- **01:35 U-39 started:** bench runner for the first QEMU boot of the `--usbboot` firmware (branch `ralph/kbd-night-u39`).
+
 **STATE AT THE END OF SESSION 2 (2026-12-22, 01:00). Session 3 (01:30-07:30, last) starts here; everything below this block is history.** No agent running, no QEMU running, nothing unmerged.
 - **Done in session 2:** N-6 [x]; N-7 builds, Code Analysis clean; N-8 script; B-3 [x] (48/48 in both configs); in U-3: U-32, U-33, U-34, U-35, U-36, U-37, U-40, U-43, U-45 and G5-FR-7, each reviewed and merged. Issues 113, 114, 115 closed.
 - **Next, in order:** (1) U-3 bench: the `--usbboot` firmware has **never been booted, not even in QEMU**. First run it on the modelled xHCI with the U-45 scratch image (U-39 guard cases, does the SSDT notify fire, RAM-disk detection, boot-path prefix match: all [hypothesis] today), then U-38. (2) U-30, U-31, U-41. (3) Backlog: B-4 (check first whether U-40 already covers it), B-5, B-7.
