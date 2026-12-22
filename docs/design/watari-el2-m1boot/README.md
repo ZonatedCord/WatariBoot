@@ -19,7 +19,7 @@ Deviation from the standard design-session file set (as in `watari-el2-devirq`):
 
 ```mermaid
 flowchart TD
-  H[Host Mac: tools/m3a/boot_wel2.py over the m1n1 USB proxy] -->|writes to RAM: layer image, guest image, minimal DTB| M[m1n1 v1.6.1 at EL2]
+  H[Host Mac: tools/m3a/watari-load.py over the m1n1 USB proxy] -->|writes to RAM: layer image, guest image, minimal DTB| M[m1n1 v1.6.1 at EL2]
   M -->|kboot_prepare_dt: fills memory, release addresses, framebuffer| F[FDT in RAM]
   M -->|kboot_boot: MMU off, A/I/F masked, x0 = FDT| L[Watari EL2, position independent, in its own 32 MB block]
   L -->|reads| F
