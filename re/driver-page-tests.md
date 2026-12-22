@@ -51,3 +51,18 @@ Both runs use `el2/boot/run-winram-ref.sh` (plain QEMU TCG, stock EDK2, original
 - T1 confirms the hypothesis: with the same boot.wim-only image, adding the ISO as a CD that Windows can read as an install source makes Setup skip the driver page and reach the language page [verified: t1/shot-0004.png vs t2/shot-0004.png]. The driver page is therefore "no install source found", not a missing storage driver [hypothesis, strongly supported]. Which exact file Setup needed on the CD (`sources\install.wim`, `sources\boot.wim`, or other) was not isolated.
 - T2: Windows did not use a raw ISO 9660 image presented as a USB disk as an install source (UDF/ISO 9660 are mounted by the CD-ROM driver only; a mass-storage disk needs a partition table with NTFS/FAT/exFAT) [hypothesis for the reason; the outcome is verified]. Stopped as instructed: no FAT/NTFS stick image was built (no tools). For the M1 a USB stick must carry a FAT32/NTFS volume with `sources\install.wim` (FAT32 needs the WIM split in <4 GiB `.swm` files) [hypothesis, untested].
 - Next: a USB stick image (FAT/NTFS with the ISO contents) as `EXTRA_DISK` is the real M1-shaped test; needs a tool to build it (backup first).
+
+## 2026-12-22: valid WIM, answer file, WIM inside boot.wim (branch `marco/day7-driverpage`, partial)
+
+The bench was needed for another VM, so only one run was started and it was stopped early. **No hypothesis is decided.** `$WATARI_DATA/driverpage/` holds the work files.
+
+| Test | Question | State |
+|---|---|---|
+| A1 | stub WIM (`tools/m3a/make-stub-wim.py`, 2038 bytes, one empty image) as `sources\install.wim` on the RAM image (`driverpage/ram-stubwim.img`, NVMe, `run-winram-ref.sh`) | **interrupted, repeat**. Provisional: driver page at 251 s [`logs/winram/d7a1/shot-0005.png`]. The stub has not been validated by DISM, so this says nothing yet about "a valid WIM" |
+| A-control | extra disk `driverpage/ctl-bootwim-as-install.img` with a copy of `boot.wim` as `sources\install.wim` (run with `EXTRA_DISK=`) | image built, not run |
+| B | answer file `tools/m3a/winpe-answer/autounattend.xml` (InstallFrom; no DiskConfiguration, no InstallTo) | written, not run |
+| C / C+B | WIM (and answer file) inside `boot.wim` image 2: `tools/m3a/inject-boot-wim.py --in winram.img --payload driverpage/payload-c` (or `payload-cb`) `--out NEW.img` | written, **never run**: the injector is untested |
+| D | does Windows PE see the NFIT RAM disk as a volume? Same injector with `--payload tools/m3a/winpe-diag`, then boot the result with `run-winram.sh` (`WEL2_ARGS="wel2.vgicipa=m1 wel2.vmpidr=m1"`) and read the screenshot; the diagnostic needs no keyboard | written, not run |
+
+- The firmware side of D is in place: `WatariM1RamDiskDxe` registers a `gEfiVirtualDiskGuid` disk in Reserved memory, so `RamDiskDxe` publishes an NFIT and the NVDIMM SSDT [verified: driver source; `re/m3b-winram-bench.md` r14]. Whether Windows PE turns that into a volume is **unknown** [hypothesis]. If it does not, only files inside `boot.wim` (X:) are reachable on the M1, and test C is the only route.
+- Suggested order when the bench is free: inject the diagnostic (D, decisive), A1 repeat, A-control, C, C+B. `dism /Get-ImageInfo` on the stub (in the diagnostic shell or added to `watari-diag.cmd`) would settle whether the stub is a valid WIM.
