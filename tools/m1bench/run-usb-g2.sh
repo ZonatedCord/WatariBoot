@@ -26,7 +26,7 @@
 # The judge is the serial log and the model's own log. host-ok (and any case with --shot) also gives the guest a bench x8r8g8b8 panel
 # (dtb-fixup.sh --fb 1024x768 + wel2.fb=guest: the F-46 result block lands in the bottom rows) and, during the 20 s hold, dumps it through the QEMU
 # monitor (pmemsave) and converts it with tools/m1bench/fb2png.py (stdlib only): <run>/screen-hold.png (whole panel) and
-# <run>/screen-block.png (the bottom 400 rows). --noshot turns this off (the old -nographic, no panel layout).
+# <run>/screen-block.png (the bottom 440 rows). --noshot turns this off (the old -nographic, no panel layout).
 # Nothing is downloaded or installed; one QEMU at a time (a lock directory and a refusal while any qemu-system runs).
 #
 # Honest limits: QEMU TCG models the DWC3 from the ledger rows (HF-48..HF-63): a PASS is "bench-consistent", not a statement about the real M1.
@@ -152,7 +152,7 @@ for i in $(seq 1 $(( TMO * 10 ))); do
             if [ -z "$RE" ] || [ -z "$FB" ] || [ $(( RE )) -gt $(( FB )) ]; then
                 echo "guest RAM end ${RE:-?} is not below the panel base ${FB:-?}: the panel would be guest memory, no screenshot" >"$RUN/shot.log"
             elif [ -n "$FB" ] && [ -n "$FW" ] && [ -n "$FH" ] && [ -n "$FS" ]; then
-                /usr/bin/python3 -I "$HERE/fb2png.py" "$SOCK" "$FB" "$FW" "$FH" "$FS" x8r8g8b8 "$RUN/screen-hold.png" "$RUN/screen-block.png" 400 >"$RUN/shot.log" 2>&1 || echo "shot failed, see $RUN/shot.log" >&2
+                /usr/bin/python3 -I "$HERE/fb2png.py" "$SOCK" "$FB" "$FW" "$FH" "$FS" x8r8g8b8 "$RUN/screen-hold.png" "$RUN/screen-block.png" 440 >"$RUN/shot.log" 2>&1 || echo "shot failed, see $RUN/shot.log" >&2
             else
                 echo "no framebuffer line in the layer log: no screenshot" >"$RUN/shot.log"
             fi
@@ -216,7 +216,8 @@ case "$JUDGE" in
         has "USB: dwc3 host ok" || verdict FAIL "no 'USB: dwc3 host ok' line (see $LOG)"
         hasre "port[0-9]+ usb2 first=[0-9a-f]{8} latest=[0-9a-f]{8} no change" || verdict FAIL "no first 'usb2 ... no change' line"
         hasre "port[0-9]+ usb2 first=[0-9a-f]{8} latest=[0-9a-f]{8} change@[0-9]+ms" || verdict FAIL "the hot-added device was not reported (see $RUN/monitor.log)"
-        hasre "port[0-9]+ CCS=1 .*ccs-seen=1" || verdict FAIL "no 'CCS=1 ... ccs-seen=1' line"
+        hasre "port[0-9]+ CCS=1 .*ccs-seen=1 csc-seen=1 nodata-seen=0" || verdict FAIL "no 'CCS=1 ... ccs-seen=1 csc-seen=1' line"
+        has "longest not sampled" || verdict FAIL "no 'ports read ... longest not sampled' line"
         has "FAIL" && verdict FAIL "a FAIL line: $(grep -aF 'FAIL' "$LOG" | head -1)"
         dwc3_offsets_ok
         [ -s "$RUN/screen-hold.png" ] || verdict FAIL "no screenshot (see $RUN/shot.log)"

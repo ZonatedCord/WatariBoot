@@ -95,11 +95,6 @@ typedef UINT64  WUH_U64;
 #define WUH_USBSTS_HCH         (1u << 0)
 #define WUH_USBSTS_CNR         (1u << 11)
 #define WUH_MAX_PORTS_READ     16u
-#define WUH_XECP_MAX           32u         /* extended capabilities followed at most */
-#define WUH_XECP_PROTOCOL      2u          /* Supported Protocol capability ID */
-#define WUH_XECP_NAME_USB      0x20425355u /* "USB " */
-#define WUH_ALL_ONES           0xffffffffu /* a read that returned no data */
-#define WUH_NO_CHANGE          0xffffffffu /* PortChangeMs: PORTSC still equals the first read */
 
 /* The bounded waits (all times in microseconds; every loop counts iterations, so a stuck register costs at most these). */
 #define WUH_POLL_STEP_US       1000u
@@ -107,7 +102,7 @@ typedef UINT64  WUH_U64;
 #define WUH_RESET_POLLS        10u
 #define WUH_READY_POLLS        1000u       /* up to 1 s for HCH = 1, CNR = 0 */
 
-#define WUH_MAX_LINES          42u         /* 8 fixed lines + 2 x 16 ports + the verdict, with room */
+#define WUH_MAX_LINES          26u         /* 6 fixed lines + 16 ports + the verdict, with room */
 #define WUH_LINE_SIZE          80u
 
 /* The three accessors. Delay waits at least Us microseconds (the host tests just count them). */
@@ -157,12 +152,7 @@ typedef struct {
   WUH_U32   Dctl, Gfladj, Gsbuscfg0, Gsbuscfg1, Gusb2, Gusb3;
   WUH_U32   Gsnpsid, Gctl, CapLength, HciVersion, Hcsparams1, Hccparams1, Usbsts, Usbcmd;
   unsigned  MaxPorts, PortsRead;
-  WUH_U32   PortSc[WUH_MAX_PORTS_READ];             /* the latest read */
-  WUH_U32   PortFirst[WUH_MAX_PORTS_READ];          /* the read right after host init */
-  WUH_U32   PortChangeMs[WUH_MAX_PORTS_READ];       /* first read that differed, ms after host init; WUH_NO_CHANGE */
-  unsigned char  PortCcsSeen[WUH_MAX_PORTS_READ];   /* 1 once any read had CCS */
-  unsigned char  PortProto[WUH_MAX_PORTS_READ];     /* 2 or 3 from Supported Protocol; 0 = unknown */
-  unsigned  PortLine;                               /* index of the first of the two lines per port */
+  WUH_U32   PortSc[WUH_MAX_PORTS_READ];
   unsigned  NumLines;
   char      Lines[WUH_MAX_LINES][WUH_LINE_SIZE];    /* "USB: ..." lines, each at most 79 characters + NUL; the last is the verdict */
   int       HostWritten;                            /* PRTCAPDIR = host was written: later FAIL lines say so */
@@ -172,10 +162,5 @@ typedef struct {
 /* Run the whole sequence (steps 1..6 and the formatting of step 7). Never returns an error code: the verdict is Result->Ok and the
  * last line. Any failure stops touching the hardware at once. */
 void WuhRun (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *Result);
-
-/* F-56: read every PORTSC again (READS ONLY: PORTSC has write-1-to-clear bits, it is never written) and rewrite the port lines in place.
- * ElapsedMs: time since host init. Returns the mask of ports whose value differs from the previous read. Does nothing (no access) unless
- * Result->Ok. It does not change the verdict: CCS=1 is information, not the criterion. */
-unsigned WuhPortsWatch (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *Result, WUH_U32 ElapsedMs);
 
 #endif
