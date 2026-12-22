@@ -67,7 +67,7 @@ class PowerError(Exception):
 
 def adt_gates(ehw2, adt, node, devs, say=None, skipped=None):
     """([(device id, name, PS register address)], reason): every real PMGR device behind the die-0 clock-gates of an ADT node, virtual
-    devices resolved to their real ancestors (ehw2.resolve_gate, the same code ehw3.py uses). ([], reason) if any gate cannot be
+    devices resolved to their real ancestors (ehw2.resolve_node_gates, the same code ehw3.py uses). ([], reason) if any gate cannot be
     resolved: the caller then relies on the static table alone, which is always read. `skipped` as in ehw2.resolve_node_gates (F-54);
     without it an all-virtual gate is a refusal."""
     try:

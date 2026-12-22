@@ -279,7 +279,7 @@ class PsType:
 
 
 def virtual_machine(ctl=0, common=True, aon=True, usb=True, parsed=True, drop=(), cycle=False):
-    """The t8103 shape seen on the real M1: gate ids 322 (dart-usb0), 260 and 345 (usb-drd0), 349 and 221 (atc-phy0) are virtual and
+    """The t8103 shape seen on the real M1: gate ids 322 (dart-usb0), 260 and 345 (usb-drd0), 349 and 221 (atc-phy0) are modelled as virtual here (on the M1 221 and 260 are real, see testdata/m1_usb_gates.py) and
     stand for the real domains atc0_usb / atc0_common / atc0_usb_aon (ids of the real domains are invented)."""
     p, adt = machine(ctl=ctl)
     U, C, A = 0x30, 0x31, 0x32

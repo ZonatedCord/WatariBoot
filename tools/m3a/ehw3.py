@@ -223,8 +223,8 @@ def read_ps(rd, addr, name):
     return rd.read(addr, "PS " + name)
 
 
-def step_m0(rd, adt, devs, ctl, ps_base, say, rows):
-    pw = Power()
+def step_m0(rd, adt, devs, ctl, ps_base, say, rows, pw=None):
+    pw = pw if pw is not None else Power()
     say("== M0 power (each block has its own gate; ACTIVE required; M0 reads only PMGR PS words) ==")
     for key, kind in (("dart-usb", "dart"), ("usb-drd", "drd"), ("atc-phy", "phy")):
         path = ADT_NODES[kind] % ctl
@@ -642,7 +642,8 @@ def run(p, adt, ctl, steps, guard_skip_silent, guard_off, out, trail=None):
         for k, (const, path) in {0: (e2.PMGR0, "/arm-io/pmgr"), 1: (e2.PMGR1, None)}.items():
             ps_base[k] = e2.resolve(adt, R.idx, "PMGR%d" % k, path, 0, const, say)
         devs = e2.pmgr_devices(adt, say)
-        R.power = step_m0(rd, adt, devs, ctl, ps_base, say, R.rows)
+        R.power = Power()                  # set before the step: a stop inside it keeps the warnings for the JSON
+        step_m0(rd, adt, devs, ctl, ps_base, say, R.rows, R.power)
         for key, blk in R.power.blocks.items():
             if blk.get("hard"):
                 R.refuse("M0", key, "gate not derivable: %s" % (blk["why"] or "PMGR base unknown") + ("" if devs else " (PMGR device table untrusted)"), hard=True)
