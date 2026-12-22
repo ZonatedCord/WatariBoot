@@ -8,7 +8,7 @@ Written 2026-12-22 after day 6 (`docs/sessions/2026-12-22-marco-01.md`). **Statu
 ## Decisions for Marco
 | # | Question | Recommendation |
 |---|---|---|
-| D-1 | May we read the USB-C power controller (CD3217) over I2C from m1n1? It is a bus transaction: it writes the I2C controller and the register address. Today `docs/design/watari-usb/PRD.md` and `tools/m3a/README.md` forbid it | Yes, status registers only, through an ADR that amends both files **before** the tool is written. It tells whether the port supplies 5 V |
+| D-1 | May we read the USB-C power controller (CD3217) over I2C from m1n1? It is a bus transaction: it writes the I2C controller and the register address. Today `docs/design/watari-usb/PRD.md` and `tools/m3a/README.md` forbid it | Yes, status registers only, through an ADR that amends both files **before** the tool is written. It tells whether the port supplies 5 V The same ADR must cover the PHY reads of part A item 4: the README also excludes PHY power-up registers |
 | D-2 | Q-2: may the layer open the USB2 PHY window to the G2 test driver, with writes? | Decide after the reads of part B step 5; prepare the ADR now |
 | D-3 | Keyboard: run the 13-word read (`day6b-spikbd-g1b-words`)? | Yes. It writes nothing and gives the clock divider |
 | D-4 | Keyboard G2 (first writes to SPI3 and the enable pin)? | Not on day 7; decide after the 13 words |
