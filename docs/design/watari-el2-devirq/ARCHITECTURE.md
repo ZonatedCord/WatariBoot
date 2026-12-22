@@ -104,7 +104,7 @@ flowchart TB
   boot --> msiframe
   acpigen --> intr
 ```
-No backend is included by `vgic` or `wel2-msi-frame`; `tools/check-deps.sh` (planned in the parent design) is extended to forbid `intr_map` from including anything but `types`.
+No backend is included by `vgic` or `wel2-msi-frame`; `tools/check-deps.sh` (planned in the parent design, never written) is extended to forbid `intr_map` from including anything but `types`.
 
 ### 3.3 Module list
 | Module | Single responsibility | Public interface | Depends on |

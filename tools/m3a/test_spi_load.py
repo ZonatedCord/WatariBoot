@@ -262,6 +262,74 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, out = run(EDK, t, tmp)
     check(rc == 0 and "spi" not in bootargs(t)[0] and "ps_read" not in names(t), "without --spi nothing about SPI is read or sent")
 
+# ---- gate G4 (K-19): loader gate only, the layer gets G2; needs the --spikbd-win firmware, which runs under no other gate -----------
+def add_manifest(tmp, body):
+    name = "WATARI_M1_EFI.fd.build.txt"
+    with open(os.path.join(tmp, name), "w") as f:
+        f.write(body)
+    lines = [l for l in open(os.path.join(tmp, "SHA256SUMS")) if not l.endswith("  %s\n" % name)]
+    with open(os.path.join(tmp, "SHA256SUMS"), "w") as f:
+        f.write("".join(lines) + "%s  %s\n" % (hashlib.sha256(body.encode()).hexdigest(), name))
+
+
+G4 = ["--spi", "poll", "--gate", "G4"]
+with tempfile.TemporaryDirectory() as tmp:
+    make_bundle(tmp)
+    EDK = ["--rung", "D2", "--edk2", "WATARI_M1_EFI.fd", "--go", "--no-smp"]
+    t = Fake()
+    rc, out = run(EDK + G4, t, tmp)
+    check(rc == 2 and untouched(t), "G4 without a firmware manifest is refused")
+
+    add_manifest(tmp, "spikbd=0\nspikbd_g2=0\nspikbd_win=1\nspikbd_inputs=measured\n")
+    t = Fake()
+    rc, out = run(EDK + G4, t, tmp)
+    ba = bootargs(t)
+    check(rc == 0 and len(ba) == 1 and ba[0].endswith("wel2.spi=poll wel2.spi.gate=G2 wel2.spi.powered=0xf"),
+          "G4 with the --spikbd-win firmware: the same boot arguments as G2: %r" % ba)
+    check(names(t).count("ps_read") == 5, "G4 runs the power check")
+    # G4 boots Windows Setup from the RAM disk: the longer boot arguments must still fit the layer's buffer
+    rd = os.path.join(tmp, "winram.img")
+    with open(rd, "wb") as f:
+        f.write(b"\0" * (1 << 20))
+    with open(rd + ".sha256", "w") as f:
+        f.write(hashlib.sha256(b"\0" * (1 << 20)).hexdigest() + "  winram.img\n")
+    wl.spi_power.read_layout, real_read = (lambda target, say: 0xffffffff), wl.spi_power.read_layout
+    t = Fake()
+    rc, out = run(EDK + G4 + ["--ramdisk", rd], t, tmp)
+    wl.spi_power.read_layout = real_read
+    ba = bootargs(t)
+    check(rc == 0 and ba and "wel2.ramdisk=" in ba[0] and ba[0].endswith("wel2.spi.layout=0xffffffff") and len(ba[0]) <= wl.BOOTARGS_MAX,
+          "G4 with --ramdisk and a layout token fits (%s characters)" % (len(ba[0]) if ba else out[-300:]))
+    t = Fake()
+    rc, out = run(["--rung", "D0", "--edk2", "WATARI_M1_EFI.fd"] + G4, t, tmp)
+    check(rc == 0 and "kboot_boot" not in names(t), "D0 G4: preview only")
+    for argv, why in ((POLL, "G2 poll"), (PROBE, "G1b probe")):
+        t = Fake()
+        rc, out = run(EDK + argv, t, tmp)
+        check(rc == 2 and t.calls == [] and "G4" in out, "--spikbd-win firmware under %s is refused" % why)
+    for argv, why in ((["--spi", "probe", "--gate", "G4"], "probe with G4"), (["--gate", "G4"], "--gate G4 alone"),
+                      (["--usb", "host", "--gate", "G4"], "--usb host with G4"), (["--usb", "probe", "--gate", "G4"], "--usb probe with G4")):
+        t = Fake()
+        rc, out = run(EDK + argv, t, tmp)
+        check(rc == 2 and t.calls == [], "%s is refused" % why)
+    t = Fake()
+    rc, out = run(["--rung", "L3", "--go"] + G4, t, tmp)
+    check(rc == 2 and t.calls == [], "G4 without --edk2 is refused")
+
+    for body, why in (("spikbd=0\nspikbd_win=0\n", "spikbd_win=0"), ("spikbd=1\nspikbd_g2=0\n", "a probe --spikbd firmware"),
+                      ("spikbd=1\nspikbd_win=1\n", "spikbd=1 too"), ("spikbd_g2=1\nspikbd_win=1\n", "spikbd_g2=1 too"),
+                      ("spikbd_win=0\nspikbd_win=1\n", "conflicting spikbd_win lines"),
+                      ("spikbd_win=1\nspikbd_inputs=placeholder\n", "placeholder clocks"), ("model=j293\n", "no spikbd_win line")):
+        add_manifest(tmp, body)
+        t = Fake()
+        rc, out = run(EDK + G4, t, tmp)
+        check(rc == 2 and untouched(t), "G4 refused: %s" % why)
+
+    add_manifest(tmp, "spikbd=1\nspikbd_g2=1\nspikbd_win=0\n")
+    t = Fake()
+    rc, out = run(EDK + POLL, t, tmp)
+    check(rc == 0, "G2 with a G2 manifest still runs")
+
 check(wl.build_bootargs(None, None, None, "", spi=("probe", "G1b", 0xf, None)) == "wel2.spi=probe wel2.spi.gate=G1b wel2.spi.powered=0xf",
       "build_bootargs formats the spi arguments")
 check(wl.build_bootargs(None, None, None, "") == "", "build_bootargs without spi is unchanged")

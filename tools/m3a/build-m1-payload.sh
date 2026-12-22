@@ -4,7 +4,7 @@
 # the Homebrew LLVM and the dtc that are already on this Mac. Nothing is written into the repository: sources are
 # compiled out of tree (OUT=...) into <dir>/work, the result goes to <dir>/bundle.
 #
-#   tools/m3a/build-m1-payload.sh [--winram FILE|default] [DIR]      DIR defaults to $WATARI_DATA/m3a-payload
+#   tools/m3a/build-m1-payload.sh [--winram FILE|default|setup-media] [DIR]      DIR defaults to $WATARI_DATA/m3a-payload
 #   --fallback-efi NAME=FILE   (T16g, day 4) also copies a DECLARED fallback firmware, NAME = e4 (model j293-e4, the four E cores) or
 #                   e1 (model j293-e1, the boot core only), repeatable. Each is checked against its build manifest (model, bgr8 as the main
 #                   firmware, no bench / RAM-disk stand-in / PCD, build tag equal to NAME, clean tree, SHA-256) and lands in the bundle as
@@ -13,7 +13,9 @@
 #                   --model j293-e4 (and e1). Using one on the M1 needs Marco's OK (docs/procedures/m3a-day4-windows-ramdisk.md, "Fallbacks").
 #   --winram FILE   (rung W1, PLAN T23b) also copies the Windows RAM-disk image and its .sha256 sidecar into <bundle>/winram/
 #                   (never into the repository). The image is NOT in SHA256SUMS (about 700 MiB; the loader checks the sidecar
-#                   itself, `--ramdisk winram/<name>`). `default` = $WATARI_DATA/winram/winram.img (tools/m3a/build-winram-image.sh).
+#                   itself, `--ramdisk winram/<name>`). `default` = $WATARI_DATA/winram/winram.img, the OLD image (Setup stops at the driver page);
+#                   `setup-media` = $WATARI_DATA/winram-day7/winram.img (build-winram-image.sh --setup-media, day 7). In the bundle
+#                   both are winram/winram.img.
 #                   The copy is verified against the sidecar after copying.
 #
 # The bundle (everything the host Mac needs, nothing else):
@@ -25,6 +27,7 @@
 #   ehw2.py              optional read-only inherited-state inventory (docs/procedures/m3a-ehw2-rung.md)
 #   ehw3.py              optional read-only USB/DART measurement for gate G1 (tools/m3a/README.md; imports ehw2.py)
 #   usb_power.py         read-only PMGR power check of the USB blocks, imported by watari-load.py --usb probe (needs ehw2.py)
+#   usbport.py           USB port state before the jump (docs/adr/draft-usb-port-reads.md; imports ehw3.py, ehw2.py; needs Marco's yes)
 #   spi_power.py         read-only PMGR power check of the keyboard blocks, watari-load.py --spi probe|poll (needs usb_power.py, ehw2.py)
 #   ehw4.py              read-only internal-keyboard measurement for gate G1 and the S1 power check of G1b (docs/procedures/m3a-spikbd-g1-readonly.md;
 #                        imports ehw3.py, which imports ehw2.py: all three travel together)
@@ -68,7 +71,7 @@ FALLBACKS=()          # NAME=FILE pairs, NAME in e4 e1
 while [ $# -gt 0 ]; do
     case "$1" in
         --winram)
-            [ $# -ge 2 ] || die "--winram needs a file (or 'default')"
+            [ $# -ge 2 ] || die "--winram needs a file (or 'default' or 'setup-media')"
             WINRAM="$2"; shift 2 ;;
         --fallback-efi)
             [ $# -ge 2 ] || die "--fallback-efi needs NAME=FILE (NAME e4 or e1)"
@@ -81,10 +84,16 @@ while [ $# -gt 0 ]; do
         *) [ -z "$DIR" ] || die "more than one DIR"; DIR="$1"; shift ;;
     esac
 done
-if [ "$WINRAM" = default ]; then
-    [ -n "${WATARI_DATA:-}" ] || die "--winram default needs WATARI_DATA ('source tools/env.sh')"
-    WINRAM="$WATARI_DATA/winram/winram.img"
-fi
+WINRAM_KIND="given file"
+case "$WINRAM" in
+    default|setup-media)
+        [ -n "${WATARI_DATA:-}" ] || die "--winram $WINRAM needs WATARI_DATA ('source tools/env.sh')"
+        if [ "$WINRAM" = default ]; then
+            WINRAM_KIND="default: the old image, Setup stops at the driver page"; WINRAM="$WATARI_DATA/winram/winram.img"
+        else
+            WINRAM_KIND="setup-media"; WINRAM="$WATARI_DATA/winram-day7/winram.img"
+        fi ;;
+esac
 if [ -n "$WINRAM" ]; then
     [ -f "$WINRAM" ] || die "--winram: $WINRAM is not a file"
     [ -f "$WINRAM.sha256" ] || die "--winram: no sidecar $WINRAM.sha256 (tools/m3a/build-winram-image.sh writes it)"
@@ -138,6 +147,13 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
             [ "${WATARI_M1_USBHOST_OK:-0}" = 1 ] || die "firmware is a --usbhost TEST build ($MANIFEST): it is for gate G2 only; set WATARI_M1_USBHOST_OK=1 to bundle it on purpose"
             echo "  NOTE: --usbhost test firmware (gate G2: resets the DWC3, reads the xHCI, never writes USBCMD)"
         fi
+        # SUSPHY trial: a --usbhost build with ONE extra write (GUSB2PHYCFG.SUSPHY cleared). Its own second switch, only with usbhost=1.
+        [ "$(sed -n 's/^usbhost_susphy_trial=//p' "$MANIFEST" | sort -u | awk 'END { print NR }')" -le 1 ] || die "firmware manifest has conflicting usbhost_susphy_trial= lines ($MANIFEST)"
+        if [ "$(mval usbhost_susphy_trial)" = 1 ]; then
+            [ "${WATARI_M1_USBHOST_SUSPHY_OK:-0}" = 1 ] || die "firmware is a --usbhost-susphy-trial TEST build ($MANIFEST): it makes one more write than G2 (GUSB2PHYCFG.SUSPHY cleared), Marco's go; set WATARI_M1_USBHOST_SUSPHY_OK=1 to bundle it on purpose"
+            [ "$(mval usbhost)" = 1 ] || die "firmware manifest says usbhost_susphy_trial=1 without usbhost=1 ($MANIFEST): inconsistent"
+            echo "  NOTE: !!! --usbhost-susphy-trial test firmware: after plain G2 only; clears GUSB2PHYCFG.SUSPHY after 10 s of the hold !!!"
+        fi
         # watari-usb G3: a --usbg3 build (XhciDxe + WatariUsbRoReadDxe: DART bypass, the controller RUNS, DMA) is a TEST firmware: only on the
         # G3 day, only on purpose; it also switches the chain layer of this bundle to the G3 test build.
         if [ "$(mval usbg3)" = 1 ]; then
@@ -147,7 +163,7 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
         fi
         # watari-usb: mval takes the first line, so two different values of the USB fields are refused here. A --usbboot manifest must
         # say usbwrite=0 or usbwrite=1 exactly once: a write-test build with that line removed must not pass as a read-only one.
-        for k in usbboot usbwrite; do
+        for k in usbboot usbwrite spikbd spikbd_g2 spikbd_win spikbd_inputs; do
             [ "$(sed -n "s/^$k=//p" "$MANIFEST" | sort -u | awk 'END { print NR }')" -le 1 ] || die "firmware manifest has conflicting $k= lines ($MANIFEST)"
         done
         if [ "$(mval usbboot)" = 1 ]; then
@@ -177,11 +193,18 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
         # A --spikbd-g2 build also WRITES to the enable pin and SPI3 with unmeasured register rows: it needs its own, second switch.
         if [ "$(mval spikbd)" = 1 ]; then
             [ "${WATARI_M1_SPIKBD_OK:-0}" = 1 ] || die "firmware is a --spikbd TEST build ($MANIFEST): it is for the keyboard gates only (docs/procedures/m3a-spikbd-g1b.md); set WATARI_M1_SPIKBD_OK=1 to bundle it on purpose"
-            echo "  NOTE: --spikbd test firmware (gate G1b: reads the keyboard windows, never writes; words=$([ "$(mval spikbd_words)" = 1 ] && echo all || echo pins))"
+            echo "  NOTE: --spikbd test firmware (gate G1b: reads the keyboard windows, never writes; words=$([ "$(mval spikbd_words)" = 1 ] && echo all || echo pins); clock inputs $(mval spikbd_inputs))"
         fi
         if [ "$(mval spikbd_g2)" = 1 ]; then
             [ "${WATARI_M1_SPIKBD_G2_OK:-0}" = 1 ] || die "firmware is a --spikbd-g2 TEST build ($MANIFEST): it WRITES (enable pin, SPI3) with unmeasured register rows, gate G2 only, Marco's scope decision; set WATARI_M1_SPIKBD_G2_OK=1 to bundle it on purpose"
-            echo "  NOTE: --spikbd-g2 test firmware (gate G2: writes the enable pin and SPI3; ref clock $(mval spikbd_refclk_hz) Hz, bus $(mval spikbd_bus_hz) Hz)"
+            echo "  NOTE: --spikbd-g2 test firmware (gate G2: writes the enable pin and SPI3; ref clock $(mval spikbd_refclk_hz) Hz, bus $(mval spikbd_bus_hz) Hz, inputs $(mval spikbd_inputs))"
+        fi
+        # watari-spi-kbd K-19: a --spikbd-win build (the SSDT driver, no probe) is a TEST firmware for gate G4 only: Windows' driver writes the hardware.
+        if [ "$(mval spikbd_win)" = 1 ]; then
+            [ "${WATARI_M1_SPIKBD_WIN_OK:-0}" = 1 ] || die "firmware is a --spikbd-win TEST build ($MANIFEST): it shows the keyboard device to Windows, gate G4 only; set WATARI_M1_SPIKBD_WIN_OK=1 to bundle it on purpose"
+            [ "$(mval spikbd)" != 1 ] && [ "$(mval spikbd_g2)" != 1 ] || die "firmware manifest says spikbd_win=1 together with spikbd/spikbd_g2=1 ($MANIFEST): inconsistent"
+            [ "$(mval spikbd_inputs)" = measured ] || die "--spikbd-win firmware with spikbd_inputs='$(mval spikbd_inputs)' ($MANIFEST): Windows would drive the controller with these clock rates; rebuild with the G1 A5 values and WATARI_M1_SPIKBD_INPUTS_MEASURED=1"
+            echo "  NOTE: --spikbd-win test firmware (gate G4: SSDT only, no probe driver; Windows' driver is the first to write; ref clock $(mval spikbd_refclk_hz) Hz, bus $(mval spikbd_bus_hz) Hz; loader: --spi poll --gate G4)"
         fi
         [ -z "$(mval build_tag)" ] || die "firmware has a build tag '$(mval build_tag)' ($MANIFEST)"
         [ -z "$(mval build_pcd)" ] || die "firmware was built with WATARI_M1_BUILD_PCD ($MANIFEST)"
@@ -207,12 +230,14 @@ if [ "${#FALLBACKS[@]}" -gt 0 ]; then
         [ "$(fval bench)" = 0 ] || die "--fallback-efi $fbn: firmware is a --bench build ($fbm)"
         [ "$(fval ramdisk_standin)" = 0 ] || die "--fallback-efi $fbn: firmware is a --ramdisk bench build ($fbm)"
         [ "$(fval usbprobe)" != 1 ] || die "--fallback-efi $fbn: a --usbprobe test build cannot be a fallback ($fbm)"
+        [ "$(fval usbhost_susphy_trial)" != 1 ] || die "--fallback-efi $fbn: a --usbhost-susphy-trial test build cannot be a fallback ($fbm)"
         [ "$(fval usbhost)" != 1 ] || die "--fallback-efi $fbn: a --usbhost test build cannot be a fallback ($fbm)"
         [ "$(fval usbg3)" != 1 ] || die "--fallback-efi $fbn: a --usbg3 test build cannot be a fallback ($fbm)"
         [ "$(fval usbwrite)" != 1 ] || die "--fallback-efi $fbn: a --usbwrite test build cannot be a fallback ($fbm)"
         [ "$(fval usbboot)" != 1 ] || die "--fallback-efi $fbn: a --usbboot test build cannot be a fallback ($fbm)"
         [ "$(fval spikbd)" != 1 ] || die "--fallback-efi $fbn: a --spikbd test build cannot be a fallback ($fbm)"
         [ "$(fval spikbd_g2)" != 1 ] || die "--fallback-efi $fbn: a --spikbd-g2 test build cannot be a fallback ($fbm)"
+        [ "$(fval spikbd_win)" != 1 ] || die "--fallback-efi $fbn: a --spikbd-win test build cannot be a fallback ($fbm)"
         [ "$(fval build_tag)" = "$fbn" ] || die "--fallback-efi $fbn: build tag is '$(fval build_tag)', expected '$fbn' ($fbm)"
         [ -z "$(fval build_pcd)" ] || die "--fallback-efi $fbn: firmware was built with WATARI_M1_BUILD_PCD ($fbm)"
         [ "$(fval bgr8)" = "$(mval bgr8)" ] || die "--fallback-efi $fbn: bgr8=$(fval bgr8) differs from the main firmware's bgr8=$(mval bgr8)"
@@ -353,6 +378,7 @@ cp "$HERE/ehw2.py" "$OUT/"
 cp "$HERE/ehw3.py" "$OUT/"
 cp "$HERE/ehw4.py" "$OUT/"
 cp "$HERE/usb_power.py" "$OUT/"
+cp "$HERE/usbport.py" "$OUT/"
 cp "$HERE/spi_power.py" "$OUT/"
 cp "$HERE/idregs.py" "$OUT/"
 cp "$HERE/hacr_probe.py" "$OUT/"
@@ -360,7 +386,7 @@ cp "$HERE/monday.py" "$OUT/"
 cp "$HERE/README-m1-payload.md" "$OUT/"
 
 if [ -n "$WINRAM" ]; then
-    echo "== Windows RAM-disk image: $WINRAM (copied into the bundle folder only, outside SHA256SUMS) =="
+    echo "== Windows RAM-disk image ($WINRAM_KIND): $WINRAM sha256 $(cut -c1-16 "$WINRAM.sha256") (copied into the bundle folder only, outside SHA256SUMS) =="
     mkdir -p "$OUT/winram"
     WNAME="$(basename "$WINRAM")"
     cp "$WINRAM" "$OUT/winram/$WNAME"

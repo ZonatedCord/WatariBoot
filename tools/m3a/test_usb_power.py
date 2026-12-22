@@ -117,6 +117,43 @@ check(up.check(t, 0, say, e2)[0] == 0, "gate that cannot be resolved and the sta
 t = Target(adt(), {})
 t.adt.nodes["/arm-io/pmgr"]._properties["devices"] = b"\x00" * 0x30
 check(up.check(t, 0, say, e2)[0] == 7 and set(t.calls) == {ADDR["u"]}, "untrusted PMGR table: static gate only")
+fspec = importlib.util.spec_from_file_location("m1_usb_gates", os.path.join(HERE, "testdata", "m1_usb_gates.py"))
+m1 = importlib.util.module_from_spec(fspec)
+fspec.loader.exec_module(m1)
+
+
+def m1adt(ctl, order=1, gates=None):
+    rows, ps = m1.table()
+    devs = [Cont(flags=f, addr_off=o, psidx=x, id2=i, name=n.encode(), parents=p) for i, n, f, p, x, o in rows]
+    pm = Node([(e2.PMGR0, 0x14000), (e2.PMGR1, 0x4000), (0x23b740000, 0x4000)], {})
+    pm._properties.update(devices=devs, **{"ps-regs": [Cont(ridx=r, roff=o) for r, o in ps]})
+    pm._types = {"devices": (DevType(),), "ps-regs": (PsType(),)}
+    drd = gates or m1.CLOCK_GATES["usb-drd%d" % ctl][::order]
+    return Adt({"/arm-io/pmgr": pm,
+                "/arm-io/usb-drd%d" % ctl: Node([(e2.DWC3[ctl][3], 0xcd00)], {"clock-gates": drd}),
+                "/arm-io/dart-usb%d" % ctl: Node([(0, 0x4000)], {"clock-gates": m1.CLOCK_GATES["dart-usb%d" % ctl]})})
+
+
+for ctl, ids, virt in ((0, (260, 258, 221), 345), (1, (261, 259, 226), 346)):
+    for order in (1, -1):
+        t, out = Target(m1adt(ctl, order), {}), []
+        mask = up.require_all(t, ctl, out.append, e2)
+        check(mask == 7 and set(t.calls) == {m1.DEVICES[i][3] for i in ids}, "F-54 usb%d order %d: mask 0x7, the three real PS words read" % (ctl, order))
+        check(any("WARNING" in s and str(virt) in s and "skipped" in s for s in out), "F-54 usb%d: the loader prints the skipped gate" % ctl)
+    for i in ids:
+        t = Target(m1adt(ctl), {m1.DEVICES[i][3]: 0x44})
+        check(up.check(t, ctl, say, e2)[0] == 0, "F-54 usb%d: %s not ACTIVE: everything refused" % (ctl, m1.DEVICES[i][0]))
+    t = Target(m1adt(ctl, gates=[virt]), {})
+    mask, rows = up.check(t, ctl, say, e2)
+    check(mask == 7 & ~(1 << up.BIT_DWC3) and "no real PMGR ancestor" in rows[0][3], "F-54 usb%d: a node with only a virtual gate is refused" % ctl)
+got, why = up.adt_gates(e2, m1adt(0), "/arm-io/usb-drd0", e2.pmgr_devices(m1adt(0), say))
+check(got == [] and "no real PMGR ancestor" in why, "adt_gates without a skip list (spi_power) stays strict")
+
+for ctl in (0, 1):
+    t = Target(m1adt(ctl), {})
+    up.require_all(t, ctl, say, e2)
+    check(not any(b <= a < b + 0x4000 for a in t.calls for b in (0x382a90000, 0x502a90000)), "usb%d: zero reads in the USB2 PHY blocks" % ctl)
+
 check(not any(w in open(os.path.join(HERE, "usb_power.py")).read() for w in (".write", "write32", "write64", "set32", "clear32", "mask32", "memcpy")), "usb_power.py has no write call")
 
 print("\n%s" % ("ALL PASSED" if not FAILED else "%d FAILED" % len(FAILED)))

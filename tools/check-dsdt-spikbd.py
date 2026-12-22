@@ -23,8 +23,10 @@ specification's 6.4.3.5.x (QWord Address Space 0x8A, Memory32Fixed 0x86) and 6.4
     length 0x4000, 16 KB aligned, end = base + length - 1, no overlap, no wrap
   - _CRS interrupts: zero to two, each Extended Interrupt / Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) with one number
     in the GIC SPI range 32..1019, no duplicate; nothing else in the template (no other descriptor)
-  - _DSD: the Device Properties UUID daffd814-6eba-4d8c-8a91-bc9bbf4aa301; properties only from wsh,regmap (string "v1"), wsh,enable-pin,
-    wsh,ready-pin (integers below 512, different), wsh,layout (optional integer); no duplicate, the first three present
+  - _DSD: the Device Properties UUID daffd814-6eba-4d8c-8a91-bc9bbf4aa301; properties only those WatariSpiHid.sys reads: wsh,regmap
+    (string "v1"), wsh,enable-pin, wsh,ready-pin (integers below 512, different), wsh,mode (string "poll": irq is refused), wsh,ref-clk-hz,
+    wsh,bus-hz (integers 1..2^32-1), wsh,enable-res, wsh,ready-res (1 or 2, different), wsh,layout (optional integer); no duplicate, all but
+    wsh,layout present
 """
 import argparse
 import os
@@ -44,7 +46,8 @@ PIN_LIMIT = 512
 KNOWN_REGMAPS = {"v1"}
 ALLOWED_OBJECTS = {"_HID", "_UID", "_STA", "_CRS", "_DSD"}
 FORBIDDEN = ["_DMA", "_CCA", "_PRW", "_PS0", "_PS1", "_PS2", "_PS3", "_PSC", "_PR0", "_PR1", "_PR2", "_PR3", "_DSM", "_CID", "_ADR"]
-PROPS_REQUIRED = ["wsh,regmap", "wsh,enable-pin", "wsh,ready-pin"]
+PROPS_REQUIRED = ["wsh,regmap", "wsh,enable-pin", "wsh,ready-pin", "wsh,mode", "wsh,ref-clk-hz", "wsh,bus-hz", "wsh,enable-res",
+                  "wsh,ready-res"]
 PROPS_ALLOWED = PROPS_REQUIRED + ["wsh,layout"]
 TOKEN_RE = re.compile(r"@@([A-Za-z0-9_]*)@@")
 
@@ -367,6 +370,19 @@ def check(text, wins=None, gsivs=None, pins=None, regmap=None, layout="unset"):
             f.append("enable pin and ready pin are the same")
         if pins is not None and len(pv) == 2 and tuple(pv) != tuple(pins):
             f.append("pins %s differ from the FDT node's %s" % (tuple(pv), tuple(pins)))
+        if "wsh,mode" in p and p["wsh,mode"] != "poll":
+            f.append("wsh,mode %r is not \"poll\"" % (p["wsh,mode"],))
+        for n in ("wsh,ref-clk-hz", "wsh,bus-hz"):
+            if n in p and not (isinstance(p[n], int) and 0 < p[n] < 1 << 32):
+                f.append("%s %r is not a non-zero 32-bit integer" % (n, p[n]))
+        res = []
+        for n in ("wsh,enable-res", "wsh,ready-res"):
+            if n in p:
+                if p[n] not in (1, 2):
+                    f.append("%s %r is not 1 or 2 (the pin controller windows)" % (n, p[n]))
+                res.append(p[n])
+        if len(res) == 2 and res[0] == res[1]:
+            f.append("enable and ready pin name the same memory resource")
         if "wsh,layout" in p and not isinstance(p["wsh,layout"], int):
             f.append("wsh,layout %r is not an integer" % (p["wsh,layout"],))
         if layout != "unset":

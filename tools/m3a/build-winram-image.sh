@@ -10,12 +10,16 @@ set -euo pipefail
 
 usage() {
     cat <<USAGE
-Usage: $0 [--iso PATH] [--out PATH] [--gpt|--mbr|--superfloppy] [--force] [--verify-only]
+Usage: $0 [--iso PATH] [--out PATH] [--gpt|--mbr|--superfloppy] [--setup-media] [--force] [--verify-only]
   --iso PATH       Windows 11 ARM64 ISO (default: \$WATARI_DATA/iso/Windows11_Client_arm64_it-it_26300_9457.iso)
   --out PATH       output image (default: \$WATARI_DATA/winram/winram.img); never inside the repo
   --gpt            GPT + one EFI System Partition, FAT32 (default)
   --mbr            MBR + one FAT32 partition
   --superfloppy    FAT32 directly on the disk, no partition table
+  --setup-media    off by default; GPT only. Lets Windows Setup find "install media" on the image and pass the driver page
+                   (re/driver-page-tests.md): partition type Microsoft basic data (Windows gives an ESP no drive letter), plus
+                   sources\\SetupHost.exe from the ISO and a stub sources\\install.wim (tools/m3a/make-stub-wim.py, our content).
+                   Nothing can be installed from such an image. Pass it with --verify-only too.
   --force          overwrite an existing output
   --verify-only    only verify an existing image (read-only attach, list, detach)
 Writes <out>.sha256 and <out>.manifest.txt (relative paths + sizes only).
@@ -32,6 +36,7 @@ OUT="$WATARI_DATA/winram/winram.img"
 LAYOUT=gpt
 FORCE=0
 VERIFY_ONLY=0
+SETUP_MEDIA=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --iso) ISO="$2"; shift 2 ;;
@@ -39,6 +44,7 @@ while [ $# -gt 0 ]; do
         --gpt) LAYOUT=gpt; shift ;;
         --mbr) LAYOUT=mbr; shift ;;
         --superfloppy) LAYOUT=superfloppy; shift ;;
+        --setup-media) SETUP_MEDIA=1; shift ;;
         --force) FORCE=1; shift ;;
         --verify-only) VERIFY_ONLY=1; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -46,17 +52,29 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+if [ "$SETUP_MEDIA" = 1 ] && [ "$LAYOUT" != gpt ]; then echo "ERROR: --setup-media needs the GPT layout" >&2; exit 2; fi
 case "$OUT" in /dev/*) echo "ERROR: --out must be a regular file path, not a device" >&2; exit 1 ;; esac
-# Refuse any output inside the repo (Microsoft binaries must never land there).
+# The loader's limit on the RAM-disk range (image + 4 KiB trailer, rounded up to 1 MiB): tools/m3a/watari-load.py,
+# RD_MAX = 896 * MIB, ramdisk_range_size() and check_ramdisk_size().
+RD_MAX_MIB=896
+range_mib() { echo $(( ($1 + 4096 + 1048575) / 1048576 )); }  # args: image bytes
+
+# Refuse any output inside this repository, any of its worktrees or another checkout of it (Microsoft binaries must never
+# land there). Checked on the nearest existing directory, BEFORE anything is created.
+common_dir() { local c; c="$(git -C "$1" rev-parse --git-common-dir 2>/dev/null)" || return 0; (cd "$1" && cd "$c" && pwd -P); }
+ANC="$(dirname "$OUT")"
+while [ ! -d "$ANC" ]; do ANC="$(dirname "$ANC")"; done
+ANC="$(cd "$ANC" && pwd -P)"
+refuse_out() { echo "ERROR: refusing output inside a checkout of this repository ($1)" >&2; exit 1; }
+case "$ANC/" in "$REPO_ROOT"/*|*/.git/*) refuse_out "$ANC" ;; esac
+TOP="$(git -C "$ANC" rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -n "$TOP" ]; then
+    [ -f "$TOP/tools/m3a/build-winram-image.sh" ] && refuse_out "$TOP"
+    OURS="$(common_dir "$SCRIPT_DIR")"
+    [ -n "$OURS" ] && [ "$(common_dir "$ANC")" = "$OURS" ] && refuse_out "$TOP"
+fi
 mkdir -p "$(dirname "$OUT")"
 OUT_ABS="$(cd "$(dirname "$OUT")" && pwd -P)/$(basename "$OUT")"
-case "$OUT_ABS/" in
-    "$REPO_ROOT"/*) echo "ERROR: refusing output inside the repo ($REPO_ROOT)" >&2; exit 1 ;;
-esac
-GIT_TOP="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null || true)"
-case "$OUT_ABS/" in
-    "$GIT_TOP"/*) [ -n "$GIT_TOP" ] && { echo "ERROR: refusing output inside the repo ($GIT_TOP)" >&2; exit 1; } ;;
-esac
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/winram.XXXXXX")"
 ISO_MNT="$TMP/iso"; IMG_MNT="$TMP/img"
@@ -69,7 +87,9 @@ cleanup() {
     [ -n "$WORK" ] && rm -f "$WORK"
     rm -rf "$TMP"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # The whole-disk device that hdiutil reports for exactly this image file (empty if none): the first /dev/diskN line of the
 # `hdiutil info` block whose image-path line equals the file. Used before every destructive call.
@@ -116,6 +136,8 @@ verify_image() {
     local img="$1" mnt
     echo "== verify $img"
     [ $(( $(stat -f %z "$img") % 512 )) -eq 0 ] || { echo "FAIL: size not a multiple of 512" >&2; return 1; }
+    local r; r="$(range_mib "$(stat -f %z "$img")")"
+    [ "$r" -le "$RD_MAX_MIB" ] || { echo "FAIL: padded RAM-disk range $r MiB exceeds the loader's $RD_MAX_MIB MiB" >&2; return 1; }
     # -nomount: macOS does not auto-mount ESP-typed partitions; mount by hand.
     attach_checked "$img" -readonly -nobrowse -nomount
     mnt="$TMP/verify"; mkdir -p "$mnt"
@@ -127,7 +149,16 @@ verify_image() {
     ls -l "$mnt"; echo "-- sources:"; ls -l "$mnt/sources"
     [ -f "$mnt/sources/boot.wim" ] || { echo "FAIL: boot.wim missing" >&2; return 1; }
     [ -f "$mnt/efi/boot/bootaa64.efi" ] || { echo "FAIL: efi/boot/bootaa64.efi missing" >&2; return 1; }
-    [ "$(ls "$mnt/sources" | wc -l)" -eq 1 ] || { echo "FAIL: sources has more than boot.wim" >&2; return 1; }
+    local want=1
+    if [ "$SETUP_MEDIA" = 1 ]; then
+        want=3
+        [ -f "$mnt/sources/setuphost.exe" ] || { echo "FAIL: sources/setuphost.exe missing" >&2; return 1; }
+        python3 -I "$SCRIPT_DIR/make-stub-wim.py" "$TMP/stub-ref.wim" && cmp -s "$TMP/stub-ref.wim" "$mnt/sources/install.wim" ||
+            { echo "FAIL: sources/install.wim is not our stub WIM" >&2; return 1; }
+        python3 -I -c 'import sys; f = open(sys.argv[1], "rb"); f.seek(1024); sys.exit(f.read(16).hex() != "a2a0d0ebe5b9334487c068b6b72699c7")' "$img" ||
+            { echo "FAIL: partition 1 is not Microsoft basic data" >&2; return 1; }
+    fi
+    [ "$(ls "$mnt/sources" | wc -l)" -eq "$want" ] || { echo "FAIL: sources does not hold exactly $want file(s)" >&2; return 1; }
     diskutil unmount "$mnt" >/dev/null
     hdiutil detach "$IMG_DEV" -quiet; IMG_DEV=""
     echo "== partition table"; (gpt -r show "$img" 2>&1 || fdisk "$img" 2>&1) | head -12
@@ -168,6 +199,10 @@ for f in "$ISO_MNT"/bootmgr* "$ISO_MNT"/bootmgfw*; do
     if [ -f "$f" ]; then COPY_FILES+=("$(basename "$f")"); fi
 done
 COPY_FILES+=(sources/boot.wim)
+if [ "$SETUP_MEDIA" = 1 ]; then
+    [ -f "$ISO_MNT/sources/setuphost.exe" ] || { echo "ERROR: sources/setuphost.exe not in ISO" >&2; exit 1; }
+    COPY_FILES+=(sources/setuphost.exe)
+fi
 
 # Size: payload + per-entry cluster slack + 5% + 16 MiB, rounded up to 1 MiB.
 PAYLOAD=0; NENT=0
@@ -181,6 +216,9 @@ FS_BYTES=$(( PAYLOAD + NENT*32768 + PAYLOAD/20 + 16*MIB ))
 if [ "$LAYOUT" != superfloppy ]; then FS_BYTES=$(( FS_BYTES + 4*MIB )); fi  # partition headers + alignment
 SIZE=$(( (FS_BYTES + MIB - 1) / MIB * MIB ))
 echo "payload: $PAYLOAD bytes in $NENT entries; image size: $SIZE bytes ($((SIZE/MIB)) MiB), layout: $LAYOUT"
+
+RANGE_MIB="$(range_mib "$SIZE")"
+[ "$RANGE_MIB" -le "$RD_MAX_MIB" ] || { echo "ERROR: the image would need a $RANGE_MIB MiB RAM-disk range; the loader's limit is $RD_MAX_MIB MiB" >&2; exit 1; }
 
 AVAIL_KB="$(df -k "$(dirname "$OUT_ABS")" | awk 'NR==2{print $4}')"
 [ $(( AVAIL_KB * 1024 )) -gt $(( SIZE * 2 )) ] || { echo "ERROR: not enough free space" >&2; exit 1; }
@@ -217,6 +255,7 @@ for f in "${COPY_FILES[@]}"; do
     mkdir -p "$IMG_MNT/$(dirname "$f")"
     cp -X "$ISO_MNT/$f" "$IMG_MNT/$f"
 done
+if [ "$SETUP_MEDIA" = 1 ]; then python3 -I "$SCRIPT_DIR/make-stub-wim.py" "$IMG_MNT/sources/install.wim"; fi
 # Drop macOS housekeeping so the image holds only Windows files.
 rm -rf "$IMG_MNT/.fseventsd" "$IMG_MNT/.Spotlight-V100" "$IMG_MNT/.Trashes" 2>/dev/null || true
 find "$IMG_MNT" -name '._*' -delete 2>/dev/null || true
@@ -229,7 +268,7 @@ echo "== manifest"
 {
     echo "# winram image manifest: layout=$LAYOUT size=$SIZE bytes; size in bytes, relative path (names and sizes only)"
     awk -F'\t' '{printf "%12d  %s\n", $1, $2}' "$TMP/manifest.body"
-} > "$OUT_ABS.manifest.txt"
+} > "$TMP/manifest.txt"
 
 diskutil unmount "$IMG_MNT" >/dev/null 2>&1 || diskutil unmount force "$IMG_MNT" >/dev/null
 hdiutil detach "$IMG_DEV" -quiet; IMG_DEV=""
@@ -238,7 +277,7 @@ if [ "$ISO_ATTACHED" = 1 ]; then hdiutil detach "$ISO_MNT" -quiet; ISO_ATTACHED=
 # diskutil makes a "Microsoft Basic Data" partition; retype it as an EFI System
 # Partition by patching the GPT entry in both tables and fixing the CRCs
 # (macOS gpt(8) needs root to modify, so do it on the detached file).
-if [ "$LAYOUT" = gpt ]; then
+if [ "$LAYOUT" = gpt ] && [ "$SETUP_MEDIA" != 1 ]; then
     python3 -I - "$WORK" <<'PY'
 import struct, sys, zlib
 ESP = bytes.fromhex("28732ac11ff8d211ba4b00a0c93ec93b")  # C12A7328-F81F-11D2-BA4B-00A0C93EC93B
@@ -266,8 +305,12 @@ with open(path, "r+b") as f:
 PY
 fi
 
+verify_image "$WORK"
+# Publish: only a verified image, and never a new image next to an old sidecar.
+SUM="$(shasum -a 256 "$WORK" | cut -d' ' -f1)"
+rm -f "$OUT_ABS.sha256" "$OUT_ABS.manifest.txt"
 mv -f "$WORK" "$OUT_ABS"; WORK=""
-( cd "$(dirname "$OUT_ABS")" && shasum -a 256 "$(basename "$OUT_ABS")" > "$OUT_ABS.sha256" )
-echo "== done: $OUT_ABS ($(stat -f %z "$OUT_ABS") bytes)"
+cp "$TMP/manifest.txt" "$OUT_ABS.manifest.txt"
+printf '%s  %s\n' "$SUM" "$(basename "$OUT_ABS")" > "$OUT_ABS.sha256"
+echo "== done: $OUT_ABS ($(stat -f %z "$OUT_ABS") bytes; RAM-disk range $(range_mib "$(stat -f %z "$OUT_ABS")") MiB of $RD_MAX_MIB)"
 cat "$OUT_ABS.sha256"
-verify_image "$OUT_ABS"

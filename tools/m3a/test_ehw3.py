@@ -137,7 +137,7 @@ def machine(ctl=0, drd=True, dart=True, phy=True, common=True, prtcapdir=1, dart
              "atc-phy": {"clock-gates": cg("atc-phy"), "compatible": "atc-phy,t8103"}}
     for key, kind in (("usb-drd", "drd"), ("dart-usb", "dart"), ("atc-phy", "phy")):
         pr = {k: v for k, v in props[key].items() if v is not None}
-        regs = {"usb-drd": drd_regs, "dart-usb": dart_adt if dart_adt is not None else [(t["dart"][0], 0x4000), (t["dart"][1], 0x4000)], "atc-phy": [(0x383000000 + ctl * 0x180000000, 0x4000)]}[key]
+        regs = {"usb-drd": drd_regs, "dart-usb": dart_adt if dart_adt is not None else [(t["dart"][0], 0x4000), (t["dart"][1], 0x4000)], "atc-phy": [(0x382a90000 + ctl * 0x180000000, 0x4000), (0x382800000 + ctl * 0x180000000, 0x4000)]}[key]
         nodes.append(Node(e3.ADT_NODES[kind] % ctl, regs, pr, children=[Node(e3.ADT_NODES[kind] % ctl + "/child", [], {"name": b"child"})] if key == "dart-usb" else ()))
     mm = {k: (a, s) for k, a, s in memmap}
     nodes.append(Node("/chosen", [], {"dram-base": dram_base, "dram-size": 0x400000000, "unique-chip-id": b"SECRET-CHIP"}))
@@ -279,7 +279,7 @@ class PsType:
 
 
 def virtual_machine(ctl=0, common=True, aon=True, usb=True, parsed=True, drop=(), cycle=False):
-    """The t8103 shape seen on the real M1: gate ids 322 (dart-usb0), 260 and 345 (usb-drd0), 349 and 221 (atc-phy0) are virtual and
+    """The t8103 shape seen on the real M1: gate ids 322 (dart-usb0), 260 and 345 (usb-drd0), 349 and 221 (atc-phy0) are modelled as virtual here (on the M1 221 and 260 are real, see testdata/m1_usb_gates.py) and
     stand for the real domains atc0_usb / atc0_common / atc0_usb_aon (ids of the real domains are invented)."""
     p, adt = machine(ctl=ctl)
     U, C, A = 0x30, 0x31, 0x32
@@ -331,6 +331,43 @@ for lab, kw, word in (("missing gate device", dict(drop=(322,)), "id 322 has no 
 p, adt = virtual_machine(ctl=1)
 code, rep, txt = go(p, adt, ctl=1)
 check(code == 0, "virtual gates on controller 1: exit 0 (got %d)" % code)
+
+# F-54: the real M1 PMGR table (testdata/m1_usb_gates.py); the atc-phy gate is not from the M1, any real domain serves here
+fspec = importlib.util.spec_from_file_location("m1_usb_gates", os.path.join(HERE, "testdata", "m1_usb_gates.py"))
+m1 = importlib.util.module_from_spec(fspec)
+fspec.loader.exec_module(m1)
+
+
+def m1_machine(ctl=0, gates=None, order=1, off=()):
+    p, adt = machine(ctl=ctl)
+    rows, ps = m1.table()
+    pm = adt.nodes["/arm-io/pmgr"]
+    pm._properties["devices"] = DevType().build([Cont(flags=f, addr_off=o, psidx=x, id2=i, name=n.encode(), parents=pa) for i, n, f, pa, x, o in rows])
+    pm._properties["ps-regs"] = PsType().build([Cont(ridx=r, roff=o) for r, o in ps])
+    for kind, g in (("drd", gates or m1.CLOCK_GATES["usb-drd%d" % ctl][::order]), ("dart", m1.CLOCK_GATES["dart-usb%d" % ctl]), ("phy", [(221, 226)[ctl]])):
+        adt.nodes[e3.ADT_NODES[kind] % ctl]._properties["clock-gates"] = g
+    for i, dev in m1.DEVICES.items():
+        if dev[3] is not None:
+            p.mem[dev[3]] = OFF if i in off else ACT
+    return p, adt
+
+
+for ctl, ids, virt in ((0, (260, 258, 221), 345), (1, (261, 259, 226), 346)):
+    win = e3.CTL[ctl]["dwc3"]
+    for order in (1, -1):
+        p, adt = m1_machine(ctl=ctl, order=order)
+        code, rep, txt = go(p, adt, ctl=ctl)
+        check(code == 0 and any(inwin(a, win, 0x10000) for a in reads(p)), "F-54 ctl %d order %d: exit 0 and DWC3 read (got %d)" % (ctl, order, code))
+        check(len(rep["warnings"]) == 1 and str(virt) in rep["warnings"][0] and "M0 WARNING: " + rep["warnings"][0] in txt,
+              "F-54 ctl %d: the skipped gate is printed and in the JSON warnings" % ctl)
+    for i in ids:
+        p, adt = m1_machine(ctl=ctl, off=(i,))
+        code, rep, txt = go(p, adt, ctl=ctl)
+        check(code == 2 and not any(inwin(a, win, 0x10000) for a in reads(p)), "F-54 ctl %d: %s not ACTIVE: refused" % (ctl, m1.DEVICES[i][0]))
+    p, adt = m1_machine(ctl=ctl, gates=[virt])
+    code, rep, txt = go(p, adt, ctl=ctl)
+    check(code == 2 and "HARD STOP" in txt and not rep["warnings"] and not any(inwin(a, win, 0x10000) for a in reads(p)),
+          "F-54 ctl %d: a node with only a virtual gate is a hard stop" % ctl)
 
 # a block merely not ACTIVE is a SOFT refusal: not flagged hard, no hard_stop
 rep, txt = guard_case("dart-usb0 unpowered (soft)", dict(dart=False), dart_w, [(t0["dwc3"], 0x10000)], "dart-usb gate")
@@ -556,6 +593,12 @@ for n in ast.walk(tree):
             bad.append("import " + mod)
 check(not bad, "source: no write/NVRAM/setup calls %s" % bad)
 check(open(os.path.join(HERE, "ehw3.py")).read().startswith("#!/usr/bin/env python3\n# SPDX-License-Identifier: MIT"), "SPDX MIT header")
+
+# ---- the USB2 PHY blocks are never read by ehw3 (they sit behind usbport.py and ehw2.py --phy)
+for c in (0, 1):
+    p, adt = machine(ctl=c)
+    go(p, adt, ctl=c)
+    check(not any(b <= a < b + 0x4000 for a in reads(p) for b in (0x382a90000, 0x502a90000)), "ctl %d full run: zero reads in the USB2 PHY blocks" % c)
 
 print("\n%s: %d failure(s)" % ("FAIL" if FAILED else "PASS", len(FAILED)))
 sys.exit(1 if FAILED else 0)

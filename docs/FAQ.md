@@ -11,13 +11,13 @@ An open research project to run **Windows 11 ARM64 natively on Apple Silicon**, 
 
 **No.** What works now:
 - In **QEMU** (on a Mac, nothing touches your disk or boot setup), Windows 11 ARM64 boots on top of our layer to the lock screen.
-- On a **real M1**, Windows starts on top of the layer and reaches the **first page of Windows Setup** with the right colours. There is no keyboard, no storage, it needs a second Mac as a tethered debug host, and everything runs from RAM.
+- On a **real M1**, Windows starts on top of the layer and reaches the **first page of Windows Setup** (the "load driver" page) with the right colours. There is no keyboard, no storage, it needs a second Mac as a tethered debug host, and everything runs from RAM.
 
 Sources: milestone table in the [README](../README.md), [STATUS.md](STATUS.md).
 
 ## 3. When will it be usable?
 
-There is no date. The next milestone is **M3b**: Windows on the real M1 to the lock screen, with a USB keyboard ([PLAN.md](PLAN.md), M3b row). It also needs USB input and storage working on the real M1, then getting past Setup's driver page ([README](../README.md), milestone table; [PRD](design/watari-el2/PRD.md): Windows "from USB-C" reaches the lock screen). The README estimates a usable Windows on a real M1 (desktop, storage, keyboard, USB) at "months, not weeks".
+There is no date. The next milestone is **M3b**: Windows on the real M1 to the lock screen, with the built-in display and a USB keyboard ([PLAN.md](PLAN.md), M3b row). It needs USB input and storage on the real M1; neither works yet. The README estimates a usable Windows on a real M1 (desktop, storage, keyboard, USB) at "months, not weeks".
 
 ## 4. Which Macs?
 
@@ -31,7 +31,7 @@ The real-hardware runs themselves load everything into RAM, tethered to a second
 
 - Host tests, no Windows needed: `make -C tools/acpigen test` (ACPI table generator) and `make -C el2 test` (the layer's vGIC model).
 - The **QEMU bench**: an Apple Silicon Mac, Homebrew, plenty of disk (we keep 75-115 GB of data on an external disk) and your own official Windows 11 ARM64 ISO. Steps: [README, "Try the QEMU bench"](../README.md). Everything the project installs is listed in [INSTALLED.md](INSTALLED.md) and removable with `tools/uninstall-watari.sh`.
-- **Real hardware** needs an M1 Mac, a second Mac as debug host, and a backup. The step-by-step procedures are in [procedures/](procedures/), starting with [m3a-day1-hardware.md](procedures/m3a-day1-hardware.md). Please do not improvise on a Mac you care about.
+- **Real hardware** needs an M1 Mac, a second Mac as debug host, and a backup. The step-by-step procedures are in [procedures/](procedures/), starting with [m3a-day1-hardware.md](procedures/m3a-day1-hardware.md). The latest plan is [m3a-day7.md](procedures/m3a-day7.md); nothing in it is approved for hardware yet. Please do not improvise on a Mac you care about.
 
 ## 7. Does it contain Microsoft code? What about licenses?
 
@@ -43,7 +43,7 @@ Independent project, not affiliated with Asahi Linux. We rely on their public wo
 
 ## 9. Is it built with AI? What is the cost counter?
 
-Yes. Marco and Flavio build it with AI agents doing much of the research and implementation (Claude Code: Opus plans and verifies, Sonnet agents execute, long tasks run in autonomous "Ralph" loops). Every technical claim in the docs is marked verified (with a source) or hypothesis. The README publishes the estimated pay-as-you-go cost of this work, per model, for transparency; it is computed from local Claude Code transcripts by `tools/token-usage.py` (see the README's "How this is built" and "Tokens and costs"). Failed attempts are documented too: [FAILURES.md](FAILURES.md).
+Yes. Marco and Flavio build it with AI agents doing much of the research and implementation (Claude Code: Haiku agents scan (read-only), Sonnet agents write and review, Opus plans and verifies, long tasks run in autonomous "Ralph" loops). Every technical claim in the docs is marked verified (with a source) or hypothesis. The README publishes the estimated pay-as-you-go cost of this work, per model, for transparency; it is computed from local Claude Code transcripts by `tools/token-usage.py` (see the README's "How this is built" and "Tokens and costs"). Failed attempts are documented too: [FAILURES.md](FAILURES.md).
 
 ## 10. How can I help?
 

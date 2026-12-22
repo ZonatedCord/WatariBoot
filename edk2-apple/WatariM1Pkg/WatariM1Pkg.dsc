@@ -32,10 +32,12 @@
 #                                    add WatariUsbWriteTest; the boot manager runs it after the disk approval and HALTS, no OS is ever
 #                                    booted. It writes, only inside WATARI-SCRATCH. WATARI_M1_USBWRITE_MIB (1024) sizes it; the seed is chosen at run time.
 #    -D WATARI_M1_SPIKBD=TRUE        watari-spi-kbd K-7 (TEST BUILD ONLY, tools/build-edk2-m1.sh --spikbd; not together with WATARI_M1_USBPROBE / WATARI_M1_USBHOST): add
-#                                    WatariSpiKbdSsdtDxe, which installs the internal keyboard's SSDT when the /watari-spi-kbd node says poll or irq, and
+#                                    WatariSpiKbdSsdtDxe, which installs the internal keyboard's SSDT when the /watari-spi-kbd node says poll (needs WATARI_M1_SPIKBD_REFCLK_HZ / _BUS_HZ), and
 #                                    WatariSpiKbdProbeDxe (G1b read-only probe; with the G2 define also reset + discovery + key echo). Never in production yet.
 #    -D WATARI_M1_SPIKBD_G2=TRUE     (with WATARI_M1_SPIKBD, tools/build-edk2-m1.sh --spikbd-g2) the probe driver makes a LOCAL usable copy of the unmeasured v1 tables
 #                                    and writes: enable pin, SPI3. Marco's G2 scope decision; needs WATARI_M1_SPIKBD_REFCLK_HZ and WATARI_M1_SPIKBD_BUS_HZ (G1 A5).
+#    -D WATARI_M1_SPIKBD_WIN=TRUE    (with WATARI_M1_SPIKBD, tools/build-edk2-m1.sh --spikbd-win, gate G4) leave WatariSpiKbdProbeDxe OUT: only the SSDT
+#                                    driver, so that Windows' driver is the first of our code to touch the keyboard.
 #    -D WATARI_M1_SPIKBD_WORDS_ALL=TRUE  (tools/build-edk2-m1.sh --spikbd-words) the G1b probe reads the 13 whitelist words; otherwise the pin levels only.
 #    -D WATARI_FB_REPORT_BGR8=TRUE   report the 10-bit panel as 8-bit BGR (untruthful, E11/DESIGN 8.5).
 #
@@ -61,6 +63,7 @@
   DEFINE WATARI_M1_BENCH_RAMDISK = FALSE
   DEFINE WATARI_M1_USBPROBE      = FALSE
   DEFINE WATARI_M1_USBHOST       = FALSE
+  DEFINE WATARI_M1_USBHOST_SUSPHY = FALSE
   DEFINE WATARI_M1_USB           = FALSE
   DEFINE WATARI_M1_USBBOOT       = FALSE
   DEFINE WATARI_M1_USBWRITE      = FALSE
@@ -70,6 +73,7 @@
   DEFINE WATARI_M1_SPIKBD        = FALSE
   DEFINE WATARI_M1_SPIKBD_G2     = FALSE
   DEFINE WATARI_M1_SPIKBD_WORDS_ALL = FALSE
+  DEFINE WATARI_M1_SPIKBD_WIN    = FALSE
   DEFINE WATARI_M1_SPIKBD_REFCLK_HZ = 0
   DEFINE WATARI_M1_SPIKBD_BUS_HZ = 0
   DEFINE WATARI_FB_REPORT_BGR8   = FALSE
@@ -637,7 +641,15 @@
   WatariM1Pkg/Drivers/WatariUsbProbeDxe/WatariUsbProbeDxe.inf
 !endif
 !if $(WATARI_M1_USBHOST) == TRUE
+!if $(WATARI_M1_USBHOST_SUSPHY) == TRUE
+  # tools/build-edk2-m1.sh --usbhost --usbhost-susphy-trial: one extra write (GUSB2PHYCFG.SUSPHY cleared) after 10 s of the hold
+  WatariM1Pkg/Drivers/WatariDwc3HostDxe/WatariDwc3HostDxe.inf {
+    <BuildOptions>
+      *_*_*_CC_FLAGS = -DWATARI_M1_SUSPHY_TRIAL=1
+  }
+!else
   WatariM1Pkg/Drivers/WatariDwc3HostDxe/WatariDwc3HostDxe.inf
+!endif
 !endif
 !if $(WATARI_M1_USB) == TRUE || $(WATARI_M1_USBBOOT) == TRUE
   # The EDK2 USB stack: the --usbg3 test build and (U-33b, G5-FR-3) the --usbboot flavour; no other build lists these.
@@ -680,7 +692,11 @@
   }
 !endif
 !if $(WATARI_M1_SPIKBD) == TRUE
-  WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe/WatariSpiKbdSsdtDxe.inf
+  WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe/WatariSpiKbdSsdtDxe.inf {
+    <BuildOptions>
+      GCC:*_*_*_CC_FLAGS = -DWATARI_SPIKBD_REFCLK_HZ=$(WATARI_M1_SPIKBD_REFCLK_HZ) -DWATARI_SPIKBD_BUS_HZ=$(WATARI_M1_SPIKBD_BUS_HZ)
+  }
+!if $(WATARI_M1_SPIKBD_WIN) != TRUE
   WatariM1Pkg/Drivers/WatariSpiKbdProbeDxe/WatariSpiKbdProbeDxe.inf {
     <BuildOptions>
 !if $(WATARI_M1_SPIKBD_G2) == TRUE
@@ -690,4 +706,5 @@
       GCC:*_*_*_CC_FLAGS = -DWATARI_SPIKBD_WORDS_ALL=1
 !endif
   }
+!endif
 !endif

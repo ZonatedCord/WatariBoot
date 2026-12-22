@@ -25,12 +25,13 @@ TEMPLATE = os.path.join(HERE, "..", "..", "..", "AcpiTables", "WatariSpiKbdSsdt.
 
 WINS = [(0x23510C000, 0x4000), (0x23C100000, 0x4000), (0x23D1F0000, 0x4000)]
 # name, interrupts, layout   (the same table as Dump () in test_ssdt.c)
-CASES = [("poll", [], None), ("poll-layout", [], 0x2A), ("irq0", [], None), ("irq1-layout", [649], 0x2A), ("irq2", [649, 650], None)]
+CASES = [("poll", [], None), ("poll-layout", [], 0x2A), ("gsiv1-layout", [649], 0x2A), ("gsiv2", [649, 650], None)]
 
 
 def filled(irqs, layout):
     t = re.sub(r"/\*.*?\*/", "", open(TEMPLATE, encoding="utf-8").read(), count=1, flags=re.S)
     vals = {"REGMAP": "v1", "ENABLE_PIN": "195", "READY_PIN": "13",
+            "REF_CLK_HZ": "120000000", "BUS_HZ": "8000000", "ENABLE_RES": "1", "READY_RES": "2",
             "INTERRUPTS": "\n".join("        Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, , , ) { %d }" % n for n in irqs),
             "LAYOUT_PROP": '          Package () { "wsh,layout", 0x%X },' % layout if layout is not None else ""}
     for tag, (b, l) in zip(("SPI3", "AP", "NUB"), WINS):

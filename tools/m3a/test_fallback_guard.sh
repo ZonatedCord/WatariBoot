@@ -95,6 +95,25 @@ FIRM="$T/pl.fd" WATARI_NO_EDK2=0 run; [ "$RC" = 0 ] && ok "a production manifest
 FIRM="$T/sk.fd" WATARI_M1_SPIKBD_OK=1 run; [ "$RC" = 0 ] && echo "$OUTTXT" | grep -q "NOTE: --spikbd test firmware" && ok "--spikbd firmware with WATARI_M1_SPIKBD_OK=1 is bundled, with a NOTE" || { bad "--spikbd with the switch not bundled"; echo "$OUTTXT" | tail -3; }
 FIRM="$T/sg.fd" WATARI_M1_SPIKBD_OK=1 WATARI_M1_SPIKBD_G2_OK=1 run; [ "$RC" = 0 ] && echo "$OUTTXT" | grep -q "NOTE: --spikbd-g2 test firmware" && ok "--spikbd-g2 firmware with both switches is bundled, with a NOTE" || { bad "--spikbd-g2 with both switches not bundled"; echo "$OUTTXT" | tail -3; }
 
+# 3b'. watari-spi-kbd K-19: the --spikbd-win firmware (gate G4) has its own switch, refuses placeholder clocks, is never a fallback
+win() { mkfd "$T/$1.fd" "$2"; mkman "$T/$1.fd" j293 0 0 1 "" "" 0 $C; printf "$3" >> "$T/$1.fd.build.txt"; }
+win sw 40 'spikbd=0\nspikbd_g2=0\nspikbd_win=1\nspikbd_inputs=measured\n'
+FIRM="$T/sw.fd" refuse "--spikbd-win firmware without WATARI_M1_SPIKBD_WIN_OK" "is a --spikbd-win TEST build"
+FIRM="$T/sw.fd" WATARI_M1_SPIKBD_OK=1 WATARI_M1_SPIKBD_G2_OK=1 refuse "--spikbd-win firmware with only the other keyboard switches" "is a --spikbd-win TEST build"
+win swp 41 'spikbd=0\nspikbd_win=1\nspikbd_inputs=placeholder\n'
+FIRM="$T/swp.fd" WATARI_M1_SPIKBD_WIN_OK=1 refuse "--spikbd-win firmware with placeholder clocks" "spikbd_inputs='placeholder'"
+win swn 42 'spikbd=0\nspikbd_win=1\n'
+FIRM="$T/swn.fd" WATARI_M1_SPIKBD_WIN_OK=1 refuse "--spikbd-win firmware without spikbd_inputs" "spikbd_inputs=''"
+win swb 43 'spikbd=1\nspikbd_win=1\nspikbd_inputs=measured\n'
+FIRM="$T/swb.fd" WATARI_M1_SPIKBD_WIN_OK=1 WATARI_M1_SPIKBD_OK=1 refuse "spikbd_win=1 together with spikbd=1" "inconsistent"
+win swd 44 'spikbd_win=1\nspikbd_inputs=placeholder\nspikbd_inputs=measured\n'
+FIRM="$T/swd.fd" WATARI_M1_SPIKBD_WIN_OK=1 refuse "conflicting spikbd_inputs lines" "conflicting spikbd_inputs"
+mkfd "$T/fbw.fd" 45; mkman "$T/fbw.fd" j293-e4 0 0 1 e4 "" 0 $C; echo "spikbd_win=1" >> "$T/fbw.fd.build.txt"
+refuse "a --spikbd-win build as a fallback" "a --spikbd-win test build cannot be a fallback" --fallback-efi "e4=$T/fbw.fd"
+WATARI_M1_SPIKBD_WIN_OK=1 refuse "a --spikbd-win build as a fallback, with its switch" "a --spikbd-win test build cannot be a fallback" --fallback-efi "e4=$T/fbw.fd"
+FIRM="$T/sw.fd" WATARI_M1_SPIKBD_WIN_OK=1 run
+[ "$RC" = 0 ] && echo "$OUTTXT" | grep -q "NOTE: --spikbd-win test firmware" && grep -qx "spikbd_win=1" "$OUT/bundle/WATARI_M1_EFI.fd.build.txt" && ok "--spikbd-win firmware with its switch: bundled, with a NOTE, manifest keeps spikbd_win=1" || { bad "--spikbd-win not bundled"; echo "$OUTTXT" | tail -3; }
+
 # 3c. watari-usb G3: the --usbg3 test firmware needs its own switch, switches the layer to the G3 build, is never a fallback; without it
 # the chain layer of a bundle never carries the G3 marker (so watari-load.py refuses --usb dma)
 mkfd "$T/g3.fd" 11; mkman "$T/g3.fd" j293 0 0 1 "" "" 0 $C; echo "usbg3=1" >> "$T/g3.fd.build.txt"
@@ -106,6 +125,18 @@ FIRM="$T/g3.fd" WATARI_M1_USBG3_OK=1 run
 [ "$RC" = 0 ] && grep -qa "WEL2-USB-G3-TEST-BUILD" "$OUT/bundle/wel2-chain.bin" && ok "--usbg3 with the switch: bundled with the G3 test layer" || { bad "--usbg3 bundle"; echo "$OUTTXT" | tail -3; }
 WATARI_M1_USBG3_OK=1 run
 [ "$RC" = 0 ] && ! grep -qa "WEL2-USB-G3-TEST-BUILD" "$OUT/bundle/wel2-chain.bin" && ok "production firmware, even with the switch: production layer (no G3 marker)" || { bad "production bundle carries the G3 layer"; echo "$OUTTXT" | tail -3; }
+
+# SUSPHY trial: a second switch on top of the G2 one, needs usbhost=1, never a fallback
+mkfd "$T/su.fd" 21; mkman "$T/su.fd" j293 0 0 1 "" "" 0 $C; printf 'usbhost=1\nusbhost_susphy_trial=1\n' >> "$T/su.fd.build.txt"
+FIRM="$T/su.fd" refuse "susphy trial firmware without any switch" "is a --usbhost TEST build"
+FIRM="$T/su.fd" WATARI_M1_USBHOST_OK=1 refuse "susphy trial firmware with only the G2 switch" "is a --usbhost-susphy-trial TEST build"
+FIRM="$T/su.fd" WATARI_M1_USBHOST_SUSPHY_OK=1 refuse "susphy trial firmware with only the trial switch" "is a --usbhost TEST build"
+mkfd "$T/su0.fd" 22; mkman "$T/su0.fd" j293 0 0 1 "" "" 0 $C; echo "usbhost_susphy_trial=1" >> "$T/su0.fd.build.txt"
+FIRM="$T/su0.fd" WATARI_M1_USBHOST_SUSPHY_OK=1 refuse "usbhost_susphy_trial=1 without usbhost=1" "without usbhost=1"
+mkfd "$T/fbsu.fd" 23; mkman "$T/fbsu.fd" j293-e4 0 0 1 e4 "" 0 $C; echo "usbhost_susphy_trial=1" >> "$T/fbsu.fd.build.txt"
+refuse "a susphy trial build as a fallback" "a --usbhost-susphy-trial test build cannot be a fallback" --fallback-efi "e4=$T/fbsu.fd"
+FIRM="$T/su.fd" WATARI_M1_USBHOST_OK=1 WATARI_M1_USBHOST_SUSPHY_OK=1 run
+[ "$RC" = 0 ] && echo "$OUTTXT" | grep -q -- "--usbhost-susphy-trial test firmware" && grep -qx "usbhost_susphy_trial=1" "$OUT/bundle/WATARI_M1_EFI.fd.build.txt" && ok "susphy trial firmware with both switches: bundled, manifest carries the field" || { bad "susphy trial bundle"; echo "$OUTTXT" | tail -3; }
 
 # 3d. watari-usb G5 U-33: the --usbboot firmware needs its own switch, is never a fallback, and its manifest (usbboot=1) reaches the bundle
 # unchanged (U-36 reads it there); a production manifest with usbboot=0 is bundled with usbboot=0.

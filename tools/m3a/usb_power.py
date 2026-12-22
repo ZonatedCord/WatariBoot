@@ -5,7 +5,8 @@ What it does: for one USB controller (0 or 1) it reads the PMGR power-state (PS)
 layer will map (the DWC3 core, the two DART streams) and returns the mask for `wel2.usb.powered=`: bit 0 usb-drd, bit 1 dart-usb
 stream 0, bit 2 dart-usb stream 1. A block counts as powered only if EVERY gate it has reads ACTUAL == 0xf (ACTIVE).
 The gates come from the same two sources as tools/m3a/ehw2.py and that module's own constants and helpers are used, not copies:
-  1. the ADT: every die-0 clock-gate of the node, virtual PMGR devices resolved to their real ancestors (ehw2.resolve_gate over ehw2.pmgr_devices), `usb-drd<N>` and `dart-usb<N>` [verified:
+  1. the ADT: every die-0 clock-gate of the node, virtual PMGR devices resolved to their real ancestors (ehw2.resolve_node_gates over ehw2.pmgr_devices; an all-virtual
+     gate next to real ones is skipped with a WARNING, F-54), `usb-drd<N>` and `dart-usb<N>` [verified:
      docs/design/watari-usb/DESIGN-IN-THE-SMALL.md section 4];
   2. the static table of ehw2 (PS name -> PMGR window and offset, e.g. atc0_usb = PMGR1 + 0x98), used as the cross-check and as the
      fallback when the ADT has no usable gate [verified: usb-route 1.1, from the Linux PMGR dtsi, as ehw2.py cites].
@@ -64,10 +65,11 @@ class PowerError(Exception):
     pass
 
 
-def adt_gates(ehw2, adt, node, devs, say=None):
+def adt_gates(ehw2, adt, node, devs, say=None, skipped=None):
     """([(device id, name, PS register address)], reason): every real PMGR device behind the die-0 clock-gates of an ADT node, virtual
-    devices resolved to their real ancestors (ehw2.resolve_gate, the same code ehw3.py uses). ([], reason) if any gate cannot be
-    resolved: the caller then relies on the static table alone, which is always read."""
+    devices resolved to their real ancestors (ehw2.resolve_node_gates, the same code ehw3.py uses). ([], reason) if any gate cannot be
+    resolved: the caller then relies on the static table alone, which is always read. `skipped` as in ehw2.resolve_node_gates (F-54);
+    without it an all-virtual gate is a refusal."""
     try:
         cg = adt[node]._properties.get("clock-gates")
         if cg is None:
@@ -75,15 +77,8 @@ def adt_gates(ehw2, adt, node, devs, say=None):
         cg = list(cg) if hasattr(cg, "__len__") else [cg]
         if not cg:
             return [], "clock-gates empty"
-        out = []
-        for g in cg:
-            g = int(g)
-            if (g >> 28) != 0:
-                return [], "clock-gate 0x%x is not on die 0" % g
-            res, why = ehw2.resolve_gate(devs, g & 0xffff, out)
-            if res is None:
-                return [], why
-        return out, ""
+        out, why = ehw2.resolve_node_gates(devs, cg, skipped)
+        return (out, "") if out is not None else ([], why)
     except Exception as e:
         return [], "%s %s" % (type(e).__name__, e)
 
@@ -102,7 +97,7 @@ def check(target, ctl, say, ehw2=None):
         except Exception as e:                      # a malformed ADT is not a reason to guess: fall back to the static table only
             say("  (ADT PMGR table not used: %s %s)" % (type(e).__name__, e))
             devs = {}
-    mask, rows = 0, []
+    mask, rows, warned = 0, [], set()
     for bit in (BIT_DWC3, BIT_DART0, BIT_DART1):
         name = BLOCK_NAMES[bit]
         gates = []                                   # (label, address)
@@ -111,7 +106,12 @@ def check(target, ctl, say, ehw2=None):
         gates.append(("static %s" % sname, ps_addr(ehw2, sname)))
         node = "/arm-io/usb-drd%d" % ctl if bit == BIT_DWC3 else "/arm-io/dart-usb%d" % ctl
         if adt is not None and devs:
-            found, wwhy = adt_gates(ehw2, adt, node, devs)
+            skipped = []
+            found, wwhy = adt_gates(ehw2, adt, node, devs, skipped=skipped)
+            for w in skipped:
+                if (node, w) not in warned:          # both DART bits visit the same node
+                    warned.add((node, w))
+                    say("  WARNING: %s %s" % (node, w))
             for gid, gname, a in found:
                 if a == gates[0][1]:
                     if " = ADT " not in gates[0][0]:

@@ -96,7 +96,7 @@ Gates G0, G1, G1b, G2, G3, G4, G5 (nothing below the line of a gate may start be
 | G4 | the SSDT with the xHCI in Windows; boot Windows with the stick attached; no write by Windows to the stick in the first run (read-only media) | G3 PASS | amended by G5: the `--usbboot` firmware (USB stack with the disk guard, then the SSDT: no SSDT without approval, [G5-PRD](G5-PRD.md) FR-5), a tagged disposable stick, and the release call of ADR bringup-location |
 | G5 | Windows writing to a USB disk (the install target): designed in [G5-PRD](G5-PRD.md), split into G5a-G5d; not approved | G4 PASS | [G5-PRD](G5-PRD.md) section 8 |
 
-Never, at any gate: the "Arthur Fonzarelli" disk on the M1; I2C writes; PMGR writes; reading an unpowered block.
+Never, at any gate: the "Arthur Fonzarelli" disk on the M1; I2C writes; PMGR writes; reading an unpowered block. One narrow exception, decided by Marco on 2026-12-22 ([ADR usb-port-reads](../../adr/draft-usb-port-reads.md)): the host tool `tools/m3a/usbport.py` may read a closed list of USB2 PHY, pipehandler and CD3217 status registers; an I2C read writes the I2C controller and sends the register address. CD3217 data and command writes, PHY writes and power changes stay forbidden, and each run needs Marco's yes that day.
 
 ## 9. Risks (summary; full table in RISKS.md)
 R-1 bypass truncates or faults (route (a) dead) · R-2 DART locked (routes (a) and (b) both dead for that controller) · R-3 the DWC3 bus is 32 bit · R-4 coherency wrong, silent corruption · R-5 USB2 host needs PHY or PD writes that this plan excludes · R-6 a wrong USB-C step resets the SoC · R-7 USBXHCI rejects the DWC3 core · R-8 the layer's 32 MB carve-out is reachable by controller DMA.
