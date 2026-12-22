@@ -13,14 +13,16 @@
  *   @@INTERRUPTS@@   zero, one or two lines  Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, , , ) { <vINTID> }   (watari,gsiv)
  *   @@REGMAP@@       watari,regmap, "v1"
  *   @@ENABLE_PIN@@, @@READY_PIN@@   watari,pins
+ *   "wsh,mode"       always "poll" (the builder refuses every other mode)
+ *   @@REF_CLK_HZ@@, @@BUS_HZ@@   build inputs WATARI_M1_SPIKBD_REFCLK_HZ / _BUS_HZ (not in the node; no default)
+ *   @@ENABLE_RES@@, @@READY_RES@@   window role of each pin (watari,pins' controllers): 1 pinctrl_ap, 2 pinctrl_nub
  *   @@LAYOUT_PROP@@  empty, or the line  Package () { "wsh,layout", <watari,layout> },  (the property is left out when the loader passed no layout)
  *
- * The device exists only when the node's mode lets the OS write the windows (poll, irq); WatariSpiKbdSsdtDxe installs nothing for probe.
+ * The device exists only when the node's mode is poll; WatariSpiKbdSsdtDxe installs nothing for probe or irq.
  * Deliberately absent (no DMA, no power management in this design: ADR spi-kbd-pio-no-dma): _DMA, _CCA, _PRW, _PS0.._PS3, _PSC, _PR0.._PR3, _DSM.
  * _HID is the development placeholder WBHI0001 (DESIGN-STATUS Q-6: a registered ID only if the project is distributed). The resources are in
- * the fixed order spi3, pinctrl_ap, pinctrl_nub, so the resource index in the Windows driver is the window role. The pin controller of each pin
- * is NOT in _DSD (the design lists four properties only); the driver relies on the order above and the layer's role table [hypothesis H-5: if G1
- * swaps the roles, a property naming the window of each pin becomes necessary].
+ * the fixed order spi3, pinctrl_ap, pinctrl_nub, so the resource index in the Windows driver is the window role: wsh,enable-res and wsh,ready-res
+ * carry it for each pin [hypothesis H-5: the roles may swap at G1; the table then follows the node].
  *
  * SPDX-License-Identifier: BSD-2-Clause-Patent
  */
@@ -59,6 +61,11 @@ DefinitionBlock ("WatariSpiKbd.aml", "SSDT", 2, "WATARI", "WTRISKBD", 1)
           Package () { "wsh,regmap", "@@REGMAP@@" },
           Package () { "wsh,enable-pin", @@ENABLE_PIN@@ },
           Package () { "wsh,ready-pin", @@READY_PIN@@ },
+          Package () { "wsh,mode", "poll" },
+          Package () { "wsh,ref-clk-hz", @@REF_CLK_HZ@@ },
+          Package () { "wsh,bus-hz", @@BUS_HZ@@ },
+          Package () { "wsh,enable-res", @@ENABLE_RES@@ },
+          Package () { "wsh,ready-res", @@READY_RES@@ },
 @@LAYOUT_PROP@@
         }
       })

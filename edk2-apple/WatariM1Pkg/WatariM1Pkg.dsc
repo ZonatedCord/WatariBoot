@@ -32,7 +32,7 @@
 #                                    add WatariUsbWriteTest; the boot manager runs it after the disk approval and HALTS, no OS is ever
 #                                    booted. It writes, only inside WATARI-SCRATCH. WATARI_M1_USBWRITE_MIB (1024) sizes it; the seed is chosen at run time.
 #    -D WATARI_M1_SPIKBD=TRUE        watari-spi-kbd K-7 (TEST BUILD ONLY, tools/build-edk2-m1.sh --spikbd; not together with WATARI_M1_USBPROBE / WATARI_M1_USBHOST): add
-#                                    WatariSpiKbdSsdtDxe, which installs the internal keyboard's SSDT when the /watari-spi-kbd node says poll or irq, and
+#                                    WatariSpiKbdSsdtDxe, which installs the internal keyboard's SSDT when the /watari-spi-kbd node says poll (needs WATARI_M1_SPIKBD_REFCLK_HZ / _BUS_HZ), and
 #                                    WatariSpiKbdProbeDxe (G1b read-only probe; with the G2 define also reset + discovery + key echo). Never in production yet.
 #    -D WATARI_M1_SPIKBD_G2=TRUE     (with WATARI_M1_SPIKBD, tools/build-edk2-m1.sh --spikbd-g2) the probe driver makes a LOCAL usable copy of the unmeasured v1 tables
 #                                    and writes: enable pin, SPI3. Marco's G2 scope decision; needs WATARI_M1_SPIKBD_REFCLK_HZ and WATARI_M1_SPIKBD_BUS_HZ (G1 A5).
@@ -680,7 +680,10 @@
   }
 !endif
 !if $(WATARI_M1_SPIKBD) == TRUE
-  WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe/WatariSpiKbdSsdtDxe.inf
+  WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe/WatariSpiKbdSsdtDxe.inf {
+    <BuildOptions>
+      GCC:*_*_*_CC_FLAGS = -DWATARI_SPIKBD_REFCLK_HZ=$(WATARI_M1_SPIKBD_REFCLK_HZ) -DWATARI_SPIKBD_BUS_HZ=$(WATARI_M1_SPIKBD_BUS_HZ)
+  }
   WatariM1Pkg/Drivers/WatariSpiKbdProbeDxe/WatariSpiKbdProbeDxe.inf {
     <BuildOptions>
 !if $(WATARI_M1_SPIKBD_G2) == TRUE
