@@ -346,6 +346,6 @@ With `wel2.usb.dmatype=noncoherent`: `ASSERT [XhciDxe] XhciSched.c: Xhc->MemPool
 
 ## F-51 · usbboot firmware: BDS started a USB disk before the disk guard decided (2026-12-22; renumber at merge if the number is taken)
 First boot ever of the `--usbboot` test firmware (QEMU, bench B, task U-39; issue 116). BdsDxe's default `PlatformRecovery####` option starts `\EFI\BOOT\BOOTAA64.EFI` from any file system before it calls `PlatformBootManagerUnableToBoot()`, where the boot-source policy lived. The guard never decided, the SSDT was not installed, and the USB disk won over a RAM disk [verified: `$WATARI_DATA/run-g5-u39/g5-boot-20261222T003913Z`, `g5-ramdisk-20261222T004008Z`].
-- **Fix:** the usbboot flavour runs the policy at the end of `PlatformBootManagerAfterConsole()`, before any load option is processed; it never returns to BdsDxe.
+- **Fixed** (7de1817): the usbboot flavour runs the policy at the end of `PlatformBootManagerAfterConsole()`, before any load option is processed; it never returns to BdsDxe.
 - Only this test flavour is concerned; it never ran on hardware.
 - **Lesson:** the host tests of the policy were all green; they could not see that BDS never asked it. A boot policy needs a boot test.
