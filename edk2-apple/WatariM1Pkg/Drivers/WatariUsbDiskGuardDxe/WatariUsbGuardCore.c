@@ -236,6 +236,27 @@ void WgcGuardUnitP (WGC_GUARD *G, WDC_U64 Key, const WDC_U8 *KeyPath, WDC_U32 Ke
   D->UnitCount++;
 }
 
+void WgcGuardUnitLun (WGC_GUARD *G, WDC_U64 Key, const WDC_U8 *KeyPath, WDC_U32 KeyPathLen, WDC_U32 Lun, WATARI_DISK_VERDICT Verdict, const WGC_IDENT *Ident)
+{
+  WGC_DEV  *D   = Find (G, Key);
+  WDC_U32  Bit  = 1u << (Lun & 31);
+
+  /* The same logical unit reported again with the same answer (UEFI starts a driver again after it declined a disk) is one unit,
+     not two. Only before the decision, only for the same path bytes; anything that differs is counted as before (refusal). */
+  if (D != 0 && G->State == WgcCollecting && Lun < 32 && (D->LunMask & Bit) != 0 && D->UnitCount != 0 &&
+      KeyPathLen <= WGC_PATH_MAX && KeyPath != 0 && D->KeyPathLen == KeyPathLen && Same (D->KeyPath, KeyPath, KeyPathLen) &&
+      ((Verdict != DiskApproved && D->UnitVerdict != DiskApproved) ||
+       (Verdict == DiskApproved && D->UnitVerdict == DiskApproved && WgcIdentEqual (&D->UnitIdent, Ident)))) {
+    return;
+  }
+
+  WgcGuardUnitP (G, Key, KeyPath, KeyPathLen, Verdict, Ident);
+  D = Find (G, Key);
+  if (D != 0 && Lun < 32) {
+    D->LunMask |= Bit;
+  }
+}
+
 void WgcGuardPrune (WGC_GUARD *G, const WDC_U64 *Keys, WDC_U32 N)
 {
   WDC_U32  I, K;

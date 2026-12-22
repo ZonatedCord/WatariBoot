@@ -15,6 +15,8 @@
 
 Bench B needs a check first: whether a QEMU USB device can be attached to the modelled controller's bus and whether patch 0011's synthetic `PORTSC` overlay must be switched off for it [hypothesis].
 
+Bench B is run by `tools/m1bench/run-usb-g5.sh` (U-39; cases and limits in its header). What the runs settled: a QEMU `usb-storage` disk attaches to the modelled controller without any `PORTSC` overlay [verified: bench U-39]. The model has one root port, so the two-disk case goes through a `usb-hub` and a two-LUN case covers two units on one device [verified: `watari_m1_dwc3.c` sets p2 = p3 = 1]. The bench DART starts already in bypass, so the set-bypass write is not exercised by these cases (run-usb-g3.sh `g3-setbypass` does that) [verified: bench U-39]. The `g5-toolate` case (the approved disk swapped for another after the decision) does not prove that the boot-option filter would reject the second disk: no boot option is ever built for it there [verified: bench U-39].
+
 ## 2. Per module
 | Module | First test (TDD) | Then | Edge cases |
 |---|---|---|---|

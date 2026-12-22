@@ -463,6 +463,36 @@ WbsChooseSource (
   mWbsSource = D.Source;
 }
 
+/**
+  Connect the drivers of the chosen source only (U-39): a disk that enumerated while Decide () was waiting for the bus is
+  approved but may not be fully connected. Only handles that WbsAllows () are touched, so no other device is started again
+  and nothing is reported to the disk guard by this call.
+**/
+STATIC
+VOID
+WbsConnectSource (
+  VOID
+  )
+{
+  EFI_STATUS  Status;
+  EFI_HANDLE  *Handles;
+  UINTN       NoHandles;
+  UINTN       Idx;
+
+  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiDevicePathProtocolGuid, NULL, &NoHandles, &Handles);
+  if (EFI_ERROR (Status)) {
+    return;
+  }
+
+  for (Idx = 0; Idx < NoHandles; Idx++) {
+    if (WbsAllows (DevicePathFromHandle (Handles[Idx]))) {
+      gBS->ConnectController (Handles[Idx], NULL, NULL, TRUE);
+    }
+  }
+
+  FreePool (Handles);
+}
+
 #endif // WATARI_M1_USBBOOT
 
 /**
@@ -602,6 +632,16 @@ PlatformBootManagerAfterConsole (
   // is ever waited for.
   //
   RegisterFvBootOption (&gUefiShellFileGuid, L"UEFI Shell", 0);
+#ifdef WATARI_M1_USBBOOT
+  //
+  // U-39: the boot-source policy must run BEFORE BdsDxe processes any load option. BdsDxe starts \EFI\BOOT\BOOTAA64.EFI
+  // from any file system (PlatformRecovery####, and the same default path when recovery is off) before it calls
+  // PlatformBootManagerUnableToBoot(), which would bypass the disk guard and the RAM-disk priority [verified: bench B U-39;
+  // MdeModulePkg/Universal/BdsDxe/BdsEntry.c]. This call never returns: it boots the chosen source or halts.
+  //
+  PlatformBootManagerUnableToBoot ();
+  CpuDeadLoop ();
+#endif
 }
 
 VOID
@@ -642,10 +682,11 @@ PlatformBootManagerUnableToBoot (
   }
 
 #endif
-  EfiBootManagerRefreshAllBootOption ();
 #ifdef WATARI_M1_USBBOOT
-  WbsChooseSource ();   // halts when there is nothing to boot from
+  WbsChooseSource ();    // halts when there is nothing to boot from; waits for the USB bus to settle
+  WbsConnectSource ();   // the boot options below must include a disk that appeared during that wait (U-39)
 #endif
+  EfiBootManagerRefreshAllBootOption ();
 
   //
   // Variables are RAM-backed here, so the boot options are re-created at every boot: whatever

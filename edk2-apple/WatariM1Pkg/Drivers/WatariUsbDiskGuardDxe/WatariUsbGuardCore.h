@@ -78,6 +78,7 @@ typedef struct {
   WDC_U32              UnitCount;
   WATARI_DISK_VERDICT  UnitVerdict;  /* of the first unit */
   WGC_IDENT            UnitIdent;
+  WDC_U32              LunMask;      /* logical units already reported through WgcGuardUnitLun */
 } WGC_DEV;
 
 typedef struct {
@@ -100,6 +101,10 @@ void WgcGuardInterfaceP (WGC_GUARD *G, WDC_U64 Key, const WDC_U8 *KeyPath, WDC_U
    that appears after the decision revokes the approval. Ident is read only when Verdict is DiskApproved. */
 void WgcGuardUnit (WGC_GUARD *G, WDC_U64 Key, WATARI_DISK_VERDICT Verdict, const WGC_IDENT *Ident);
 void WgcGuardUnitP (WGC_GUARD *G, WDC_U64 Key, const WDC_U8 *KeyPath, WDC_U32 KeyPathLen, WATARI_DISK_VERDICT Verdict, const WGC_IDENT *Ident);
+
+/* WgcGuardUnitP for a caller that knows the LUN: before the decision, the same LUN reported again with the same answer is not a second
+   unit (the driver is started again for a disk it declined). */
+void WgcGuardUnitLun (WGC_GUARD *G, WDC_U64 Key, const WDC_U8 *KeyPath, WDC_U32 KeyPathLen, WDC_U32 Lun, WATARI_DISK_VERDICT Verdict, const WGC_IDENT *Ident);
 
 /* The caller scanned the bus: only the Keys[0..N-1] are present. A device that is gone is removed; after the decision that revokes. */
 void WgcGuardPrune (WGC_GUARD *G, const WDC_U64 *Keys, WDC_U32 N);
