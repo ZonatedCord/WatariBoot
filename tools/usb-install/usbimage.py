@@ -7,6 +7,8 @@
       boot a throw-away overlay of IMG as the only disk; screendumps and a meta file go to
       $WATARI_DATA/run-u30/NAME-<UTC>/. --dev uas: the firmware has no UAS driver, so it boots from
       usb-storage and the device is swapped for usb-uas when the firmware halts the xHCI at ExitBootServices (bench only).
+      Exit 1 if QEMU ended by itself without a clean guest power off ("aborted"); reaching --minutes is a normal end (exit 0),
+      meta.txt says which.
 One QEMU at a time; only the process started here is ever stopped.
 """
 import argparse
@@ -421,6 +423,7 @@ def boot(a):
             f.write("case=%s\ncommand=%s\nimage=%s\n%s\nduration_s=%d\nresult=%s\nmode_at_end=%s\n%s\n" % (
                 a.case, " ".join(q.cmd), image, sha, time.time() - start, result, mode, "\n".join(notes)))
     print(result, int(time.time() - start), "s", run)
+    return 1 if result.startswith("aborted") else 0  # the time limit is a normal end of a bench boot: exit 0
 
 
 def main(argv):
@@ -442,7 +445,7 @@ def main(argv):
     c.add_argument("--uas-data", action="store_true", help="attach a second, empty disk on usb-uas")
     a = p.parse_args(argv)
     signal.signal(signal.SIGTERM, _terminate)
-    (build if a.op == "build" else boot)(a)
+    sys.exit((build if a.op == "build" else boot)(a))
 
 
 if __name__ == "__main__":

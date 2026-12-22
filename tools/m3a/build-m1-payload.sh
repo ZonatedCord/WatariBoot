@@ -145,6 +145,14 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
             LAYER_G3=" -DWEL2_USB_G3_TEST=1"
             echo "  NOTE: --usbg3 test firmware (gate G3: DART bypass, xHCI Run/Stop, reads the stick, no write command); the chain layer is the G3 test build"
         fi
+        # watari-usb: mval takes the first line, so two different values of the USB fields are refused here. A --usbboot manifest must
+        # say usbwrite=0 or usbwrite=1 exactly once: a write-test build with that line removed must not pass as a read-only one.
+        for k in usbboot usbwrite; do
+            [ "$(sed -n "s/^$k=//p" "$MANIFEST" | sort -u | awk 'END { print NR }')" -le 1 ] || die "firmware manifest has conflicting $k= lines ($MANIFEST)"
+        done
+        if [ "$(mval usbboot)" = 1 ]; then
+            [ "$(grep -c '^usbwrite=' "$MANIFEST")" = 1 ] && grep -qx 'usbwrite=[01]' "$MANIFEST" || die "firmware manifest says usbboot=1 and must have exactly one usbwrite=0 or usbwrite=1 line ($MANIFEST): rebuild with tools/build-edk2-m1.sh --usbboot"
+        fi
         # watari-usb G5 U-33: a --usbboot build (the disk guard and the guarded mass-storage driver) is a TEST firmware: only for the G5 gate, only on purpose.
         # Its manifest (usbboot=1) is copied into the bundle as WATARI_M1_EFI.fd.build.txt; the loader reads that field (U-36: --gate G5 needs usbboot=1).
         # An old manifest without the field counts as usbboot=0.
@@ -159,7 +167,7 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
             echo "  NOTE: --usbboot test firmware (gate G5: USB disk guard + guarded mass storage; manifest usbboot=1); the chain layer is the G3 test build"
         fi
         # watari-usb G5 U-38: a --usbwrite build (WatariUsbWriteTest) WRITES to the scratch partition of the approved disk. It needs its
-        # own second switch and only exists together with usbboot=1. An old manifest without the field counts as usbwrite=0.
+        # own second switch and only exists together with usbboot=1. With usbboot=1 the field is required (above).
         if [ "$(mval usbwrite)" = 1 ]; then
             [ "${WATARI_M1_USBWRITE_OK:-0}" = 1 ] || die "firmware is a --usbwrite TEST build ($MANIFEST): it WRITES to the USB disk (gate G5a only, Marco's go); set WATARI_M1_USBWRITE_OK=1 to bundle it on purpose"
             [ "$(mval usbboot)" = 1 ] || die "firmware manifest says usbwrite=1 without usbboot=1 ($MANIFEST): inconsistent"
