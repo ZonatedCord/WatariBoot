@@ -293,6 +293,34 @@ static void t_shapes (const char *Dir)
   CHECK (TryWrite (&R, 100) == WgcWriteProtected && R.Dev.Writes == 0);
   Free (&R);
 
+  /* U-39: a declined LUN reported again is one unit; a second LUN, or another answer for the same LUN, is not */
+  {
+    static const WDC_U8  P[4] = { 1, 2, 3, 4 };
+
+    RigOpen (&R, Dir, "good.img");
+    WgcGuardInterfaceP (&R.G, 1, P, 4, 0, WgcIfMass);
+    WgcGuardUnitLun (&R.G, 1, P, 4, 0, DiskUnreadable, 0);
+    WgcGuardUnitLun (&R.G, 1, P, 4, 0, DiskUnreadable, 0);
+    CHECK (WgcGuardDecide (&R.G, 1) == WgcRefused && R.G.Reason == WgcrUnitVerdict);
+    Free (&R);
+
+    RigOpen (&R, Dir, "good.img");
+    WgcGuardInterfaceP (&R.G, 1, P, 4, 0, WgcIfMass);
+    WgcGuardUnitLun (&R.G, 1, P, 4, 0, DiskUnreadable, 0);
+    WgcGuardUnitLun (&R.G, 1, P, 4, 1, DiskUnreadable, 0);
+    CHECK (WgcGuardDecide (&R.G, 1) == WgcRefused && R.G.Reason == WgcrTooManyUnits);
+    Free (&R);
+
+    RigOpen (&R, Dir, "good.img");
+    WgcGuardInterfaceP (&R.G, 1, P, 4, 0, WgcIfMass);
+    Report (&R, 2);   /* only to fill R.Unit.Ident; key 2 is pruned below */
+    { const WDC_U64 K = 1; WgcGuardPrune (&R.G, &K, 1); }
+    WgcGuardUnitLun (&R.G, 1, P, 4, 0, DiskUnreadable, 0);
+    WgcGuardUnitLun (&R.G, 1, P, 4, 0, DiskApproved, &R.Unit.Ident);
+    CHECK (WgcGuardDecide (&R.G, 1) == WgcRefused && R.G.Reason == WgcrTooManyUnits);
+    Free (&R);
+  }
+
   RigOpen (&R, Dir, "good.img");
   Report (&R, 1);
   WgcGuardInterface (&R.G, 1, 1, WgcIfMass);

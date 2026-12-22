@@ -193,7 +193,9 @@ ReportUnit (
   UINT64   Key;
   UINT8    Bytes[WATARI_USB_DISK_PATH_MAX];
   UINT32   BytesLen;
+  UINT32   Lun = 0;
   EFI_TPL  Tpl;
+  EFI_DEVICE_PATH_PROTOCOL  *Node;
 
   Tpl = gBS->RaiseTPL (TPL_CALLBACK);   // serialize with the timer scan and Decide
   if (UnitPath == NULL || DeviceKey (UnitPath, &Key, Bytes, &BytesLen) < 0) {
@@ -202,7 +204,16 @@ ReportUnit (
     return EFI_INVALID_PARAMETER;
   }
 
-  WgcGuardUnitP (&mGuard, Key, Bytes, BytesLen, Approved ? DiskApproved : DiskUnreadable, Approved ? (CONST WGC_IDENT *)Ident : NULL);
+  for (Node = UnitPath; !IsDevicePathEnd (Node); Node = NextDevicePathNode (Node)) {   // DeviceKey checked the node lengths up to here
+    if ((DevicePathType (Node) == MESSAGING_DEVICE_PATH) && (DevicePathSubType (Node) == MSG_DEVICE_LOGICAL_UNIT_DP) &&
+        (DevicePathNodeLength (Node) == sizeof (DEVICE_LOGICAL_UNIT_DEVICE_PATH)))
+    {
+      Lun = ((DEVICE_LOGICAL_UNIT_DEVICE_PATH *)Node)->Lun;
+      break;
+    }
+  }
+
+  WgcGuardUnitLun (&mGuard, Key, Bytes, BytesLen, Lun, Approved ? DiskApproved : DiskUnreadable, Approved ? (CONST WGC_IDENT *)Ident : NULL);
   gBS->RestoreTPL (Tpl);
   return EFI_SUCCESS;
 }
