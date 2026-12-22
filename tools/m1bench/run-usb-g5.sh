@@ -18,7 +18,7 @@
 #                    byte-identical, no SSDT. g5-twodisks goes through a usb-hub (the DWC3 model has ONE root port, so the hub is counted
 #                    as a device too); g5-twoluns is one usb-bot device with two approvable units
 #     g5-refuse-gate wel2.usb=off: no xHCI registered, controller untouched, SCSI trace empty, halt
-#   U-38 write cases (gate G5a; firmware --usbboot --usbwrite, default WATARI_M1_EFI-usbboot-usbwrite-u38.fd; `all-write` runs them):
+#   U-38 write cases (gate G5a; firmware --usbboot --usbwrite, default WATARI_M1_EFI-usbboot-usbwrite-u38b.fd; `all-write` runs them):
 #     g5-write-coherent, g5-write-noncoherent   the firmware writes the seeded pattern and halts; PASS only if verify-write-test.py
 #                    reads it in the backing file, everything outside the written region is byte-identical, every WRITE of the SCSI
 #                    trace falls inside the region (which they cover exactly once) and no OS or stand-in ran
@@ -78,7 +78,7 @@ run_qemu() {
     [ -x "$QEMU" ] || { echo "SKIP: no G2 QEMU build at $QEMU (see run-usb-g2.sh)"; exit 77; }
     "$QEMU" -M virt,help 2>&1 | grep -q 'wm1-usb=' || { echo "SKIP: $QEMU has no wm1-usb option"; exit 77; }
     [ -d "$WATARI_DATA" ] || { echo "ERROR: $WATARI_DATA not found" >&2; exit 2; }
-    GUESTBIN="${FD:-$WATARI_DATA/build-m1/WATARI_M1_EFI-usbboot$([ -n "$IS_WRITE" ] && echo -usbwrite-u38 || echo -u39b).fd}"
+    GUESTBIN="${FD:-$WATARI_DATA/build-m1/WATARI_M1_EFI-usbboot$([ -n "$IS_WRITE" ] && echo -usbwrite-u38b || echo -u39b).fd}"
     [ -f "$GUESTBIN" ] || { echo "ERROR: $GUESTBIN missing (see the header)" >&2; exit 2; }
     pgrep qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time)" >&2; exit 2; }
     RUNS="${WM1_RUNS:-$WATARI_DATA/run-g5-$([ -n "$IS_WRITE" ] && echo u38 || echo u39)}"
