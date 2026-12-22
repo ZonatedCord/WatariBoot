@@ -139,6 +139,13 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
             [ "${WATARI_M1_USBHOST_OK:-0}" = 1 ] || die "firmware is a --usbhost TEST build ($MANIFEST): it is for gate G2 only; set WATARI_M1_USBHOST_OK=1 to bundle it on purpose"
             echo "  NOTE: --usbhost test firmware (gate G2: resets the DWC3, reads the xHCI, never writes USBCMD)"
         fi
+        # SUSPHY trial: a --usbhost build with ONE extra write (GUSB2PHYCFG.SUSPHY cleared). Its own second switch, only with usbhost=1.
+        [ "$(sed -n 's/^usbhost_susphy_trial=//p' "$MANIFEST" | sort -u | awk 'END { print NR }')" -le 1 ] || die "firmware manifest has conflicting usbhost_susphy_trial= lines ($MANIFEST)"
+        if [ "$(mval usbhost_susphy_trial)" = 1 ]; then
+            [ "${WATARI_M1_USBHOST_SUSPHY_OK:-0}" = 1 ] || die "firmware is a --usbhost-susphy-trial TEST build ($MANIFEST): it makes one more write than G2 (GUSB2PHYCFG.SUSPHY cleared), Marco's go; set WATARI_M1_USBHOST_SUSPHY_OK=1 to bundle it on purpose"
+            [ "$(mval usbhost)" = 1 ] || die "firmware manifest says usbhost_susphy_trial=1 without usbhost=1 ($MANIFEST): inconsistent"
+            echo "  NOTE: !!! --usbhost-susphy-trial test firmware: after plain G2 only; clears GUSB2PHYCFG.SUSPHY after 10 s of the hold !!!"
+        fi
         # watari-usb G3: a --usbg3 build (XhciDxe + WatariUsbRoReadDxe: DART bypass, the controller RUNS, DMA) is a TEST firmware: only on the
         # G3 day, only on purpose; it also switches the chain layer of this bundle to the G3 test build.
         if [ "$(mval usbg3)" = 1 ]; then
@@ -208,6 +215,7 @@ if [ "${#FALLBACKS[@]}" -gt 0 ]; then
         [ "$(fval bench)" = 0 ] || die "--fallback-efi $fbn: firmware is a --bench build ($fbm)"
         [ "$(fval ramdisk_standin)" = 0 ] || die "--fallback-efi $fbn: firmware is a --ramdisk bench build ($fbm)"
         [ "$(fval usbprobe)" != 1 ] || die "--fallback-efi $fbn: a --usbprobe test build cannot be a fallback ($fbm)"
+        [ "$(fval usbhost_susphy_trial)" != 1 ] || die "--fallback-efi $fbn: a --usbhost-susphy-trial test build cannot be a fallback ($fbm)"
         [ "$(fval usbhost)" != 1 ] || die "--fallback-efi $fbn: a --usbhost test build cannot be a fallback ($fbm)"
         [ "$(fval usbg3)" != 1 ] || die "--fallback-efi $fbn: a --usbg3 test build cannot be a fallback ($fbm)"
         [ "$(fval usbwrite)" != 1 ] || die "--fallback-efi $fbn: a --usbwrite test build cannot be a fallback ($fbm)"

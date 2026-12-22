@@ -748,6 +748,109 @@ static void t_protocols(void)
 	CHECK(r.Ok == 1 && whas("port1 usb? "));
 }
 
+/* ---- the SUSPHY trial (opt-in build only): one extra write, GUSB2PHYCFG bit 6 cleared, after phase 1 ---- */
+static WUH_TRIAL T;
+
+static void trial_start(WUH_CFG *c, WUH_RESULT *r)
+{
+	start_ports(EMPTY, EMPTY, c, r);
+	WutInit(r, &W, &T);
+}
+
+/* read, then step, as the driver does once a second */
+static int tick(WUH_CFG *c, WUH_RESULT *r, int sec, uint32_t ms)
+{
+	WuwSample(c, &IO, r, &W, ms);
+	return WutStep(c, &IO, r, &W, &T, sec, ms);
+}
+
+/* writes made after log position `from` */
+static unsigned writes_from(unsigned from, uint64_t *addr, uint32_t *val)
+{
+	unsigned n = 0;
+
+	for (unsigned i = from; i < NLOG; i++) if (LOG[i].w) { n++; *addr = LOG[i].a; *val = LOG[i].v; }
+	return n;
+}
+
+static void t_trial_clear(void)
+{
+	WUH_CFG c; WUH_RESULT r; unsigned from, lines; uint64_t a = 0; uint32_t v = 0;
+
+	printf("  trial: one write after phase 1, bit 6 only\n");
+	trial_start(&c, &r);
+	lines = W.NumLines;
+	CHECK(strcmp(W.Lines[W.NumLines - 1], "USB: dwc3 host ok") == 0);
+	CHECK(whas("USB: susphy trial: phase 1, SUSPHY still set, no extra write yet"));
+	from = NLOG;
+	tick(&c, &r, -1, 500);
+	for (int sec = 0; sec < WUT_CLEAR_SECOND; sec++) tick(&c, &r, sec, 1000 + 1000 * sec);
+	CHECK(writes_from(from, &a, &v) == 0 && T.State == WUT_WAIT);
+	CHECK(tick(&c, &r, WUT_CLEAR_SECOND, 11000) == 1);
+	CHECK(writes_from(from, &a, &v) == 1 && a == BASE + WUH_DWC3_GUSB2PHYCFG && v == 0x00000100u);
+	CHECK(T.State == WUT_CLEARED && T.Old == 0x140u && T.New == 0x100u && r.BadWrites == 0);
+	CHECK(whas("USB: susphy trial: U2 00000140 -> 00000100, cleared at 11000ms"));
+	CHECK(whas("USB: susphy trial: PP at-clear=11 now=11 ccs@none"));
+	for (int sec = WUT_CLEAR_SECOND + 1; sec < 26; sec++) CHECK(tick(&c, &r, sec, 1000 + 1000 * sec) == 0);
+	CHECK(writes_from(from, &a, &v) == 1 && W.NumLines == lines);
+	check_no_xhci_write();
+	wcheck_lines();
+	/* a device that appears in phase 2 */
+	REG[P2] = HS_IN;
+	CHECK(tick(&c, &r, 26, 27000) == 1);
+	CHECK(whas("ccs@27000ms") && whas("port2 usb? first=000002a0 latest=000202e1 change@27000ms"));
+}
+
+static void t_trial_skip(void)
+{
+	WUH_CFG c; WUH_RESULT r; unsigned from; uint64_t a; uint32_t v;
+
+	printf("  trial: CCS seen in phase 1 (even if gone): no write\n");
+	trial_start(&c, &r);
+	from = NLOG;
+	REG[P1] = HS_IN;
+	CHECK(tick(&c, &r, 2, 3000) == 1);
+	REG[P1] = EMPTY;
+	tick(&c, &r, 3, 4000);
+	CHECK(tick(&c, &r, WUT_CLEAR_SECOND, 11000) == 1);
+	tick(&c, &r, WUT_CLEAR_SECOND + 1, 12000);
+	CHECK(writes_from(from, &a, &v) == 0 && T.State == WUT_SKIPPED);
+	CHECK(whas("USB: susphy trial: skipped, CCS seen in phase 1, no write"));
+	CHECK(whas("ccs@3000ms"));
+	wcheck_lines();
+}
+
+static void t_trial_bad(void)
+{
+	WUH_CFG c; WUH_RESULT r; unsigned from; uint64_t a = 0; uint32_t v = 0;
+
+	printf("  trial: read-back mismatch, all-ones, failed init\n");
+	trial_start(&c, &r);
+	STICKY[WUH_DWC3_GUSB2PHYCFG / 4] = WUH_SUSPHY_U2;
+	from = NLOG;
+	tick(&c, &r, WUT_CLEAR_SECOND, 11000);
+	tick(&c, &r, WUT_CLEAR_SECOND + 1, 12000);
+	CHECK(writes_from(from, &a, &v) == 1 && T.State == WUT_MISMATCH);
+	CHECK(whas("USB: susphy trial: U2 00000140 -> 00000140, READ-BACK MISMATCH at 11000ms"));
+	wcheck_lines();
+
+	trial_start(&c, &r);
+	REG[WUH_DWC3_GUSB2PHYCFG / 4] = 0xffffffffu;
+	from = NLOG;
+	tick(&c, &r, WUT_CLEAR_SECOND, 11000);
+	CHECK(writes_from(from, &a, &v) == 0 && T.State == WUT_NOREAD);
+	CHECK(whas("USB: susphy trial: U2 reads all-ones, no write"));
+
+	fresh();
+	REG[0x20 / 4] = 1u;                                     /* USBCMD devfault */
+	c = ok_cfg();
+	WuhRun(&c, &IO, &r);
+	WuwStart(&c, &IO, &r, &W);
+	WutInit(&r, &W, &T);
+	from = NLOG;
+	CHECK(tick(&c, &r, WUT_CLEAR_SECOND, 11000) == 0 && NLOG == from && W.NumLines == r.NumLines);
+}
+
 int main(void)
 {
 	t_success();
@@ -774,6 +877,9 @@ int main(void)
 	t_watch_not_ok();
 	t_watch_16();
 	t_protocols();
+	t_trial_clear();
+	t_trial_skip();
+	t_trial_bad();
 	printf("%d checks, %d failed\n", t_checks, t_fail);
 	return t_fail ? 1 : 0;
 }

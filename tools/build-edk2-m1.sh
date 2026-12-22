@@ -3,7 +3,7 @@
 # Build of edk2-apple/WatariM1Pkg/WatariM1Pkg.dsc: the EDK2 firmware for the Apple M1 (j293) at EL1
 # on top of Watari EL2 (docs/design/watari-edk2-m1/, PLAN E1-E4).
 #
-# Usage: tools/build-edk2-m1.sh [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--usbboot [--usbwrite]|--spikbd] [--model <acpigen model>] [DEBUG|RELEASE]
+# Usage: tools/build-edk2-m1.sh [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost [--usbhost-susphy-trial]|--usbboot [--usbwrite]|--spikbd] [--model <acpigen model>] [DEBUG|RELEASE]
 #   (default)  production configuration: no UART of any kind, ACPI tables of acpigen model j293.
 #              Output: $WATARI_DATA/build-m1/WATARI_M1_EFI.fd
 #   --bench    QEMU bench configuration (-D WATARI_M1_BENCH_PL011=TRUE): serial and debug through
@@ -21,6 +21,9 @@
 #   --usbhost  watari-usb gate G2, TEST BUILD ONLY: -D WATARI_M1_USBHOST=TRUE adds WatariDwc3HostDxe (edk2-apple/WatariM1Pkg/Drivers/WatariDwc3HostDxe), WatariDwc3HostInit:
 #              with `wel2.usb=host` it resets the DWC3, sets PRTCAPDIR = host, waits for HCH/CNR and reads the xHCI registers. It never writes USBCMD.
 #              Not together with --usbprobe. Output name gets "-usbhost", separate WORKSPACE. A build WITHOUT the flag must not contain it.
+#   --usbhost-susphy-trial  (only with --usbhost) TEST BUILD ONLY: after 10 s of the hold, if no port ever had CCS, ONE extra write clears
+#              GUSB2PHYCFG.SUSPHY and the reads go on (docs/procedures/m3a-day7.md part B). Suffix "-susphy"; manifest usbhost_susphy_trial=1
+#              (0 in EVERY other build); tools/m3a/build-m1-payload.sh refuses it without WATARI_M1_USBHOST_SUSPHY_OK=1.
 #   --usbg3    watari-usb gate G3, TEST BUILD ONLY: -D WATARI_M1_USB=TRUE adds WatariUsbRoReadDxe plus EDK2's NonDiscoverablePciDeviceDxe, XhciDxe and UsbBusDxe.
 #              With `wel2.usb=dma` (which only a G3 layer test build accepts) it sets the DART bypass, registers the xHCI (XhciDxe RUNS it) and reads
 #              a stick, read only: no UsbMassStorageDxe, no write opcode. In any other mode it touches nothing. Not together with the other test flags.
@@ -80,6 +83,7 @@ BGR8=0
 RAMDISK=0
 USBPROBE=0
 USBHOST=0
+SUSPHY=0
 USBG3=0
 USBBOOT=0
 USBWRITE=0
@@ -95,6 +99,7 @@ while [ $# -gt 0 ]; do
         --ramdisk) RAMDISK=1 ;;
         --usbprobe) USBPROBE=1 ;;
         --usbhost) USBHOST=1 ;;
+        --usbhost-susphy-trial) SUSPHY=1 ;;
         --usbg3) USBG3=1 ;;
         --usbboot) USBBOOT=1 ;;
         --usbwrite) USBWRITE=1 ;;
@@ -107,6 +112,7 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+if [ "$SUSPHY" = 1 ] && [ "$USBHOST" != 1 ]; then echo "ERROR: --usbhost-susphy-trial needs --usbhost" >&2; exit 2; fi
 if [ "$USBPROBE" = 1 ] && [ "$USBHOST" = 1 ]; then echo "ERROR: --usbprobe and --usbhost are mutually exclusive (one test firmware per gate)" >&2; exit 2; fi
 if [ "$USBG3" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ] || [ "$SPIKBD" = 1 ]; }; then echo "ERROR: --usbg3 cannot be combined with another test firmware flag (one test firmware per gate)" >&2; exit 2; fi
 if [ "$SPIKBD" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ]; }; then echo "ERROR: --spikbd cannot be combined with --usbprobe or --usbhost (one test firmware per gate)" >&2; exit 2; fi
@@ -144,6 +150,7 @@ fi
 [ "$RAMDISK" = 1 ] && SUFFIX="${SUFFIX}-ramdisk"
 [ "$USBPROBE" = 1 ] && SUFFIX="${SUFFIX}-usbprobe"
 [ "$USBHOST" = 1 ] && SUFFIX="${SUFFIX}-usbhost"
+[ "$SUSPHY" = 1 ] && SUFFIX="${SUFFIX}-susphy"
 [ "$USBG3" = 1 ] && SUFFIX="${SUFFIX}-usbg3"
 [ "$USBBOOT" = 1 ] && SUFFIX="${SUFFIX}-usbboot"
 [ "$USBWRITE" = 1 ] && SUFFIX="${SUFFIX}-usbwrite"
@@ -207,6 +214,7 @@ fi
 [ "$RAMDISK" = 1 ] && DEFS+=(-D WATARI_M1_BENCH_RAMDISK=TRUE)
 [ "$USBPROBE" = 1 ] && DEFS+=(-D WATARI_M1_USBPROBE=TRUE)
 [ "$USBHOST" = 1 ] && DEFS+=(-D WATARI_M1_USBHOST=TRUE)
+[ "$SUSPHY" = 1 ] && DEFS+=(-D WATARI_M1_USBHOST_SUSPHY=TRUE)
 [ "$USBG3" = 1 ] && DEFS+=(-D WATARI_M1_USB=TRUE)
 [ "$USBBOOT" = 1 ] && DEFS+=(-D WATARI_M1_USBBOOT=TRUE -D WATARI_M1_USB_CID="$WATARI_M1_USB_CID" -D WATARI_M1_USB_CCA="$WATARI_M1_USB_CCA")
 [ "$USBWRITE" = 1 ] && DEFS+=(-D WATARI_M1_USBWRITE=TRUE -D WATARI_M1_USBWRITE_MIB="$USBWRITE_MIB")
@@ -283,6 +291,15 @@ if echo "$BUILT" | grep -E "$FORBID"; then
 fi
 echo "OK: no fw_cfg, virtio, PCI, NOR, PL031$([ "$BENCH" = 0 ] && echo ', PL011') module among the $(echo "$BUILT" | wc -l | tr -d ' ') built modules/libraries"
 
+# watari-usb SUSPHY trial: the manifest flag must match what was compiled (the trial's screen text is in the driver only with the define).
+if [ "$USBHOST" = 1 ]; then
+    DRV="$(find "$OUT/AARCH64/WatariM1Pkg/Drivers/WatariDwc3HostDxe" -name 'WatariDwc3HostDxe.efi' | head -1)"
+    [ -n "$DRV" ] || { echo "ERROR: WatariDwc3HostDxe.efi not found" >&2; exit 1; }
+    HAS=0; grep -qa "susphy trial" "$DRV" && HAS=1
+    [ "$HAS" = "$SUSPHY" ] || { echo "ERROR: SUSPHY trial code present=$HAS but --usbhost-susphy-trial=$SUSPHY" >&2; exit 1; }
+    echo "OK: SUSPHY trial code present=$HAS, as asked"
+fi
+
 # --- check 1b: the compiled DSDT round trips through iasl -d to the same eight devices -----------
 AML="$(find "$OUT/AARCH64/WatariM1Pkg/AcpiTables" -name '*.aml' | head -1)"
 [ -n "$AML" ] || { echo "ERROR: no Dsdt.aml built" >&2; exit 1; }
@@ -312,6 +329,7 @@ cp "$FD" "$DEST"
     echo "ramdisk_standin=$RAMDISK"
     echo "usbprobe=$USBPROBE"
     echo "usbhost=$USBHOST"
+    echo "usbhost_susphy_trial=$SUSPHY"
     echo "usbg3=$USBG3"
     echo "usbboot=$USBBOOT"
     echo "usbwrite=$USBWRITE"

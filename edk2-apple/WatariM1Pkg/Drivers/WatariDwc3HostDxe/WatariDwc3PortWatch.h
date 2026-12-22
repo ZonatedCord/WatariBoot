@@ -22,7 +22,12 @@
 #define WUH_ALL_ONES           0xffffffffu /* a read that returned no data */
 #define WUH_NO_CHANGE          0xffffffffu /* ChangeMs: PORTSC never differed from the first read */
 #define WUH_PORTSC_CSC         (1u << 17)
-#define WUH_WATCH_MAX_LINES    (WUH_MAX_LINES + WUH_MAX_PORTS_READ + 1u)   /* the core's lines, one more per port, the summary */
+#ifdef WATARI_M1_SUSPHY_TRIAL
+#define WUT_LINES              2u
+#else
+#define WUT_LINES              0u
+#endif
+#define WUH_WATCH_MAX_LINES    (WUH_MAX_LINES + WUH_MAX_PORTS_READ + 1u + WUT_LINES)   /* the core's lines, one more per port, the summary */
 
 typedef struct {
   unsigned       Ports;
@@ -47,5 +52,34 @@ void WuwStart (const WUH_CFG *Cfg, const WUH_IO *Io, const WUH_RESULT *Result, W
 /* Read every PORTSC once and rewrite the lines. ElapsedMs: time since host init. Returns the mask of ports whose value differs from the
  * previous read. Does nothing unless Result->Ok. It does not change the verdict: CCS=1 is information, not the criterion. */
 unsigned WuwSample (const WUH_CFG *Cfg, const WUH_IO *Io, const WUH_RESULT *Result, WUH_WATCH *Watch, WUH_U32 ElapsedMs);
+
+#ifdef WATARI_M1_SUSPHY_TRIAL
+/* The SUSPHY trial (opt-in test build only). Phase 1: as the plain build, for WUT_CLEAR_SECOND seconds of the hold. Phase 2: one
+ * read-modify-write clearing GUSB2PHYCFG.SUSPHY, then the reads go on. Skipped if any read so far had CCS. */
+#define WUT_CLEAR_SECOND       10
+
+#define WUT_OFF                0           /* host init failed: nothing */
+#define WUT_WAIT               1
+#define WUT_CLEARED            2
+#define WUT_SKIPPED            3
+#define WUT_MISMATCH           4
+#define WUT_NOREAD             5
+
+typedef struct {
+  int       State;
+  WUH_U32   Old, New, ClearMs;
+  WUH_U32   CcsMs;                          /* first step at which any read had had CCS; WUH_NO_CHANGE: none */
+  WUH_U32   PpAtClear;                      /* one bit per port */
+  unsigned  Line;                           /* index of the two trial lines, before the verdict */
+} WUH_TRIAL;
+
+/* Call once, after WuwStart. */
+void WutInit (const WUH_RESULT *Result, WUH_WATCH *Watch, WUH_TRIAL *Trial);
+
+/* Call after every WuwSample. HoldSecond: the second of the on-screen hold, -1 before it. Returns 1 when the trial's state or the first
+ * CCS time changed. */
+int WutStep (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *Result, WUH_WATCH *Watch, WUH_TRIAL *Trial, int HoldSecond,
+             WUH_U32 ElapsedMs);
+#endif
 
 #endif

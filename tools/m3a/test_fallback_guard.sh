@@ -107,6 +107,18 @@ FIRM="$T/g3.fd" WATARI_M1_USBG3_OK=1 run
 WATARI_M1_USBG3_OK=1 run
 [ "$RC" = 0 ] && ! grep -qa "WEL2-USB-G3-TEST-BUILD" "$OUT/bundle/wel2-chain.bin" && ok "production firmware, even with the switch: production layer (no G3 marker)" || { bad "production bundle carries the G3 layer"; echo "$OUTTXT" | tail -3; }
 
+# SUSPHY trial: a second switch on top of the G2 one, needs usbhost=1, never a fallback
+mkfd "$T/su.fd" 21; mkman "$T/su.fd" j293 0 0 1 "" "" 0 $C; printf 'usbhost=1\nusbhost_susphy_trial=1\n' >> "$T/su.fd.build.txt"
+FIRM="$T/su.fd" refuse "susphy trial firmware without any switch" "is a --usbhost TEST build"
+FIRM="$T/su.fd" WATARI_M1_USBHOST_OK=1 refuse "susphy trial firmware with only the G2 switch" "is a --usbhost-susphy-trial TEST build"
+FIRM="$T/su.fd" WATARI_M1_USBHOST_SUSPHY_OK=1 refuse "susphy trial firmware with only the trial switch" "is a --usbhost TEST build"
+mkfd "$T/su0.fd" 22; mkman "$T/su0.fd" j293 0 0 1 "" "" 0 $C; echo "usbhost_susphy_trial=1" >> "$T/su0.fd.build.txt"
+FIRM="$T/su0.fd" WATARI_M1_USBHOST_SUSPHY_OK=1 refuse "usbhost_susphy_trial=1 without usbhost=1" "without usbhost=1"
+mkfd "$T/fbsu.fd" 23; mkman "$T/fbsu.fd" j293-e4 0 0 1 e4 "" 0 $C; echo "usbhost_susphy_trial=1" >> "$T/fbsu.fd.build.txt"
+refuse "a susphy trial build as a fallback" "a --usbhost-susphy-trial test build cannot be a fallback" --fallback-efi "e4=$T/fbsu.fd"
+FIRM="$T/su.fd" WATARI_M1_USBHOST_OK=1 WATARI_M1_USBHOST_SUSPHY_OK=1 run
+[ "$RC" = 0 ] && echo "$OUTTXT" | grep -q -- "--usbhost-susphy-trial test firmware" && grep -qx "usbhost_susphy_trial=1" "$OUT/bundle/WATARI_M1_EFI.fd.build.txt" && ok "susphy trial firmware with both switches: bundled, manifest carries the field" || { bad "susphy trial bundle"; echo "$OUTTXT" | tail -3; }
+
 # 3d. watari-usb G5 U-33: the --usbboot firmware needs its own switch, is never a fallback, and its manifest (usbboot=1) reaches the bundle
 # unchanged (U-36 reads it there); a production manifest with usbboot=0 is bundled with usbboot=0.
 mkfd "$T/ub.fd" 13; mkman "$T/ub.fd" j293 0 0 1 "" "" 0 $C; printf 'usbboot=1\nusbwrite=0\n' >> "$T/ub.fd.build.txt"

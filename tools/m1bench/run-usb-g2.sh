@@ -11,6 +11,10 @@
 #                   (DCTL 0xc704, GCTL 0xc110, GUSB2PHYCFG 0xc200) in the write log
 #     host-late     F-56: no device at host init; `device_add usb-mouse` through the monitor during the hold: expects first PORTSC without CCS,
 #                   then a port line "change@<ms>ms" and "CCS=1 ... ccs-seen=1", same write checks as host-ok
+#     susphy-trial  only with a --usbhost-susphy-trial firmware (FD=): no device; after the SUSPHY clear a mouse is hot-added. Expects exactly
+#                   two GUSB2PHYCFG writes (the second = the first without bit 6), "cleared at", then CCS=1. QEMU does NOT model SUSPHY:
+#                   this proves our sequence only.
+#     susphy-ccs    same firmware, a device from the start (HF-63=usb2-hs): expects "skipped, CCS seen" and the three writes of host-ok
 #     reset-stuck   HF-55=core-reset-stuck (DCTL.CSFTRST never clears): expects "timeout dwc3-reset dctl=<v>" and usbcmd_writes=0
 #     bad-id        HF-51=unsupported-id: expects "FAIL unsupported" and dwc3_writes=0 (nothing written)
 #     refuse-dma    wel2.usb=dma: the layer refuses at boot (FATAL ... G3), no USB line
@@ -43,7 +47,7 @@ if [ -z "${WM1_CLEAN:-}" ]; then
     exec env -i "${PASS[@]}" bash "$0" "$@"
 fi
 
-CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,21p "$0"; exit 2; }
+CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,25p "$0"; exit 2; }
 shift
 LAYER_BIN=""; TMO=""; SHOT=""
 while [ $# -gt 0 ]; do
@@ -74,6 +78,8 @@ VAR=""; ARGS="$HOSTARGS"; JUDGE=""
 case "$CASE" in
     host-ok)     VAR="HF-63=usb2-hs"; JUDGE=hostok ;;
     host-late)   VAR="HF-63=none"; JUDGE=hostlate ;;
+    susphy-trial) VAR="HF-63=none"; JUDGE=susphyclear ;;
+    susphy-ccs)  VAR="HF-63=usb2-hs"; JUDGE=susphyskip ;;
     reset-stuck) VAR="HF-55=core-reset-stuck"; JUDGE=stuck ;;
     bad-id)      VAR="HF-51=unsupported-id"; JUDGE=badid ;;
     refuse-dma)  ARGS="wel2.usb=dma wel2.usb.powered=0x7"; JUDGE=fatal:G3 ;;
@@ -82,7 +88,7 @@ case "$CASE" in
 esac
 TMO=${TMO:-900}
 [ -z "$SHOT" ] && { [ "$CASE" = host-ok ] && SHOT=1 || SHOT=0; }
-[ "$CASE" = host-late ] && SHOT=1      # it needs the monitor (hot add)
+case "$CASE" in host-late|susphy-*) SHOT=1 ;; esac      # they need the monitor (hot add, shot after the hold started)
 FBARG="wel2.fb=layer"; FBDTB=(); MONOPT=(-monitor none); SOCK=""
 VERDICT_RE="Watari EL2: halted|USB: dwc3 host ok|USB: dwc3 host FAIL"
 if [ "$SHOT" = 1 ]; then
@@ -138,7 +144,12 @@ for i in $(seq 1 $(( TMO * 10 ))); do
         # the layer halts after a FATAL; the host driver prints its verdict and EDK2 would boot on: stop once the verdict (or the halt) is in the log
         if [ "$SHOT" = 1 ] && [ "$SHOTDONE" = 0 ] && grep -qaF "USB: host init done, holding" "$RUN/uart.txt" 2>/dev/null; then
             sleep 2   # the block is painted before the hold line; give the panel a moment anyway
-            if [ "$CASE" = host-late ]; then
+            if [ "$CASE" = susphy-trial ] || [ "$CASE" = susphy-ccs ]; then
+                # the trial acts 10 s into the hold
+                for _ in $(seq 1 120); do grep -qaE "susphy trial: (U2 |skipped)" "$RUN/uart.txt" && break; sleep 0.5; done
+                sleep 1
+            fi
+            if [ "$CASE" = host-late ] || [ "$CASE" = susphy-trial ]; then
                 /usr/bin/python3 -I "$HERE/qmon.py" "$SOCK" "device_add usb-mouse" "info usb" >"$RUN/monitor.log" 2>&1
                 for _ in $(seq 1 30); do grep -qaF "change@" "$RUN/uart.txt" && break; sleep 0.5; done
                 sleep 3
@@ -222,6 +233,23 @@ case "$JUDGE" in
         dwc3_offsets_ok
         [ -s "$RUN/screen-hold.png" ] || verdict FAIL "no screenshot (see $RUN/shot.log)"
         verdict PASS "late connect seen: $(grep -aE 'change@[0-9]+ms' "$LOG" | head -1 | sed 's/^.*USB: //')" ;;
+    susphyclear)
+        common
+        has "USB: dwc3 host ok" || verdict FAIL "no 'USB: dwc3 host ok' line (see $LOG)"
+        hasre "susphy trial: U2 00002440 -> 00002400, cleared at [0-9]+ms" || verdict FAIL "no 'U2 00002440 -> 00002400, cleared at' line"
+        hasre "susphy trial: PP at-clear=11 now=11" || verdict FAIL "no PP line"
+        hasre "port[0-9]+ CCS=1 .*ccs-seen=1" || verdict FAIL "the device added after the clear was not seen"
+        dwc3_offsets_ok
+        W="$(grep -a '^WM1-DWC3 W off=0x0*c200 ' "$ERR" | sed 's/.*val=0x0*//' | tr '\n' ' ')"
+        [ "$W" = "2440 2400 " ] || verdict FAIL "GUSB2PHYCFG writes are '$W', expected '2440 2400'"
+        [ "$(counter dwc3_writes)" = 4 ] || verdict FAIL "dwc3_writes=$(counter dwc3_writes), expected 4"
+        verdict PASS "one extra write (c200: 2440 -> 2400), then CCS=1 on the hot-added device; QEMU does not model SUSPHY" ;;
+    susphyskip)
+        common
+        has "susphy trial: skipped, CCS seen in phase 1, no write" || verdict FAIL "no 'skipped' line (see $LOG)"
+        dwc3_offsets_ok
+        [ "$(counter dwc3_writes)" = 3 ] || verdict FAIL "dwc3_writes=$(counter dwc3_writes), expected 3"
+        verdict PASS "CCS in phase 1: no extra write (dwc3_writes=3)" ;;
     stuck)
         common
         has "timeout dwc3-reset dctl=" || verdict FAIL "no 'timeout dwc3-reset dctl=' line (see $LOG)"
