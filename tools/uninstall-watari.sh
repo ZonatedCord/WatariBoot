@@ -100,6 +100,13 @@ if [ -d "$N8DIR" ]; then
     if [ "$DO" = 1 ]; then rm -rf "$N8DIR" && echo "N-8 folder removed: $N8DIR"
     else echo "N-8 setup media folder: $N8DIR ($(du -sh "$N8DIR" 2>/dev/null | cut -f1))"; echo "  (dry-run) rm -rf \"$N8DIR\""; fi
 fi
+# U-30 USB install image and bench runs (tools/usb-install/make-image.sh, usbimage.py). Image files only; also
+# inside the data folder removed below.
+for U30DIR in "$WATARI_DATA/usb-image" "$WATARI_DATA/run-u30"; do
+    [ -d "$U30DIR" ] || continue
+    if [ "$DO" = 1 ]; then rm -rf "$U30DIR" && echo "U-30 folder removed: $U30DIR"
+    else echo "U-30 folder: $U30DIR ($(du -sh "$U30DIR" 2>/dev/null | cut -f1))"; echo "  (dry-run) rm -rf \"$U30DIR\""; fi
+done
 [ -d "$HOME/.gnupg" ] && echo "Note: ~/.gnupg was created by 'gpg --verify' on 2026-11-03 (empty keyring); not removed by this script, delete it by hand if you want."
 
 if [ ! -f "$BEFORE" ]; then

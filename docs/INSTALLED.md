@@ -114,3 +114,11 @@ Nothing downloaded or installed. `tools/spi-kbd/make-setup-media.sh --out $WATAR
 | What | Size | Where | Remove |
 |---|---|---|---|
 | `winram-spihid.img` (+ `.sha256`), `autounattend.xml`, fragment, `bcd-from-image/`, `dism-fallback.cmd`, `NEXT-STEPS.txt` | about 700 MB | `$WATARI_DATA/setup-media-n8/` | `tools/uninstall-watari.sh --yes` or `rm -rf` the folder |
+
+## U-30 (2026-12-22): USB install image
+Nothing downloaded or installed. `tools/usb-install/make-image.sh` applies Windows from the ISO already present.
+
+| What | Size | Where | Remove |
+|---|---|---|---|
+| `win11-usb.img` (raw, sparse, 40 GiB virtual, read-only) with its `.manifest.txt`, and the `build-<UTC>/` work folders (contain Microsoft boot files in firmware variables and logs, never in the repo) | about 15-25 GB used | `$WATARI_DATA/usb-image/` | `tools/uninstall-watari.sh --yes` or delete the folder |
+| Bench runs: overlays, screenshots, serial and trace logs | a few GB per case | `$WATARI_DATA/run-u30/` | same |
