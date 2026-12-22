@@ -910,6 +910,9 @@ void cpuif_stats(void)
         put_kv("Watari EL2: stats: TID3 ID-register reads emulated = ", g_idreg_n);
     catch_stats();
     diag_stats();
+#ifdef WEL2_GUARD_PEAK
+    guard_peak_report();
+#endif
     if (hvc_guest_exc_count())
         put_kv("Watari EL2: stats: guest exception reports (WEL2_REPORT_EXC; only the first 8 were printed) = ", hvc_guest_exc_count());
     if (g_plat->stats)
