@@ -30,7 +30,7 @@ Connect the data disk first: bundles and two test suites need it.
 5. **ADR draft for the PHY window (Q-2):** which registers, which writes, what the layer refuses. Code only after D-2.
 6. **Run the two suites skipped on 12-22:** `tools/m3a/test_fallback_guard.sh`, `tools/test-usbboot-flavour.sh`. **Done 2026-12-22:** 61 and 56 passed, 0 failed.
 7. **Rebuild the bundles as `day7-*`**, with new hashes in this file. The `day6b-*` tools still stop at G1.
-   **Five of six built 2026-12-22**, all from commit `e12fa06`; `SHA256SUMS` checks OK. `day7-j293` waits for the driver-page tests. The preflight must still run on the host Mac: on the build Mac only its host-environment checks (m1n1, Python modules) fail.
+   **Five built 2026-12-22**, all from commit `e12fa06`; `SHA256SUMS` checks OK. `day7-j293` (with the Windows image in `winram/`) was built after the driver-page tests; its row is last. The preflight must still run on the host Mac: on the build Mac only its host-environment checks (m1n1, Python modules) fail.
 
    | Bundle | Use | SHA-256 of `WATARI_M1_EFI.fd` | SHA-256 of `SHA256SUMS` |
    |---|---|---|---|
@@ -44,7 +44,23 @@ Connect the data disk first: bundles and two test suites need it.
 
 ## Part B: the day, in this order
 1. **E, then W1a with the small blocks**, as on day 6. W1a validates F-55.
-2. **Soak W2, 8 cores, 20 minutes.** Before the USB steps, so that nothing else cuts it short. Photos at 0, 5, 10, 15 and 20 minutes. **Nobody touches the M1 until the last photo**; put a note on the keyboard. PASS: page unchanged, `CATCH N` grows, no reset.
+2. **Windows step and soak W2 in one jump** (8 cores, 20 minutes), bundle `day7-j293`. Before the USB jumps, so that nothing else cuts it short. The soak uses the new image, so **one jump serves both**: first the Windows screen, then 20 minutes on it.
+   **What is new:** the image (`build-winram-image.sh --setup-media`, `re/driver-page-tests.md`) lets Setup find install media, so it should pass the driver page. **Nothing can be installed from it** (`install.wim` is a stub with an empty image), and there is no keyboard or mouse: the page just stays.
+   On the host Mac, from the bundle, target freshly booted in m1n1 proxy mode (set up as `m3a-day6.md` section 1, with `day7-j293`); Marco's go in chat before the jump:
+   ```sh
+   cd "$HOSTDIR/work/day7-j293" && shasum -a 256 -c SHA256SUMS && (cd winram && shasum -a 256 -c winram.img.sha256)
+   python3 monday.py confirm image-ok --by Marco --note "setup-media image, sha256 13ee6f507d75752e"
+   python3 monday.py rung W1a --force-gate "D0-D4 passed on 2026-11-17, docs/sessions/2026-11-24-ciani-01.md"   # rate test, no jump
+   python3 monday.py verdict W1a PASS --note "<MB/s, read-back identical>"
+   # power cycle the target, m1n1 proxy mode again, export M1N1DEVICE and MONDAY_OUT again
+   python3 monday.py rung W2 --marco-go --force-gate "D4 passed 2026-11-24 (W2 PASS); W1c-e1 not run today"
+   ```
+   The loader must print `RAMDISK PLAN: winram.img: 748683264 bytes ... sha256 13ee6f507d75752e`; another size or hash is the wrong image: stop before the jump.
+   **Expected screen:** "Attendere", then the **language page** "Seleziona le impostazioni della lingua" (Italiano / Italiano). On the bench it came 90 to 183 s after the jump (QEMU, not the M1); on the M1 the time is **unknown**.
+   **If the driver page appears** ("Installa il driver per visualizzare l'hardware"): the kernel and Setup run, but Setup did not find the media. Check the loader's `sha256` line (the old image gives exactly this page). If it was the new image, the M1 differs from the bench: photograph, record the time, and **still run the 20-minute soak** on that page; no second Windows jump that day.
+   **Photos:** video with a stopwatch from `kboot_boot(0x...)`; a photo at every screen change; one of the first Setup page with its time; then the whole panel and the band rows at 0, 5, 10, 15 and 20 minutes from that page, and two band photos 30 s apart at 20 minutes. **Nobody touches the M1 until the last photo**; put a note on the keyboard.
+   **Stop rules:** a stop code, a layer `FATAL`, a red square or a reset: photograph all of it, record the minute, power off. No change at all (spinner, ticker, squares) for 10 minutes before Setup, or no Setup page 40 minutes after the jump: same. Hot case, fan noise or smell: power off at once.
+   **PASS (soak):** after 20 minutes the language page is still on screen and unchanged, `CATCH N` grows between the two last photos, `GUEST EXCEPTION: NONE`, `LAST ERROR: NONE`, `CPU_ON OK 7 REF 0 UP 01234567`, no reset. Then `python3 monday.py verdict W2 PASS|FAIL|ABORT --note "..."` and power off. Windows PASS (the language page) and soak PASS are recorded separately in the diary.
 3. **G1 on controllers 1 and 0 with the bundled tool, no workaround.** PASS: exit 0 and `CanSetBypass` on both. This validates F-54.
 4. **G1b on controller 1.** PASS: `CAN-SET-BYPASS` steady during the hold. G2 requires it.
 5. **Port reads on controller 1 (part A, item 4)**, three times, each from a fresh power-on: nothing plugged; a USB stick with a light; the hub of day 6. Write down each time whether the light is on. **Ask for Marco's yes before every run; without it, do not run.** This covers the PHY reads too, with or without `--cd3217`. On the host Mac, in zsh, from the rebuilt bundle, target in m1n1 proxy mode; set `CASE` to `empty`, `stick` or `hub`:

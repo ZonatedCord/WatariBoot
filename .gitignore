@@ -48,3 +48,6 @@ out/
 .claude/worktrees/
 __pycache__/
 *.pyc
+
+# Disk images (they hold Microsoft files)
+*.img

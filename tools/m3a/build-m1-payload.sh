@@ -4,7 +4,7 @@
 # the Homebrew LLVM and the dtc that are already on this Mac. Nothing is written into the repository: sources are
 # compiled out of tree (OUT=...) into <dir>/work, the result goes to <dir>/bundle.
 #
-#   tools/m3a/build-m1-payload.sh [--winram FILE|default] [DIR]      DIR defaults to $WATARI_DATA/m3a-payload
+#   tools/m3a/build-m1-payload.sh [--winram FILE|default|setup-media] [DIR]      DIR defaults to $WATARI_DATA/m3a-payload
 #   --fallback-efi NAME=FILE   (T16g, day 4) also copies a DECLARED fallback firmware, NAME = e4 (model j293-e4, the four E cores) or
 #                   e1 (model j293-e1, the boot core only), repeatable. Each is checked against its build manifest (model, bgr8 as the main
 #                   firmware, no bench / RAM-disk stand-in / PCD, build tag equal to NAME, clean tree, SHA-256) and lands in the bundle as
@@ -13,7 +13,9 @@
 #                   --model j293-e4 (and e1). Using one on the M1 needs Marco's OK (docs/procedures/m3a-day4-windows-ramdisk.md, "Fallbacks").
 #   --winram FILE   (rung W1, PLAN T23b) also copies the Windows RAM-disk image and its .sha256 sidecar into <bundle>/winram/
 #                   (never into the repository). The image is NOT in SHA256SUMS (about 700 MiB; the loader checks the sidecar
-#                   itself, `--ramdisk winram/<name>`). `default` = $WATARI_DATA/winram/winram.img (tools/m3a/build-winram-image.sh).
+#                   itself, `--ramdisk winram/<name>`). `default` = $WATARI_DATA/winram/winram.img, the OLD image (Setup stops at the driver page);
+#                   `setup-media` = $WATARI_DATA/winram-day7/winram.img (build-winram-image.sh --setup-media, day 7). In the bundle
+#                   both are winram/winram.img.
 #                   The copy is verified against the sidecar after copying.
 #
 # The bundle (everything the host Mac needs, nothing else):
@@ -69,7 +71,7 @@ FALLBACKS=()          # NAME=FILE pairs, NAME in e4 e1
 while [ $# -gt 0 ]; do
     case "$1" in
         --winram)
-            [ $# -ge 2 ] || die "--winram needs a file (or 'default')"
+            [ $# -ge 2 ] || die "--winram needs a file (or 'default' or 'setup-media')"
             WINRAM="$2"; shift 2 ;;
         --fallback-efi)
             [ $# -ge 2 ] || die "--fallback-efi needs NAME=FILE (NAME e4 or e1)"
@@ -82,10 +84,16 @@ while [ $# -gt 0 ]; do
         *) [ -z "$DIR" ] || die "more than one DIR"; DIR="$1"; shift ;;
     esac
 done
-if [ "$WINRAM" = default ]; then
-    [ -n "${WATARI_DATA:-}" ] || die "--winram default needs WATARI_DATA ('source tools/env.sh')"
-    WINRAM="$WATARI_DATA/winram/winram.img"
-fi
+WINRAM_KIND="given file"
+case "$WINRAM" in
+    default|setup-media)
+        [ -n "${WATARI_DATA:-}" ] || die "--winram $WINRAM needs WATARI_DATA ('source tools/env.sh')"
+        if [ "$WINRAM" = default ]; then
+            WINRAM_KIND="default: the old image, Setup stops at the driver page"; WINRAM="$WATARI_DATA/winram/winram.img"
+        else
+            WINRAM_KIND="setup-media"; WINRAM="$WATARI_DATA/winram-day7/winram.img"
+        fi ;;
+esac
 if [ -n "$WINRAM" ]; then
     [ -f "$WINRAM" ] || die "--winram: $WINRAM is not a file"
     [ -f "$WINRAM.sha256" ] || die "--winram: no sidecar $WINRAM.sha256 (tools/m3a/build-winram-image.sh writes it)"
@@ -362,7 +370,7 @@ cp "$HERE/monday.py" "$OUT/"
 cp "$HERE/README-m1-payload.md" "$OUT/"
 
 if [ -n "$WINRAM" ]; then
-    echo "== Windows RAM-disk image: $WINRAM (copied into the bundle folder only, outside SHA256SUMS) =="
+    echo "== Windows RAM-disk image ($WINRAM_KIND): $WINRAM sha256 $(cut -c1-16 "$WINRAM.sha256") (copied into the bundle folder only, outside SHA256SUMS) =="
     mkdir -p "$OUT/winram"
     WNAME="$(basename "$WINRAM")"
     cp "$WINRAM" "$OUT/winram/$WNAME"
