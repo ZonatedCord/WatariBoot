@@ -72,6 +72,7 @@ except (OSError, ImportError, AttributeError):
 BLOCK = 32 * 1024 * 1024          # DESIGN D-2: one stage-2 block of the 16 KB granule
 MIB = 1024 * 1024
 RD_TRAILER = 4096                 # watari-winram DESIGN 2.2: 4 KiB at the END of the ramdisk range, written last
+READ_BLOCK = 256 * 1024           # largest proxy read (F-55)
 RD_MAGIC = b"WRAMDSK1"
 RD_ALIGN = 16384                  # the layer refuses a ramdisk base or size that is not 16 KB aligned (DESIGN 3.1)
 RD_MAX = 896 * MIB                # DESIGN 2.3: heap budget of ProxyUtils (1 GiB) minus 32 MiB skip and three 32 MiB blocks
@@ -752,6 +753,23 @@ def fmt_eta(sec):
     return "%d min %02d s" % (sec // 60, sec % 60) if sec >= 60 else "%d s" % sec
 
 
+def read_back(target, addr, n, expected=None, label="read-back", base=0):
+    """Read `n` bytes at `addr` in READ_BLOCK pieces (F-55: large proxy reads time out on the Intel host) and return them. A short
+    block, or one that differs from `expected`, raises LoadError with the exact offset (`base` + the position in this read)."""
+    got = bytearray()
+    for off in range(0, n, READ_BLOCK):
+        m = min(READ_BLOCK, n - off)
+        data = target.read(addr + off, m)
+        if len(data) != m:
+            raise LoadError("%s: short read at offset 0x%x (%d of %d bytes in the block at 0x%x)" %
+                            (label, base + off + len(data), len(data), m, base + off))
+        if expected is not None and data != expected[off:off + m]:
+            bad = next(i for i in range(m) if data[i] != expected[off + i])
+            raise LoadError("%s: read-back differs at offset 0x%x" % (label, base + off + bad))
+        got += data
+    return bytes(got)
+
+
 def write_sliced(target, addr, reader, total, slice_bytes, label="ramdisk", verify="sample", clock=time.monotonic, out=None):
     """Write `total` bytes (reader(offset, n) -> bytes) to `addr` in `slice_bytes` slices, each its own writemem (its own m1n1
     checksum). A checksum error retries THAT slice once, then aborts (DESIGN 2.2). After each slice: verify "sample" (first and
@@ -781,10 +799,7 @@ def write_sliced(target, addr, reader, total, slice_bytes, label="ramdisk", veri
         if verify != "none" and compared:
             spans = [(0, n)] if verify == "full" else [(0, min(4096, n)), (max(0, n - 4096), min(4096, n))]
             for so, sn in spans:
-                back = target.read(addr + off + so, sn)
-                if back != data[so:so + sn]:
-                    raise LoadError("%s slice %d/%d: read-back differs at offset 0x%x (+%d): aborting" %
-                                    (label, i + 1, nsl, off + so, sn))
+                read_back(target, addr + off + so, sn, data[so:so + sn], "%s slice %d/%d" % (label, i + 1, nsl), off + so)
         el = clock() - t0
         done = off + n
         rate = done / el / 1e6 if el > 0 else 0.0
@@ -821,15 +836,16 @@ def run_ramdisk_test(args, target):
     bad = None
     for i in range((total + sl - 1) // sl):
         off, n = i * sl, min(sl, total - i * sl)
-        back = target.read(base + off, n)
-        if not target.dry_run and back != test_pattern(i, n):
-            bad = off
+        try:
+            read_back(target, base + off, n, None if target.dry_run else test_pattern(i, n), "slice %d" % (i + 1), off)
+        except LoadError as e:
+            bad = e
             break
     t_r = time.monotonic() - t_r0
     wr = total / t_w / 1e6 if t_w > 0 else 0.0
     rr = total / t_r / 1e6 if t_r > 0 else 0.0
     if bad is not None:
-        say("RATE TEST: FAIL - read-back differs in the slice at offset 0x%x" % bad)
+        say("RATE TEST: FAIL - %s" % bad)
         return 1
     say("RATE TEST: write %.2f MB/s, read %.2f MB/s, read-back %s" %
         (wr, rr, "not compared (dry run)" if target.dry_run else "identical"))
@@ -1275,8 +1291,8 @@ def run(args, target, expect_digest=None):
         trailer = build_trailer(rd)
         taddr = rd_addr + rd.range_size - RD_TRAILER
         target.write(taddr, trailer)                      # last
-        if not target.dry_run and target.read(taddr, RD_TRAILER) != trailer:
-            raise LoadError("ramdisk trailer: read-back differs")
+        if not target.dry_run:
+            read_back(target, taddr, RD_TRAILER, trailer, "ramdisk trailer")
         say("RAMDISK written: %d bytes in %s (%.2f MB/s), trailer at 0x%x (crc32 0x%08x)" %
             (rd.size, fmt_eta(el), rd.size / el / 1e6 if el > 0 else 0.0, taddr, rd.crc32))
     if preview:
@@ -1315,8 +1331,8 @@ def run(args, target, expect_digest=None):
     if pm_size and not preview:
         pm_addr = pmlog_place(args, target, spacer if edk2 is not None else None)    # in the spacer block (EDK2) or an own block LAST
         target.write(pm_addr, b"\0" * pm_size)               # the layer starts a fresh ring (it keeps a valid old header's counter)
-        if not target.dry_run and target.read(pm_addr, PM_HDR) != b"\0" * PM_HDR:
-            raise LoadError("pmlog region 0x%x: read-back after zeroing differs" % pm_addr)
+        if not target.dry_run:
+            read_back(target, pm_addr, PM_HDR, b"\0" * PM_HDR, "pmlog region 0x%x after zeroing" % pm_addr)
         say("PMLOG  region 0x%x..0x%x (%d KiB, zeroed, %s)" %
             (pm_addr, pm_addr + pm_size, pm_size // 1024, pmlog_where(args, edk2 is not None)))
 
@@ -1378,14 +1394,14 @@ def run(args, target, expect_digest=None):
             say("%s: the prepared FDT address could not be captured from m1n1's console text." % label)
             say("Read it from the m1n1 console (line 'FDT prepared at 0x...') and rerun with --fdt-addr 0x...")
         else:
-            hdr = target.read(fdt_addr, 40)
+            hdr = read_back(target, fdt_addr, 40, label="FDT header")
             total = struct.unpack_from(">I", hdr, 4)[0] if len(hdr) >= 8 else 0
             if hdr[:4] != b"\xd0\x0d\xfe\xed":
                 say("%s: no FDT magic at 0x%x (wrong address?)" % (label, fdt_addr))
             elif not 40 <= total <= 4 * 1024 * 1024:
                 say("%s: implausible totalsize %d in the FDT header" % (label, total))
             else:
-                blob = target.read(fdt_addr, total)
+                blob = read_back(target, fdt_addr, total, label="prepared FDT")
                 os.makedirs(args.out, exist_ok=True)
                 path = os.path.join(args.out, "prepared-fdt.dtb")
                 with open(path, "wb") as f:
