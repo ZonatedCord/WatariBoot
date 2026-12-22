@@ -28,7 +28,7 @@ Claims are marked **[verified: source]** or **[hypothesis]**; everything not yet
 | `fdt_m1_dump` | prebuilt universal (arm64 + x86_64) host tool (the layer's FDT parser), covered by `SHA256SUMS`; no compiler needed on the host |
 | `gfdt_dump` | prebuilt universal (arm64 + x86_64) host tool (day 3): the layer's own guest-FDT builder (`el2/vgic/fdt_build.c`, E5) compiled for the host; from m1n1's prepared FDT it prints the guest FDT the layer would build (see "Day 3" below) |
 | `fdt-dump-src/` | the sources of both tools plus `build.sh`; the loader builds from it only if `xcode-select -p` succeeds, never otherwise (the `cc` shim can open the Command Line Tools installer) |
-| `winram/<image>`, `.sha256`, `.manifest.txt` | **only if built with `--winram`** (day 4, rung W1): the Windows RAM-disk image of `tools/m3a/build-winram-image.sh` and its sidecar. **Not in `SHA256SUMS`** (about 700 MiB): the loader hashes the image itself and compares it with the sidecar before any proxy call. May also be copied to the host separately (any path works for `--ramdisk`) |
+| `winram/<image>`, `.sha256`, `.manifest.txt` | **only if built with `--winram`** (`default` = the old image; `setup-media` = the day-7 image, `$WATARI_DATA/winram-day7/winram.img`; both land as `winram/winram.img`): the Windows RAM-disk image of `tools/m3a/build-winram-image.sh` and its sidecar. **Not in `SHA256SUMS`** (about 700 MiB): the loader hashes the image itself and compares it with the sidecar before any proxy call. May also be copied to the host separately (any path works for `--ramdisk`) |
 | `SHA256SUMS` | the loader refuses to run if any file differs (the `winram/` folder is outside it) |
 
 Built on Marco's Mac by `tools/m3a/build-m1-payload.sh [DIR]` (default `$WATARI_DATA/m3a-payload`, never inside the
@@ -116,7 +116,7 @@ python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --ramdisk winram/winram
 python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --ramdisk winram/winram.img --fb band --go --m1n1 ...
 ```
 
-Dry run on the real image (`winram.img`, 747 634 688 bytes = 713.0 MiB): block 714 MiB, 45 slices, heap need 864 MiB of 1024; the dry run keeps nothing in host memory and does not compare read-backs.
+Dry run on the real image (`winram.img`, 747 634 688 bytes = 713.0 MiB): block 714 MiB, 45 slices, heap need 864 MiB of 1024; the dry run keeps nothing in host memory and does not compare read-backs. The day-7 image (`--setup-media`, 748 683 264 bytes = 714.0 MiB): block 715 MiB (`0x842000000,0x2cb00000`), 45 slices, heap need at most 864 MiB, `BLOCK CHECK: PASS`, `GUEST FDT CHECK: PASS`.
 
 L1-L4 start no secondaries: m1n1 then removes the 7 other cpu nodes, so their FDT has 1 cpu and the layer accepts it (it runs on the boot core only). Only L0 and L5 show/use all 8.
 

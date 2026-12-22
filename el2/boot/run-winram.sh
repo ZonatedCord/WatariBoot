@@ -20,7 +20,7 @@
 #                    0x842000000); the layer is still loaded by -kernel (RAM_BASE+0x80000; the loader puts it at 0x870000000).
 #                    Override with GUEST=0x874000000 RDBASE=0x842000000 for the hardware plan. Unset = unchanged (RAM at 0x40000000).
 #   RDPAD=1        pad the RAM-disk range to a 1 MiB multiple, the trailer in its last 4 KiB, like watari-load.py (the hardware
-#                    size is 0x2ca00000 for this image). Default on with RAM_BASE, else off (T16k: EDK2 claims the range in 64 KiB
+#                    size is 0x2ca00000 for the default image, 0x2cb00000 for a --setup-media one). Default on with RAM_BASE, else off (T16k: EDK2 claims the range in 64 KiB
 #                    pages; an unpadded size makes the claim cross into a neighbouring memory-map entry, F-38).
 #   SMP=8 MEM=4G     cores / guest RAM (the host has 8 GB: do not raise MEM; the image is 0.7 GB above 4 GB)
 #   CPUIF=hw|trap|trap-notc   virtual CPU interface (default trap, as the other TCG runs)

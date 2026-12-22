@@ -3,6 +3,8 @@
 
 Status: written 2026-11-14 (night 5, task T24), reviewed against the bench result (T22, `re/m3b-winram-bench.md`) the same night, **never run on the hardware**. Everything that was not seen on the hardware is marked **[check]**. Repository text is English; Claude talks to the people in Italian. This file **follows `docs/procedures/m3a-day3-hardware.md` ("day 3") section by section and does not replace it**: day 3 stays the gate (its rungs D0-D3, plus D4 for the flags), this text is the continuation for Windows. Day 3 points here from the end of its decision table (section 6).
 
+> **Note (2026-12-22):** the sizes, hashes, CRC, `0x2ca00000` range and the driver-page success screen in this file are those of the **old image** (`winram/winram.img`, 747 634 688 bytes). Day 7 uses the `--setup-media` image (748 683 264 bytes, range `0x2cb00000`, success screen = the language page): see `m3a-day7.md`.
+
 **People.** Marco owns the target: 13" MacBook Pro M1 (j293 / t8103). Ciani owns the host Mac: debug host for the m1n1 proxyclient, safety Mac for DFU revive. Claude Code runs on Ciani's Mac. Same roles, cable, tethered-boot volume and zero-footprint rules as days 2 and 3.
 
 **Goal.** Walk the ladder W1..W3 (`docs/design/watari-winram/DESIGN.md` section 9, `PLAN.md` T24) and answer:

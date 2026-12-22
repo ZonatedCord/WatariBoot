@@ -113,7 +113,7 @@ PHOTOS = {
     "W2": [
         ("VIDEO continuo con cronometro, avviato al passaggio al layer (come W1c)", "stopwatch in frame; abort photo before power-off, always"),
         ("FOTO P-d appena compare il logo di Windows, poi una ogni 2 minuti finche' il logo resta", "boot logo with spinner dots; note whether the dots MOVE between photos; ticker lines and square 9/10 state; hue may be wrong (BGR8 on a 10-bit panel: read shapes and text)"),
-        ("FOTO ogni cambio di schermata (P-e)", 'transcribe: "Attendere" then "Installa il driver per visualizzare l\'hardware" = Setup first screen = W3 PASS; a bugcheck screen: stop code and all four parameters word for word, no QR scan'),
+        ("FOTO ogni cambio di schermata (P-e)", 'transcribe: "Attendere", then with the day-7 image "Seleziona le impostazioni della lingua" = W3 PASS; "Installa il driver per visualizzare l\'hardware" = the kernel and Setup run but no install media was found (expected only with the old image); a bugcheck screen: stop code and all four parameters word for word, no QR scan'),
         ("FOTO schermo finale (P-f) con il cronometro", "with wel2.hold=1 a restart after a bugcheck keeps the last screen; band 2 shows \"%s\" and the ticker \"%s\"" % (HOLD_LABEL, HOLD_TICKER)),
         ("se il logo e' fermo: FOTO di abort", "spinner stopped AND ticker line identical AND squares unchanged for 10 min = hang; record whether the ticker ever showed \"PSCI CPU_ON cpu <n> accepted\" and any \"ICC_SGI1R_EL1 write trapped\" line"),
         ("calore: toccare la zona del case a ogni foto", "stop at the first sign of a hot case, fan noise or smell (R-W15)"),
@@ -223,7 +223,7 @@ rung("W2", 4, "W2-jump", "--rung D2 --edk2 WATARI_M1_EFI.fd --ramdisk winram/win
      minutes="transfer + 20-40 min from the jump", fresh=True,
      abort="10 min with NO change at all (spinner, ticker, squares); 20 min to a changed screen at W2 / 40 min to Setup at W3 -> stop and ask Marco; red square; heat",
      photos="W2", bundle="day4",
-     intro="W2+W3 e' UNA sola corsa: trasferimento, salto, bootmgr, logo di Windows, kernel, e se va bene la prima schermata di Setup ('Attendere' poi 'Installa il driver...'). "
+     intro="W2+W3 e' UNA sola corsa: trasferimento, salto, bootmgr, logo di Windows, kernel, e se va bene la prima schermata di Setup ('Attendere' poi la scelta della lingua con l'immagine del day 7; con la vecchia 'Installa il driver...'). "
            "Puo' durare 40 minuti dopo il salto: telefono su un supporto e in carica, cronometro in vista, una foto ogni 2 minuti.")
 rung("W2g", 4, "W2-jump", "--rung D2 --edk2 WATARI_M1_EFI.fd --ramdisk winram/winram.img --fb guest --go --cpuif trap-notc --smp --args wel2.hold=1",
      "W2 repeat with --fb guest (optional)", jump=True, verdicts=["W2g"],
