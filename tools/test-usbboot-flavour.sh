@@ -119,7 +119,7 @@ want "NEGATIVE (U-38): --usbwrite without --usbboot: refused" 1 "$BASE
 $WT" 0 0 1
 out="$("$HERE/build-edk2-m1.sh" --usbwrite 2>&1)"; rc=$?
 [ "$rc" = 2 ] && echo "$out" | grep -q "needs --usbboot" && ok "NEGATIVE (U-38): --usbwrite without --usbboot: build refused (exit 2)" || bad "--usbwrite alone (rc=$rc)"
-for v in "WATARI_M1_USBWRITE_MIB=0" "WATARI_M1_USBWRITE_MIB=2048" "WATARI_M1_USBWRITE_SEED=12"; do
+for v in "WATARI_M1_USBWRITE_MIB=0" "WATARI_M1_USBWRITE_MIB=2048"; do
     out="$(env "$v" WATARI_M1_USB_CID=PNP0D10 WATARI_M1_USB_CCA=0 "$HERE/build-edk2-m1.sh" --usbboot --usbwrite 2>&1)"; rc=$?
     [ "$rc" = 2 ] && echo "$out" | grep -q "WATARI_M1_USBWRITE" && ok "NEGATIVE (U-38): $v refused" || bad "$v (rc=$rc)"
 done

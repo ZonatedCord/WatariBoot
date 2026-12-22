@@ -163,7 +163,7 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
         if [ "$(mval usbwrite)" = 1 ]; then
             [ "${WATARI_M1_USBWRITE_OK:-0}" = 1 ] || die "firmware is a --usbwrite TEST build ($MANIFEST): it WRITES to the USB disk (gate G5a only, Marco's go); set WATARI_M1_USBWRITE_OK=1 to bundle it on purpose"
             [ "$(mval usbboot)" = 1 ] || die "firmware manifest says usbwrite=1 without usbboot=1 ($MANIFEST): inconsistent"
-            echo "  NOTE: !!! --usbwrite test firmware (gate G5a): writes $(mval usbwrite_mib) MiB at most (seed $(mval usbwrite_seed)) into WATARI-SCRATCH, then halts; it boots nothing !!!"
+            echo "  NOTE: !!! --usbwrite test firmware (gate G5a): writes $(mval usbwrite_mib) MiB at most (seed chosen at run time) into WATARI-SCRATCH, then halts; it boots nothing !!!"
         fi
         # watari-spi-kbd K-8: a --spikbd build (WatariSpiKbdSsdtDxe + WatariSpiKbdProbeDxe) is a TEST firmware: only on a keyboard gate day, only on purpose.
         # A --spikbd-g2 build also WRITES to the enable pin and SPI3 with unmeasured register rows: it needs its own, second switch.

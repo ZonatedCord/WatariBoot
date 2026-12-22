@@ -3,13 +3,17 @@
 """Off-machine judge of the G5a write proof (task U-38). It only reads; it never writes anything but the snapshot file.
 
   verify-write-test.py snapshot IMAGE --out SNAP.json [--max-mib 1024]          BEFORE the write test
-  verify-write-test.py check IMAGE --snapshot SNAP.json [--seed 0x57415257]      AFTER it
+  verify-write-test.py check IMAGE --snapshot SNAP.json --seed 0x........       AFTER it (the seed on the screen)
                               [--expect-sha HEX] [--sectors N]
 
 The written region is the first min(scratch partition, --max-mib) sectors (rounded down to even) of the one WATARI-SCRATCH
 partition, as the firmware computes it. `check` recomputes the pattern from the seed, compares that region byte by byte, and
 requires every other byte of the disk (the rest of the scratch partition included) to hash as in the snapshot.
 --expect-sha is the "expected sha256" line of the screen, --sectors its sector count.
+
+Leftover data: the firmware chooses the seed at run time, AFTER the snapshot, so `snapshot` cannot test the region against
+a pattern that does not exist yet. Instead the firmware refuses a region that already holds its pattern, and `check`
+refuses a region byte-identical to the one the snapshot saw (a write that stored nothing).
 
 IMAGE is a regular file. A /dev node is refused unless --device-read-only is given: the node is then opened O_RDONLY. Only
 for Marco's own hands on the writing Mac (docs/procedures/m3a-usb-g5.md); tests never use it.
@@ -36,7 +40,6 @@ def _load(name, path):
 wtag = _load("wtag", os.path.join(HERE, "wtag.py"))
 SECTOR = 512
 MIB = 1024 * 1024
-DEFAULT_SEED = 0x57415257
 SCRATCH_NAME = "WATARI-SCRATCH"
 
 
@@ -93,6 +96,13 @@ def scratch_of(disk):
     return wtag.guid_text(hdr["guid"]), by_type[0]
 
 
+def region_sha(disk, start, sectors):
+    h = hashlib.sha256()
+    for _, d in disk.chunks(start, start + sectors):
+        h.update(d)
+    return h.hexdigest()
+
+
 def outside_sha(disk, start, sectors):
     h = hashlib.sha256()
     for a, b in ((0, start), (start + sectors, disk.total)):
@@ -118,7 +128,7 @@ def snapshot(disk, max_mib):
     if sectors <= 0:
         raise ValueError("empty write region")
     return dict(total_lba=disk.total, disk_guid=guid, start=e["start"], end=e["end"], sectors=sectors,
-                outside_sha256=outside_sha(disk, e["start"], sectors))
+                outside_sha256=outside_sha(disk, e["start"], sectors), region_sha256=region_sha(disk, e["start"], sectors))
 
 
 def check(disk, snap, seed, expect_sha=None, sectors=None):
@@ -150,37 +160,13 @@ def check(disk, snap, seed, expect_sha=None, sectors=None):
     if wrong:
         half = "clean" if first[0] - start < n // 2 else "dirty"
         bad.append("%d bytes differ from the pattern, first at lba %d byte %d (variant %s)" % (wrong, first[0], first[1], half))
+    if got.hexdigest() == snap["region_sha256"]:
+        bad.append("the region is byte-identical to the snapshot: nothing was written")
     if expect_sha and expect_sha.lower() != want.hexdigest():
         bad.append("the screen's expected sha256 is not the one of this seed and length")
     if outside_sha(disk, start, n) != snap["outside_sha256"]:
         bad.append("bytes outside the written region changed")
     return bad, got.hexdigest(), want.hexdigest()
-
-
-def selftest_core(before, after):
-    """Used by the core's host test: BEFORE is the untouched image, AFTER the one the C core wrote."""
-    import shutil
-    snap = snapshot(Disk(before, False), 1024)
-    bad, got, want = check(Disk(after, False), snap, DEFAULT_SEED)
-    if bad or got != want:
-        print("FAIL C core image: %s" % bad)
-        return 1
-    print("ok   the C core's image verifies against the Python pattern")
-    for label, lba in (("inside the region", snap["start"] + 5), ("outside the region", snap["start"] - 1)):
-        doctored = after + ".bad"
-        shutil.copyfile(after, doctored)
-        with open(doctored, "r+b") as f:
-            f.seek(lba * SECTOR + 3)
-            c = f.read(1)[0]
-            f.seek(lba * SECTOR + 3)
-            f.write(bytes([c ^ 1]))
-        bad, _, _ = check(Disk(doctored, False), snap, DEFAULT_SEED)
-        os.remove(doctored)
-        if not bad:
-            print("FAIL a flipped byte %s was not caught" % label)
-            return 1
-        print("ok   a flipped byte %s is caught: %s" % (label, bad[0]))
-    return 0
 
 
 def main(argv):
@@ -193,17 +179,12 @@ def main(argv):
     c = sub.add_parser("check")
     c.add_argument("image")
     c.add_argument("--snapshot", required=True)
-    c.add_argument("--seed", type=lambda v: int(v, 0), default=DEFAULT_SEED)
+    c.add_argument("--seed", type=lambda v: int(v, 0), required=True, help="the seed on the screen")
     c.add_argument("--expect-sha")
     c.add_argument("--sectors", type=int)
     for q in (s, c):
         q.add_argument("--device-read-only", action="store_true", help="allow a /dev node, opened O_RDONLY")
-    t = sub.add_parser("selftest-core")
-    t.add_argument("before")
-    t.add_argument("after")
     a = p.parse_args(argv)
-    if a.cmd == "selftest-core":
-        return selftest_core(a.before, a.after)
     disk = Disk(a.image, a.device_read_only)
     if a.cmd == "snapshot":
         snap = snapshot(disk, a.max_mib)

@@ -411,6 +411,80 @@ Progress (
   Io->Print (Io->Ctx, L.Text);
 }
 
+WUB_U32
+WwtMixSeed (
+  WUB_U64       Counter,
+  const WUB_U8  DiskGuid[16]
+  )
+{
+  WUB_SHA256  Sha;
+  WUB_U8      In[24];
+  WUB_U8      Out[32];
+  WUB_U32     I;
+
+  for (I = 0; I < 8; I++) {
+    In[I] = (WUB_U8)(Counter >> (8 * I));
+  }
+
+  for (I = 0; I < 16; I++) {
+    In[8 + I] = DiskGuid[I];
+  }
+
+  WubSha256Init (&Sha);
+  WubSha256Update (&Sha, In, sizeof (In));
+  WubSha256Final (&Sha, Out);
+  return ((WUB_U32)Out[0] << 24) | ((WUB_U32)Out[1] << 16) | ((WUB_U32)Out[2] << 8) | (WUB_U32)Out[3];
+}
+
+WWT_RESULT
+WwtWriteChunk (
+  const WWT_IO    *Io,
+  const WWT_PLAN  *Plan,
+  WUB_U64         Lba,
+  WUB_U32         Count,
+  const void      *Buf
+  )
+{
+  if (!WwtRangeAllows (Plan, Lba, Count)) {
+    return WwtStopRange;
+  }
+
+  return (Io->Write (Io->Ctx, Lba, Count, Buf) != 0) ? WwtStopWrite : WwtPass;
+}
+
+/* Read the region once before writing: no sector may already hold this run's pattern. */
+static WWT_RESULT
+Precheck (
+  const WWT_IO    *Io,
+  const WWT_PLAN  *Plan,
+  WUB_U32         Seed,
+  WUB_U8          *Chunk,
+  WUB_U8          *Expect
+  )
+{
+  WUB_U64  Off, Next = 0;
+  WUB_U32  Count, S;
+
+  for (Off = 0; Off < Plan->Sectors; Off += Count) {
+    Count = (Plan->Sectors - Off > WWT_CHUNK_SECTORS) ? WWT_CHUNK_SECTORS : (WUB_U32)(Plan->Sectors - Off);
+    if (Io->Read (Io->Ctx, Plan->Start + Off, Count, Chunk) != 0) {
+      return WwtRefusedRead;
+    }
+
+    Io->Invalidate (Io->Ctx, Chunk, Count * WWT_SECTOR);
+    WwtPattern (Seed, Off, Count, Expect);
+    for (S = 0; S < Count; S++) {
+      if (Differences (Chunk + S * WWT_SECTOR, Expect + S * WWT_SECTOR, WWT_SECTOR, 0) == 0) {
+        return WwtRefusedAlready;
+      }
+    }
+
+    Progress (Io, "precheck", Off + Count, Plan->Sectors, &Next);
+  }
+
+  return WwtPass;
+}
+
 WWT_RESULT
 WwtRun (
   const WWT_IO  *Io,
@@ -425,6 +499,7 @@ WwtRun (
   )
 {
   WWT_RESULT  R;
+  WWT_PLAN    Again;
   WUB_SHA256  Want, Got;
   LINE        L;
   WUB_U64     Off, Next, Half, Lba;
@@ -443,6 +518,20 @@ WwtRun (
   R = WwtMakePlan (Io, TotalLba, BlockSize, MaxSectors, Expect, Entries, &Report->Plan);
   if ((R == WwtPass) && !Io->StillApproved (Io->Ctx)) {
     R = WwtRefusedApproval;
+  }
+
+  if (R == WwtPass) {
+    R = Precheck (Io, &Report->Plan, Seed, Chunk, Expect);
+  }
+
+  if (R == WwtPass) {
+    /* the table again, just before the first write */
+    R = WwtMakePlan (Io, TotalLba, BlockSize, MaxSectors, Expect, Entries, &Again);
+    if ((R != WwtPass) || (Again.Start != Report->Plan.Start) || (Again.End != Report->Plan.End) ||
+        (Again.Sectors != Report->Plan.Sectors))
+    {
+      R = WwtRefusedChanged;
+    }
   }
 
   if (R != WwtPass) {
@@ -488,11 +577,6 @@ WwtRun (
       break;
     }
 
-    if (!WwtRangeAllows (&Report->Plan, Lba, Count)) {
-      R = WwtStopRange;
-      break;
-    }
-
     /* the expected hash is taken before the fill of Chunk, so the "dirty" lines are not disturbed after it */
     WwtPattern (Seed, Off, Count, Expect);
     WubSha256Update (&Want, Expect, Bytes);
@@ -505,8 +589,8 @@ WwtRun (
     }
 
     Io->Fence (Io->Ctx);
-    if (Io->Write (Io->Ctx, Lba, Count, Chunk) != 0) {
-      R = WwtStopWrite;
+    R = WwtWriteChunk (Io, &Report->Plan, Lba, Count, Chunk);
+    if (R != WwtPass) {
       break;
     }
 
@@ -584,6 +668,7 @@ WwtRun (
 
   if (R == WwtPass) {
     Say (Io, "PASS (read-back on this machine only; the proof is the comparison on another machine)");
+    Say (Io, "note: a PASS does not prove DMA coherency (noncoherent type: Map/Unmap mask it; coherent: eviction); only a FAIL is conclusive");
   } else {
     Start (&L, "FAIL (");
     Add (&L, WwtResultName (R));
@@ -604,6 +689,7 @@ WwtResultName (
   static const char  *Names[] = {
     "pass",                 "bad geometry",            "GPT read error",        "GPT invalid",
     "no WATARI-SCRATCH",    "more than one scratch",   "scratch range invalid", "not approved",
+    "pattern already there", "partition table changed",
     "approval lost",        "range check",             "write error",           "read error",
     "data differs"
   };

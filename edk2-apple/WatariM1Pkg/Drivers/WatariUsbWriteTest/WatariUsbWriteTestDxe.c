@@ -20,12 +20,13 @@
 #include <Library/DebugLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/MemoryAllocationLib.h>
+#include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include "WatariUsbWriteTestCore.h"
 
-#if !defined (WATARI_USBWRITE_MIB) || !defined (WATARI_USBWRITE_SEED)
-#error "WATARI_USBWRITE_MIB and WATARI_USBWRITE_SEED come from the DSC (tools/build-edk2-m1.sh --usbwrite)"
+#if !defined (WATARI_USBWRITE_MIB)
+#error "WATARI_USBWRITE_MIB comes from the DSC (tools/build-edk2-m1.sh --usbwrite)"
 #endif
 
 typedef struct {
@@ -190,7 +191,7 @@ Run (
       Disk.BlockIo->Media->LastBlock + 1,
       Disk.BlockIo->Media->BlockSize,
       (UINT64)WATARI_USBWRITE_MIB * 2048u,
-      WATARI_USBWRITE_SEED,
+      WwtMixSeed (GetPerformanceCounter (), Disk.Approved->Ident.DiskGuid),   // per run: the counter and the disk GUID
       Chunk,
       Expect,
       Entries,

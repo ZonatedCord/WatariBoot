@@ -22,6 +22,7 @@
 #     g5-write-coherent, g5-write-noncoherent   the firmware writes the seeded pattern and halts; PASS only if verify-write-test.py
 #                    reads it in the backing file, everything outside the written region is byte-identical, every WRITE of the SCSI
 #                    trace falls inside the region (which they cover exactly once) and no OS or stand-in ran
+#     g5-write-twice two runs on the same image (the second reuses the first one's disk): seeds differ, both verified
 #     g5-write-untagged   untagged disk: refused, zero write opcodes, file unchanged
 #     g5-write-corrupt    negative of the judge: doctored copies of the newest passing g5-write-coherent run (one flipped byte inside,
 #                    one outside the region, one extra WRITE in the trace) must all FAIL, the untouched copy must PASS. No QEMU.
@@ -41,11 +42,12 @@ if [ -z "${WM1_CLEAN:-}" ]; then
           WATARI_DATA="${WATARI_DATA:-/Volumes/Arthur Fonzarelli/WatariBoot-data}")
     [ -n "${WM1_RUNS:-}" ] && PASS+=(WM1_RUNS="$WM1_RUNS")
     [ -n "${FD:-}" ] && PASS+=(FD="$FD")
+    [ -n "${WM1_DISK:-}" ] && PASS+=(WM1_DISK="$WM1_DISK")
     exec env -i "${PASS[@]}" bash "$0" "$@"
 fi
 
 CASES="g5-boot g5-bootmgfw g5-ebs g5-ramdisk g5-late g5-toolate g5-apfs g5-ntfs g5-badprimary g5-badbackup g5-twodisks g5-twoluns g5-nodisk g5-refuse-gate"
-WCASES="g5-write-coherent g5-write-noncoherent g5-write-untagged g5-write-corrupt"
+WCASES="g5-write-coherent g5-write-noncoherent g5-write-twice g5-write-untagged g5-write-corrupt"
 CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,39p "$0"; exit 2; }
 shift
 JUDGE_ONLY=""
@@ -127,6 +129,7 @@ run_qemu() {
         i=$(( i + 1 ))
         py "$HERE/usb-g5-disk.py" disk --kind "$k" --fat "$RUN/$([ "$CASE" = g5-toolate ] && [ "$i" = 2 ] && echo esp2.fat || echo esp.fat)" --out "$RUN/disk$i.img" --seed $(( 0x57415240 + i )) >>"$RUN/disks.txt" || { echo "ERROR: disk $k" >&2; exit 2; }
         sha "$RUN/disk$i.img" >>"$RUN/disks.sha.before"
+        [ -n "$IS_WRITE" ] && [ -n "${WM1_DISK:-}" ] && { cp "$WM1_DISK" "$RUN/disk$i.img" && sha "$RUN/disk$i.img" >"$RUN/disks.sha.before" || { echo "ERROR: WM1_DISK" >&2; exit 2; }; }
         USBDEV+=(-drive "if=none,id=d$i,file=$RUN/disk$i.img,format=raw")
         case "$CASE" in
             g5-twodisks) USBDEV+=(-device "usb-storage,drive=d$i,port=1.$i") ;;
@@ -218,6 +221,21 @@ hotplug() {
         g5-toolate) wait_log "source approved USB disk" && { echo stop; echo "device_del u1"; echo "device_add usb-storage,id=u2,drive=d2,port=1"; echo cont; echo "hotplug=swapped" >>"$RUN/meta.txt"; } ;;
     esac
 }
+
+seed_of() { sed -n 's/^USBWT: scratch lba .* seed \(0x[0-9a-f]\{8\}\)$/\1/p' "$1/uart.txt" | head -1; }
+
+if [ "$CASE" = g5-write-twice ] && [ -z "$JUDGE_ONLY" ]; then
+    A="$(WM1_DISK= bash "$0" g5-write-coherent --timeout "$TMO")" || { echo "CASE $CASE FAIL first run: $A"; exit 1; }
+    RA="$(echo "$A" | sed -n 's/^run: //p')"
+    B="$(WM1_DISK="$RA/disk1.img" bash "$0" g5-write-coherent --timeout "$TMO")" || { echo "CASE $CASE FAIL second run: $B"; exit 1; }
+    RB="$(echo "$B" | sed -n 's/^run: //p')"
+    SA="$(seed_of "$RA")"; SB="$(seed_of "$RB")"
+    [ -n "$SA" ] && [ -n "$SB" ] && [ "$SA" != "$SB" ] || { echo "CASE $CASE FAIL seeds '$SA' and '$SB'"; exit 1; }
+    cmp -s "$RA/disk1.img" "$RB/disk1.img" && { echo "CASE $CASE FAIL the second run changed nothing"; exit 1; }
+    echo "CASE $CASE PASS two runs on the same image, seeds $SA and $SB, both verified"
+    echo "runs: $RA $RB"
+    exit 0
+fi
 
 if [ "$CASE" = g5-write-corrupt ] && [ -z "$JUDGE_ONLY" ]; then
     RUNS="${WM1_RUNS:-$WATARI_DATA/run-g5-u38}"
@@ -362,11 +380,13 @@ case "$CASE" in
         SHA="$(sed -n 's/^USBWT: expected sha256 \([0-9a-f]\{64\}\)$/\1/p' "$LOG" | head -1)"
         N="$(sed -n 's/^USBWT: verify on another machine: .*, sectors \([0-9]*\)$/\1/p' "$LOG" | head -1)"
         [ -n "$SHA" ] && [ -n "$N" ] || verdict FAIL "no expected sha256 / sector line"
-        W="$(py "$VERIFY" check "$RUN/disk1.img" --snapshot "$RUN/snap.json" --expect-sha "$SHA" --sectors "$N" 2>&1)" ||
+        SEED="$(seed_of "$RUN")"
+        [ -n "$SEED" ] || verdict FAIL "no seed line"
+        W="$(py "$VERIFY" check "$RUN/disk1.img" --snapshot "$RUN/snap.json" --seed "$SEED" --expect-sha "$SHA" --sectors "$N" 2>&1)" ||
             verdict FAIL "write verifier: $(echo "$W" | grep -E 'MISMATCH|verify-write-test' | head -1)"
         cmp -s "$RUN/disks.sha.before" "$RUN/disks.sha.after" && verdict FAIL "the disk file did not change"
         T="$(write_trace 2>&1)" || verdict FAIL "SCSI writes: $T"
-        verdict PASS "${CASE#g5-write-}: $N sectors, sha256 $SHA; verifier PASS; $T; SCSI $(ops); $(grep -ao 'read stale.*' "$LOG" | head -1)" ;;
+        verdict PASS "${CASE#g5-write-}: $N sectors, sha256 $SHA; verifier PASS; $T; seed $SEED; SCSI $(ops); $(grep -ao 'read stale.*' "$LOG" | head -1)" ;;
     g5-write-untagged)
         need "USB: bypass set, xhci registered Success"
         need "USB: disk REFUSED (disk refused by the classifier)"

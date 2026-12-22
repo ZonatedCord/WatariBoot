@@ -5,7 +5,15 @@
   WwtRun() finds the ONE WATARI-SCRATCH partition in the primary GPT and writes a seeded, position-dependent pattern inside
   its LBA range only, then reads it back and compares. Every write goes through WwtRangeAllows() and the caller's approval
   callback (StillApproved) first; the first error stops the run. It can never ask for LBA 0, LBA 1 or the last LBA.
-  All refusals happen before the first write (G5-ARCHITECTURE 4.1 write rule 4a).
+  All refusals happen before the first write (G5-ARCHITECTURE 4.1 write rule 4a). Before writing, the region is read once:
+  a sector that already holds this run's pattern refuses the run (the mass-storage driver ignores the CSW data residue
+  [verified: UsbMassBot.c UsbBotExecCommand], so a write that stores nothing can report success), and the partition table
+  is read again.
+
+  Coherency limits: with the noncoherent DMA type EDK2's Map writes the source buffer back and Unmap invalidates the read
+  buffer [verified: MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceIo.c, NonCoherentPciIoMap and
+  NonCoherentPciIoUnmap], so "dirty" equals "clean" and stale reads are masked. With the coherent type a PASS does not prove
+  coherency (the dirty lines may have been evicted before the DMA): only a FAIL is conclusive.
 
   Region: the first min(partition, MaxSectors) sectors of the scratch partition, rounded down to an even count, in two
   halves. First half "clean": buffer filled, written back to memory by the test, then written. Second half "dirty": buffer
@@ -39,6 +47,8 @@ typedef enum {
   WwtRefusedTwoScratch, /* refused: more than one */
   WwtRefusedRange,      /* refused: entry outside the usable area, inverted, overlapping, or too small */
   WwtRefusedApproval,   /* refused before the first write */
+  WwtRefusedAlready,    /* refused: a sector of the region already holds this run's pattern (a no-op write would pass) */
+  WwtRefusedChanged,    /* refused: the partition table differs when read again just before the first write */
   WwtStopApproval,      /* approval lost after at least one write */
   WwtStopRange,         /* the range check refused a chunk (never expected) */
   WwtStopWrite,
@@ -93,6 +103,24 @@ WwtMakePlan (
   WUB_U8        *Head,
   WUB_U8        *Entries,
   WWT_PLAN      *Plan
+  );
+
+/* Range check, then Write. The only way the test writes: WwtStopRange (nothing sent) or WwtStopWrite on failure. */
+WWT_RESULT
+WwtWriteChunk (
+  const WWT_IO    *Io,
+  const WWT_PLAN  *Plan,
+  WUB_U64         Lba,
+  WUB_U32         Count,
+  const void      *Buf
+  );
+
+/* The pattern seed of one run: the first 4 bytes of SHA-256(Counter LE64 || DiskGuid). Only for uniqueness between runs
+   (leftover data of an earlier run must not pass); it is not a secret and nothing depends on it being unpredictable. */
+WUB_U32
+WwtMixSeed (
+  WUB_U64       Counter,
+  const WUB_U8  DiskGuid[16]
   );
 
 /* Fill Buf with Count sectors of the pattern, starting at sector RelSector of the region. */

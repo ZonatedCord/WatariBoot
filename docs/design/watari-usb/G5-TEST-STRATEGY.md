@@ -43,14 +43,14 @@ Bench B is run by `tools/m1bench/run-usb-g5.sh` (U-39; cases and limits in its h
 
 Guard scenarios on bench B (task U-39): APFS disk, untagged NTFS disk, damaged primary GPT, damaged backup GPT, two disks, no disk. Expected in each: no SSDT, halt line, **empty write log**, backing files byte-identical.
 
-Write-test cases on bench B (U-38, `run-usb-g5.sh all-write`): coherent and noncoherent DMA type (verifier PASS, every WRITE of the SCSI trace inside the region, tiling it once), untagged disk (no write opcode, file unchanged), and a negative that doctors a passing run (flipped byte inside and outside, WRITE outside the region: all judged FAIL). No caches in QEMU: the coherency variants are only exercised, not measured.
+Write-test cases on bench B (U-38, `run-usb-g5.sh all-write`): coherent and noncoherent DMA type (verifier PASS, every WRITE of the SCSI trace inside the region, tiling it once), two runs on one image (different seeds), untagged disk (no write opcode, file unchanged), and a negative that doctors a passing run (flipped byte inside and outside, WRITE outside the region: all judged FAIL). No caches in QEMU: the coherency variants are only exercised, not measured.
 
 ## 4. Hardware steps
 | Gate | Step | Expected line or result | Abort |
 |---|---|---|---|
 | G3 | read-only reads by `WatariUsbRoReadDxe` (U-44), see base TEST-STRATEGY G3a-G3c | checksums equal to the Mac's | mismatch, DART `ERROR`, reset |
 | G5a-1 | guard only, tagged stick | `USB: disk approved` | any other verdict |
-| G5a-2 | `--usbboot --usbwrite` firmware: 1 GiB seeded pattern, first half written back before the write, second half with no cache maintenance (U-38); read back with stale-line detection | `verify-write-test.py check` on a Mac: region equals the pattern, everything outside unchanged | mismatch, DART `ERROR`, reset |
+| G5a-2 | `--usbboot --usbwrite` firmware: 1 GiB seeded pattern, first half written back before the write, second half with no cache maintenance (U-38); read back with stale-line detection; per-run seed. A PASS does not prove coherency, only a FAIL is conclusive | `verify-write-test.py check` on a Mac: region equals the pattern, everything outside unchanged | mismatch, DART `ERROR`, reset |
 | G5a-3 | repeat twice with power cycles | same | same |
 | G5b-1 | boot with `wel2.hold=1` | Windows starts; the panel holds at the first restart | bugcheck: photograph the code |
 | G5b-2 | re-push by hand, then with `--repeat` | the disk is found again; desktop | disk not found: replug once, then stop |

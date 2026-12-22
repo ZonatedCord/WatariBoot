@@ -30,7 +30,7 @@
 #                                    The stock UsbMassStorageDxe is in no flavour. The USB stack and bring-up drivers of G5-PRD FR-3 come with U-34 and later.
 #    -D WATARI_M1_USBWRITE=TRUE      watari-usb G5 U-38 (TEST BUILD ONLY, only with WATARI_M1_USBBOOT, tools/build-edk2-m1.sh --usbboot --usbwrite):
 #                                    add WatariUsbWriteTest; the boot manager runs it after the disk approval and HALTS, no OS is ever
-#                                    booted. It writes, only inside WATARI-SCRATCH. WATARI_M1_USBWRITE_MIB (1024) and _SEED size it.
+#                                    booted. It writes, only inside WATARI-SCRATCH. WATARI_M1_USBWRITE_MIB (1024) sizes it; the seed is chosen at run time.
 #    -D WATARI_M1_SPIKBD=TRUE        watari-spi-kbd K-7 (TEST BUILD ONLY, tools/build-edk2-m1.sh --spikbd; not together with WATARI_M1_USBPROBE / WATARI_M1_USBHOST): add
 #                                    WatariSpiKbdSsdtDxe, which installs the internal keyboard's SSDT when the /watari-spi-kbd node says poll or irq, and
 #                                    WatariSpiKbdProbeDxe (G1b read-only probe; with the G2 define also reset + discovery + key echo). Never in production yet.
@@ -65,7 +65,6 @@
   DEFINE WATARI_M1_USBBOOT       = FALSE
   DEFINE WATARI_M1_USBWRITE      = FALSE
   DEFINE WATARI_M1_USBWRITE_MIB  = 1024
-  DEFINE WATARI_M1_USBWRITE_SEED = 0x57415257
   DEFINE WATARI_M1_USB_CID       = UNSET
   DEFINE WATARI_M1_USB_CCA       = UNSET
   DEFINE WATARI_M1_SPIKBD        = FALSE
@@ -657,7 +656,7 @@
   # U-38 (gate G5a): the write test. Only with --usbwrite.
   WatariM1Pkg/Drivers/WatariUsbWriteTest/WatariUsbWriteTest.inf {
     <BuildOptions>
-      GCC:*_*_*_CC_FLAGS = -DWATARI_USBWRITE_MIB=$(WATARI_M1_USBWRITE_MIB) -DWATARI_USBWRITE_SEED=$(WATARI_M1_USBWRITE_SEED)
+      GCC:*_*_*_CC_FLAGS = -DWATARI_USBWRITE_MIB=$(WATARI_M1_USBWRITE_MIB)
   }
 !endif
   WatariM1Pkg/Drivers/WatariUsbMassStorageDxe/WatariUsbMassStorageDxe.inf

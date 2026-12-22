@@ -13,7 +13,7 @@ test: $(BUILD)/test_writetest freestanding
 	rm -rf $(BUILD)/fx && mkdir -p $(BUILD)/fx
 	python3 -I ../../../../../tools/usb-install/make-scratch-image.py --out $(BUILD)/fx/disk.img >/dev/null
 	./$(BUILD)/test_writetest $(BUILD)/fx/disk.img $(BUILD)/fx/written.img
-	python3 -I ../../../../../tools/usb-install/verify-write-test.py selftest-core $(BUILD)/fx/disk.img $(BUILD)/fx/written.img
+	python3 -I ../../../../../tools/usb-install/test_verify_write_test.py --core $(BUILD)/fx/disk.img $(BUILD)/fx/written.img
 	@echo "ALL TESTS PASSED"
 
 # The core must build without libc: only the SHA-256 of the BOT core may be undefined.

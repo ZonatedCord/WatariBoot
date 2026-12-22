@@ -23,15 +23,20 @@ typedef struct {
   int            ReadFailLba;        /* -1 = never */
   int            CorruptLastWrite;   /* the device stores a flipped byte for every write */
   unsigned       WriteBacks;
+  int            NoOpWrite;          /* the device reports success and stores nothing */
+  int            ChangeEntryOnRead;  /* the N-th read of LBA 2 returns a moved scratch entry, 0 = never */
+  int            Lba2Reads;
   char           Out[32768];
 } FAKE;
 
+static void Moved(unsigned char *entries);
 static int FkRead(void *c, WUB_U64 lba, WUB_U32 n, void *b)
 {
   FAKE *f = c;
   f->Reads++;
   if (lba >= f->Total || n > f->Total - lba || (f->ReadFailLba >= 0 && lba == (WUB_U64)f->ReadFailLba)) return 1;
   memcpy(b, f->Disk + lba * 512, (size_t)n * 512);
+  if (lba == 2 && ++f->Lba2Reads == f->ChangeEntryOnRead) Moved((unsigned char *)b);
   return 0;
 }
 
@@ -42,6 +47,7 @@ static int FkWrite(void *c, WUB_U64 lba, WUB_U32 n, const void *b)
   f->Writes++;
   if (f->WriteFailAt == (int)f->Writes) return 1;
   if (lba >= f->Total || n > f->Total - lba) { printf("FAIL write outside the fake disk\n"); exit(1); }
+  if (f->NoOpWrite) return 0;
   memcpy(f->Disk + lba * 512, b, (size_t)n * 512);
   if (f->CorruptLastWrite) f->Disk[lba * 512 + 7] ^= 1;
   return 0;
@@ -92,6 +98,16 @@ static void Fix(FAKE *f)
   Put32(h + 88, Crc(f->Disk + 1024, WWT_ENTRY_BYTES));
   Put32(h + 16, 0);
   Put32(h + 16, Crc(h, 92));
+}
+
+/* shift the scratch entry's start by one sector and keep the entry array CRC matching the header */
+static FAKE *Current;
+static void Moved(unsigned char *entries)
+{
+  entries[2 * 128 + 32]++;
+  Put32(Current->Disk + 512 + 88, Crc(entries, WWT_ENTRY_BYTES));
+  Put32(Current->Disk + 512 + 16, 0);
+  Put32(Current->Disk + 512 + 16, Crc(Current->Disk + 512, 92));
 }
 
 static int Refused(FAKE *f, WWT_RESULT want, unsigned long long max)
@@ -148,6 +164,29 @@ int main(int argc, char **argv)
   Reset(&f); r = Run(&f, 301, &rep);
   CHECK(r == WwtPass && rep.Plan.Sectors == 300 && f.Disk[(s + 300) * 512] == Image[(s + 300) * 512] && rep.Written == 300, "size limit: rounded to even, nothing past it");
 
+  Reset(&f); f.NoOpWrite = 1; r = Run(&f, 1000, &rep);
+  CHECK(r == WwtFailData && f.Writes > 0 && !strstr(f.Out, "USBWT: PASS"), "no-op write (success reported, nothing stored): FAIL");
+  Reset(&f); WwtPattern(0x57415257u, 0, 1, f.Disk + (s + 5) * 512);   /* not sector 0 of the region */
+  CHECK(Run(&f, 1000, &rep) == WwtPass, "pattern of another position in the region: not a leftover");
+  Reset(&f); WwtPattern(0x57415257u, 5, 1, f.Disk + (s + 5) * 512);
+  CHECK(Refused(&f, WwtRefusedAlready, 1000), "one sector already holds this run's pattern: refused, no write");
+  Reset(&f); f.ChangeEntryOnRead = 2; Current = &f; CHECK(Refused(&f, WwtRefusedChanged, 1000), "scratch entry changed before the first write: refused");
+  CHECK(f.Lba2Reads == 2, "the entry array is read again");
+
+  Reset(&f);
+  {
+    WWT_IO io = { &f, FkRead, FkWrite, FkApproved, FkWriteBack, FkInvalidate, FkFence, FkPrint };
+    CHECK(WwtRun(&io, f.Total, 4096, 1000, 1, Chunk, Expect, Entries, &rep) == WwtRefusedGeometry && f.Writes == 0, "4096-byte blocks: refused, no write");
+    WWT_PLAN p = { s, e, 100, total };
+    CHECK(WwtWriteChunk(&io, &p, s - 1, 1, Chunk) == WwtStopRange && WwtWriteChunk(&io, &p, s + 100, 1, Chunk) == WwtStopRange && f.Writes == 0,
+          "write chunk outside the plan: nothing sent");
+    CHECK(WwtWriteChunk(&io, &p, s, 1, Chunk) == WwtPass && f.Writes == 1, "write chunk inside the plan: sent");
+    WWT_PLAN big = { 100, 149, 100, total };
+    CHECK(!WwtRangeAllows(&big, 150, 1) && !WwtRangeAllows(&big, 100, 1), "Sectors > End-Start+1: nothing allowed");
+  }
+  CHECK(WwtMixSeed(1, Image) != WwtMixSeed(2, Image) && WwtMixSeed(1, Image) != WwtMixSeed(1, Image + 512) && WwtMixSeed(7, Image) == WwtMixSeed(7, Image),
+        "seed: depends on counter and GUID");
+
   Reset(&f); CHECK(Refused(&f, WwtRefusedRange, 0), "zero length: refused, no write");
   Reset(&f); CHECK(Refused(&f, WwtRefusedRange, 1), "one sector: refused, no write");
   Reset(&f); memset(Ent(&f, 2), 0, 128); Fix(&f); CHECK(Refused(&f, WwtRefusedNoScratch, 1000), "no scratch entry");
@@ -171,9 +210,9 @@ int main(int argc, char **argv)
   Reset(&f); f.ApproveFor = 3; r = Run(&f, 1000, &rep);
   CHECK(r == WwtStopApproval && f.Writes == 2 && strstr(f.Out, "USBWT: FAIL"), "approval lost mid-run: stops, no more writes");
   Reset(&f); f.WriteFailAt = 2; r = Run(&f, 1000, &rep);
-  CHECK(r == WwtStopWrite && f.Writes == 2 && f.Reads == 2, "write error: stops at the first, no read-back");
+  CHECK(r == WwtStopWrite && f.Writes == 2 && !strstr(f.Out, "USBWT: read"), "write error: stops at the first, no read-back");
   Reset(&f); f.ReadFailLba = (int)s; r = Run(&f, 1000, &rep);
-  CHECK(r == WwtStopRead && !strstr(f.Out, "USBWT: PASS"), "read error: FAIL");
+  CHECK(r == WwtRefusedRead && f.Writes == 0 && !strstr(f.Out, "USBWT: PASS"), "region read error before writing: refused");
   Reset(&f); f.CorruptLastWrite = 1; r = Run(&f, 1000, &rep);
   CHECK(r == WwtFailData && memcmp(rep.ExpectedSha, rep.ReadSha, 32) != 0 && !strstr(f.Out, "USBWT: PASS"), "a flipped byte: FAIL, SHA differs");
 

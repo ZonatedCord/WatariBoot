@@ -51,23 +51,42 @@ def flip(path, off):
         f.write(bytes([c ^ 0x40]))
 
 
+def core(before, after, seed):
+    """BEFORE is the untouched image, AFTER the one the C core wrote (its Makefile): verify it, and two doctored copies."""
+    snap = v.snapshot(v.Disk(before, False), 1024)
+    bad, got, want = v.check(v.Disk(after, False), snap, seed)
+    check(not bad and got == want, "the C core's image verifies against the Python pattern %s" % bad)
+    with tempfile.TemporaryDirectory() as d:
+        for label, lba in (("inside the region", snap["start"] + 5), ("outside the region", snap["start"] - 1)):
+            doctored = os.path.join(d, "bad.img")
+            shutil.copyfile(after, doctored)
+            flip(doctored, lba * 512 + 3)
+            check(bool(v.check(v.Disk(doctored, False), snap, seed)[0]), "a flipped byte %s is caught" % label)
+    return 1 if FAILS else 0
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--core"]:
+    sys.exit(core(sys.argv[2], sys.argv[3], 0x57415257))
+
+SEED = "0x57415257"
+
 with tempfile.TemporaryDirectory() as t:
     img, snap = os.path.join(t, "d.img"), os.path.join(t, "s.json")
     msi.build(img, 16, 4, msi.DEFAULT_SEED)
     rc, out = run("snapshot", img, "--out", snap, "--max-mib", "2")
     check(rc == 0 and "4096 sectors" in out, "snapshot: region limited by --max-mib")
     start = v.snapshot(v.Disk(img, False), 2)["start"]
-    rc, out = run("check", img, "--snapshot", snap)
+    rc, out = run("check", img, "--snapshot", snap, "--seed", SEED)
     check(rc == 1 and "differ from the pattern" in out, "unwritten disk: FAIL")
     with open(img, "r+b") as f:
         f.seek(start * 512)
-        f.write(v.pattern(v.DEFAULT_SEED, 0, 4096))
-    rc, out = run("check", img, "--snapshot", snap, "--sectors", "4096")
+        f.write(v.pattern(int(SEED, 0), 0, 4096))
+    rc, out = run("check", img, "--snapshot", snap, "--seed", SEED, "--sectors", "4096")
     check(rc == 0 and "PASS" in out, "written disk: PASS")
     want = [l.split()[-1] for l in out.splitlines() if l.startswith("expected")][0]
-    check(run("check", img, "--snapshot", snap, "--expect-sha", want)[0] == 0, "--expect-sha right: PASS")
-    check(run("check", img, "--snapshot", snap, "--expect-sha", "0" * 64)[0] == 1, "--expect-sha wrong: FAIL")
-    check(run("check", img, "--snapshot", snap, "--sectors", "2")[0] == 1, "--sectors wrong: FAIL")
+    check(run("check", img, "--snapshot", snap, "--seed", SEED, "--expect-sha", want)[0] == 0, "--expect-sha right: PASS")
+    check(run("check", img, "--snapshot", snap, "--seed", SEED, "--expect-sha", "0" * 64)[0] == 1, "--expect-sha wrong: FAIL")
+    check(run("check", img, "--snapshot", snap, "--seed", SEED, "--sectors", "2")[0] == 1, "--sectors wrong: FAIL")
     check(run("check", img, "--snapshot", snap, "--seed", "0x1")[0] == 1, "wrong seed: FAIL")
     for label, off, word in (("in the clean half", start * 512 + 1, "variant clean"),
                              ("in the dirty half", (start + 4095) * 512 + 511, "variant dirty"),
@@ -77,14 +96,19 @@ with tempfile.TemporaryDirectory() as t:
         bad = os.path.join(t, "bad.img")
         shutil.copyfile(img, bad)
         flip(bad, off)
-        rc, out = run("check", bad, "--snapshot", snap)
+        rc, out = run("check", bad, "--snapshot", snap, "--seed", SEED)
         check(rc == 1 and word in out, "a flipped byte %s is caught" % label)
-    rc, out = run("check", "/dev/disk-does-not-exist", "--snapshot", snap)
+    rc, out = run("check", "/dev/disk-does-not-exist", "--snapshot", snap, "--seed", SEED)
     check(rc == 1 and "refusing a /dev path" in out, "/dev path refused (nothing opened)")
     rc, out = run("snapshot", "/dev/rdisk-does-not-exist", "--out", os.path.join(t, "x"))
     check(rc == 1 and "refusing a /dev path" in out, "/dev path refused for snapshot")
     check(run("snapshot", img, "--out", snap)[0] == 1, "existing snapshot is not overwritten")
-    check(v.pattern(v.DEFAULT_SEED, 0, 2)[512:] == v.pattern(v.DEFAULT_SEED, 1, 1), "pattern is position dependent")
+    check(run("check", img, "--snapshot", snap)[0] == 2, "check without --seed: usage error")
+    again = os.path.join(t, "again.json")
+    run("snapshot", img, "--out", again, "--max-mib", "2")
+    rc, out = run("check", img, "--snapshot", again, "--seed", SEED)
+    check(rc == 1 and "nothing was written" in out, "pattern already on the disk before the snapshot and nothing written: FAIL")
+    check(v.pattern(int(SEED, 0), 0, 2)[512:] == v.pattern(int(SEED, 0), 1, 1), "pattern is position dependent")
 
 print("%d failed" % len(FAILS) if FAILS else "all verify-write-test tests passed")
 sys.exit(1 if FAILS else 0)

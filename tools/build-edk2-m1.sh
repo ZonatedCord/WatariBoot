@@ -39,7 +39,7 @@
 #   --usbwrite watari-usb G5 U-38 (only with --usbboot), TEST BUILD ONLY: adds WatariUsbWriteTest (-D WATARI_M1_USBWRITE=TRUE). The firmware
 #              asks the disk guard, writes a seeded pattern inside the WATARI-SCRATCH partition ONLY, reads it back, prints SHA-256 and HALTS:
 #              it never boots an OS. A plain --usbboot firmware does not contain it (check-m1-usbboot.sh). Optional WATARI_M1_USBWRITE_MIB
-#              (size limit, default 1024; the partition limits it further) and WATARI_M1_USBWRITE_SEED (default 0x57415257). Suffix
+#              (size limit, default 1024; the partition limits it further); the pattern seed is chosen at run time and printed. Suffix
 #              "-usbwrite", manifest usbwrite=1 (usbwrite=0 in EVERY other build); build-m1-payload.sh needs WATARI_M1_USBWRITE_OK=1.
 #   --spikbd   watari-spi-kbd K-7, TEST BUILD ONLY: -D WATARI_M1_SPIKBD=TRUE adds WatariSpiKbdSsdtDxe (edk2-apple/WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe), which installs the
 #              internal keyboard's SSDT at EndOfDxe when the /watari-spi-kbd node says poll or irq (and nothing otherwise). Not together with --usbprobe or --usbhost.
@@ -110,11 +110,10 @@ if [ "$USBG3" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ] || [ "$SPIKBD
 if [ "$SPIKBD" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ]; }; then echo "ERROR: --spikbd cannot be combined with --usbprobe or --usbhost (one test firmware per gate)" >&2; exit 2; fi
 if [ "$USBBOOT" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ] || [ "$USBG3" = 1 ] || [ "$SPIKBD" = 1 ] || [ "$BENCH" = 1 ] || [ "$RAMDISK" = 1 ]; }; then echo "ERROR: --usbboot cannot be combined with another test flag, --bench or --ramdisk (one test firmware per gate)" >&2; exit 2; fi
 if [ "$USBWRITE" = 1 ] && [ "$USBBOOT" != 1 ]; then echo "ERROR: --usbwrite needs --usbboot (the write test runs only behind the disk guard)" >&2; exit 2; fi
-USBWRITE_MIB="${WATARI_M1_USBWRITE_MIB:-1024}"; USBWRITE_SEED="${WATARI_M1_USBWRITE_SEED:-0x57415257}"
+USBWRITE_MIB="${WATARI_M1_USBWRITE_MIB:-1024}"
 if [ "$USBWRITE" = 1 ]; then
     case "$USBWRITE_MIB" in ''|*[!0-9]*|0*) echo "ERROR: WATARI_M1_USBWRITE_MIB must be a decimal number of MiB, 1..1024" >&2; exit 2 ;; esac
     [ "${#USBWRITE_MIB}" -le 4 ] && [ "$USBWRITE_MIB" -le 1024 ] || { echo "ERROR: WATARI_M1_USBWRITE_MIB must be a decimal number of MiB, 1..1024" >&2; exit 2; }
-    [[ "$USBWRITE_SEED" =~ ^0x[0-9A-Fa-f]{1,8}$ ]] || { echo "ERROR: WATARI_M1_USBWRITE_SEED must be 0x plus 1..8 hex digits" >&2; exit 2; }
 fi
 if [ "$USBBOOT" = 1 ]; then
     # U-40: _CID and _CCA are required inputs, never defaulted (Q-3, Q-4 are Marco's decisions; a wrong _CCA corrupts silently, R-4).
@@ -204,7 +203,7 @@ fi
 [ "$USBHOST" = 1 ] && DEFS+=(-D WATARI_M1_USBHOST=TRUE)
 [ "$USBG3" = 1 ] && DEFS+=(-D WATARI_M1_USB=TRUE)
 [ "$USBBOOT" = 1 ] && DEFS+=(-D WATARI_M1_USBBOOT=TRUE -D WATARI_M1_USB_CID="$WATARI_M1_USB_CID" -D WATARI_M1_USB_CCA="$WATARI_M1_USB_CCA")
-[ "$USBWRITE" = 1 ] && DEFS+=(-D WATARI_M1_USBWRITE=TRUE -D WATARI_M1_USBWRITE_MIB="$USBWRITE_MIB" -D WATARI_M1_USBWRITE_SEED="$USBWRITE_SEED")
+[ "$USBWRITE" = 1 ] && DEFS+=(-D WATARI_M1_USBWRITE=TRUE -D WATARI_M1_USBWRITE_MIB="$USBWRITE_MIB")
 [ "$SPIKBD" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD=TRUE)
 [ "$SPIKBD_G2" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD_G2=TRUE -D WATARI_M1_SPIKBD_REFCLK_HZ="$WATARI_M1_SPIKBD_REFCLK_HZ" -D WATARI_M1_SPIKBD_BUS_HZ="$WATARI_M1_SPIKBD_BUS_HZ")
 [ "$SPIKBD_WORDS" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD_WORDS_ALL=TRUE)
@@ -311,7 +310,6 @@ cp "$FD" "$DEST"
     echo "usbboot=$USBBOOT"
     echo "usbwrite=$USBWRITE"
     echo "usbwrite_mib=$([ "$USBWRITE" = 1 ] && echo "$USBWRITE_MIB")"
-    echo "usbwrite_seed=$([ "$USBWRITE" = 1 ] && echo "$USBWRITE_SEED")"
     echo "usb_cid=$([ "$USBBOOT" = 1 ] && echo "$WATARI_M1_USB_CID")"
     echo "usb_cca=$([ "$USBBOOT" = 1 ] && echo "$WATARI_M1_USB_CCA")"
     echo "usb_inputs=$([ "$USBBOOT" = 1 ] && { [ "${WATARI_M1_USB_INPUTS_DECIDED:-}" = 1 ] && echo decided || echo placeholder; })"

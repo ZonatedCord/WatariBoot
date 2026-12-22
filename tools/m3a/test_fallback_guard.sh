@@ -121,7 +121,7 @@ mkfd "$T/ubd.fd" 16; mkman "$T/ubd.fd" j293 0 0 1 "" "" 0 $C; printf 'usbboot=1\
 FIRM="$T/ubd.fd" WATARI_M1_USBBOOT_OK=1 run
 [ "$RC" = 0 ] && ! echo "$OUTTXT" | grep -q "PLACEHOLDERS" && ok "--usbboot firmware with usb_inputs=decided: no placeholder note" || bad "decided manifest still noted as placeholder"
 # U-38: the --usbwrite firmware needs a SECOND switch, needs usbboot=1, is never a fallback; an old manifest without the field is usbwrite=0.
-mkfd "$T/uw.fd" 17; mkman "$T/uw.fd" j293 0 0 1 "" "" 0 $C; printf 'usbboot=1\nusbwrite=1\nusbwrite_mib=1024\nusbwrite_seed=0x57415257\n' >> "$T/uw.fd.build.txt"
+mkfd "$T/uw.fd" 17; mkman "$T/uw.fd" j293 0 0 1 "" "" 0 $C; printf 'usbboot=1\nusbwrite=1\nusbwrite_mib=1024\n' >> "$T/uw.fd.build.txt"
 FIRM="$T/uw.fd" WATARI_M1_USBBOOT_OK=1 refuse "--usbwrite firmware without WATARI_M1_USBWRITE_OK" "is a --usbwrite TEST build"
 FIRM="$T/uw.fd" WATARI_M1_USBWRITE_OK=1 refuse "--usbwrite firmware without WATARI_M1_USBBOOT_OK" "is a --usbboot TEST build"
 FIRM="$T/uw.fd" WATARI_M1_USBBOOT_OK=1 WATARI_M1_USBWRITE_OK=1 run
