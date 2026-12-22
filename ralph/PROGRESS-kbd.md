@@ -1,14 +1,47 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Keyboard night (2026-12-14/15): progress
 
+## Final summary
+Night 2026-12-21/22, session 3 (last), 01:30-07:30. Sessions 1 and 2 are in the HANDOFF history. **Nothing ran on the M1 or on any real disk; nothing was downloaded or installed in session 3; no PR was merged.**
+
+**Passed, with evidence (each independently reviewed, then checked by Opus)**
+- **U-39** first boots of the `--usbboot` firmware (QEMU, modelled xHCI): `run-usb-g5.sh all`, 14 cases PASS. It found F-51: the firmware booted the USB disk before the disk guard had decided. Fixed; only a test flavour had it.
+- **U-38** USB write test in its own flavour behind separate switches: `run-usb-g5.sh all-write`, 5 cases PASS. A PASS does not prove DMA coherency; only a FAIL is conclusive.
+- **U-30** Windows 11 applied from WinPE to a USB disk image, unattended. With `usb-storage`: desktop with no keyboard or pointer (A4); restart, desktop, `chkdsk` clean twice, shutdown (A5). Removable flag set: no 0x7B, stopped at "Avvio dei servizi" (A6).
+- **U-41** Windows on the layer from that USB disk, `robocopy` running for 12 minutes, guard on: 132,288 xHCI interrupts, **peak 721 per second against a limit of 20,000, no trips**. Proxy only (QEMU TCG, PCIe line). On the M1 each AIC source has its own budget when `wel2.guard=on`; it is off by default there.
+- **B-4** done by U-40. **Cleanup and final review:** a write-test firmware whose manifest lost its `usbwrite=` line could have run without the write switch; now refused by bundler and loader.
+- Host tests on the merged tree: all Python tests, `test_fallback_guard.sh` 61/0, `test-usbboot-flavour.sh` 56/0, `make -C el2 test`. Production `wel2.bin` (`build-chain`) is unchanged by U-41 (b661904a...d615).
+
+**Did not work, or is not settled**
+- **UAS disks (F-52):** 0x7B at boot, but QEMU's UAS device got no command even as a data disk, so the bench cannot say whether a real UAS disk would work. Use a disk or enclosure that works in BOT mode.
+- **B-5 / F-39:** not reproduced; QEMU's `pmu=off` keeps the PMU registers. The on-screen exception row is still unseen on a bench screen.
+- **Not run:** `el2/boot/run-all.sh` in session 3 (production layer binary unchanged); the G3 bench after the U-39 merge; S10-S12; A2 (Q5-8); B-7.
+- **Low, open:** `build-m1-payload.sh` `mval` misses CRLF or indented manifest lines (the loader still refuses them); `run-u41.sh` skips its cross-check if `trace.log` is missing.
+
+**Decisions and actions for Marco**
+1. Q5-8: may the bench edit documented registry settings in an offline Windows image (configuration only)?
+2. Log in to the build VM once, to copy `WatariSpiHid` out; then Driver Verifier and S10-S12 (N-7, N-8).
+3. Q-3/Q-4: `_CID` and `_CCA` of the USB node (placeholders today).
+4. G5a (first write to a real USB disk): go or no-go, number of runs, Q5-7 and Q5-10.
+5. `git rm drivers/windows/WatariSpiHid/shdrv_glue.h` (empty stray file; the agent's delete was blocked).
+6. Review of PR 110.
+
+**For the hardware day (2026-12-22)**
+- Plan `docs/procedures/m3a-day6.md`, host setup `docs/procedures/m3a-host-setup.md`. Bundles unchanged by session 3 and re-verified at 06:40: 65 files OK in each of the seven `day6b-*`. First 16 digits of the SHA-256 of each `SHA256SUMS`: j293 534999297e00e2e1, usbprobe aba0e0a9ff2ba9e5, usbhost-p1b e5b45b86f260ead1, usbg3 cb8088332c43df8b, spikbd-g1b 46341eda99232e96, spikbd-g1b-words 86c226e5a907634e, spikbd-g2 8e9a39a02c28b320.
+- **G5 is not part of this day.** Do not write `win11-usb.img` (f35f4fa6...) to a real disk: it restarts and shuts down by itself.
+
+**Next session, in order:** U-31 (A4/A5 on the v2 image), U-44, B-7, the exception row with a deliberate `UDF`, then what the hardware day shows.
+
+**U-31 rebuild:** running when this was written.
+
 ## HANDOFF
 **SESSION 3 (started 01:30 on 12-22, end 07:30, last; wrap-up from 06:45).** Weekly use 43 %, 5-hour window resets 06:20. Marco (00:05): the 60 % weekly stop does not apply to this session. Marco (12-22): never stop early; the finished `day6b-*` bundles are not changed unless a real defect is found.
 - **02:30 U-39 merged** (7de1817; a5f2e47). First boot of the `--usbboot` firmware: `tools/m1bench/run-usb-g5.sh`, 14 cases. Found and fixed: BDS booted the USB disk before the guard decided (F-51, issue 116); a re-reported unit counted twice; a disk that enumerates late was approved but not booted. Review PASS after two rounds. Opus ran `run-usb-g5.sh all` on firmware u39b (sha256 1ce4f1ae...4480): ALL PASS, RC=0 (`$WATARI_DATA/logs/u39-opus-all2.log`); after the merge flavour 45/0, guard 136/0, usb-install tests rc=0. Now verified on the bench: the SSDT notify fires, RAM-disk detection, the boot-path match, xHCI halted at `ExitBootServices`. Limits: DART already in bypass on the bench (the set-bypass write is covered only by g3-setbypass); g5-toolate does not prove that the option filter rejects a second disk.
 - **03:10 U-38 merged** (a2e2766): `WatariUsbWriteTest` in its own `--usbboot --usbwrite` flavour (the plain usbboot firmware never contains it; it halts after the test), `tools/usb-install/verify-write-test.py`, loader `--gate G5 --allow-usb-write`, bundler `WATARI_M1_USBWRITE_OK=1`. Review PASS after one round (per-run seed, because a repeat could pass on old data). Opus ran `run-usb-g5.sh all-write` on u38b (sha256 9a3e0718...555c): 5 cases ALL PASS (`$WATARI_DATA/logs/u38-opus.log`), host tests, flavour 56/0. A PASS does not prove DMA coherency, only a FAIL is conclusive. Open, low: a bundle whose manifest was removed counts as `usbwrite=0`; `WwtRefusedRead` prints "GPT read error" also for a region read. Never run on hardware (waiting: Marco's go for G5a).
 - **03:12 U-30 started:** Windows applied to a USB disk, booted on bench A (only what does not need Q5-8).
 - **04:58 U-30 merged:** `origin/ralph/kbd-night-u30` 61ccee3, image `$WATARI_DATA/usb-image/win11-usb.img` (sha256 f35f4fa6...1bb). Opus read the screens: with `usb-storage` the image reaches the desktop with no keyboard or pointer; with `usb-uas` it stops with 0x7B (F-52). Review PASS after one round (8 fixes: failed apply or QEMU crash could be recorded as good), **merged**. Not ticked: A5 and the smallest tweak set (A2, Q5-8) are open. The existing image restarts and shuts down by itself: rebuild it before any real disk. **A5 PASS** (05:57, Opus read the screens): desktop, restart, desktop, shutdown, `chkdsk` clean twice. UAS control: no command even to a data disk, so the A3 0x7B says nothing about boot-start (F-52 corrected). U-31 not ticked: the fixed `.cmd` files need one rebuild (31 min of QEMU).
-- **05:58 U-41 running in QEMU** (branch `ralph/kbd-night-u41` 964daaf, stops by 06:38). Code reviewed PASS WITH FIXES, fixes applied, production `wel2.bin` byte-identical; **not merged**. With `wel2.guard=on` every AIC source on the M1 has its own budget (off by default there).
-- **B-5 prepared, not run** (branch `ralph/kbd-night-b5` 31a69fa: `el2/boot/run-f39.sh noemu`, then `emu`; about 10 min); goes after U-41, deadline 06:55.
+- **06:26 U-41 merged** (b81d802): numbers in the Final summary. **06:27 final-review fixes merged** (f4fbfab). **06:39 B-5 merged** (fbec6ba, negative result).
+- **06:40 U-31 rebuild running in QEMU** (`usb-image/win11-usb-v2.img`, fixed scripts, about 31 min). Result: end of the Final summary.
 - **Q5-8 (Marco):** may the bench edit documented registry settings in an offline Windows image (configuration only)? U-30 runs only the scenarios that do not need it until he answers.
 - **B-4 [x], P-5 [x]:** U-40 is P-5b (DXE only in the `--usbboot` test build, production module list unchanged, bundler refuses it without `WATARI_M1_USBBOOT_OK=1`). Opus ran `tools/test-usbboot-flavour.sh`: 45 passed, 0 failed.
 
