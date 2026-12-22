@@ -285,8 +285,8 @@ def boot(a):
     run = os.path.join(DATA, "run-u30", "%s-%s" % (a.case, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())))
     os.makedirs(run)
     overlay = os.path.join(run, "overlay.qcow2")
-    subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", spacefree(image), "-F", "raw",
-                    overlay], check=True)
+    subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", spacefree(image), "-F",
+                    "qcow2" if image.endswith(".qcow2") else "raw", overlay], check=True)
     args = base_args(spacefree(run))
     if a.input:
         args += ["-device", "usb-kbd,bus=xhci.0", "-device", "usb-tablet,bus=xhci.0"]
@@ -298,6 +298,12 @@ def boot(a):
              "-msg", "timestamp=on", "-D", spacefree(os.path.join(run, "trace.log")),
              "-trace", "usb_xhci_reset", "-trace", "usb_xhci_run", "-trace", "usb_xhci_stop",
              "-trace", "usb_uas_command"]
+    if a.uas_data:  # positive control: an empty UAS disk beside the boot disk; Windows must send it commands
+        data = os.path.join(run, "uas-data.img")
+        with open(data, "xb") as f:
+            f.truncate(64 * MIB)
+        args += ["-drive", "if=none,id=data,format=raw,file=" + spacefree(data),
+                 "-device", "usb-uas,id=uasd,bus=xhci.0", "-device", "scsi-hd,bus=uasd.0,drive=data"]
     q = Qemu(args, os.path.join(run, "qemu.log"), "/tmp/watari-u30.sock")
     print("QEMU pid", q.p.pid, "run", run, flush=True)
     trace = os.path.join(run, "trace.log")
@@ -386,6 +392,7 @@ def main(argv):
     c.add_argument("--input", action="store_true", help="attach usb-kbd and usb-tablet")
     c.add_argument("--minutes", type=int, default=20)
     c.add_argument("--every", type=int, default=30)
+    c.add_argument("--uas-data", action="store_true", help="attach a second, empty disk on usb-uas")
     a = p.parse_args(argv)
     (build if a.op == "build" else boot)(a)
 
