@@ -25,6 +25,7 @@ Builds a raw disk image from the Windows 11 ARM64 ISO for the "Windows from RAM"
 - Contents: `efi\`, `boot\`, `bootmgfw.efi`, `bootmgr.efi` and `sources\boot.wim` only (no `install.wim`/`install.esd`, no other `sources\` files, no `setup.exe`/`support\`).
 - Layouts: `--gpt` (default; GPT, one FAT32 partition typed as EFI System Partition), `--mbr` (MBR + one FAT32 partition), `--superfloppy` (FAT32 directly on the disk, no partition table).
 - Options: `--iso PATH`, `--out PATH` (default `$WATARI_DATA/winram/winram.img`; any path inside the repo is refused), `--force` (overwrite; otherwise an existing output is an error), `--verify-only`.
+- `--setup-media` (off by default, GPT only): Windows Setup passes the "load driver" page (`re/driver-page-tests.md`, 2026-12-22): basic-data partition type, `sources\\SetupHost.exe` from the ISO, stub `sources\\install.wim` (`make-stub-wim.py`). Pass it with `--verify-only` too.
 - Size is computed from the copied files plus slack, rounded up to 1 MiB, and printed. Writes `<out>.sha256` and `<out>.manifest.txt` (relative paths and sizes only); finishes by re-attaching the image read-only, listing it and checking `sources\boot.wim` and `efi\boot\bootaa64.efi`.
 - macOS does not auto-mount ESP-typed partitions from `hdiutil attach`; the script attaches with `-nomount` and mounts the partition by hand. All `diskutil` commands target only the `/dev/diskN` of the script's own image (checked against `hdiutil info` and "Disk Image").
 - Output images are Microsoft content: they stay under `$WATARI_DATA`, never in the repo.
