@@ -26,4 +26,4 @@ The hub was connected with the external disk, a USB stick and a mouse receiver, 
 - It works as host at 480 Mb/s and 5 Gb/s with no charger, so in macOS **the Mac supplies the 5 V** on this port [verified].
 - USB controller 1: root port 1 is USB2, root port 2 is USB3 [verified: `usb-port-number`]. In the G2 photos, `PORT0` (`PORTSC=000002A0`) is therefore the USB2 port and `PORT1` (`00000280`) the USB3 one.
 - The power controller reported mode `APP` at boot, so it runs its own firmware [verified: bytes `04 41 50 50`]. [hypothesis] It can switch on the 5 V without the operating system.
-- Whether this is the same hub as on day 6 is not confirmed.
+- Same connection as on day 6 [Marco, in chat, 2026-12-22]: hub and mouse receiver work here under macOS.
