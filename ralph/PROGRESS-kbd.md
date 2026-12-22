@@ -3,7 +3,7 @@
 
 ## HANDOFF
 **SESSION 3 (started 01:30 on 12-22, end 07:30, last; wrap-up from 06:45).** Weekly use 43 %, 5-hour window resets 06:20. Marco (00:05): the 60 % weekly stop does not apply to this session. Marco (12-22): never stop early; the finished `day6b-*` bundles are not changed unless a real defect is found.
-- **01:35 U-39 started:** bench runner for the first QEMU boot of the `--usbboot` firmware (branch `ralph/kbd-night-u39`). Author running, deadline 03:10; run folders `$WATARI_DATA/run-g5-u39/`.
+- **01:35 U-39 started:** bench runner for the first QEMU boot of the `--usbboot` firmware (branch `ralph/kbd-night-u39`). **01:55 written** (4b57059, not merged): 12 bench cases pass per the author after two firmware fixes; the first run found that BDS booted the USB disk before the guard decided (F-51, issue 116). Independent review running; merge only if it passes and Opus has re-run `tools/m1bench/run-usb-g5.sh`. Run folders `$WATARI_DATA/run-g5-u39/`.
 - **B-4 [x], P-5 [x]:** U-40 is P-5b (DXE only in the `--usbboot` test build, production module list unchanged, bundler refuses it without `WATARI_M1_USBBOOT_OK=1`). Opus ran `tools/test-usbboot-flavour.sh`: 45 passed, 0 failed.
 
 **STATE AT THE END OF SESSION 2 (2026-12-22, 01:00). Session 3 (01:30-07:30, last) starts here; everything below this block is history.** No agent running, no QEMU running, nothing unmerged.
