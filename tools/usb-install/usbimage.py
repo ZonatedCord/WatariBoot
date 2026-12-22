@@ -231,8 +231,10 @@ def build(a):
              "-device", "usb-storage,bus=xhci.0,drive=cd0,bootindex=0",
              "-drive", "if=none,id=cd1,format=raw,media=cdrom,readonly=on,file=" + spacefree(cd),
              "-device", "usb-storage,bus=xhci.0,drive=cd1",
-             "-drive", "if=none,id=hd0,format=raw,cache=writeback,file=" + spacefree(a.out),
-             "-device", "usb-storage,bus=xhci.0,drive=hd0,serial=WATARITARGET",
+             # NVMe and cache=unsafe: the apply over usb-storage with flushes ran at 8 % in 3.5 minutes on the
+             # external data disk. The bus does not end up in the image; the result is verified after the run.
+             "-drive", "if=none,id=hd0,format=raw,cache=unsafe,file=" + spacefree(a.out),
+             "-device", "nvme,drive=hd0,serial=WATARITARGET",
              "-serial", "file:" + spacefree(os.path.join(work, "serial.log"))]
     q = Qemu(args, os.path.join(work, "qemu.log"), "/tmp/watari-u30.sock")
     print("QEMU pid", q.p.pid, "work", work, flush=True)
@@ -265,6 +267,7 @@ def build(a):
     git = lambda *x: subprocess.run(["git", "-C", REPO] + list(x), capture_output=True, text=True).stdout.strip()
     commit = git("rev-parse", "HEAD") + ("+dirty" if git("status", "--porcelain", "tools/usb-install") else "")
     lines = ["iso=" + os.path.basename(a.iso), "iso_sha256=" + a.iso_sha256, "image_index=" + index,
+             "apply_bus=nvme",
              "disk_size_bytes=%d" % os.path.getsize(a.out), "disk_guid=" + disk_guid]
     lines += ["partition%d=%s type=%s start=%d end=%d name=%s" % (i + 1, e["guid"], e["type"], e["start"],
               e["end"], e["name"]) for i, e in enumerate(ents)]
