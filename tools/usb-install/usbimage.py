@@ -3,7 +3,7 @@
 """Bench side of the USB install image (tasks U-30/U-31). QEMU/HVF only, image FILES only.
 
   usbimage.py build --iso ISO --iso-sha256 H --out IMG     called by make-image.sh after its checks
-  usbimage.py boot IMG --case NAME [--dev storage|removable|uas] [--input] [--minutes N]
+  usbimage.py boot IMG --case NAME [--dev storage|removable|uas|swap-control] [--input] [--minutes N]
       boot a throw-away overlay of IMG as the only disk; screendumps and a meta file go to
       $WATARI_DATA/run-u30/NAME-<UTC>/. --dev uas: the firmware has no UAS driver, so it boots from
       usb-storage and the device is swapped for usb-uas when the firmware halts the xHCI at ExitBootServices (bench only).
@@ -319,6 +319,8 @@ def boot(a):
             ev = q.poll_events()
             if "RESET" in ev:
                 note("guest reset")
+                if mode == "swapped-storage":
+                    mode = "storage"
                 if mode == "uas":
                     q.qmp("stop")
                     unplug("sd")
@@ -338,14 +340,17 @@ def boot(a):
                             note(w)
                     # usb_xhci_stop is the firmware halting the controller at ExitBootServices: it has read all it
                     # needs, and Windows has not enumerated yet (its reset follows about 0.8 s later).
-                    if "usb_xhci_stop" in line and a.dev == "uas" and mode == "storage":
+                    if "usb_xhci_stop" in line and a.dev in ("uas", "swap-control") and mode == "storage":
                         q.qmp("stop")
                         unplug("disk")
-                        q.qmp("device_add", driver="usb-uas", id="uas", bus="xhci.0")
-                        q.qmp("device_add", driver="scsi-hd", id="sd", bus="uas.0", drive="hd", serial="WATARITARGET")
+                        if a.dev == "uas":
+                            q.qmp("device_add", driver="usb-uas", id="uas", bus="xhci.0")
+                            q.qmp("device_add", driver="scsi-hd", id="sd", bus="uas.0", drive="hd", serial="WATARITARGET")
+                        else:  # control of the method: the same unplug and plug, same device type
+                            q.qmp("device_add", **storage)
                         q.qmp("cont")
-                        mode = "uas"
-                        note("swapped to usb-uas")
+                        mode = "uas" if a.dev == "uas" else "swapped-storage"
+                        note("swapped to " + mode)
             if el - last >= a.every:
                 last = el
                 q.shot(spacefree(os.path.join(run, "shot-%04d.png" % el)))
@@ -353,7 +358,7 @@ def boot(a):
                 q.shot(spacefree(os.path.join(run, "shot-timeout.png")))
                 result = "stopped at the time limit"
                 break
-            time.sleep(0.05 if a.dev == "uas" else 2)
+            time.sleep(0.05 if a.dev in ("uas", "swap-control") else 2)
     finally:
         q.stop()
         manifest = image + ".manifest.txt"
@@ -377,7 +382,7 @@ def main(argv):
     c = s.add_parser("boot")
     c.add_argument("image")
     c.add_argument("--case", required=True)
-    c.add_argument("--dev", choices=("storage", "removable", "uas"), default="storage")
+    c.add_argument("--dev", choices=("storage", "removable", "uas", "swap-control"), default="storage")
     c.add_argument("--input", action="store_true", help="attach usb-kbd and usb-tablet")
     c.add_argument("--minutes", type=int, default=20)
     c.add_argument("--every", type=int, default=30)
