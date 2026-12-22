@@ -77,6 +77,8 @@ Connect the data disk first: bundles and two test suites need it.
    ```
    Exit 2: a part was refused; read why, do not force it. Exit 3 (fault, NACK, time-out, an answer not accepted, Ctrl-C): stop the port reads, do not retry, keep the `.txt`.
 6. **G2 on controller 1** with the stick plugged before power-on, directly or through a plain adapter, no hub. Video from the jump to the end of the hold; write down whether the light is on **during the hold**. PASS: `dwc3 host ok`, `HCH=1`, the `hcsparams1` line, at least one `portN usb2|usb3|usb? first=` line. Photograph also the `ports read ... longest not sampled` line.
+6b. **SUSPHY trial (optional).** Only after the plain G2 of step 6, only if it ended with `CCS=0` on every port **and** there was 5 V (the light on during the hold), and only with **Marco's yes** in chat that day. Fresh power cycle, same port and device. Firmware: a `tools/build-edk2-m1.sh --bgr8 --usbhost --usbhost-susphy-trial` build (manifest `usbhost_susphy_trial=1`), bundled with `WATARI_M1_USBHOST_OK=1 WATARI_M1_USBHOST_SUSPHY_OK=1`; never a fallback; **not in the bundle table above yet** (build it and record the hashes before the day). Why: our G2 sets `GUSB2PHYCFG.SUSPHY` with the controller halted, U-Boot does not [hypothesis: a suspended USB2 PHY with Run/Stop = 0 may never report a connect] (`docs/adr/draft-usb2-phy-host-window.md`, recommendation 1). One jump gives both answers: 10 s of the hold exactly as the plain build, then **one** extra write clearing only bit 6 (none if any port already had CCS), then 16 s of reads (hold 26 s). Film the whole hold. Photograph the two `susphy trial:` lines and the port lines. `ccs@<ms>` against `cleared at <ms>` tells in which phase a device appeared. Abort: `READ-BACK MISMATCH` or `reads all-ones`: photograph, power off, no retry. **The QEMU model has no SUSPHY behaviour: the bench (`run-usb-g2.sh susphy-trial` and `susphy-ccs`) proves only our sequence.**
+
 7. **Keyboard 13-word read**, if D-3 is yes: bundle `day7-spikbd-g1b-words`. Compare with `re/m3a-spikbd-measurements.md`.
 8. **Keyboard G2 and key echo**, only if D-4 is yes in chat that day and step 7 matches: bundle `day7-spikbd-g2`, procedure and abort rules in `m3a-spikbd-g2.md`. Last step of the day.
 
@@ -87,8 +89,11 @@ Connect the data disk first: bundles and two test suites need it.
 | on | `CCS=0` | power is there and, with the repeated reads, timing is excluded: the USB2 PHY is the main suspect, go to D-2 |
 | on | `CCS=1` | the port works: G3 can be planned. If the first read says 0 and a later one 1, day 6 looked too early; otherwise the hub is the suspect |
 | off | `CCS=1` | unexpected: repeat once, then stop and compare notes |
+| on | trial: `CCS=1` with `ccs@` later than `cleared at` | SUSPHY likely hid the device [hypothesis]; repeat once to be sure. Then change the G2 sequence (new ADR or review before any firmware change); the PHY window is not needed for this |
+| on | trial: `cleared at`, still `ccs@none` | clearing SUSPHY late did not help; it is not excluded as a cause. Next difference from U-Boot, or D-2 (option C of the ADR) |
+| on | trial: `skipped, CCS seen in phase 1` | the port works without the change: nothing to conclude about SUSPHY |
 
 A stick without a light proves nothing about power; use one whose light is known to work in macOS.
 
 ## Not on this day
-USB G3 to G5, keyboard writes without D-4, any write to the CD3217 or to the PHY, any disk write on the M1.
+USB G3 to G5, keyboard writes without D-4, any write to the CD3217 or to the PHY (step 6b writes one bit of the DWC3, not of the PHY block), any disk write on the M1.

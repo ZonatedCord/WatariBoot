@@ -274,3 +274,136 @@ unsigned WuwSample (const WUH_CFG *Cfg, const WUH_IO *Io, const WUH_RESULT *R, W
   Format (W);
   return Changed;
 }
+
+#ifdef WATARI_M1_SUSPHY_TRIAL
+/* PORTSC.PP (bit 9) of every port, one bit each. */
+static WUH_U32 PpMask (const WUH_WATCH *W)
+{
+  unsigned  I;
+  WUH_U32   M = 0;
+
+  for (I = 0; I < W->Ports; I++) {
+    M |= ((W->Last[I] >> 9) & 1) << I;
+  }
+
+  return M;
+}
+
+/* "10" = PP set on port 1, clear on port 2; '?' for a port that read all ones. */
+static void LPp (LINE *L, const WUH_WATCH *W, WUH_U32 Mask)
+{
+  unsigned  I;
+
+  for (I = 0; I < W->Ports; I++) {
+    LStr (L, (W->Last[I] == WUH_ALL_ONES) ? "?" : (((Mask >> I) & 1) ? "1" : "0"));
+  }
+}
+
+static void TrialFormat (WUH_WATCH *W, const WUH_TRIAL *T)
+{
+  LINE  L;
+
+  L = LineAt (W, T->Line);
+  LStr (&L, "susphy trial: ");
+  switch (T->State) {
+    case WUT_WAIT:
+      LStr (&L, "phase 1, SUSPHY still set, no extra write yet");
+      break;
+    case WUT_SKIPPED:
+      LStr (&L, "skipped, CCS seen in phase 1, no write");
+      break;
+    case WUT_NOREAD:
+      LStr (&L, "reads all-ones, no write");
+      break;
+    default:
+      LStr (&L, "U2 ");
+      LHex8 (&L, T->Old);
+      LStr (&L, " -> ");
+      LHex8 (&L, T->New);
+      LStr (&L, (T->State == WUT_CLEARED) ? ", cleared at " : ", READ-BACK MISMATCH at ");
+      LDec (&L, T->ClearMs);
+      LStr (&L, "ms");
+      break;
+  }
+
+  L = LineAt (W, T->Line + 1);
+  LStr (&L, "susphy trial: PP at-clear=");
+  if ((T->State == WUT_CLEARED) || (T->State == WUT_MISMATCH)) {
+    LPp (&L, W, T->PpAtClear);
+  } else {
+    LStr (&L, "-");
+  }
+
+  LStr (&L, " now=");
+  LPp (&L, W, PpMask (W));
+  if (T->CcsMs == WUH_NO_CHANGE) {
+    LStr (&L, " ccs@none");
+  } else {
+    LStr (&L, " ccs@");
+    LDec (&L, T->CcsMs);
+    LStr (&L, "ms");
+  }
+}
+
+void WutInit (const WUH_RESULT *R, WUH_WATCH *W, WUH_TRIAL *T)
+{
+  unsigned  I;
+
+  for (I = 0; I < sizeof (*T); I++) {
+    ((unsigned char *)T)[I] = 0;
+  }
+
+  T->CcsMs = WUH_NO_CHANGE;
+  if (!R->Ok) {
+    return;
+  }
+
+  /* the two trial lines go before the verdict */
+  T->State = WUT_WAIT;
+  T->Line  = W->NumLines - 1;
+  CopyLine (W->Lines[T->Line + 2], W->Lines[T->Line]);
+  W->NumLines += WUT_LINES;
+  TrialFormat (W, T);
+}
+
+int WutStep (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R, WUH_WATCH *W, WUH_TRIAL *T, int HoldSecond, WUH_U32 ElapsedMs)
+{
+  unsigned  I;
+  int       Seen = 0;
+  int       NoData = 0;
+  int       Changed = 0;
+
+  if (T->State == WUT_OFF) {
+    return 0;
+  }
+
+  for (I = 0; I < W->Ports; I++) {
+    Seen   |= W->CcsSeen[I];
+    NoData |= W->NodataSeen[I];
+  }
+
+  if (Seen && (T->CcsMs == WUH_NO_CHANGE)) {
+    T->CcsMs = ElapsedMs;
+    Changed  = 1;
+  }
+
+  if ((T->State == WUT_WAIT) && (HoldSecond >= WUT_CLEAR_SECOND)) {
+    Changed = 1;
+    if (Seen) {
+      T->State = WUT_SKIPPED;
+    } else if (NoData) {                                  /* a port read all ones: the block is not trustworthy, write nothing */
+      T->State = WUT_NOREAD;
+    } else {
+      int  Rc;
+
+      T->PpAtClear = PpMask (W);
+      Rc           = WuhSusphyClear (Cfg, Io, R, &T->Old, &T->New);
+      T->ClearMs   = ElapsedMs;
+      T->State     = (Rc < 0) ? WUT_NOREAD : ((Rc != 0) ? WUT_CLEARED : WUT_MISMATCH);
+    }
+  }
+
+  TrialFormat (W, T);
+  return Changed;
+}
+#endif

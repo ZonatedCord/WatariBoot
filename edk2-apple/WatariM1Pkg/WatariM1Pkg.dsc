@@ -63,6 +63,7 @@
   DEFINE WATARI_M1_BENCH_RAMDISK = FALSE
   DEFINE WATARI_M1_USBPROBE      = FALSE
   DEFINE WATARI_M1_USBHOST       = FALSE
+  DEFINE WATARI_M1_USBHOST_SUSPHY = FALSE
   DEFINE WATARI_M1_USB           = FALSE
   DEFINE WATARI_M1_USBBOOT       = FALSE
   DEFINE WATARI_M1_USBWRITE      = FALSE
@@ -640,7 +641,15 @@
   WatariM1Pkg/Drivers/WatariUsbProbeDxe/WatariUsbProbeDxe.inf
 !endif
 !if $(WATARI_M1_USBHOST) == TRUE
+!if $(WATARI_M1_USBHOST_SUSPHY) == TRUE
+  # tools/build-edk2-m1.sh --usbhost --usbhost-susphy-trial: one extra write (GUSB2PHYCFG.SUSPHY cleared) after 10 s of the hold
+  WatariM1Pkg/Drivers/WatariDwc3HostDxe/WatariDwc3HostDxe.inf {
+    <BuildOptions>
+      *_*_*_CC_FLAGS = -DWATARI_M1_SUSPHY_TRIAL=1
+  }
+!else
   WatariM1Pkg/Drivers/WatariDwc3HostDxe/WatariDwc3HostDxe.inf
+!endif
 !endif
 !if $(WATARI_M1_USB) == TRUE || $(WATARI_M1_USBBOOT) == TRUE
   # The EDK2 USB stack: the --usbg3 test build and (U-33b, G5-FR-3) the --usbboot flavour; no other build lists these.

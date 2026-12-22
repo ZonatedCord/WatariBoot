@@ -443,3 +443,21 @@ void WuhRun (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
   LStr (&L, "dwc3 host ok");
   R->Ok = 1;
 }
+
+#ifdef WATARI_M1_SUSPHY_TRIAL
+/* SUSPHY trial (opt-in test build only, docs/adr/draft-usb2-phy-host-window.md recommendation 1): clear ONLY bit 6 of GUSB2PHYCFG, through
+ * the same write guard as every other write, and read it back. -1: the read gave all ones, nothing written; 0: the read-back differs
+ * from the value written; 1: done. */
+int WuhSusphyClear (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R, WUH_U32 *Old, WUH_U32 *New)
+{
+  *Old = Rd (Cfg, Io, WUH_DWC3_GUSB2PHYCFG);
+  *New = *Old;
+  if (*Old == 0xffffffffu) {
+    return -1;
+  }
+
+  Wr (Cfg, Io, R, WUH_DWC3_GUSB2PHYCFG, *Old & ~WUH_SUSPHY_U2);
+  *New = Rd (Cfg, Io, WUH_DWC3_GUSB2PHYCFG);
+  return (*New == (*Old & ~WUH_SUSPHY_U2)) ? 1 : 0;
+}
+#endif

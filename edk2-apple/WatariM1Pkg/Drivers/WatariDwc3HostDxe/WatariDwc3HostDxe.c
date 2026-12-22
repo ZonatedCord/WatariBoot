@@ -37,7 +37,11 @@
 #include "WatariDwc3PortWatch.h"
 #include "../WatariUsbProbeDxe/WatariUsbProbeBlock.h"
 
+#ifdef WATARI_M1_SUSPHY_TRIAL
+#define HOLD_SECONDS      26                   /* about 10 s as the plain build, then 16 s with SUSPHY cleared */
+#else
 #define HOLD_SECONDS      20
+#endif
 #define TICKS_PER_SECOND  10
 #define BLOCK_MAX_SCALE   3
 #define BLOCK_TITLE       "WATARI DWC3 HOST G2 (NO RUN/STOP)"
@@ -48,6 +52,10 @@ STATIC WUH_CFG    mCfg;                       /* kept for the port reads during 
 STATIC WUH_IO     mIo;
 STATIC UINT64     mStart;                     /* performance counter right after host init */
 STATIC EFI_EVENT  mReadyToBootEvent;
+#ifdef WATARI_M1_SUSPHY_TRIAL
+STATIC WUH_TRIAL  mTrial;
+STATIC int        mHoldSecond = -1;            /* the second of the hold; -1 before it */
+#endif
 
 STATIC
 WUH_U32
@@ -94,8 +102,19 @@ WatchPorts (
   UINTN     I;
   unsigned  Changed;
 
+#ifdef WATARI_M1_SUSPHY_TRIAL
+  UINT32    Ms;
+
+  Ms      = (UINT32)DivU64x32 (GetTimeInNanoSecond (GetPerformanceCounter () - mStart), 1000000);
+  Changed = WuwSample (&mCfg, &mIo, &mResult, &mWatch, Ms);
+  if (WutStep (&mCfg, &mIo, &mResult, &mWatch, &mTrial, mHoldSecond, Ms) != 0) {
+    DEBUG ((DEBUG_ERROR, "%a\n", mWatch.Lines[mTrial.Line]));
+    DEBUG ((DEBUG_ERROR, "%a\n", mWatch.Lines[mTrial.Line + 1]));
+  }
+#else
   Changed = WuwSample (&mCfg, &mIo, &mResult, &mWatch,
                        (UINT32)DivU64x32 (GetTimeInNanoSecond (GetPerformanceCounter () - mStart), 1000000));
+#endif
   for (I = 0; I < mWatch.Ports; I++) {
     if ((Changed & (1u << I)) != 0) {
       DEBUG ((DEBUG_ERROR, "%a\n", mWatch.Lines[mWatch.SummaryLine + 1 + 2 * I]));
@@ -159,6 +178,9 @@ OnReadyToBoot (
   }
 
   for (I = 0; I < HOLD_SECONDS; I++) {
+#ifdef WATARI_M1_SUSPHY_TRIAL
+    mHoldSecond = (int)I;
+#endif
     if (I != 0) {
       WatchPorts ();                                   /* about once a second through the whole hold */
     }
@@ -277,6 +299,9 @@ WatariDwc3HostEntry (
   WuhRun (&mCfg, &mIo, &mResult);
   mStart = GetPerformanceCounter ();
   WuwStart (&mCfg, &mIo, &mResult, &mWatch);
+#ifdef WATARI_M1_SUSPHY_TRIAL
+  WutInit (&mResult, &mWatch, &mTrial);
+#endif
   for (I = 0; I < mWatch.NumLines; I++) {
     DEBUG ((DEBUG_ERROR, "%a\n", mWatch.Lines[I]));
   }

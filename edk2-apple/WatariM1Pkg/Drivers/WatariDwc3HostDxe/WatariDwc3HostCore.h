@@ -163,4 +163,9 @@ typedef struct {
  * last line. Any failure stops touching the hardware at once. */
 void WuhRun (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *Result);
 
+#ifdef WATARI_M1_SUSPHY_TRIAL
+/* Only in the opt-in SUSPHY trial build: clear GUSB2PHYCFG.SUSPHY after a successful WuhRun. See the .c for the return value. */
+int WuhSusphyClear (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *Result, WUH_U32 *Old, WUH_U32 *New);
+#endif
+
 #endif
