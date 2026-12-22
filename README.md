@@ -7,7 +7,9 @@
 > **Watari Boot: Native Windows on Apple Silicon**: an open research project to dual-boot Windows 11 ARM64 on Apple Silicon Macs, starting from the M1.
 
 > [!WARNING]
-> **Not usable yet.** Watari Boot is an early-stage research project. On a real M1, Windows now starts on top of our layer and reaches the first page of Windows Setup with the right colours (2026-12-11), but with no keyboard or storage yet. Those runs need a second Mac connected over USB as a debug host, and they write nothing to the M1's disk. Everything you can try yourself runs in **QEMU** on a Mac and never touches your Mac's disk or boot configuration. Do not expect a usable Windows install on Apple Silicon from this repository today.
+> **Not usable yet.** Watari Boot is an early-stage research project. On a real M1, Windows now starts on top of our layer and reaches the first page of Windows Setup with the right colours (2026-12-11), but with no keyboard or storage yet. Those runs need a second Mac connected over USB as a debug host, and the runs themselves write nothing to the M1's disk (they load into RAM; a one-time Asahi installer step on 2026-11-10 created a small m1n1 partition on the test Mac, see [F-29](docs/FAILURES.md)). Everything you can try yourself runs in **QEMU** on a Mac and never touches your Mac's disk or boot configuration. Do not expect a usable Windows install on Apple Silicon from this repository today.
+
+Questions? See the [FAQ](docs/FAQ.md).
 
 ## What we are trying to do
 
@@ -58,8 +60,9 @@ Everything else stays native: cores, memory, and real peripherals (which still n
 | · the M1 has no standard Arm PMU: `HACR_EL2[56]` routes those accesses to the layer, which emulates them; **Windows reaches its boot logo and the kernel**, then stops with `INTERNAL_POWER_ERROR` (0xA0, F-43, fixed on 2026-11-24) | ✅ 2026-11-17 |
 | · **Windows Setup's first page on the real M1**, with one core and with eight; no input or storage | ✅ 2026-11-24 |
 | · day 5: **colours right on the M1 panel** (F-44, shadow framebuffer), with one core and with eight | ✅ 2026-12-11 |
-| · day 5: **USB, read-only gates**: the DART of both USB controllers allows bypass (G1), confirmed from inside the layer on controller 1 (G1b). The 15-minute soak was not completed and is repeated next | ✅ 2026-12-11 |
-| Watari EL2: **M3b**: USB input and storage, then past Setup's driver page on the real M1. Next steps: G2 (DWC3 register writes, no DMA), then G3 (DMA). DART bypass is the **provisional** route; the definitive one is a dedicated DART driver ([ADR](docs/adr/draft-usb-dma-route.md)) | ⏭️ next |
+| · day 5: **USB, read-only gates**: the DART of both USB controllers allows bypass (G1), confirmed from inside the layer on controller 1 (G1b). | ✅ 2026-12-11 |
+| · day 6: **USB controller in host mode** on the real M1 (G2, first register writes), but no device seen on the port yet; first read-only look at the internal keyboard. The 20-minute soak is still to be done | ✅ 2026-12-22 |
+| Watari EL2: **M3b**: USB input and storage, then past Setup's driver page on the real M1. Next steps: find out why the port sees no device, then G3 (DMA). DART bypass is the **provisional** route; the definitive one is a dedicated DART driver ([ADR](docs/adr/draft-usb-dma-route.md)) | ⏭️ next |
 
 Current state and next steps: [docs/STATUS.md](docs/STATUS.md). Estimated time to a usable Windows on a real M1 (desktop, storage, keyboard, USB): months, not weeks.
 
@@ -107,14 +110,14 @@ Watari Boot is developed by **Marco** ([@ZonatedCord](https://github.com/Zonated
 
 ## Tokens and costs
 <!-- TOKEN-COUNTER:START -->
-**Total tokens: 4,173,968,778 · Estimated cost: $1615.47** (updated 2026-12-22; ciani: 15 sessions, $102.16, marco: 40 sessions, $1513.31)
+**Total tokens: 4,188,570,485 · Estimated cost: $1615.59** (updated 2026-12-22; ciani: 15 sessions, $102.16, marco: 42 sessions, $1513.44)
 
 | Model | Input | Output | Cache written | Cache read | Estimated cost |
 |---|---:|---:|---:|---:|---:|
 | `claude-fable-5-2` | 492 | 445,448 | 3,182,474 | 36,831,998 | $80.26 |
-| `claude-haiku-5-5` | 962 | 635,348 | 5,020,397 | 40,845,042 | $1.35 |
+| `claude-haiku-5-5` | 1,052 | 713,723 | 5,319,267 | 45,714,082 | $1.48 |
 | `claude-opus-5-5` | 14,376 | 4,403,612 | 42,100,375 | 1,741,427,340 | $772.36 |
-| `claude-opus-5-6` | 376 | 103,723 | 1,029,422 | 33,476,072 | n/d |
+| `claude-opus-5-6` | 504 | 160,066 | 1,446,522 | 42,357,833 | n/d |
 | `claude-sonnet-5-5` | 28,876 | 12,442,938 | 87,228,482 | 2,085,262,988 | $761.49 |
 | `claude-sonnet-5-6` | 938 | 499,895 | 5,233,413 | 73,753,791 | n/d |
 

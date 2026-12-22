@@ -319,6 +319,7 @@ Context: `docs/sessions/2026-12-11-ciani-01.md`, rung G1. Two defects [verified:
 - `pmgr_devices()` (`ehw2.py`) does `bytes(props["devices"])`, but m1n1 `f41fa7b` returns already parsed containers. `usb_power.py` takes the same path and falls back to its static table.
 - `gate_entries()` (`ehw3.py`) refuses a clock-gate that is a virtual PMGR device (flag 0x10), such as ATCx-USB-DART: it has no power register. The fix follows the parents and requires every real one to be ACTIVE.
 - **Fixed 2026-12-11** (`docs/sessions/2026-12-11-marco-01.md`), reviewed rather than copied from the host patch: `ehw2.adt_prop_bytes` serialises a parsed property back to bytes; a per-call `PmgrDevs` table keeps every device's parents (the patch kept them in a function attribute that went stale); `ehw2.resolve_gate` returns a gate's real device and all its real ancestors and refuses a missing id, a duplicate id, a cycle, a real device without a power register and a virtual device with no real ancestor. `ehw3.py` and `usb_power.py` both use it; `usb_power.py` now refuses a block whose ADT gate does not resolve instead of falling back to the static gate. Tests: `test_ehw2.py`, `test_ehw3.py`, new `test_usb_power.py`, with parsed and raw property shapes and virtual devices. Not yet run on the M1 [hypothesis: the parsed shape follows the host patch's successful run, no m1n1 checkout was available].
+- **2026-12-22, day 6:** the parser part is confirmed on the M1 (PMGR table read, `dart-usb` gates resolved); a second kind of virtual gate still stops the tool, see F-54.
 - **Lesson:** a dry run with fake ADT data does not test the ADT parser. Test against the real m1n1 checkout.
 
 ## F-46 · M3a 2026-12-11: G1b's USB lines cannot be read on the M1 screen (2026-12-11; renumber at merge if the number is taken)
@@ -365,3 +366,23 @@ First boot ever of the `--usbboot` test firmware (QEMU, bench B, task U-39; issu
 ## F-53 · WinPE of ISO 26300 has no findstr; applying over usb-storage is far too slow on the data disk (2026-12-22; renumber at merge if the number is taken)
 - `findstr` is not in this Windows PE: checks written with it silently matched nothing; use `for /f` and `!VAR:text=!`. The `list disk` status column is localised and can be two words ("In linea"). No `\\.\COM1` in PE [verified: screens of the `build-*` runs].
 - `dism /Apply-Image` to a `usb-storage` disk on the external USB hard disk reached 8 % in 3.5 minutes; NVMe with `cache=unsafe` took about 17 minutes in total.
+
+## F-54 · M3a day 6: G1 stops again with exit 2, a virtual power gate with only virtual parents (2026-12-22; renumber at merge if the number is taken)
+- **What happened:** `ehw3.py --ctl 1` from the bundle: `gate not derivable: /arm-io/usb-drd1 clock-gate id 346: virtual device with no real PMGR ancestor`. Nothing was written, no jump.
+- **Why:** each `usb-drd` node lists a real gate (261 `ATC1_USB`; 260 `ATC0_USB`) and a virtual one (346 `ATC1-USB-AUD-V`; 345 `ATC0-USB-AUD-V`). The parent of both virtual gates is 294 `USB-AUDIO-V`, itself virtual and without parents [verified: PMGR table read from the M1]. `resolve_gate` refuses that on purpose, and a test pins the refusal.
+- **For now:** two host scripts skipped such a gate when the same node also has a real one. With them G1, G1b and G2 passed. They were not reviewed and are not in the repository.
+- **To do:** the reviewed fix in the repository, with the real chains as fixtures, then new bundles (`docs/procedures/m3a-day7.md`, part A).
+- **Lesson:** fixtures must come from the real ADT of every node the tool visits, not only from the one that failed last time.
+
+## F-55 · Large proxy reads stop with UartTimeout on the Intel host (2026-12-22; renumber at merge if the number is taken)
+- **What happened:** the W1a read-back stopped after 4,587,939 and 4,575,699 of 16,777,216 bytes, and after 2,506,119 of 4,194,304 bytes with smaller slices. Raising the timeout to 120 s did not help. Writes were always complete, at about 8 MB/s.
+- **Works:** 256 KiB reads: 64 MiB read back identical at 20.69 MB/s.
+- **Why:** unknown. The data stops arriving, so it is not a slow link. [hypothesis] A limit in the USB serial path of this host (macOS 13.1, Intel). Not compared with another host on the same day.
+- **To do:** read back in 256 KiB blocks in the loader.
+
+## F-56 · G2 passes on the M1 but no USB device is seen (2026-12-22; renumber at merge if the number is taken)
+- **What happened:** the controller is in host mode and ready (`HCH=1`, `CNR=0`), yet `CCS=0` on both ports, with a hub and a mouse receiver plugged in before power-on.
+- **What it does not mean:** the G2 initialisation is not shown to be wrong; `m3a-day6.md` lists `CCS=0` as a valid result.
+- **Why:** unknown. [hypothesis] We looked too early: the driver reads `PORTSC` once, right after host init, and a USB attach needs about 100 ms to be reported. [hypothesis] The port gives no 5 V because nobody drives the CD3217 (USB-J). [hypothesis] The USB2 PHY is still set up for device mode, as m1n1 uses it; Linux switches it to host mode first, our driver does not (Q-2, `re/dwc3-m1-step4-facts.md` section 3). [hypothesis] The hub itself.
+- **Missing evidence:** nobody noted whether the hub's light was on.
+- **To do:** read `PORTSC` again during the hold, then tell the other causes apart with reads and a stick that has a light, before any new kind of write (`docs/procedures/m3a-day7.md`).

@@ -65,6 +65,14 @@ Each came from a secondary description of another team's working driver on a rel
 | H-11 | A read of the RX data register consumes a FIFO byte (reads are not free) | probe whitelist, `pop_regs` | G1b is designed not to read it; G2 shows it by effect |
 | H-12 | One code base serves several boards with different base addresses, clocks, pins and interrupt groups | regmap/board profile rows, FDT node | G1 on j293 only; other boards are later rows |
 
+## Measured on the M1 (day 6, 2026-12-22)
+From K-G1 and the pins-only G1b run; `docs/sessions/2026-12-22-marco-01.md`. No write was made to the keyboard hardware.
+- **H-5:** the ADT gives enable = pin 195 on the AP controller and ready = pin 13 on the nub controller, as in our note. The roles are still to be proven by G2.
+- **H-6:** enable reads 0 and ready reads 1. This fits a device held off with an active-low ready line; not proven.
+- **H-9:** the three windows and both interrupts are in the ADT: `spi3` `0x23510c000` (IRQ 617), AP GPIO `0x23c100000`, nub GPIO `0x23d1f0000` (pin 13).
+- **H-10:** the needed power domains are on when m1n1 hands over (mask `0xf`).
+- **H-2:** 120 MHz is still only a candidate; the 13-word run reads the divider.
+
 ## Revision log
 - 2026-12-21 N-7 review fixes: **deferred, not done:** `GetFeature`/`SetFeature`/`WriteReport` are refused with `STATUS_NOT_SUPPORTED` (design 2.6 says forwarded). **SSDT template (2.7) must add** `wsh,mode`, `wsh,ref-clk-hz`, `wsh,bus-hz`, `wsh,enable-res`, `wsh,ready-res`. **First-build checklist:** the `ACPI_EVAL_INPUT_BUFFER_SIGNATURE_EX` name, `KmdfLibraryVersion` in the INF against the installed WDK, `ACPI_METHOD_*` macros, `VHF_CONFIG` field names, `hidport.h`/`vhf.h` includes, `_ARM64_BARRIER_SY`, `vhfkm.lib` path, MSVC warnings in the portable files. No VHF callback may take `BusLock` (held across `VhfDelete(..., TRUE)`).
 - 2026-12-21 N-7 (task K-13): `WatariSpiHid.sys` written in `drivers/windows/WatariSpiHid/` (KMDF + VHF, mode `poll` only; INF with the `vhf` lower filter, `.vcxproj`, `build.cmd`, `stage.sh`, README). **Build not verified**: the N-6 build VM waits for the owner's login, so the Windows files were never compiled and never run; only the portable glue `wshdrv_glue.c` is host-tested (`make -C drivers/windows/WatariSpiHid test`). The v1 register and pin tables stay `usable = false`, so on the current tree the driver refuses at D0 entry (`regmap`). New `_DSD` properties the driver reads (`wsh,mode`, `wsh,ref-clk-hz`, `wsh,bus-hz`, `wsh,enable-res`, `wsh,ready-res`) are not yet in the SSDT template (2.7).
