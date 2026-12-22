@@ -759,25 +759,25 @@
     "e951ffbca5b9": {
       "models": {
         "claude-haiku-5-5": {
-          "cache_read": 8312948,
+          "cache_read": 9673572,
           "cache_write_1h": 0,
-          "cache_write_5m": 582108,
-          "input": 160,
-          "output": 126260
+          "cache_write_5m": 777615,
+          "input": 204,
+          "output": 162206
         },
         "claude-opus-5-6": {
-          "cache_read": 37231239,
-          "cache_write_1h": 586819,
+          "cache_read": 42527863,
+          "cache_write_1h": 624089,
           "cache_write_5m": 0,
-          "input": 368,
-          "output": 136285
+          "input": 410,
+          "output": 147313
         },
         "claude-sonnet-5-6": {
-          "cache_read": 63399745,
+          "cache_read": 64580159,
           "cache_write_1h": 0,
-          "cache_write_5m": 4415855,
-          "input": 754,
-          "output": 477600
+          "cache_write_5m": 4567553,
+          "input": 776,
+          "output": 490059
         }
       }
     },

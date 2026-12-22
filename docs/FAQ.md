@@ -17,7 +17,7 @@ Sources: milestone table in the [README](../README.md), [STATUS.md](STATUS.md).
 
 ## 3. When will it be usable?
 
-There is no date. The next milestone is **M3b**: Windows on the real M1 to the lock screen, (framebuffer, USB keyboard) ([PLAN.md](PLAN.md), M3b row). It needs USB input and storage working on the real M1, which they are not yet. The README estimates a usable Windows on a real M1 (desktop, storage, keyboard, USB) at "months, not weeks".
+There is no date. The next milestone is **M3b**: Windows on the real M1 to the lock screen, with the built-in display and a USB keyboard ([PLAN.md](PLAN.md), M3b row). It needs USB input and storage on the real M1; neither works yet. The README estimates a usable Windows on a real M1 (desktop, storage, keyboard, USB) at "months, not weeks".
 
 ## 4. Which Macs?
 
