@@ -18,7 +18,7 @@ Sources: **D6** = M1 day 6 (`docs/sessions/2026-12-22-marco-01.md`); **MAC** = t
 
 The G2 test firmware uses 120 MHz and 8 MHz, so these values agree with it. The clock divider register itself has not been read (13-word run).
 
-Our reset pulse holds enable low for 5 ms (`drivers/spi-hid/src/core_tables.c`). If the `1e` above is a 30 ms wait, ours could be too short [hypothesis]. Check it before K-G2.
+Our reset pulse holds enable low for 5 ms (`drivers/spi-hid/src/core_tables.c`). The `1e` above could be a 30 ms wait [hypothesis]. The 5 ms come from the Asahi driver, so no change is planned; if K-G2 gets no answer, this is the first timing to try on another day.
 
 ## USB-C port with the hub, in macOS
 The hub was connected with the external disk, a USB stick and a mouse receiver, and no charger.
