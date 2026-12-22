@@ -149,6 +149,11 @@ for ctl, ids, virt in ((0, (260, 258, 221), 345), (1, (261, 259, 226), 346)):
 got, why = up.adt_gates(e2, m1adt(0), "/arm-io/usb-drd0", e2.pmgr_devices(m1adt(0), say))
 check(got == [] and "no real PMGR ancestor" in why, "adt_gates without a skip list (spi_power) stays strict")
 
+for ctl in (0, 1):
+    t = Target(m1adt(ctl), {})
+    up.require_all(t, ctl, say, e2)
+    check(not any(b <= a < b + 0x4000 for a in t.calls for b in (0x382a90000, 0x502a90000)), "usb%d: zero reads in the USB2 PHY blocks" % ctl)
+
 check(not any(w in open(os.path.join(HERE, "usb_power.py")).read() for w in (".write", "write32", "write64", "set32", "clear32", "mask32", "memcpy")), "usb_power.py has no write call")
 
 print("\n%s" % ("ALL PASSED" if not FAILED else "%d FAILED" % len(FAILED)))

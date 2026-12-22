@@ -78,6 +78,10 @@ echo "exit=${pipestatus[1]}"      # zsh; in bash: set -o pipefail first, then ec
 ```
 Run `--ctl 1` **first**, then `--ctl 0` (the same block with `ctl0` in the file names; the controller carrying the proxy cable is not known yet [hypothesis: ctl0]; if it is in use by m1n1, its values are the live device-mode state; the reads are still plain reads). After exit 3 (a faulting read) or a hang: stop, power-cycle into m1n1 (section 4), do not repeat the same read. **The `.txt` is the primary record**; the JSON is written only after exit 0 or 2 (never after exit 1, exit 3 or an exception). The stderr trail (`[read] <address> <register>`) is inside the `.txt` because of `2>&1`: after a hang its last line is the register read last. Show Marco the `.txt`, never the device name.
 
+## `ehw2.py --phy`
+
+`ehw2.py` reads the USB2 PHY words only with `--phy` (off by default; without it: `PHY: not read (needs --phy and Marco's yes)`). Ask for Marco's yes before every such run.
+
 ## `usbport.py`: state of one USB-C port before the jump (F-56)
 
 ADR: `docs/adr/draft-usb-port-reads.md` (registers, every write, what stays [hypothesis]). Reads the USB2 PHY and pipehandler words; with `--cd3217` (off by default) also five CD3217 status registers over I2C0. **An I2C read is not passive**: it writes the I2C controller and sends the register address on the bus. **Ask for Marco's yes before every run (PHY reads included); without it, do not run.**

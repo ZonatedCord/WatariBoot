@@ -4,8 +4,8 @@
 
 Default: read-only MMIO of the USB2 PHY (4 words) and the pipehandler (3 words), after the PMGR power check.
 With --cd3217 (OFF by default): also reads a closed list of CD3217 status registers over I2C0.
-Source tags "reviewer" below: checked against the public file named, as facts, by the independent reviewer on 2026-12-22; not re-read
-by the author. An I2C read is not passive: it writes
+Source tags "reviewer" below: the public file named, read as facts by the independent reviewer on 2026-12-22, not by the author.
+"ioreg" = the device tree of the M1 (the build Mac), 2026-12-22. An I2C read is not passive: it writes
 the I2C controller and puts the device address and the register address on the bus. The only writes are to MTXFIFO and SMSTA, plus
 CTL (FIFO flush and restore) after a failed transaction. No CD3217 register data, no 4CC command, no PHY, PMGR or power write.
 Every proxy access goes through Access.check (the one closed allow-list). The m1n1 proxyclient's own I2C class is not used (ADR).
@@ -39,14 +39,14 @@ e2 = e3.e2
 fmt = e3.fmt_addr
 
 # ---- closed address tables. PHY and pipehandler bases [verified: re/m3b-usb-display-windows.md 2.2 (asahi t8103.dtsi); PHY also the
-# M1's ADT atc-phy<N> reg[0]]. Port N <-> hpm<N>, 0x38 / 0x3f [verified: M1 device tree (rid, hpm-iic-addr); reviewer, t8103-jxxx.dtsi] ----
+# M1's ADT atc-phy<N> reg[0] (ioreg)]. Port N <-> hpm<N>, 0x38 / 0x3f [verified: ioreg (rid, hpm-iic-addr); reviewer, Linux t8103-jxxx.dtsi] ----
 CTL = {0: {"usb2phy": 0x382a90000, "pipe": 0x382a84000, "i2c": 0x38},
        1: {"usb2phy": 0x502a90000, "pipe": 0x502a84000, "i2c": 0x3f}}
-# offsets [verified: re/m3b-inherited-state.md 4.2, the words m1n1 usb_init writes]; names [hypothesis: Linux atc.c, from memory]
+# offsets [verified: re/m3b-inherited-state.md 4.2, the words m1n1 usb_init writes]; names [hypothesis: as Linux drivers/phy/apple/atc.c, not checked]
 USB2PHY_REGS = [(0x00, "USB2PHY_USBCTL"), (0x04, "USB2PHY_CTL"), (0x08, "USB2PHY_SIG"), (0x1c, "USB2PHY_MISCTUNE")]
 PIPE_REGS = [(o, n) for o, n, _l in e3.PIPE_REGS]
-# I2C0 controller: base [verified: M1 device tree; reviewer, t8103.dtsi]; MTXFIFO/MRXFIFO/SMSTA/CTL offsets [verified: reviewer,
-# Linux drivers/i2c/busses/i2c-pasemi-core.c]; the bit positions below [hypothesis: same driver, from memory].
+# I2C0 controller: base [verified: ioreg; reviewer, Linux t8103.dtsi]; MTXFIFO/MRXFIFO/SMSTA/CTL offsets [verified: reviewer,
+# Linux drivers/i2c/busses/i2c-pasemi-core.c]; the bit positions below [hypothesis: same driver, not confirmed].
 I2C0_BASE = 0x235010000
 I2C_MTXFIFO, I2C_MRXFIFO, I2C_SMSTA, I2C_CTL = 0x00, 0x04, 0x14, 0x1c
 TX_START, TX_STOP, TX_READ = 1 << 8, 1 << 9, 1 << 10
@@ -57,12 +57,12 @@ ST_ERRORS = ST_JMD | ST_JAM | ST_MTO | ST_MTA | ST_MTN | ST_TOM
 ST_CLEARABLE = ST_XEN | ST_ERRORS
 CTL_MTR, CTL_MRR = 1 << 9, 1 << 10
 # CD3217 status registers, (address, name, data bytes read). Addresses and the leading length byte [verified: reviewer, Linux
-# drivers/usb/typec/tipd/core.c]; field meanings in decode() [hypothesis unless said there]
+# drivers/usb/typec/tipd/core.c, m1n1 src/tps6598x.c]; field meanings in decode() [hypothesis unless said there]
 CD_REGS = [(0x03, "MODE", 4), (0x20, "SYSTEM_POWER_STATE", 1), (0x1a, "STATUS", 8), (0x3f, "POWER_STATUS", 2), (0x5f, "DATA_STATUS", 4)]
 
 CD_MIN = {"MODE": 4, "SYSTEM_POWER_STATE": 1, "STATUS": 4, "POWER_STATUS": 2, "DATA_STATUS": 4}   # smallest length byte accepted
 VBUS = {0: "vSafe0V, 0 V", 1: "vSafe5V, 5 V", 2: "PD negotiated voltage", 3: "fault"}
-PP5V0 = {0: "off", 1: "off, fault", 2: "out: the chip supplies 5 V", 3: "in"}       # [hypothesis: Linux tipd tps6598x.h, from memory]
+PP5V0 = {0: "off", 1: "off, fault", 2: "out: the chip supplies 5 V", 3: "in"}       # [hypothesis: Linux drivers/usb/typec/tipd/tps6598x.h]
 
 POLL_MAX = 200          # SMSTA reads per transaction
 POLL_SECONDS = 0.25     # and a wall-clock bound, whichever comes first
@@ -366,7 +366,7 @@ class Run:
 
 
 def decode(name, data):
-    """The raw bytes beside the result are the record. VBUS code 1 = 5 V and DATA_STATUS bit 7 = device [reviewer, Linux tipd]; every
+    """The raw bytes beside the result are the record. VBUS code 1 = 5 V and DATA_STATUS bit 7 = device [reviewer, Linux drivers/usb/typec/tipd/tps6598x.h]; every
     other field meaning is [hypothesis]."""
     w = int.from_bytes(data, "little")
     if name == "MODE":

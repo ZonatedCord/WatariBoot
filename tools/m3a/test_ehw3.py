@@ -594,5 +594,11 @@ for n in ast.walk(tree):
 check(not bad, "source: no write/NVRAM/setup calls %s" % bad)
 check(open(os.path.join(HERE, "ehw3.py")).read().startswith("#!/usr/bin/env python3\n# SPDX-License-Identifier: MIT"), "SPDX MIT header")
 
+# ---- the USB2 PHY blocks are never read by ehw3 (they sit behind usbport.py and ehw2.py --phy)
+for c in (0, 1):
+    p, adt = machine(ctl=c)
+    go(p, adt, ctl=c)
+    check(not any(b <= a < b + 0x4000 for a in reads(p) for b in (0x382a90000, 0x502a90000)), "ctl %d full run: zero reads in the USB2 PHY blocks" % c)
+
 print("\n%s: %d failure(s)" % ("FAIL" if FAILED else "PASS", len(FAILED)))
 sys.exit(1 if FAILED else 0)

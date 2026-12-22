@@ -98,9 +98,9 @@ def make(ans2_active=True, ans_addr=0x277400000, fault=(), marker=(), apcie_st=T
     return FakeProxy(mem, fault, marker), FakeAdt(nodes)
 
 
-def go(p, adt, ram=((0x802078000, 0x9df45c000),)):
+def go(p, adt, ram=((0x802078000, 0x9df45c000),), **kw):
     out = []
-    lines = e2.run(p, adt, "SKIPSILENT", "OFF", list(ram), None)
+    lines = e2.run(p, adt, "SKIPSILENT", "OFF", list(ram), None, **kw)
     out.extend(lines)
     return "\n".join(out)
 
@@ -127,24 +127,44 @@ check(not any(0x27bc50000 <= a < 0x27bc60000 for a in reads), "gated SART not re
 check(not any(0x27bcc0000 <= a < 0x27bcc0000 + 0x40000 for a in reads), "gated ANS NVMe not read")
 check("SKIP ANS ASC" in txt and "not ACTIVE" in txt, "skip reason printed")
 
-# 2b. ATC PHY words: ADT atc-phy<N> reg[0] is the USB2 PHY block (M1 device tree, ioreg 2026-12-22), read only with all gates ACTIVE
-def phy_case(off=(), reg0=0x382a90000):
+# 2b. ATC PHY words: ADT atc-phy<N> reg[0] is the USB2 PHY block (M1 device tree, ioreg 2026-12-22): only with phy=True, all gates ACTIVE
+def phy_case(off=(), reg0=(0x382a90000, 0x502a90000), **kw):
     p, adt = make()
-    adt.nodes["/arm-io/atc-phy0"] = Node("/arm-io/atc-phy0", [(reg0, 0x4000), (0x382800000, 0x4000)])
-    for nm in ("atc0_common", "atc0_usb", "atc0_usb_aon"):
-        k, o = e2.PS[nm]
-        p.mem[(e2.PMGR1 if k else e2.PMGR0) + o] = 0 if nm in off else 0xff
-    t = go(p, adt)
-    return [x[1] for x in p.log if x[0] == "r" and 0x382800000 <= x[1] < 0x383100000], t
+    for c in (0, 1):
+        adt.nodes["/arm-io/atc-phy%d" % c] = Node("/arm-io/atc-phy%d" % c, [(reg0[c], 0x4000), (0x382800000 + c * 0x180000000, 0x4000)])
+        for nm in ("atc%d_common" % c, "atc%d_usb" % c, "atc%d_usb_aon" % c):
+            k, o = e2.PS[nm]
+            p.mem[(e2.PMGR1 if k else e2.PMGR0) + o] = 0 if nm in off else 0xff
+    t = go(p, adt, **kw)
+    return [x[1] for x in p.log if x[0] == "r" and any(b <= x[1] < b + 0x4000 for b in (0x382a90000, 0x502a90000))], t
 
 
 r_, t_ = phy_case()
-check(r_ == [0x382a90000 + o for o in (0, 4, 8, 0x1c)], "ATC PHY 0: the four words at 0x3_82a9_0000")
+check(not r_, "default run: zero reads in the USB2 PHY blocks, gates ACTIVE and ADT matching")
+check("PHY: not read (needs --phy and Marco's yes)" in t_, "default run says why the PHY is not read")
+r_, t_ = phy_case(phy=True)
+check(r_ == [b + o for b in (0x382a90000, 0x502a90000) for o in (0, 4, 8, 0x1c)], "phy=True: the four words of both ports")
 for nm in ("atc0_common", "atc0_usb", "atc0_usb_aon"):
-    r_, t_ = phy_case(off=(nm,))
-    check(not r_ and "SKIP ATC PHY 0" in t_, "ATC PHY 0 not read with %s off" % nm)
-r_, t_ = phy_case(reg0=0x383000000)
-check(not r_ and "mismatch" in t_, "ATC PHY 0: another ADT reg[0] is skipped")
+    r_, t_ = phy_case(off=(nm,), phy=True)
+    check(not any(a < 0x500000000 for a in r_) and "SKIP ATC PHY 0" in t_, "ATC PHY 0 not read with %s off" % nm)
+r_, t_ = phy_case(reg0=(0x383000000, 0x503000000), phy=True)
+check(not r_ and "mismatch" in t_, "another ADT reg[0] is skipped")
+# main(): --phy reaches run(), and only then (fake m1n1 modules); no other tool passes it
+import types
+
+seen, real_run = [], e2.run
+e2.run = lambda *a, **kw: seen.append(kw.get("phy", False))
+for name, attrs in (("m1n1", {}), ("m1n1.proxy", {"UartInterface": lambda: None, "M1N1Proxy": lambda *a, **k: None,
+                                                   "GUARD": types.SimpleNamespace(SKIP=1, SILENT=2, OFF=0)}),
+                    ("m1n1.proxyutils", {"ProxyUtils": lambda p: types.SimpleNamespace(adt=None), "bootstrap_port": lambda i, p: None})):
+    sys.modules[name] = types.SimpleNamespace(**attrs)
+e2.main([])
+e2.main(["--phy"])
+e2.run = real_run
+for name in ("m1n1", "m1n1.proxy", "m1n1.proxyutils"):
+    del sys.modules[name]
+check(seen == [False, True], "main: PHY off by default, on with --phy")
+check("--phy" not in open(os.path.join(HERE, "monday.py")).read(), "monday.py never passes --phy")
 
 # 3. ADT mismatch is skipped
 p, adt = make(ans_addr=0x277000000)

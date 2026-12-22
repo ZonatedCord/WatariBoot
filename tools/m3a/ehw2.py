@@ -14,7 +14,8 @@ Caveat: this runs while m1n1 serves the proxy, i.e. BEFORE kboot_boot and the sh
 hand-over state (DWC3 of the console port is running, pcie_init has not run, display/mmu shutdown not yet done).
 The report carries no identifying data: /chosen and /options are listed by property NAME and length only, never by value.
 
-Usage: python3 ehw2.py [--out FILE] [--ram START:END ...] ; python3 ehw2.py --dry-run   (dry run: plan only, no proxy at all)
+The USB2 PHY words are read only with --phy (OFF by default), which needs Marco's yes before every run.
+Usage: python3 ehw2.py [--out FILE] [--ram START:END ...] [--phy] ; python3 ehw2.py --dry-run   (dry run: plan only, no proxy at all)
 """
 import argparse
 import struct
@@ -330,7 +331,7 @@ def gate_from_adt(adt, path, devs):
         return None
 
 
-def run(p, adt, guard_skip_silent, guard_off, ram, out, devs_parse=True):
+def run(p, adt, guard_skip_silent, guard_off, ram, out, devs_parse=True, phy=False):
     lines = []
 
     def say(s=""):
@@ -472,7 +473,9 @@ def run(p, adt, guard_skip_silent, guard_off, ram, out, devs_parse=True):
             b, v = block(spec, [(0xc110, "GCTL"), (0xc118, "GSTS"), (0xc704, "DCTL"), (0xc70c, "DSTS")])
             if b is not None:
                 show(spec[0], b, v, lambda o, x: "PRTCAPDIR=%d" % (x >> 12 & 3) if o == 0xc110 else "CURMOD=%d" % (x & 3) if o == 0xc118 else "RUN_STOP=%d" % (x >> 31) if o == 0xc704 else "DEVCTRLHLT=%d" % (x >> 22 & 1))
-        for spec in PHY:
+        if not phy:
+            say("  PHY: not read (needs --phy and Marco's yes)")
+        for spec in PHY if phy else []:
             b, v = block(spec, [(0x00, "w00"), (0x04, "w04"), (0x08, "w08"), (0x1c, "w1c")])
             if b is not None:
                 show(spec[0], b, v)
@@ -508,15 +511,17 @@ def run(p, adt, guard_skip_silent, guard_off, ram, out, devs_parse=True):
     return lines
 
 
-def dry_run(say):
+def dry_run(say, phy=False):
     say("== ehw2 DRY RUN: nothing is sent to any proxy; this is the plan (constants only, the ADT would be consulted at run time) ==")
     say("proxy calls used: set_exc_guard(SKIP|SILENT) once, then read32/read64 each followed by get_exc_count, set_exc_guard(OFF) at exit")
     say("PMGR main 0x%x, mini 0x%x: named PS registers:" % (PMGR0, PMGR1))
     for nm, (k, off) in PS.items():
         say("  %-14s %s+0x%05x" % (nm, "main" if k == 0 else "mini", off))
-    for spec in ASCS + [NVME, SART] + DARTS + DWC3 + PHY + PIPE:
+    for spec in ASCS + [NVME, SART] + DARTS + DWC3 + (PHY if phy else []) + PIPE:
         name, path, reg, const, gate = spec
         say("block %-14s adt=%s reg[%d] const=%s gate=%s" % (name, path, reg, "0x%x" % const if const else "-", "+".join((gate,) if isinstance(gate, str) else gate) if gate else "ADT clock-gates or skip"))
+    if not phy:
+        say("PHY: not read (needs --phy and Marco's yes)")
     say("never read: NVRAM (not on the proxy), /options and /chosen values (names only)")
 
 
@@ -525,6 +530,7 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true", help="print the plan, make no proxy call")
     ap.add_argument("--out", help="also write the report to this file")
     ap.add_argument("--ram", action="append", help="guest RAM range START:END (hex), repeatable; default: day-2 L0 range")
+    ap.add_argument("--phy", action="store_true", help="also read the USB2 PHY words (needs Marco's yes before every run)")
     a = ap.parse_args(argv)
     f = open(a.out, "w") if a.out else None
 
@@ -533,7 +539,7 @@ def main(argv=None):
         if f:
             print(s, file=f, flush=True)      # host-side report file, not a proxy write
     if a.dry_run:
-        dry_run(out)
+        dry_run(out, a.phy)
         return 0
     ram = [tuple(int(x, 16) for x in r.split(":")) for r in a.ram] if a.ram else DEFAULT_RAM
     from m1n1.proxy import UartInterface, M1N1Proxy, GUARD             # never m1n1.setup
@@ -542,7 +548,7 @@ def main(argv=None):
     p = M1N1Proxy(iface, debug=False)
     bootstrap_port(iface, p)
     u = ProxyUtils(p)
-    run(p, u.adt, GUARD.SKIP | GUARD.SILENT, GUARD.OFF, ram, lambda s: (out(s)))
+    run(p, u.adt, GUARD.SKIP | GUARD.SILENT, GUARD.OFF, ram, lambda s: (out(s)), phy=a.phy)
     return 0
 
 
