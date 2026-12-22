@@ -564,6 +564,9 @@ void stage1_build(uint64_t fdt)
     struct wel2_s1_layout layout = {
         (uint64_t)(uintptr_t)__image_start, (uint64_t)(uintptr_t)__text_end, (uint64_t)(uintptr_t)__rodata_end,
     };
+#ifdef WEL2_CANARY_TEST
+    layout.ro_hi = layout.text_hi;     /* bench only: no RO rodata, so the canary test hook (canary_hw.c) can flip one byte of it */
+#endif
 
     /* Pool exhaustion or a bad layout: the host tests (test_pt.c) size the pool for the QEMU maps; a failure
      * here prints a line on the UART (no lock, MMU off) and parks the core. */

@@ -43,5 +43,5 @@ Gate table is now G0, G1, G1b, G2, G3, G4, G5. G1b is `wel2.usb=probe` on hardwa
 - Q-3 `PNP0D10` or `PNP0D15` (decided by the xECP walk, M4)?
 - Q-4 `_CCA` 1 or 0 (decided by the coherency probe)?
 - Q-5 Does Marco accept the window-release hypercall (part of the G4 configuration), or is a static window list enough?
-- Q-6 Does Marco want the optional layer canary (task U-22)?
+- Q-6 Does Marco want the optional layer canary (task U-22)? **Built, off by default** (`wel2.canary=1` turns it on; see ARCHITECTURE section 4.1). Whether to enable it on the first G3 / install runs stays Marco's decision.
 - Q-7 Is a reduced-RAM USB mode (route (b)) acceptable at all, or should a failed bypass end the USB work for now?
