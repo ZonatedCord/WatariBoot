@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# F-39 on the bench (docs/FAILURES.md): bootmgr of the winram image on the M1-shaped bench with a QEMU CPU that has no PMU
-# (-cpu max,pmu=off), so that the PMUv3 registers are UNDEFINED at EL1 as on the M1. Wrapper of run-winram.sh.
+# F-39 on the bench (docs/FAILURES.md): bootmgr of the winram image on the M1-shaped bench with -cpu max,pmu=off. Wrapper of
+# run-winram.sh. RESULT 2026-12-22: does NOT reproduce F-39 (both modes FAIL): this QEMU keeps the PMUv3 registers, so no
+# UNDEFINED is taken; bootmgr stops at its own BRK #0xF004. See F-39.
 #
 # Usage: el2/boot/run-f39.sh noemu|emu
 #   noemu  firmware without the EL1 sysreg emulation (the day-4 behaviour). PASS = the guest reports ESR 0x02000000 to the layer
@@ -10,7 +11,8 @@
 # The two firmwares (never the bundled ones) are built with:
 #   WATARI_M1_BUILD_TAG=b5emu tools/build-edk2-m1.sh --bgr8
 #   WATARI_M1_BUILD_TAG=b5noemu WATARI_M1_BUILD_PCD="gWatariM1TokenSpaceGuid.PcdWatariEl1SysregEmulation=FALSE" tools/build-edk2-m1.sh --bgr8
-# wel2.catch=pmu is the M1's default (the catch area on the panel holds the "GUEST EXCEPTION" row). Nothing on disk is written by the
+# wel2.catch=actlr keeps the catch area (the "GUEST EXCEPTION" row) on without trapping the PMU: with the M1 default (pmu) QEMU's
+# MDCR_EL2.TPM bits stick and the layer answers the accesses itself, which the M1 cannot do (RES0, F-42).
 # guest: the winram image is loaded into guest RAM and there is no disk device. TIMEOUT (default 420 s) bounds the run.
 set -u
 cd "$(dirname "$0")"
@@ -21,7 +23,7 @@ case "${1:-}" in
     emu) export STOP_ON="${STOP_ON:-EL1EMU [RW] }" STOP_AFTER="${STOP_AFTER:-60}"; PAT='EL1EMU [RW] S3_[0-9]+_C[0-9]+_C[0-9]+_[0-9]+ PC=' ;;
     *) echo "usage: $0 noemu|emu" >&2; exit 2 ;;
 esac
-export WATARI_M1_BUILD_TAG="b5$1" QEMU_CPU="max,pmu=off" WEL2_ARGS="wel2.catch=pmu ${WEL2_ARGS:-}"
+export RDPAD=1 WATARI_M1_BUILD_TAG="b5$1" QEMU_CPU="max,pmu=off" WEL2_ARGS="wel2.catch=actlr ${WEL2_ARGS:-}"
 export TIMEOUT="${TIMEOUT:-420}" SHOT_EVERY="${SHOT_EVERY:-60}" TAG="${TAG:-f39-$1-$(date +%m%d-%H%M)}"
 OUT="$WATARI_DATA/logs/winram/$TAG"
 ./run-winram.sh || exit $?
