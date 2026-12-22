@@ -19,7 +19,7 @@
 #                    as a device too); g5-twoluns is one usb-bot device with two approvable units
 #     g5-refuse-gate wel2.usb=off: no xHCI registered, controller untouched, SCSI trace empty, halt
 # Exit 0 = PASS, 1 = FAIL, 2 = setup, 77 = no patched QEMU. One QEMU at a time (lock directory). Firmware:
-# $WATARI_DATA/build-m1/WATARI_M1_EFI-usbboot-u39.fd (WATARI_M1_USB_CID=... WATARI_M1_USB_CCA=... WATARI_M1_BUILD_TAG=u39
+# $WATARI_DATA/build-m1/WATARI_M1_EFI-usbboot-u39b.fd (WATARI_M1_USB_CID=... WATARI_M1_USB_CCA=... WATARI_M1_BUILD_TAG=u39b
 # tools/build-edk2-m1.sh --usbboot), or FD=. Runs under $WATARI_DATA/run-g5-u39 (WM1_RUNS=). Nothing is downloaded.
 # `run-usb-g5.sh judge <case> <run dir>` judges an existing run folder again (used to prove a judge on a doctored copy).
 #
@@ -65,7 +65,7 @@ run_qemu() {
     [ -x "$QEMU" ] || { echo "SKIP: no G2 QEMU build at $QEMU (see run-usb-g2.sh)"; exit 77; }
     "$QEMU" -M virt,help 2>&1 | grep -q 'wm1-usb=' || { echo "SKIP: $QEMU has no wm1-usb option"; exit 77; }
     [ -d "$WATARI_DATA" ] || { echo "ERROR: $WATARI_DATA not found" >&2; exit 2; }
-    GUESTBIN="${FD:-$WATARI_DATA/build-m1/WATARI_M1_EFI-usbboot-u39.fd}"
+    GUESTBIN="${FD:-$WATARI_DATA/build-m1/WATARI_M1_EFI-usbboot-u39b.fd}"
     [ -f "$GUESTBIN" ] || { echo "ERROR: $GUESTBIN missing (see the header)" >&2; exit 2; }
     pgrep -f qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time)" >&2; exit 2; }
     RUNS="${WM1_RUNS:-$WATARI_DATA/run-g5-u39}"
