@@ -29,7 +29,7 @@ create)
     ;;
 start)
     running && { echo "already running, pid $(cat "$PIDF")"; exit 0; }
-    pgrep -f qemu-system >/dev/null && { echo "another QEMU is running: one at a time" >&2; exit 1; }
+    pgrep qemu-system >/dev/null && { echo "another QEMU is running: one at a time" >&2; exit 1; }
     [ -f "$DISK" ] || { echo "run 'create' first" >&2; exit 1; }
     rm -f "$MON"
     CD=()
