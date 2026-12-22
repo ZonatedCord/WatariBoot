@@ -75,3 +75,19 @@ Critical path to the goal: K-1..K-3, K-5, K-7, K-8 -> G1 -> G1b -> G2/G3 -> K-12
 - May: write host code and tests, bench models, documents; read public documentation and public specifications.
 - May not: start or request a hardware write step; run `wel2.spi=poll|irq` on a real M1; download or install anything (including a WDK) without the backup confirmation; copy code from GPL-licensed projects (reading them as hardware facts, cited, is allowed: Marco, 2026-12-14; Glass is a map only, never cited, see `ralph/PROMPT-kbd.md`); read NT-for-ASi / NTASP or its forks.
 - Every finding is checked by an independent verifier (CLAUDE.md); the bench model's author does not read the libraries (`draft-m1-bench-independence.md`).
+
+## 5. G4: the firmware flavour, the loader gate, and what is still missing
+
+**Firmware (K-19):** `tools/build-edk2-m1.sh --spikbd-win` puts in `WatariSpiKbdSsdtDxe` and its platform library and leaves out `WatariSpiKbdProbeDxe`, so none of our firmware code writes the keyboard blocks before Windows' driver does [verified: module-list check `tools/check-m1-spikbd.sh`, run by the build; whether the driver can start a keyboard the probe never touched is **[hypothesis]** until G4]. `tools/m3a/build-m1-payload.sh` needs `WATARI_M1_SPIKBD_WIN_OK=1` and `spikbd_inputs=measured`, and never takes this firmware as a fallback.
+
+**Layer and loader:** the layer is unchanged. It knows the gates G1b, G2 and G5; `poll` needs `wel2.spi.gate=G2` and `wel2.spi.powered=0xf`, and maps `spi3` and `pinctrl_ap` read/write and `pinctrl_nub` read-only [verified: `el2/boot/spi_windows.c`]. The Windows driver writes only SPI3 and the enable pin and only reads the ready pin [verified: `drivers/windows/WatariSpiHid/Hw.c`, `drivers/spi-hid/src/pin.c`], so G4 needs no wider window. G4 is therefore a **loader** gate, `watari-load.py --spi poll --gate G4`: it sends the G2 tokens after the same PMGR power check, requires a bundle manifest with exactly one `spikbd_win=1` (and no `spikbd=1` / `spikbd_g2=1`), and that firmware is refused under `--spi probe` and `--gate G2`. The layer's boot log says gate G2 on a G4 run. A separate layer token (`G4`) would be a change to `spi_windows.c` and its host test, with the same windows; it is not done.
+
+**Still needed for G4, none of it done:**
+1. G1, G1b, G2 and G3 passed on the real M1 (G3: key echo).
+2. Measured register and pin tables: the rows turn `HW` and `usable = true` only in a commit citing the measurement (Marco's decision). Until then `WatariSpiHid.sys` fails `D0Entry` and writes nothing.
+3. Measured reference and bus clocks (G1 A5): build the firmware with `WATARI_M1_SPIKBD_INPUTS_MEASURED=1`.
+4. The driver package **rebuilt after step 2** (the tables are compiled into it) and test-signed in the build VM.
+5. Bench Windows PE run S10-S12 with that package and the fake device (K-15), including Driver Verifier.
+6. A BCD copy with `testsigning on`, edited in the build VM (`bcdedit`), deviating from the unchanged BCD of the RAM-disk design (Q-8, R-10).
+7. The RAM-disk image with the driver folder and answer file: `tools/spi-kbd/make-setup-media.sh --driver <dir> --out <dir> --bcd <edited bcd>`; that PE loads the driver from it is **[hypothesis]** (S11).
+8. A written G4 day procedure in `docs/procedures/` (bundle with `--winram`, then `watari-load.py --rung D0/D2 --edk2 WATARI_M1_EFI.fd --ramdisk winram/<image> --spi poll --gate G4`), a fresh backup and Marco's yes on the day.
