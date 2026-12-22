@@ -602,6 +602,16 @@ PlatformBootManagerAfterConsole (
   // is ever waited for.
   //
   RegisterFvBootOption (&gUefiShellFileGuid, L"UEFI Shell", 0);
+#ifdef WATARI_M1_USBBOOT
+  //
+  // U-39: the boot-source policy must run BEFORE BdsDxe processes any load option. BdsDxe starts \EFI\BOOT\BOOTAA64.EFI
+  // from any file system (PlatformRecovery####, and the same default path when recovery is off) before it calls
+  // PlatformBootManagerUnableToBoot(), which would bypass the disk guard and the RAM-disk priority [verified: bench B U-39;
+  // MdeModulePkg/Universal/BdsDxe/BdsEntry.c]. This call never returns: it boots the chosen source or halts.
+  //
+  PlatformBootManagerUnableToBoot ();
+  CpuDeadLoop ();
+#endif
 }
 
 VOID
