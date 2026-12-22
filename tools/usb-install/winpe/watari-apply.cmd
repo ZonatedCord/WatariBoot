@@ -15,9 +15,13 @@ for %%n in (0 1 2 3 4 5 6 7) do (
   >X:\dp.txt echo select disk %%n
   >>X:\dp.txt echo uniqueid disk
   diskpart /s X:\dp.txt >X:\dp-%%n.txt 2>&1
-  findstr /i /c:"%GUID%" X:\dp-%%n.txt >nul && (
-    set /a MATCH+=1
-    set DISK=%%n
+  rem WinPE has no findstr: substring test in cmd itself (case-insensitive)
+  for /f "usebackq delims=" %%L in ("X:\dp-%%n.txt") do (
+    set "L=%%L"
+    if not "!L:%GUID%=!"=="!L!" (
+      set /a MATCH+=1
+      set DISK=%%n
+    )
   )
 )
 if not "%MATCH%"=="1" call :die "disks with our GUID: %MATCH%, want exactly 1"
@@ -25,7 +29,9 @@ if errorlevel 1 goto :eof
 >X:\dp.txt echo list disk
 diskpart /s X:\dp.txt >X:\list.txt 2>&1
 type X:\list.txt >>%LOG%
-findstr /r /c:" %DISK%  .* @DISKGB@ GB" X:\list.txt >nul || goto :badsize
+set SIZEOK=
+for /f "usebackq tokens=2,4,5" %%a in ("X:\list.txt") do if "%%a"=="%DISK%" if "%%b %%c"=="@DISKGB@ GB" set SIZEOK=1
+if not defined SIZEOK goto :badsize
 >X:\dp.txt echo select disk 1
 diskpart /s X:\dp.txt >nul 2>&1 && goto :twodisks
 call :say "target is disk %DISK%"
@@ -51,7 +57,7 @@ dism /English /Get-ImageInfo /ImageFile:%WIM% >X:\wim.txt 2>&1
 type X:\wim.txt >>%LOG%
 set IDX=
 set PRO=
-for /f "tokens=1,2 delims=:" %%a in ('findstr /b /c:"Index :" /c:"Name :" X:\wim.txt') do (
+for /f "usebackq tokens=1,2 delims=:" %%a in ("X:\wim.txt") do (
   if "%%a"=="Index " set IDX=%%b
   if "%%a"=="Name " if "%%b"==" Windows 11 Pro" set PRO=!IDX!
 )

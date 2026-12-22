@@ -191,8 +191,9 @@ def esp_read(image, names):
     mnt = os.path.join("/tmp", "watari-esp-%d" % os.getpid())
     os.makedirs(mnt, exist_ok=True)
     try:
-        subprocess.run(["diskutil", "mount", "readOnly", "-mountPoint", mnt, dev + "s1"],
-                       capture_output=True, check=True)
+        if subprocess.run(["diskutil", "mount", "readOnly", "-mountPoint", mnt, dev + "s1"],
+                          capture_output=True).returncode:
+            return out  # ESP never formatted
         for n in names:
             p = os.path.join(mnt, n)
             if os.path.exists(p):
