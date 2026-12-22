@@ -36,6 +36,8 @@
 #                                    WatariSpiKbdProbeDxe (G1b read-only probe; with the G2 define also reset + discovery + key echo). Never in production yet.
 #    -D WATARI_M1_SPIKBD_G2=TRUE     (with WATARI_M1_SPIKBD, tools/build-edk2-m1.sh --spikbd-g2) the probe driver makes a LOCAL usable copy of the unmeasured v1 tables
 #                                    and writes: enable pin, SPI3. Marco's G2 scope decision; needs WATARI_M1_SPIKBD_REFCLK_HZ and WATARI_M1_SPIKBD_BUS_HZ (G1 A5).
+#    -D WATARI_M1_SPIKBD_WIN=TRUE    (with WATARI_M1_SPIKBD, tools/build-edk2-m1.sh --spikbd-win, gate G4) leave WatariSpiKbdProbeDxe OUT: only the SSDT
+#                                    driver, so that Windows' driver is the first of our code to touch the keyboard.
 #    -D WATARI_M1_SPIKBD_WORDS_ALL=TRUE  (tools/build-edk2-m1.sh --spikbd-words) the G1b probe reads the 13 whitelist words; otherwise the pin levels only.
 #    -D WATARI_FB_REPORT_BGR8=TRUE   report the 10-bit panel as 8-bit BGR (untruthful, E11/DESIGN 8.5).
 #
@@ -70,6 +72,7 @@
   DEFINE WATARI_M1_SPIKBD        = FALSE
   DEFINE WATARI_M1_SPIKBD_G2     = FALSE
   DEFINE WATARI_M1_SPIKBD_WORDS_ALL = FALSE
+  DEFINE WATARI_M1_SPIKBD_WIN    = FALSE
   DEFINE WATARI_M1_SPIKBD_REFCLK_HZ = 0
   DEFINE WATARI_M1_SPIKBD_BUS_HZ = 0
   DEFINE WATARI_FB_REPORT_BGR8   = FALSE
@@ -684,6 +687,7 @@
     <BuildOptions>
       GCC:*_*_*_CC_FLAGS = -DWATARI_SPIKBD_REFCLK_HZ=$(WATARI_M1_SPIKBD_REFCLK_HZ) -DWATARI_SPIKBD_BUS_HZ=$(WATARI_M1_SPIKBD_BUS_HZ)
   }
+!if $(WATARI_M1_SPIKBD_WIN) != TRUE
   WatariM1Pkg/Drivers/WatariSpiKbdProbeDxe/WatariSpiKbdProbeDxe.inf {
     <BuildOptions>
 !if $(WATARI_M1_SPIKBD_G2) == TRUE
@@ -693,4 +697,5 @@
       GCC:*_*_*_CC_FLAGS = -DWATARI_SPIKBD_WORDS_ALL=1
 !endif
   }
+!endif
 !endif

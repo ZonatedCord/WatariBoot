@@ -329,7 +329,30 @@ def check_usb_args(args, bootargs, expect):
 # watari-spi-kbd K-6: the guards on the `wel2.spi` boot arguments
 # ----------------------------------------------------------------------------------------------------------------------
 
-SPI_GATES = {"probe": "G1b", "poll": "G2"}          # --spi <mode> needs exactly this --gate (irq: not in this build)
+# --spi <mode> needs one of these --gate values (irq: not in this build). G4 (watari-spi-kbd K-19, Windows Setup) is a LOADER gate: the
+# windows and the layer's write token are those of G2 (the layer knows G1b, G2, G5 and is unchanged); what it adds is the firmware check.
+SPI_GATES = {"probe": ("G1b",), "poll": ("G2", "G4")}
+SPI_LAYER_GATE = {"G4": "G2"}
+
+
+def spi_manifest_name(args, edk2_name):
+    """The firmware manifest to check under --spi probe|poll. Required under G4; otherwise None when the bundle has none."""
+    if args.spi not in SPI_GATES or not edk2_name:
+        return None
+    mf = edk2_name + ".build.txt"
+    return mf if args.gate == "G4" or os.path.lexists(os.path.join(args.bundle, mf)) else None
+
+
+def refuse_spi_firmware(gate, name, data):
+    """G4 runs only the --spikbd-win firmware (manifest exactly one spikbd_win=1, no line spikbd=1 or spikbd_g2=1), and that firmware
+    runs under no other keyboard gate. data is the verified manifest."""
+    lines = [l.strip() for l in data.decode("utf-8", "replace").splitlines()]
+    if gate == "G4":
+        if [l for l in lines if l.startswith("spikbd_win=")] != ["spikbd_win=1"] or "spikbd=1" in lines or "spikbd_g2=1" in lines:
+            raise LoadError("--gate G4 is refused: %s is not the --spikbd-win firmware (it must say spikbd_win=1 once and neither "
+                            "spikbd=1 nor spikbd_g2=1)" % name, 2)
+    elif "spikbd_win=1" in lines:
+        raise LoadError("%s says spikbd_win=1: this firmware is for gate G4 only (--spi poll --gate G4)" % name, 2)
 
 
 def spi_tokens(spi):
@@ -725,6 +748,9 @@ def prevalidate(args):
         mf = os.path.basename(args.edk2) + ".build.txt"
         if not manifest_usbboot(verify_bundle(args.bundle, [mf])[mf]):
             raise LoadError("--gate G5 is refused: %s does not say usbboot=1" % mf, 2)
+    mf = spi_manifest_name(args, os.path.basename(args.edk2) if args.edk2 else None)
+    if mf:
+        refuse_spi_firmware(args.gate, mf, verify_bundle(args.bundle, [mf])[mf])
     mf = g3_manifest_name(args, os.path.basename(args.edk2) if args.edk2 else None)
     if mf:
         refuse_g3_usbboot(mf, verify_bundle(args.bundle, [mf])[mf])
@@ -1118,6 +1144,9 @@ def run(args, target, expect_digest=None):
     g5_manifest = (edk2_name + ".build.txt") if (args.gate == "G5" and args.usb == "dma" and edk2_name) else None
     if g5_manifest:
         required.append(g5_manifest)                  # G5: the firmware manifest must be a verified file of the bundle
+    spi_manifest = spi_manifest_name(args, edk2_name)
+    if spi_manifest:
+        required.append(spi_manifest)                 # K-19: G4 needs the --spikbd-win firmware, which no other gate may run
     g3_manifest = g3_manifest_name(args, edk2_name)
     if g3_manifest:
         required.append(g3_manifest)                  # G3: a manifest that is there is verified and must not say usbboot=1
@@ -1207,12 +1236,15 @@ def run(args, target, expect_digest=None):
     if args.spi == "irq":
         raise LoadError("--spi irq: gate G5 is not yet usable in this build (no interrupt route: AIC 617 stays denied, the nub "
                         "window stays read-only)", 2)
-    spi_gate = SPI_GATES.get(args.spi)
+    spi_gates = SPI_GATES.get(args.spi)
+    spi_gate = None
+    if spi_gates:
+        spi_gate = args.gate if args.gate in spi_gates else spi_gates[0]
     if spi_gate and args.usb != "off":
         raise LoadError("--spi and --usb together are refused: one hardware experiment per run (and --gate would be ambiguous)", 2)
     if spi_gate and args.gate != spi_gate:
-        raise LoadError("--spi %s needs --gate %s (the deliberate gate token; the loader adds wel2.spi.gate=%s itself)" %
-                        (args.spi, spi_gate, spi_gate), 2)
+        raise LoadError("--spi %s needs --gate %s (the deliberate gate token; the loader adds wel2.spi.gate= itself)" %
+                        (args.spi, " or ".join(spi_gates)), 2)
     if args.usb == "host" and args.gate != "G2":
         raise LoadError("--usb host needs --gate G2 (the deliberate gate token; the loader adds wel2.usb.gate=G2 itself)", 2)
     if args.gate and args.usb not in ("host", "dma") and not spi_gate:
@@ -1230,6 +1262,11 @@ def run(args, target, expect_digest=None):
             raise LoadError("--spi %s needs --edk2 (rung D0 preview or D2): /watari-spi-kbd is in the layer-built guest FDT" % args.spi, 2)
     check_usb_args(args, args.args, [])                  # the raw --args alone: no wel2.usb* in it, whatever --usb says
     check_spi_args(args.args, [])                        # the same for wel2.spi*
+    if spi_gate:
+        if spi_manifest:
+            refuse_spi_firmware(spi_gate, spi_manifest, load(spi_manifest))
+        elif spi_gate == "G4":
+            raise LoadError("--gate G4 needs --edk2 (the firmware's manifest is read from the bundle)", 2)
     if args.usb in ("probe", "host", "dma"):
         say("== USB power check (read-only): controller %d, the blocks the layer would map ==" % args.usb_ctl)
         if target.dry_run:
@@ -1249,7 +1286,7 @@ def run(args, target, expect_digest=None):
             powered = spi_power.require_all(target, say)
         except spi_power.PowerError as e:
             raise LoadError(str(e), 2)
-        spi = (args.spi, spi_gate, powered, spi_power.read_layout(target, say))
+        spi = (args.spi, SPI_LAYER_GATE.get(spi_gate, spi_gate), powered, spi_power.read_layout(target, say))
         say("SPI power check: PASS, wel2.spi.powered=0x%x" % powered)
 
     # Payload identity for --repeat (U-36), computed BEFORE the first write so that a push that differs from push 1 sends nothing:
@@ -1548,10 +1585,10 @@ def parse_args(argv):
     ap.add_argument("--pmlog-size", type=int, default=None, metavar="KIB", help="ring size in KiB (default 2048: EDK2's range stays 2 MB aligned; a multiple of 16)")
     ap.add_argument("--pmlog-base", type=lambda s: int(s, 0), default=None, metavar="ADDR",
                     help="fixed 16 KB aligned base instead of an allocated block (with --pmlog)")
-    ap.add_argument("--gate", choices=("G1b", "G2", "G3", "G5"), default=None,
+    ap.add_argument("--gate", choices=("G1b", "G2", "G3", "G4", "G5"), default=None,
                     help="the deliberate gate token: G2 with --usb host (watari-usb); G3 or G5 with --usb dma (test bundle only; G5 also "
                     "needs the bundle's firmware manifest to say usbboot=1, and passes wel2.usb=dma wel2.usb.gate=G5 wel2.usb.ctl wel2.usb.powered); "
-                    "G1b with --spi probe, G2 with --spi poll "
+                    "G1b with --spi probe, G2 or G4 with --spi poll (G4: only the --spikbd-win firmware; the layer gets gate G2) "
                     "(watari-spi-kbd); refused otherwise. The loader then also passes wel2.usb.gate= or wel2.spi.gate=")
     ap.add_argument("--allow-usb-write", action="store_true",
                     help="gate G5a only: the bundle's firmware is the --usbwrite TEST build (manifest usbwrite=1), which WRITES to the "
@@ -1561,7 +1598,7 @@ def parse_args(argv):
                     "must carry an identical payload (same file hashes and wel2.usb tokens) and the first failure stops the run. "
                     "On a real device each push reconnects to m1n1 first (the layer is gone after a jump)" % REPEAT_MAX)
     ap.add_argument("--spi", choices=("off", "probe", "poll", "irq"), default="off",
-                    help="internal keyboard: probe (--gate G1b) = read-only SPI3 and pin-controller windows; poll (--gate G2) = SPI3 and "
+                    help="internal keyboard: probe (--gate G1b) = read-only SPI3 and pin-controller windows; poll (--gate G2, or G4 with the --spikbd-win firmware) = SPI3 and "
                     "pinctrl_ap writable; the nub window (ready pin, pin 13) is read-only in probe and poll. Both after a read-only PMGR power check (spi3, sio, sio_cpu, spi_p, gpio all ACTIVE, else exit "
                     "2 before anything is sent); the loader adds wel2.spi.gate, .powered and, if the ADT gives it, .layout. Needs --edk2, "
                     "not together with --usb. irq is refused (no interrupt route in this build). wel2.spi* in --args is refused")
