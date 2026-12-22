@@ -30,7 +30,7 @@ Connect the data disk first: bundles and two test suites need it.
 5. **ADR draft for the PHY window (Q-2):** which registers, which writes, what the layer refuses. Code only after D-2.
 6. **Run the two suites skipped on 12-22:** `tools/m3a/test_fallback_guard.sh`, `tools/test-usbboot-flavour.sh`. **Done 2026-12-22:** 61 and 56 passed, 0 failed.
 7. **Rebuild the bundles as `day7-*`**, with new hashes in this file. The `day6b-*` tools still stop at G1.
-   **Five built 2026-12-22**, all from commit `e12fa06`; `SHA256SUMS` checks OK. `day7-j293` (with the Windows image in `winram/`) was built after the driver-page tests; its row is last. The preflight must still run on the host Mac: on the build Mac only its host-environment checks (m1n1, Python modules) fail.
+   **Five built 2026-12-22**, all from commit `e12fa06`; `SHA256SUMS` checks OK. `day7-j293` (with the Windows image in `winram/`) was built after the driver-page tests from commit `15005b1` (firmware `e12fa06`, no `--fallback-efi`: no e4/e1 in it); its row is last. Image `winram/winram.img`: 748 683 264 bytes, SHA-256 `13ee6f507d75752ebaa20caac5c1e6952f1f8cdb83388c4d8e1cd79a0b7cc2cf`. Loader dry run of the W2 command: exit 0; `monday.py` `rung W2 --dry-run` not run past its hard gates. The preflight must still run on the host Mac: on the build Mac only its host-environment checks (m1n1, Python modules) fail.
 
    | Bundle | Use | SHA-256 of `WATARI_M1_EFI.fd` | SHA-256 of `SHA256SUMS` |
    |---|---|---|---|
@@ -39,6 +39,7 @@ Connect the data disk first: bundles and two test suites need it.
    | `day7-spikbd-g1b` | keyboard G1b, pin levels | `8208956801fa4476a1c4cb8ee17bc2c665ff29a3c4df6d177e03bfe7e4233a98` | `e4a459a40b972a2b87b5995590e2a9f9166e4d6f0eb8f5f0fbe9ddbe48e25d45` |
    | `day7-spikbd-g1b-words` | keyboard G1b, 13 words (D-3) | `159ddbab8341e57a9f1a7afc1bacb9c3d60a4b385a953c11b68c2c6d997c4b88` | `6a30536acbb18b9e5528d8f1a7914c47242b3d6c005ba491b95d34632942bc3f` |
    | `day7-spikbd-g2` | keyboard G2/G3, **writes** (D-4) | `70dcabc0a9cd62ab3c1a674c5b80168c08c27c547f162641e0d9dee4dfc58073` | `e6d178dcd1ed7053bfd01394773dee8dc14de43bb3bb46c1b0fff8fdeebe0ffc` |
+   | `day7-j293` (with `winram/`) | Windows step and soak | `fdb2d443c13535b7ba3e6864fee0f447c1121708c34591fa09d99749bacb53fa` | `31e48710161bff85ce22c5918ef0085270423265c6d4ffb9bfcf01fe238dd8de` |
 
 **Ready for the day when:** items 1, 2, 3, 4, 6 and 7 are done and reviewed, preflight passes on the host Mac, and a backup of the M1 is confirmed.
 

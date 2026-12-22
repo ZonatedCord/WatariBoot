@@ -116,7 +116,7 @@ python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --ramdisk winram/winram
 python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --ramdisk winram/winram.img --fb band --go --m1n1 ...
 ```
 
-Dry run on the real image (`winram.img`, 747 634 688 bytes = 713.0 MiB): block 714 MiB, 45 slices, heap need 864 MiB of 1024; the dry run keeps nothing in host memory and does not compare read-backs.
+Dry run on the real image (`winram.img`, 747 634 688 bytes = 713.0 MiB): block 714 MiB, 45 slices, heap need 864 MiB of 1024; the dry run keeps nothing in host memory and does not compare read-backs. The day-7 image (`--setup-media`, 748 683 264 bytes = 714.0 MiB): block 715 MiB (`0x842000000,0x2cb00000`), 45 slices, heap need at most 864 MiB, `BLOCK CHECK: PASS`, `GUEST FDT CHECK: PASS`.
 
 L1-L4 start no secondaries: m1n1 then removes the 7 other cpu nodes, so their FDT has 1 cpu and the layer accepts it (it runs on the boot core only). Only L0 and L5 show/use all 8.
 
