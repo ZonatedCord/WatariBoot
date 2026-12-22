@@ -30,7 +30,11 @@ if errorlevel 1 goto :eof
 diskpart /s X:\dp.txt >X:\list.txt 2>&1
 type X:\list.txt >>%LOG%
 set SIZEOK=
-for /f "usebackq tokens=2,4,5" %%a in ("X:\list.txt") do if "%%a"=="%DISK%" if "%%b %%c"=="@DISKGB@ GB" set SIZEOK=1
+rem the status column is localised and may be two words: match the disk number, then the size anywhere
+for /f "usebackq delims=" %%L in ("X:\list.txt") do (
+  set "L=%%L"
+  for /f "tokens=2" %%a in ("%%L") do if "%%a"=="%DISK%" if not "!L:@DISKGB@ GB=!"=="!L!" set SIZEOK=1
+)
 if not defined SIZEOK goto :badsize
 >X:\dp.txt echo select disk 1
 diskpart /s X:\dp.txt >nul 2>&1 && goto :twodisks
@@ -112,11 +116,12 @@ goto :eof
 :say
 echo WATARI %~1
 >>%LOG% echo WATARI %~1
->\\.\COM1 echo WATARI %~1 2>nul
+2>nul >\\.\COM1 echo WATARI %~1
 exit /b 0
 
 :die
 call :say "FAIL %~1"
+if exist X:\list.txt type X:\list.txt
 if exist S:\ copy /y %LOG% S:\watari-apply.log >nul
 ping -n 90 127.0.0.1 >nul
 wpeutil shutdown

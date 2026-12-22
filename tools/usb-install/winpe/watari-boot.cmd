@@ -9,7 +9,7 @@ if exist C:\watari\count.txt set /p N=<C:\watari\count.txt
 set /a N+=1
 >C:\watari\count.txt echo !N!
 >>C:\watari\boots.txt echo boot !N! %date% %time%
->\\.\COM1 echo WATARI DESKTOP boot !N! 2>nul
+2>nul >\\.\COM1 echo WATARI DESKTOP boot !N!
 echo WATARI DESKTOP boot !N!
 echo running chkdsk (read only)
 chkdsk C: >C:\watari\chkdsk-!N!.txt 2>&1
