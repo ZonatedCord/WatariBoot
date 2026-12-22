@@ -113,27 +113,48 @@ void guard_poll(void)
 
 #ifdef WEL2_GUARD_PEAK
 // One line per source seen; "interval" values restart at every report, so that the phases of a run can be told apart.
-// Big lock held. Also printed with the final statistics (cpuif_stats).
+// Big lock held. Also printed with the final statistics (cpuif_stats). A line is built whole and printed by one puts_, so
+// that cores cannot interleave inside it. Arrivals after the last periodic report are lost if QEMU is killed.
+static char *peak_field(char *p, const char *name, uint32_t v)
+{
+    char d[10];
+    unsigned k = 0;
+
+    while (*name)
+        *p++ = *name++;
+    do {
+        d[k++] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v);
+    while (k)
+        *p++ = d[--k];
+    return p;
+}
+
 void guard_peak_report(void)
 {
     uint64_t frq;
+    char line[256];             /* the fixed text and 8 numbers of at most 10 digits fit */
 
     if (!g_guard_on)
         return;
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frq));
-    unsigned t = (unsigned)((now_ticks() - g_peak_t0) / frq);
+    uint32_t t = (uint32_t)((now_ticks() - g_peak_t0) / frq);
 
     for (unsigned i = 0; i < g_peak.n; i++) {
         struct wel2_guard_peak_src *s = &g_peak.src[i];
+        char *p = peak_field(line, "Watari EL2: guard-peak: t_s=", t);
 
-        put_kn("Watari EL2: guard-peak: t_s=", t, "");
-        put_kn(" key=", s->phys, "");
-        put_kn(" total=", s->total, "");
-        put_kn(" peak=", s->peak, "");
-        put_kn(" ival_total=", s->ival_total, "");
-        put_kn(" ival_peak=", s->ival_peak, "");
-        put_kn(" trips=", g_guard.st.trips, "");
-        put_kn(" max=", g_guard.cfg.max_events, "\n");
+        p = peak_field(p, " key=", s->phys);
+        p = peak_field(p, " total=", s->total);
+        p = peak_field(p, " peak=", s->peak);
+        p = peak_field(p, " ival_total=", s->ival_total);
+        p = peak_field(p, " ival_peak=", s->ival_peak);
+        p = peak_field(p, " trips=", g_guard.st.trips);
+        p = peak_field(p, " max=", g_guard.cfg.max_events);
+        *p++ = '\n';
+        *p = 0;
+        puts_(line);
         s->ival_total = s->ival_peak = 0;
     }
     if (g_peak.dropped)
