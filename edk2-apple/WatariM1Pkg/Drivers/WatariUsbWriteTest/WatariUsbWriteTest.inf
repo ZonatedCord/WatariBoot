@@ -1,0 +1,48 @@
+## @file
+#  Watari Boot, watari-usb U-38: WatariUsbWriteTest, gate G5a. TEST BUILD ONLY (-D WATARI_M1_USBBOOT=TRUE -D WATARI_M1_USBWRITE=TRUE,
+#  tools/build-edk2-m1.sh --usbboot --usbwrite); tools/check-m1-usbboot.sh refuses it in every other build, the plain --usbboot
+#  firmware included. It WRITES, only inside the WATARI-SCRATCH partition of the disk the guard approved.
+#
+#  Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WatariUsbWriteTest
+  FILE_GUID                      = 2e8a6c51-9d37-4b02-8f5e-b4c1076ad923
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = WatariUsbWriteTestEntry
+
+[Sources]
+  WatariUsbWriteTestDxe.c
+  WatariUsbWriteTestCore.c
+  WatariUsbWriteTestCore.h
+  ../WatariUsbRoReadDxe/WatariUsbBotCore.c
+  ../WatariUsbRoReadDxe/WatariUsbBotCore.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  WatariM1Pkg/WatariM1Pkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  CacheMaintenanceLib
+  DebugLib
+  DevicePathLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Protocols]
+  gEfiBlockIoProtocolGuid                       ## CONSUMES
+  gEfiDevicePathProtocolGuid                    ## CONSUMES
+  gWatariUsbDiskApprovedProtocolGuid            ## CONSUMES
+  gWatariUsbWriteTestProtocolGuid               ## PRODUCES
+
+[Depex]
+  TRUE

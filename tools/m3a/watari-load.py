@@ -235,6 +235,38 @@ def manifest_claims_usbboot(data):
     return any(l.strip() == "usbboot=1" for l in data.decode("utf-8", "replace").splitlines())
 
 
+def manifest_usbwrite(data):
+    """Strictly one line `usbwrite=1` (the U-38 write-test firmware). A manifest without the field (an old build) is usbwrite=0."""
+    vals = [l.strip()[len("usbwrite="):] for l in data.decode("utf-8", "replace").splitlines() if l.strip().startswith("usbwrite=")]
+    return vals == ["1"]
+
+
+def usbwrite_manifest_name(args, edk2_name):
+    """The firmware manifest to check for usbwrite, or None (no --edk2, or an old bundle without a manifest: usbwrite=0)."""
+    if not edk2_name:
+        return None
+    mf = edk2_name + ".build.txt"
+    return mf if os.path.lexists(os.path.join(args.bundle, mf)) else None
+
+
+def refuse_usbwrite(args, name, data):
+    """A firmware that WRITES to the disk runs only under --usb dma --gate G5 --allow-usb-write; the flag runs only with it.
+    data is the verified manifest or None. Fail closed: ANY line `usbwrite=1` counts as a write firmware."""
+    claims = data is not None and any(l.strip() == "usbwrite=1" for l in data.decode("utf-8", "replace").splitlines())
+    g5 = args.usb == "dma" and args.gate == "G5"
+    if args.allow_usb_write:
+        if not g5:
+            raise LoadError("--allow-usb-write is only for --usb dma --gate G5", 2)
+        if data is None or not manifest_usbwrite(data):
+            raise LoadError("--allow-usb-write is refused: the firmware manifest does not say usbwrite=1 (not the --usbwrite "
+                            "test firmware)", 2)
+        if args.repeat != 1:
+            raise LoadError("--allow-usb-write with --repeat is refused: one write run per push, each with its own go", 2)
+    elif claims:
+        raise LoadError("%s says usbwrite=1: this firmware WRITES to the USB disk (gate G5a). It runs only with --usb dma "
+                        "--gate G5 --allow-usb-write" % name, 2)
+
+
 def g3_manifest_name(args, edk2_name):
     """The firmware manifest to check under --usb dma --gate G3, or None (not that run, or the bundle has no manifest)."""
     if not (args.usb == "dma" and args.gate == "G3" and edk2_name):
@@ -689,6 +721,8 @@ def prevalidate(args):
     mf = g3_manifest_name(args, os.path.basename(args.edk2) if args.edk2 else None)
     if mf:
         refuse_g3_usbboot(mf, verify_bundle(args.bundle, [mf])[mf])
+    mf = usbwrite_manifest_name(args, os.path.basename(args.edk2) if args.edk2 else None)
+    refuse_usbwrite(args, mf, verify_bundle(args.bundle, [mf])[mf] if mf else None)
     if args.ramdisk:
         if not (args.edk2 and args.rung in EDK2_RUNGS):
             raise LoadError("--ramdisk goes with --edk2 on rung D0 (preview) or D2 (jump): the layer needs wel2.abi=fdt for it", 2)
@@ -1065,6 +1099,9 @@ def run(args, target, expect_digest=None):
     g3_manifest = g3_manifest_name(args, edk2_name)
     if g3_manifest:
         required.append(g3_manifest)                  # G3: a manifest that is there is verified and must not say usbboot=1
+    w_manifest = usbwrite_manifest_name(args, edk2_name)
+    if w_manifest and w_manifest not in required:
+        required.append(w_manifest)                   # U-38: a manifest that is there is verified and checked for usbwrite=1
     if not args.dtb:
         required.append("j293-minimal.dtb")
     verified = verify_bundle(bundle, required)
@@ -1115,6 +1152,8 @@ def run(args, target, expect_digest=None):
          step if step is not None else "-", args.cpuif if ((step or 0) >= 2 or edk2_name) else "-", args.fb, smp))
     if not preview:
         say("rung %s ends with a JUMP to the layer; the target leaves m1n1 (recovery: power button ~10 s)." % args.rung)
+
+    refuse_usbwrite(args, w_manifest, load(w_manifest) if w_manifest else None)   # U-38: before anything is sent
 
     # --- 1b. watari-usb G1b: wel2.usb=probe. The argument guards run before any proxy call; the power check is a READ of the PMGR
     # power-state registers (nothing is written) and also precedes the first write of the run.
@@ -1492,6 +1531,9 @@ def parse_args(argv):
                     "needs the bundle's firmware manifest to say usbboot=1, and passes wel2.usb=dma wel2.usb.gate=G5 wel2.usb.ctl wel2.usb.powered); "
                     "G1b with --spi probe, G2 with --spi poll "
                     "(watari-spi-kbd); refused otherwise. The loader then also passes wel2.usb.gate= or wel2.spi.gate=")
+    ap.add_argument("--allow-usb-write", action="store_true",
+                    help="gate G5a only: the bundle's firmware is the --usbwrite TEST build (manifest usbwrite=1), which WRITES to the "
+                    "scratch partition of the USB disk; needs --usb dma --gate G5; refused with any other firmware")
     ap.add_argument("--repeat", type=int, default=1, metavar="N",
                     help="push the same payload N times (1..%d, default 1), as G5b-2 needs; N > 1 needs --gate G5 and rung D2. Every push "
                     "must carry an identical payload (same file hashes and wel2.usb tokens) and the first failure stops the run. "

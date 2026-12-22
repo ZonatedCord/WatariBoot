@@ -64,4 +64,5 @@
   gEfiLoadedImageProtocolGuid
   gEfiBlockIoProtocolGuid
   gWatariUsbDiskGuardProtocolGuid               ## SOMETIMES_CONSUMES (--usbboot only)
+  gWatariUsbWriteTestProtocolGuid               ## SOMETIMES_CONSUMES (--usbwrite)
   gWatariUsbDiskApprovedProtocolGuid            ## SOMETIMES_CONSUMES (--usbboot only)
