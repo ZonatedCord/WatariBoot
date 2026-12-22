@@ -139,7 +139,7 @@ shasum -a 256 -c SHA256SUMS            # every line OK, same as on Marco's Mac
 shasum -a 256 wel2-chain.bin m1guest.bin WATARI_M1_EFI.fd      # compare with Marco's values
 echo "- ~/WatariBoot-host/work/m3a-payload (bundle, day 3). Remove: rm -rf" >> "$HOSTDIR/INSTALLED-host.md"
 ```
-Expected files: day 2's plus `WATARI_M1_EFI.fd`, `WATARI_M1_EFI.fd.build.txt` (the firmware's build manifest: model j293, bench 0, no tag; the bundle script refuses a firmware without a clean one), `gfdt_dump`, `ehw2.py` **[verified: README-m1-payload]**. `fdt_m1_dump` and `gfdt_dump` are prebuilt arm64 binaries covered by `SHA256SUMS`; if they arrived by AirDrop/browser Gatekeeper kills them on first run (exit -9, seen on day 2): with Ciani's OK, `xattr -d com.apple.quarantine <file>` on **those two files only**, then `shasum -c SHA256SUMS` again **[verified: day 2 for `fdt_m1_dump`; `gfdt_dump` is the same kind of file, check]**. Never run `cc` unless `xcode-select -p` succeeds.
+Expected files: day 2's plus `WATARI_M1_EFI.fd`, `WATARI_M1_EFI.fd.build.txt` (the firmware's build manifest: model j293, bench 0, no tag; the bundle script refuses a firmware without a clean one), `gfdt_dump`, `ehw2.py` **[verified: README-m1-payload]**. `fdt_m1_dump` and `gfdt_dump` are prebuilt universal (x86_64 + arm64) binaries covered by `SHA256SUMS`; if they arrived by AirDrop/browser Gatekeeper kills them on first run (exit -9, seen on day 2): with Ciani's OK, `xattr -d com.apple.quarantine <file>` on **those two files only**, then `shasum -c SHA256SUMS` again **[verified: day 2 for `fdt_m1_dump`; `gfdt_dump` is the same kind of file, check]**. Never run `cc` unless `xcode-select -p` succeeds.
 
 ### 2.3 Dry runs (no device)
 ```sh

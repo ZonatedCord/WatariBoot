@@ -120,6 +120,29 @@ void pirq_finish(struct pirq *p, uint32_t vintid)
 		p->ops->unmask(p->ops->ctx, phys);      /* a line that is still high fires again */
 }
 
+void pirq_replay_edge(struct pirq *p, unsigned vcpu, uint32_t vintid)
+{
+	if (!spi_ok(vintid) || !BIT_GET(p->edge, vintid))
+		return;
+	vgic_set_irq_level(p->v, vcpu, vintid, true);
+	vgic_set_irq_level(p->v, vcpu, vintid, false);
+}
+
+void pirq_rearm(struct pirq *p, unsigned vcpu, uint32_t phys)
+{
+	uint32_t id = p->ops->intid_of(p->ops->ctx, phys);
+
+	if (spi_ok(id)) {
+		if (!BIT_GET(p->edge, id) && BIT_GET(p->held, id)) {
+			BIT_SET(p->masked, id);         /* not yet deactivated: pirq_finish unmasks */
+			return;
+		}
+		BIT_CLR(p->masked, id);
+		pirq_replay_edge(p, vcpu, id);
+	}
+	p->ops->unmask(p->ops->ctx, phys);
+}
+
 void pirq_effect(struct pirq *p, enum vgic_effect eff, uint32_t intid, int arg)
 {
 	const struct pirq_ops *o = p->ops;

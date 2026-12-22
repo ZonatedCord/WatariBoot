@@ -9,6 +9,11 @@
 *.vhdx
 *.cab
 *.msi
+*.cat
+*.pfx
+*.cer
+*.p12
+*.qcow2
 
 # Ghidra
 *.gpr
@@ -22,6 +27,8 @@ build/
 build-chain/
 build-canary/
 build-canary-chain/
+build-peak-chain/
+build-usbg3-chain/
 out/
 *.o
 *.obj

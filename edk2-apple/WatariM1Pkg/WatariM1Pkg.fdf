@@ -147,6 +147,27 @@ READ_LOCK_STATUS   = TRUE
 !if $(WATARI_M1_USBHOST) == TRUE
   INF WatariM1Pkg/Drivers/WatariDwc3HostDxe/WatariDwc3HostDxe.inf
 !endif
+!if $(WATARI_M1_USB) == TRUE || $(WATARI_M1_USBBOOT) == TRUE
+  INF MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
+  INF MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf
+  INF MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf
+!endif
+!if $(WATARI_M1_USB) == TRUE
+  INF WatariM1Pkg/Drivers/WatariUsbRoReadDxe/WatariUsbRoReadDxe.inf
+!endif
+!if $(WATARI_M1_USBBOOT) == TRUE
+  INF WatariM1Pkg/Drivers/WatariDartDxe/WatariDartDxe.inf
+  INF WatariM1Pkg/Drivers/WatariUsbDiskGuardDxe/WatariUsbDiskGuardDxe.inf
+!if $(WATARI_M1_USBWRITE) == TRUE
+  INF WatariM1Pkg/Drivers/WatariUsbWriteTest/WatariUsbWriteTest.inf
+!endif
+  INF WatariM1Pkg/Drivers/WatariUsbMassStorageDxe/WatariUsbMassStorageDxe.inf
+  INF WatariM1Pkg/Drivers/WatariUsbSsdtDxe/WatariUsbSsdtDxe.inf
+!endif
+!if $(WATARI_M1_SPIKBD) == TRUE
+  INF WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe/WatariSpiKbdSsdtDxe.inf
+  INF WatariM1Pkg/Drivers/WatariSpiKbdProbeDxe/WatariSpiKbdProbeDxe.inf
+!endif
 
 [FV.FVMAIN_COMPACT]
 FvAlignment        = 16

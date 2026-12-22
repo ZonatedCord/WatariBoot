@@ -25,12 +25,15 @@
 #   ehw2.py              optional read-only inherited-state inventory (docs/procedures/m3a-ehw2-rung.md)
 #   ehw3.py              optional read-only USB/DART measurement for gate G1 (tools/m3a/README.md; imports ehw2.py)
 #   usb_power.py         read-only PMGR power check of the USB blocks, imported by watari-load.py --usb probe (needs ehw2.py)
+#   spi_power.py         read-only PMGR power check of the keyboard blocks, watari-load.py --spi probe|poll (needs usb_power.py, ehw2.py)
+#   ehw4.py              read-only internal-keyboard measurement for gate G1 and the S1 power check of G1b (docs/procedures/m3a-spikbd-g1-readonly.md;
+#                        imports ehw3.py, which imports ehw2.py: all three travel together)
 #   idregs.py            read-only ID/feature register dump + decode, rung ID0 (docs/procedures/m3a-monday-runbook.md)
 #   hacr_probe.py        HACR_EL2[56] readback probe (writes only HACR_EL2 and restores it), rung HACR0 (docs/procedures/m3a-monday-runbook.md)
 #   monday.py            Monday runner (T16i): rung commands, automatic checks, results, gates (docs/procedures/m3a-monday-runbook.md)
 #   WATARI_M1_EFI.fd     EDK2 for the M1 (tools/build-edk2-m1.sh), copied from $WATARI_DATA/build-m1 (day 3: rungs D0, D2)
-#   fdt_m1_dump          prebuilt arm64 host tool (no cc needed on the host)
-#   gfdt_dump            prebuilt arm64 host tool: the guest FDT the layer would build from m1n1's prepared FDT (rung D0)
+#   fdt_m1_dump          prebuilt universal (arm64 + x86_64) host tool: Apple Silicon or Intel host, no cc needed on it
+#   gfdt_dump            prebuilt universal host tool: the guest FDT the layer would build from m1n1's prepared FDT (rung D0)
 #   fdt-dump-src/        the sources of both + build.sh (used only if the host has the Command Line Tools)
 # BGR8 variant: tools/build-edk2-m1.sh --bgr8 builds WATARI_M1_EFI-bgr8.fd; for a second bundle run this script with
 # WATARI_M1_EFI=<that file> and another DIR (it is copied under the name WATARI_M1_EFI.fd; the bundle lands in DIR/bundle).
@@ -46,6 +49,18 @@ LLVM="${LLVM:-/opt/homebrew/opt/llvm/bin}"
 BLOCK=$((32 * 1024 * 1024))
 
 die() { echo "build-m1-payload: $*" >&2; exit 1; }
+
+# The host Mac of the hardware day may be Intel or Apple Silicon, on an older macOS than this one. Without an explicit
+# minimum version cc targets this Mac's macOS, and dyld on an older host refuses to start the tool.
+HOST_ARCH_FLAGS=(-arch arm64 -arch x86_64 -Xarch_arm64 -mmacosx-version-min=11.0 -Xarch_x86_64 -mmacosx-version-min=10.13)
+# Fails unless the Mach-O file $1 has both slices.
+check_universal() {
+    local a
+    a=" $(lipo -archs "$1") " || die "lipo cannot read $1"
+    case "$a" in *" x86_64 "*) ;; *) die "$1 has no x86_64 slice (archs:$a)" ;; esac
+    case "$a" in *" arm64 "*) ;; *) die "$1 has no arm64 slice (archs:$a)" ;; esac
+    echo "  $(basename "$1"): archs$a"
+}
 
 DIR=""
 WINRAM=""
@@ -90,6 +105,9 @@ command -v ld.lld >/dev/null 2>&1 || export PATH="$LLVM:$PATH"
 command -v ld.lld >/dev/null 2>&1 || die "ld.lld not found"
 if command -v sha256sum >/dev/null 2>&1; then SHA() { sha256sum "$@"; }; else SHA() { shasum -a 256 "$@"; }; fi
 
+# watari-usb G3: set only by the guard below, when the firmware is a --usbg3 TEST build and WATARI_M1_USBG3_OK=1, or a --usbboot TEST
+# build and WATARI_M1_USBBOOT_OK=1 (issue 114: the G5 gate needs wel2.usb=dma): then the chain layer is built as the G3 test build (the only layer that accepts wel2.usb=dma). Every other bundle has the production layer.
+LAYER_G3=""
 # Hardware-firmware guard (T16e), run before any build so a wrong file fails at once.
 if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
     EFI_SRC="${WATARI_M1_EFI:-${WATARI_DATA:-}/build-m1/WATARI_M1_EFI.fd}"
@@ -120,6 +138,51 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
             [ "${WATARI_M1_USBHOST_OK:-0}" = 1 ] || die "firmware is a --usbhost TEST build ($MANIFEST): it is for gate G2 only; set WATARI_M1_USBHOST_OK=1 to bundle it on purpose"
             echo "  NOTE: --usbhost test firmware (gate G2: resets the DWC3, reads the xHCI, never writes USBCMD)"
         fi
+        # watari-usb G3: a --usbg3 build (XhciDxe + WatariUsbRoReadDxe: DART bypass, the controller RUNS, DMA) is a TEST firmware: only on the
+        # G3 day, only on purpose; it also switches the chain layer of this bundle to the G3 test build.
+        if [ "$(mval usbg3)" = 1 ]; then
+            [ "${WATARI_M1_USBG3_OK:-0}" = 1 ] || die "firmware is a --usbg3 TEST build ($MANIFEST): it runs the USB controller with DART bypass (DMA reaches all RAM), gate G3 only, Marco's go; set WATARI_M1_USBG3_OK=1 to bundle it on purpose"
+            LAYER_G3=" -DWEL2_USB_G3_TEST=1"
+            echo "  NOTE: --usbg3 test firmware (gate G3: DART bypass, xHCI Run/Stop, reads the stick, no write command); the chain layer is the G3 test build"
+        fi
+        # watari-usb: mval takes the first line, so two different values of the USB fields are refused here. A --usbboot manifest must
+        # say usbwrite=0 or usbwrite=1 exactly once: a write-test build with that line removed must not pass as a read-only one.
+        for k in usbboot usbwrite; do
+            [ "$(sed -n "s/^$k=//p" "$MANIFEST" | sort -u | awk 'END { print NR }')" -le 1 ] || die "firmware manifest has conflicting $k= lines ($MANIFEST)"
+        done
+        if [ "$(mval usbboot)" = 1 ]; then
+            [ "$(grep -c '^usbwrite=' "$MANIFEST")" = 1 ] && grep -qx 'usbwrite=[01]' "$MANIFEST" || die "firmware manifest says usbboot=1 and must have exactly one usbwrite=0 or usbwrite=1 line ($MANIFEST): rebuild with tools/build-edk2-m1.sh --usbboot"
+        fi
+        # watari-usb G5 U-33: a --usbboot build (the disk guard and the guarded mass-storage driver) is a TEST firmware: only for the G5 gate, only on purpose.
+        # Its manifest (usbboot=1) is copied into the bundle as WATARI_M1_EFI.fd.build.txt; the loader reads that field (U-36: --gate G5 needs usbboot=1).
+        # An old manifest without the field counts as usbboot=0.
+        if [ "$(mval usbboot)" = 1 ]; then
+            [ "${WATARI_M1_USBBOOT_OK:-0}" = 1 ] || die "firmware is a --usbboot TEST build ($MANIFEST): it is for the G5 gate only (it carries the USB disk guard and a mass-storage driver); set WATARI_M1_USBBOOT_OK=1 to bundle it on purpose"
+            # Issue 114: the G5 gate runs the loader with --usb dma, which only the G3 test layer accepts; same layer as --usbg3.
+            LAYER_G3=" -DWEL2_USB_G3_TEST=1"
+            # U-40: _CID/_CCA of the xHCI SSDT are Marco's open decisions (Q-3, Q-4). Not refused (a bench run with placeholders is legitimate), but loud.
+            if [ "$(mval usb_inputs)" != decided ]; then
+                echo "  NOTE: !!! USB SSDT _CID/_CCA are PLACEHOLDERS (manifest usb_inputs='$(mval usb_inputs)', usb_cid='$(mval usb_cid)', usb_cca='$(mval usb_cca)'): Q-3/Q-4 are not decided; a wrong _CCA corrupts DMA silently. Not for an install run. !!!"
+            fi
+            echo "  NOTE: --usbboot test firmware (gate G5: USB disk guard + guarded mass storage; manifest usbboot=1); the chain layer is the G3 test build"
+        fi
+        # watari-usb G5 U-38: a --usbwrite build (WatariUsbWriteTest) WRITES to the scratch partition of the approved disk. It needs its
+        # own second switch and only exists together with usbboot=1. With usbboot=1 the field is required (above).
+        if [ "$(mval usbwrite)" = 1 ]; then
+            [ "${WATARI_M1_USBWRITE_OK:-0}" = 1 ] || die "firmware is a --usbwrite TEST build ($MANIFEST): it WRITES to the USB disk (gate G5a only, Marco's go); set WATARI_M1_USBWRITE_OK=1 to bundle it on purpose"
+            [ "$(mval usbboot)" = 1 ] || die "firmware manifest says usbwrite=1 without usbboot=1 ($MANIFEST): inconsistent"
+            echo "  NOTE: !!! --usbwrite test firmware (gate G5a): writes $(mval usbwrite_mib) MiB at most (seed chosen at run time) into WATARI-SCRATCH, then halts; it boots nothing !!!"
+        fi
+        # watari-spi-kbd K-8: a --spikbd build (WatariSpiKbdSsdtDxe + WatariSpiKbdProbeDxe) is a TEST firmware: only on a keyboard gate day, only on purpose.
+        # A --spikbd-g2 build also WRITES to the enable pin and SPI3 with unmeasured register rows: it needs its own, second switch.
+        if [ "$(mval spikbd)" = 1 ]; then
+            [ "${WATARI_M1_SPIKBD_OK:-0}" = 1 ] || die "firmware is a --spikbd TEST build ($MANIFEST): it is for the keyboard gates only (docs/procedures/m3a-spikbd-g1b.md); set WATARI_M1_SPIKBD_OK=1 to bundle it on purpose"
+            echo "  NOTE: --spikbd test firmware (gate G1b: reads the keyboard windows, never writes; words=$([ "$(mval spikbd_words)" = 1 ] && echo all || echo pins))"
+        fi
+        if [ "$(mval spikbd_g2)" = 1 ]; then
+            [ "${WATARI_M1_SPIKBD_G2_OK:-0}" = 1 ] || die "firmware is a --spikbd-g2 TEST build ($MANIFEST): it WRITES (enable pin, SPI3) with unmeasured register rows, gate G2 only, Marco's scope decision; set WATARI_M1_SPIKBD_G2_OK=1 to bundle it on purpose"
+            echo "  NOTE: --spikbd-g2 test firmware (gate G2: writes the enable pin and SPI3; ref clock $(mval spikbd_refclk_hz) Hz, bus $(mval spikbd_bus_hz) Hz)"
+        fi
         [ -z "$(mval build_tag)" ] || die "firmware has a build tag '$(mval build_tag)' ($MANIFEST)"
         [ -z "$(mval build_pcd)" ] || die "firmware was built with WATARI_M1_BUILD_PCD ($MANIFEST)"
         [ "$(mval fd_sha256)" = "$(shasum -a 256 "$EFI_SRC" | cut -d' ' -f1)" ] || die "firmware SHA-256 differs from its manifest: edited, copied from elsewhere or rebuilt since ($MANIFEST)"
@@ -145,6 +208,11 @@ if [ "${#FALLBACKS[@]}" -gt 0 ]; then
         [ "$(fval ramdisk_standin)" = 0 ] || die "--fallback-efi $fbn: firmware is a --ramdisk bench build ($fbm)"
         [ "$(fval usbprobe)" != 1 ] || die "--fallback-efi $fbn: a --usbprobe test build cannot be a fallback ($fbm)"
         [ "$(fval usbhost)" != 1 ] || die "--fallback-efi $fbn: a --usbhost test build cannot be a fallback ($fbm)"
+        [ "$(fval usbg3)" != 1 ] || die "--fallback-efi $fbn: a --usbg3 test build cannot be a fallback ($fbm)"
+        [ "$(fval usbwrite)" != 1 ] || die "--fallback-efi $fbn: a --usbwrite test build cannot be a fallback ($fbm)"
+        [ "$(fval usbboot)" != 1 ] || die "--fallback-efi $fbn: a --usbboot test build cannot be a fallback ($fbm)"
+        [ "$(fval spikbd)" != 1 ] || die "--fallback-efi $fbn: a --spikbd test build cannot be a fallback ($fbm)"
+        [ "$(fval spikbd_g2)" != 1 ] || die "--fallback-efi $fbn: a --spikbd-g2 test build cannot be a fallback ($fbm)"
         [ "$(fval build_tag)" = "$fbn" ] || die "--fallback-efi $fbn: build tag is '$(fval build_tag)', expected '$fbn' ($fbm)"
         [ -z "$(fval build_pcd)" ] || die "--fallback-efi $fbn: firmware was built with WATARI_M1_BUILD_PCD ($fbm)"
         [ "$(fval bgr8)" = "$(mval bgr8)" ] || die "--fallback-efi $fbn: bgr8=$(fval bgr8) differs from the main firmware's bgr8=$(mval bgr8)"
@@ -174,7 +242,8 @@ mkdir -p "$WORK" "$OUT"
 echo "== layer, M1 build (non-chain) =="
 make -s -C "$REPO/el2/boot" OUT="$WORK/m1" "$WORK/m1/wel2.bin"
 echo "== layer, chain build =="
-make -s -C "$REPO/el2/boot" OUT="$WORK/chain" XFLAGS=-DWEL2_CHAIN=1 PAYLOAD_OBJS= "$WORK/chain/wel2.bin"
+rm -rf "$WORK/chain"            # objects do not depend on XFLAGS: never reuse a G3 build for a production bundle or the reverse
+make -s -C "$REPO/el2/boot" OUT="$WORK/chain" XFLAGS="-DWEL2_CHAIN=1$LAYER_G3" PAYLOAD_OBJS= "$WORK/chain/wel2.bin"
 echo "== EL1 test guest =="
 make -s -C "$REPO/el2/guest" OUT="$WORK/guest" "$WORK/guest/m1guest.bin"
 
@@ -255,14 +324,16 @@ GFDT_SRCS="gfdt_dump.c fdt_m1.c fdt.c fb.c ram_map.c fdt_build.c maps.c pt.c"
     || die "fdt_m1_dump does not build from the bundle sources"
 (cd "$SRC" && cc -std=c11 -Wall -Wextra -O1 -I. $GFDT_SRCS -o "$WORK/gfdt_dump") \
     || die "gfdt_dump does not build from the bundle sources"
-(cd "$SRC" && cc -arch arm64 -std=c11 -O1 -I. $GFDT_SRCS -o "$OUT/gfdt_dump") \
-    || die "prebuilt gfdt_dump (arm64) does not build"
+(cd "$SRC" && cc "${HOST_ARCH_FLAGS[@]}" -std=c11 -O1 -I. $GFDT_SRCS -o "$OUT/gfdt_dump") \
+    || die "prebuilt gfdt_dump (universal) does not build"
 chmod 755 "$OUT/gfdt_dump"
+check_universal "$OUT/gfdt_dump"
 "$WORK/fdt_m1_dump" "$OUT/j293-minimal.dtb" > "$WORK/dtb-dump.txt"
-# prebuilt for the host (arm64 macOS): the host never has to run cc (the cc shim can open the CLT installer)
-(cd "$SRC" && cc -arch arm64 -std=c11 -O1 -I. $DUMP_SRCS -o "$OUT/fdt_m1_dump") \
-    || die "prebuilt fdt_m1_dump (arm64) does not build"
+# prebuilt for the host (universal macOS binary): the host never has to run cc (the cc shim can open the CLT installer)
+(cd "$SRC" && cc "${HOST_ARCH_FLAGS[@]}" -std=c11 -O1 -I. $DUMP_SRCS -o "$OUT/fdt_m1_dump") \
+    || die "prebuilt fdt_m1_dump (universal) does not build"
 chmod 755 "$OUT/fdt_m1_dump"
+check_universal "$OUT/fdt_m1_dump"
 grep -q '^platform m1' "$WORK/dtb-dump.txt" || die "the DTB is not recognised as an M1 tree"
 [ "$(grep -c '^cpu [0-9]' "$WORK/dtb-dump.txt")" = 8 ] || die "the DTB does not give 8 cpus"
 grep -q '^aic 0 base=0x23b100000' "$WORK/dtb-dump.txt" || die "AIC missing"
@@ -280,7 +351,9 @@ sed -n '1,3p' "$WORK/gfdt-dump.txt" | sed 's/^/  /'
 cp "$HERE/watari-load.py" "$OUT/"
 cp "$HERE/ehw2.py" "$OUT/"
 cp "$HERE/ehw3.py" "$OUT/"
+cp "$HERE/ehw4.py" "$OUT/"
 cp "$HERE/usb_power.py" "$OUT/"
+cp "$HERE/spi_power.py" "$OUT/"
 cp "$HERE/idregs.py" "$OUT/"
 cp "$HERE/hacr_probe.py" "$OUT/"
 cp "$HERE/monday.py" "$OUT/"
@@ -304,9 +377,9 @@ cat <<EOF
 
 Bundle ready: $OUT
 Manual steps for the hardware day (docs/procedures/m3a-day2-hardware.md, README-m1-payload.md):
-  1. Copy the bundle folder to the host Mac (Ciani's) into a temp folder inside ~/WatariBoot-host/ (zero footprint).
+  1. Copy the bundle folder to the host Mac into a temp folder inside ~/WatariBoot-host/ (zero footprint).
   2. The m1n1 checkout of day 1 must be there; point the loader at it: --m1n1 <m1n1>/proxyclient or env M1N1_DIR.
-  3. fdt_m1_dump is prebuilt (arm64) in the bundle; never run cc on the host without the Command Line Tools.
+  3. fdt_m1_dump and gfdt_dump are prebuilt (arm64 + x86_64) in the bundle; never run cc on the host without the Command Line Tools.
   4. python3 watari-load.py --rung L0 --dry-run first; then L1 ... L5, one rung at a time.
      Day 3 (EDK2): --rung D0 --edk2 WATARI_M1_EFI.fd (prepares, previews the guest FDT with gfdt_dump, no jump), then
      --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --go (docs/design/watari-edk2-m1/PLAN.md T13 H2-H8).

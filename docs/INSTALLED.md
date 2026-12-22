@@ -89,8 +89,36 @@ Time Machine backup confirmed by Marco on 2026-11-02, who authorized exactly the
 | Homebrew `ninja` (QEMU build prerequisite; QEMU bundles meson, `configure --disable-download` so nothing else is fetched) | 1.13.2 | 438 KB | `/opt/homebrew/Cellar/ninja` | `tools/uninstall-watari.sh --yes` (ninja is not in `brew-prima.txt`, it was NOT installed before: checked with `which ninja` and `grep ninja brew-prima.txt`) or `brew uninstall ninja` |
 | Work image `work.sparseimage` (12 GB sparse APFS image, attached at `/private/tmp/watari-qemu`; QEMU's configure refuses paths with spaces); it holds the source trees and the build (about 2-3 GB when built) | - | grows with use | `$WATARI_DATA/qemu-watari/work.sparseimage` | `hdiutil detach /private/tmp/watari-qemu` (done by `tools/uninstall-watari.sh --yes`), then the data folder |
 | Second work image `work-g2.sparseimage` (G2-5a, 2026-12-14; 12 GB sparse APFS image attached at `/private/tmp/watari-qemu-g2`; same layout as the first; holds the series 0001-0011 build so the build in use is not overwritten). Built by `WATARI_QEMU_IMG=... WATARI_QEMU_WORK=/private/tmp/watari-qemu-g2 tools/qemu-watari/build.sh`; binary `/private/tmp/watari-qemu-g2/build/qemu-system-aarch64`. No download (same tarball, same ninja) | - | grows with use (about 3 GB built) | `$WATARI_DATA/qemu-watari/work-g2.sparseimage` | `hdiutil detach /private/tmp/watari-qemu-g2` (done by `tools/uninstall-watari.sh --yes`), then delete the image file or the data folder |
+| Third work image `work-n5.sparseimage` (N-5, 2026-12-16; 12 GB sparse APFS image attached at `/private/tmp/watari-qemu-n5`; it holds the series 0001-0012 build (SPI3, pin controllers, fake SPI keyboard) so the G2 build stays usable). **The image file moved on 2026-12-16 to the data disk, `$WATARI_DATA/qemu-watari/work-n5.sparseimage`**; the file it was copied from, `/private/tmp/work-n5.sparseimage` (internal disk, a copy of the 4 GB G2 image onto the data disk had run at about 2 MB/s and was abandoned; this one was built from the tarball in about 4 minutes), may still exist there as a second copy, so **both locations are listed for removal**. Attach it with `hdiutil attach "$WATARI_DATA/qemu-watari/work-n5.sparseimage" -mountpoint /private/tmp/watari-qemu-n5 -nobrowse`. Built by `WATARI_QEMU_IMG=<image> WATARI_QEMU_WORK=/private/tmp/watari-qemu-n5 tools/qemu-watari/build.sh`; binary `/private/tmp/watari-qemu-n5/build/qemu-system-aarch64`. No download (same tarball, same ninja) | - | about 3 GB each | `$WATARI_DATA/qemu-watari/work-n5.sparseimage` and `/private/tmp/work-n5.sparseimage` | `hdiutil detach /private/tmp/watari-qemu-n5` (done by `tools/uninstall-watari.sh --yes`), then delete both image files (the one on the data disk goes with the data folder) |
 
 `build/pyvenv` and `pyshim/` (a 2-line tomli shim) also live in the image, created by `build.sh` (T9, no download); removed with the image.
 
 Integrity: sha256 of the tarball `731b5681e4bb18be313231579b8efd0296c5b015fa36dc533874b639ba838016` (pinned in `tools/qemu-watari/build.sh`, checked on every build; `xz -t` ok). **The GPG signature was NOT verified**: the QEMU release key is not on this Mac and importing it would be one more download. Side effect: `gpg --verify` created an empty `~/.gnupg` (keyring only, no keys) on 2026-11-03; harmless, `rm -r ~/.gnupg` removes it (the uninstall script only reminds about it).
 Not touched: the Homebrew QEMU (`/opt/homebrew/bin/qemu-system-aarch64`). Our binary is `/private/tmp/watari-qemu/build/qemu-system-aarch64`, used by explicit path (`QEMU=`). Details: `tools/qemu-watari/README.md`.
+
+## N-6 (2026-12-21): Windows ARM64 driver build VM
+The project owner accepted the Enterprise WDK licence and authorized this one download. Nothing was installed on the Mac (the toolchain lives only inside the VM, mounted from a CD image). Details: `docs/design/watari-spi-kbd/BUILD-ENV.md`.
+
+| What | Size | Where | Remove |
+|---|---|---|---|
+| Enterprise WDK ISO `EWDK_26H2_28000.iso` (VS 2026 Build Tools 18.8.3 + Windows SDK + WDK), from `https://download.microsoft.com/download/42228203-843f-451a-ad05-6d00871ce61f/EWDK_br_release_svc_prod1_28000_261009-2239.iso` | 19,560,370,176 bytes (18.2 GB), complete 2026-12-21 21:53, SHA-256 `cc193f9c38930f56b12bd9c17f9ff62472b0733c3f33fa2a6b90ffec16fbd3d6` (in `EWDK_26H2_28000.iso.sha256` beside it; Microsoft publishes no hash) | `$WATARI_DATA/ewdk/` | `tools/uninstall-watari.sh --yes` or delete the file |
+| Source ISO `watari-src.iso` (the sample KMDF driver, built by `tools/spi-kbd/make-src-iso.sh`) | < 1 MB | `$WATARI_DATA/ewdk/` | same |
+| VM overlay `build-vm.qcow2` (backing `win11.qcow2`, which is never written) plus its own `build-vm-efi.img` and `build-vm-vars.img`. The WDK test certificate and the build output exist only inside this overlay | grows with use (about 1-3 GB) | `$WATARI_DATA/vm/` | same |
+| Run state: `build-vm.pid`, monitor socket; logs `n6-*.log`, screenshots `screens/` | small | `$WATARI_DATA/run/`, `$WATARI_LOGS` | with the data folder |
+
+Not installed: no brew, pip or npm package, no driver samples from the web (the sample driver is our own code).
+
+## N-8 (2026-12-21): Windows setup media with the keyboard driver
+Nothing downloaded or installed. `tools/spi-kbd/make-setup-media.sh --out $WATARI_DATA/setup-media-n8` writes a COPY of the winram image (about 700 MB, contains Microsoft boot files, so it stays on the data disk and never in the repo) plus the answer-file fragment, `dism-fallback.cmd` and BCD copies. Details: `tools/spi-kbd/README.md`.
+
+| What | Size | Where | Remove |
+|---|---|---|---|
+| `winram-spihid.img` (+ `.sha256`), `autounattend.xml`, fragment, `bcd-from-image/`, `dism-fallback.cmd`, `NEXT-STEPS.txt` | about 700 MB | `$WATARI_DATA/setup-media-n8/` | `tools/uninstall-watari.sh --yes` or `rm -rf` the folder |
+
+## U-30 (2026-12-22): USB install image
+Nothing downloaded or installed. `tools/usb-install/make-image.sh` applies Windows from the ISO already present.
+
+| What | Size | Where | Remove |
+|---|---|---|---|
+| `win11-usb.img` (raw, sparse, 40 GiB virtual, read-only) with its `.manifest.txt`, and the `build-<UTC>/` work folders (contain Microsoft boot files in firmware variables and logs, never in the repo) | about 15-25 GB used | `$WATARI_DATA/usb-image/` | `tools/uninstall-watari.sh --yes` or delete the folder |
+| Bench runs: overlays, screenshots, serial and trace logs | a few GB per case | `$WATARI_DATA/run-u30/` | same |

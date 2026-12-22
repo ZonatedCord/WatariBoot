@@ -25,6 +25,18 @@
 #                                    reader of the USB windows that `wel2.usb=probe` gives the guest (/watari-usb node). Reads only; never in production.
 #    -D WATARI_M1_USBHOST=TRUE       watari-usb gate G2 (TEST BUILD ONLY, tools/build-edk2-m1.sh --usbhost; not together with WATARI_M1_USBPROBE): add
 #                                    WatariDwc3HostDxe, WatariDwc3HostInit: DWC3 reset, PRTCAPDIR = host, wait HCH/CNR, read xHCI + ports. Never writes USBCMD.
+#    -D WATARI_M1_USBBOOT=TRUE       watari-usb G5 U-33 (TEST BUILD ONLY, tools/build-edk2-m1.sh --usbboot; not together with another test flag): add the disk guard
+#                                    WatariUsbDiskGuardDxe, the guarded mass-storage driver WatariUsbMassStorageDxe and the library class WatariDiskClassifyLib.
+#                                    The stock UsbMassStorageDxe is in no flavour. The USB stack and bring-up drivers of G5-PRD FR-3 come with U-34 and later.
+#    -D WATARI_M1_USBWRITE=TRUE      watari-usb G5 U-38 (TEST BUILD ONLY, only with WATARI_M1_USBBOOT, tools/build-edk2-m1.sh --usbboot --usbwrite):
+#                                    add WatariUsbWriteTest; the boot manager runs it after the disk approval and HALTS, no OS is ever
+#                                    booted. It writes, only inside WATARI-SCRATCH. WATARI_M1_USBWRITE_MIB (1024) sizes it; the seed is chosen at run time.
+#    -D WATARI_M1_SPIKBD=TRUE        watari-spi-kbd K-7 (TEST BUILD ONLY, tools/build-edk2-m1.sh --spikbd; not together with WATARI_M1_USBPROBE / WATARI_M1_USBHOST): add
+#                                    WatariSpiKbdSsdtDxe, which installs the internal keyboard's SSDT when the /watari-spi-kbd node says poll or irq, and
+#                                    WatariSpiKbdProbeDxe (G1b read-only probe; with the G2 define also reset + discovery + key echo). Never in production yet.
+#    -D WATARI_M1_SPIKBD_G2=TRUE     (with WATARI_M1_SPIKBD, tools/build-edk2-m1.sh --spikbd-g2) the probe driver makes a LOCAL usable copy of the unmeasured v1 tables
+#                                    and writes: enable pin, SPI3. Marco's G2 scope decision; needs WATARI_M1_SPIKBD_REFCLK_HZ and WATARI_M1_SPIKBD_BUS_HZ (G1 A5).
+#    -D WATARI_M1_SPIKBD_WORDS_ALL=TRUE  (tools/build-edk2-m1.sh --spikbd-words) the G1b probe reads the 13 whitelist words; otherwise the pin levels only.
 #    -D WATARI_FB_REPORT_BGR8=TRUE   report the 10-bit panel as 8-bit BGR (untruthful, E11/DESIGN 8.5).
 #
 #  Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
@@ -49,6 +61,17 @@
   DEFINE WATARI_M1_BENCH_RAMDISK = FALSE
   DEFINE WATARI_M1_USBPROBE      = FALSE
   DEFINE WATARI_M1_USBHOST       = FALSE
+  DEFINE WATARI_M1_USB           = FALSE
+  DEFINE WATARI_M1_USBBOOT       = FALSE
+  DEFINE WATARI_M1_USBWRITE      = FALSE
+  DEFINE WATARI_M1_USBWRITE_MIB  = 1024
+  DEFINE WATARI_M1_USB_CID       = UNSET
+  DEFINE WATARI_M1_USB_CCA       = UNSET
+  DEFINE WATARI_M1_SPIKBD        = FALSE
+  DEFINE WATARI_M1_SPIKBD_G2     = FALSE
+  DEFINE WATARI_M1_SPIKBD_WORDS_ALL = FALSE
+  DEFINE WATARI_M1_SPIKBD_REFCLK_HZ = 0
+  DEFINE WATARI_M1_SPIKBD_BUS_HZ = 0
   DEFINE WATARI_FB_REPORT_BGR8   = FALSE
 
   # Shell: useful for the bench and for the RAM-disk step; the build script reports it.
@@ -89,6 +112,21 @@
   # No jump tables in SEC modules, so that the PE/COFF self-relocation code itself is
   # guaranteed to be position independent.
   GCC:*_*_*_CC_FLAGS = -fno-jump-tables
+!if $(WATARI_M1_USBBOOT) == TRUE
+  # watari-usb U-34: WatariM1BootManagerLib's boot-source policy (WatariBootSource.c) is compiled only with this define.
+  GCC:*_*_*_CC_FLAGS = -DWATARI_M1_USBBOOT=1
+!endif
+!if $(WATARI_M1_USBWRITE) == TRUE
+!if $(WATARI_M1_USBBOOT) != TRUE
+!error "WATARI_M1_USBWRITE needs WATARI_M1_USBBOOT=TRUE (the write test runs only behind the disk guard)"
+!endif
+  # watari-usb U-38: the boot manager runs the write test and halts; no OS is booted.
+  GCC:*_*_*_CC_FLAGS = -DWATARI_M1_USBWRITE=1
+!endif
+!if $(WATARI_M1_USB) == TRUE
+  # watari-usb G3 test build: WatariM1BootManagerLib calls the G3 read after ConnectAll.
+  GCC:*_*_*_CC_FLAGS = -DWATARI_M1_USB_G3=1
+!endif
 
 ################################################################################
 #
@@ -96,6 +134,9 @@
 #
 ################################################################################
 [LibraryClasses.common]
+!if $(WATARI_M1_USBBOOT) == TRUE
+  WatariDiskClassifyLib|WatariM1Pkg/Library/WatariDiskClassifyLib/WatariDiskClassifyLib.inf
+!endif
   GptLib|MdeModulePkg/Library/GptLib/GptLib.inf
   DebugPrintErrorLevelLib|MdePkg/Library/BaseDebugPrintErrorLevelLib/BaseDebugPrintErrorLevelLib.inf
 
@@ -298,6 +339,13 @@
 [LibraryClasses.common.DXE_DRIVER]
   # watari-usb P-4c: built only when a module lists it in [LibraryClasses] (the --usbprobe / --usbhost test builds); a production build never does.
   WatariUsbPlatformLib|WatariM1Pkg/Library/WatariUsbPlatformLib/WatariUsbPlatformLib.inf
+  # watari-usb G5-FR-7: linked only by WatariUsbRoReadDxe (--usbg3) and WatariDartDxe (--usbboot).
+  WatariUsbDmaBringupLib|WatariM1Pkg/Library/WatariUsbDmaBringupLib/WatariUsbDmaBringupLib.inf
+  # watari-usb G3 (--usbg3 test build only: nothing else lists these).
+  NonDiscoverableDeviceRegistrationLib|MdeModulePkg/Library/NonDiscoverableDeviceRegistrationLib/NonDiscoverableDeviceRegistrationLib.inf
+  UefiUsbLib|MdePkg/Library/UefiUsbLib/UefiUsbLib.inf
+  # watari-spi-kbd K-7: likewise built only when a module of a --spikbd build lists it.
+  WatariSpiKbdPlatformLib|WatariM1Pkg/Library/WatariSpiKbdPlatformLib/WatariSpiKbdPlatformLib.inf
   SecurityManagementLib|MdeModulePkg/Library/DxeSecurityManagementLib/DxeSecurityManagementLib.inf
   PerformanceLib|MdeModulePkg/Library/DxePerformanceLib/DxePerformanceLib.inf
   MemoryAllocationLib|MdePkg/Library/UefiMemoryAllocationLib/UefiMemoryAllocationLib.inf
@@ -590,4 +638,56 @@
 !endif
 !if $(WATARI_M1_USBHOST) == TRUE
   WatariM1Pkg/Drivers/WatariDwc3HostDxe/WatariDwc3HostDxe.inf
+!endif
+!if $(WATARI_M1_USB) == TRUE || $(WATARI_M1_USBBOOT) == TRUE
+  # The EDK2 USB stack: the --usbg3 test build and (U-33b, G5-FR-3) the --usbboot flavour; no other build lists these.
+  MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
+  MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf
+  MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf
+!endif
+!if $(WATARI_M1_USB) == TRUE
+  WatariM1Pkg/Drivers/WatariUsbRoReadDxe/WatariUsbRoReadDxe.inf
+!endif
+!if $(WATARI_M1_USBBOOT) == TRUE
+  # G5-FR-7: DART bypass + DWC3 host init + xHCI registration (the G3 bring-up, shared lib); only with the layer's dma node.
+  WatariM1Pkg/Drivers/WatariDartDxe/WatariDartDxe.inf
+  WatariM1Pkg/Drivers/WatariUsbDiskGuardDxe/WatariUsbDiskGuardDxe.inf
+!if $(WATARI_M1_USBWRITE) == TRUE
+  # U-38 (gate G5a): the write test. Only with --usbwrite.
+  WatariM1Pkg/Drivers/WatariUsbWriteTest/WatariUsbWriteTest.inf {
+    <BuildOptions>
+      GCC:*_*_*_CC_FLAGS = -DWATARI_USBWRITE_MIB=$(WATARI_M1_USBWRITE_MIB)
+  }
+!endif
+  WatariM1Pkg/Drivers/WatariUsbMassStorageDxe/WatariUsbMassStorageDxe.inf
+  # U-40: the xHCI SSDT, installed only after the guard approved a disk. _CID (Q-3) and _CCA (Q-4) are REQUIRED build inputs: no default, the build stops without them.
+  WatariM1Pkg/Drivers/WatariUsbSsdtDxe/WatariUsbSsdtDxe.inf {
+    <BuildOptions>
+!if $(WATARI_M1_USB_CID) == PNP0D10
+      GCC:*_*_*_CC_FLAGS = -DWATARI_USB_CID=0x10
+!elseif $(WATARI_M1_USB_CID) == PNP0D15
+      GCC:*_*_*_CC_FLAGS = -DWATARI_USB_CID=0x15
+!else
+!error "WATARI_M1_USB_CID is required for a usbboot build: -D WATARI_M1_USB_CID=PNP0D10 or PNP0D15 (Q-3)"
+!endif
+!if $(WATARI_M1_USB_CCA) == 0
+      GCC:*_*_*_CC_FLAGS = -DWATARI_USB_CCA=0
+!elseif $(WATARI_M1_USB_CCA) == 1
+      GCC:*_*_*_CC_FLAGS = -DWATARI_USB_CCA=1
+!else
+!error "WATARI_M1_USB_CCA is required for a usbboot build: -D WATARI_M1_USB_CCA=0 or 1 (Q-4)"
+!endif
+  }
+!endif
+!if $(WATARI_M1_SPIKBD) == TRUE
+  WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe/WatariSpiKbdSsdtDxe.inf
+  WatariM1Pkg/Drivers/WatariSpiKbdProbeDxe/WatariSpiKbdProbeDxe.inf {
+    <BuildOptions>
+!if $(WATARI_M1_SPIKBD_G2) == TRUE
+      GCC:*_*_*_CC_FLAGS = -DWATARI_SPIKBD_G2=1 -DWATARI_SPIKBD_REFCLK_HZ=$(WATARI_M1_SPIKBD_REFCLK_HZ) -DWATARI_SPIKBD_BUS_HZ=$(WATARI_M1_SPIKBD_BUS_HZ)
+!endif
+!if $(WATARI_M1_SPIKBD_WORDS_ALL) == TRUE
+      GCC:*_*_*_CC_FLAGS = -DWATARI_SPIKBD_WORDS_ALL=1
+!endif
+  }
 !endif

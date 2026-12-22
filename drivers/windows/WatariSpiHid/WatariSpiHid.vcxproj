@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- BUILD NOT VERIFIED. Same layout as tools/spi-kbd/sample-kmdf/WatariSample.vcxproj (built in the N-6 VM once the owner has logged in). -->
+<Project DefaultTargets="Build" ToolsVersion="Current" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|ARM64">
+      <Configuration>Release</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{2B6E8F34-91C7-4D0A-8A63-6F0D3C5E7B18}</ProjectGuid>
+    <RootNamespace>WatariSpiHid</RootNamespace>
+    <ProjectName>WatariSpiHid</ProjectName>
+    <TargetName>WatariSpiHid</TargetName>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'" Label="Configuration">
+    <TargetVersion>Windows10</TargetVersion>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>WindowsKernelModeDriver10.0</PlatformToolset>
+    <ConfigurationType>Driver</ConfigurationType>
+    <DriverType>KMDF</DriverType>
+    <!-- Desktop, not Universal: the driver uses the ACPI IOCTLs and MMIO mapping; no Store/universal claim is made. -->
+    <DriverTargetPlatform>Desktop</DriverTargetPlatform>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
+    <SignMode>TestSign</SignMode>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)..\..\spi-hid\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <LanguageStandard_C>stdc11</LanguageStandard_C>
+      <!-- C4005: the libraries include <stdint.h>/<stdbool.h>; the toolset resolves them through vcruntime.h, which redefines a few kernel CRT macros (_CRT_STRINGIZE, _CRT_WIDE, __CRTDECL) with the same meaning (N-7 first build, 2026-12-21) -->
+      <DisableSpecificWarnings>4005;%(DisableSpecificWarnings)</DisableSpecificWarnings>
+    </ClCompile>
+    <Link>
+      <!-- VHF import library (Vhfkm.lib), as in the VHF documentation -->
+      <AdditionalDependencies>$(DDK_LIB_PATH)\vhfkm.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <!-- the Windows glue: the WDK default (warnings are errors) applies -->
+    <ClCompile Include="Driver.c" />
+    <ClCompile Include="Hw.c" />
+    <ClCompile Include="Acpi.c" />
+    <ClCompile Include="Vhf.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The library list below must match drivers/spi-hid/src/*.c (make check-list in this folder compares them). -->
+    <!-- portable code (glue and the three libraries; host-tested with clang -Wall -Wextra -Werror): MSVC warnings are shown, not fatal,
+         until the first build shows which ones appear [hypothesis] -->
+    <ClCompile Include="wshdrv_glue.c"><TreatWarningAsError>false</TreatWarningAsError></ClCompile>
+    <ClCompile Include="..\..\spi-hid\src\core_disc.c"><TreatWarningAsError>false</TreatWarningAsError></ClCompile>
+    <ClCompile Include="..\..\spi-hid\src\core_input.c"><TreatWarningAsError>false</TreatWarningAsError></ClCompile>
+    <ClCompile Include="..\..\spi-hid\src\core_msg.c"><TreatWarningAsError>false</TreatWarningAsError></ClCompile>
+    <ClCompile Include="..\..\spi-hid\src\core_tables.c"><TreatWarningAsError>false</TreatWarningAsError></ClCompile>
+    <ClCompile Include="..\..\spi-hid\src\core_wire.c"><TreatWarningAsError>false</TreatWarningAsError></ClCompile>
+    <ClCompile Include="..\..\spi-hid\src\ctrl.c"><TreatWarningAsError>false</TreatWarningAsError></ClCompile>
+    <ClCompile Include="..\..\spi-hid\src\ctrl_regmap.c"><TreatWarningAsError>false</TreatWarningAsError></ClCompile>
+    <ClCompile Include="..\..\spi-hid\src\hid_desc.c"><TreatWarningAsError>false</TreatWarningAsError></ClCompile>
+    <ClCompile Include="..\..\spi-hid\src\hid_kbd.c"><TreatWarningAsError>false</TreatWarningAsError></ClCompile>
+    <ClCompile Include="..\..\spi-hid\src\pin.c"><TreatWarningAsError>false</TreatWarningAsError></ClCompile>
+    <ClCompile Include="..\..\spi-hid\src\pin_map.c"><TreatWarningAsError>false</TreatWarningAsError></ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <Inf Include="WatariSpiHid.inf" />
+  </ItemGroup>
+  <!-- the package folder needs the driver binary next to the INF (Inf2Cat, N-6 first build) -->
+  <ItemGroup>
+    <FilesToPackage Include="$(TargetPath)" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

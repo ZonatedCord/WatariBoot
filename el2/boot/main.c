@@ -19,6 +19,7 @@
 #include "wel2_guest_place.h"
 #include "wel2_fdt_build.h"
 #include "wel2_usb.h"
+#include "wel2_spi.h"
 #include "wel2_vmpidr.h"
 
 #define HCR_VM   (1ULL << 0)
@@ -445,6 +446,8 @@ struct fdt_aic_info g_aic_info;         /* the Watari AIC node (#42), found when
 static uint8_t s2_pool[WEL2_S2_POOL_BYTES] __attribute__((aligned(16384)));
 /* watari-usb G1b: wel2.usb=probe (el2/include/wel2_usb.h). Parsed in parse_bootargs(); off (the zeroed default) changes nothing. */
 static struct wel2_usb_cfg g_usb;
+/* watari-spi-kbd K-5: wel2.spi=probe|poll|irq (el2/include/wel2_spi.h). Parsed in parse_bootargs(); off changes nothing. */
+static struct wel2_spi_cfg g_spi;
 static struct wel2_pt s2_pt;
 /* wel2.vgicipa=m1 (T16b, QEMU bench only): the guest-visible vGIC windows. Default: the platform's own (g_plat->vgic_*);
  * with the option the guest sees the distributor and redistributors at the M1 addresses (the j293 ACPI tables and the
@@ -582,6 +585,13 @@ static void stage2_init(void)
         } else if (urc) {
             fatal_msg("wel2.usb: a window could not be mapped (alignment, inside guest RAM or beyond the IPA range)");
         }
+        if (usb_windows_g3_marker()) {          /* test build only: says so on every USB boot */
+            puts_("Watari EL2: ");
+            puts_(usb_windows_g3_marker());
+            puts_("\n");
+        }
+        if (g_usb.mode == WEL2_USB_DMA)
+            puts_("Watari EL2: USB dma mode: bypass, layer RAM reachable by DMA\n");
         puts_("Watari EL2: wel2.usb = ");
         puts_(usb_windows_mode_name(g_usb.mode));
         put_kv(", controller ", g_usb.ctl);
@@ -604,6 +614,51 @@ static void stage2_init(void)
                 puts_(" NOT MAPPED (its block is not in wel2.usb.powered)\n");
             }
         }
+        put_kv("Watari EL2:   stage-2 tables used before = ", ub);
+        put_kv("Watari EL2:   stage-2 tables used after  = ", ua);
+    }
+    /* watari-spi-kbd K-5: wel2.spi=probe|poll|irq maps the SPI3 and pin-controller windows (Device-nGnRnE, never executable),
+     * read-only or read/write by role; a write the mode does not allow halts in handle_dabt(). No interrupt is routed (AIC 617
+     * stays denied). Off (default): this block does nothing and the tables are as before. */
+    if (g_spi.mode != WEL2_SPI_OFF) {
+        unsigned ub = 0, ua = 0;
+        int src;
+
+        if (!g_plat->m1_memory)
+            fatal_msg("wel2.spi: only the M1 platform has the SPI windows (the m1-like bench is the M1 platform: -M virt,m1-like=on)");
+        src = spi_windows_map(&s2_pt, &g_spi, &ub, &ua);
+        if (src == WEL2_SPI_E_POOL) {
+            put_kv("Watari EL2: wel2.spi: stage-2 table pool exhausted, tables used = ", s2_pt.used);
+            fatal_msg("wel2.spi: the stage-2 table pool is exhausted (grow WEL2_S2_POOL_BYTES in the same change)");
+        } else if (src == WEL2_SPI_E_NONE) {
+            fatal_msg("wel2.spi: wel2.spi.powered leaves no window to map");
+        } else if (src == WEL2_SPI_E_UNKNOWN) {
+            fatal_msg("wel2.spi: this mode needs a window row without an address (base 0), which is never mapped: refused");
+        } else if (src) {
+            fatal_msg("wel2.spi: a window could not be mapped (alignment, inside guest RAM or beyond the IPA range)");
+        }
+        puts_("Watari EL2: wel2.spi = ");
+        puts_(spi_windows_mode_name(g_spi.mode));
+        put_kv(", powered mask = ", g_spi.powered);
+        for (unsigned i = 0; i < WEL2_SPI_NWIN; i++) {
+            const struct wel2_spi_win *w = spi_windows_table(i);
+
+            puts_("Watari EL2: SPI win ");
+            puts_(w->name);
+            if (!w->base) {
+                puts_(" NOT MAPPED (address unknown before gate G1)\n");
+            } else if ((g_spi.powered & w->need) != w->need) {
+                puts_(" NOT MAPPED (its blocks are not in wel2.spi.powered)\n");
+            } else {
+                puts_(" ");
+                puthex(w->base);
+                puts_(" ");
+                puthex(w->size);
+                puts_(spi_windows_is_rw(&g_spi, w) ? " RW\n" : " RO\n");
+            }
+        }
+        if (g_spi.mode == WEL2_SPI_IRQ)
+            puts_("Watari EL2:   no interrupt route in this build: AIC 617 stays denied, watari,gsiv is empty\n");
         put_kv("Watari EL2:   stage-2 tables used before = ", ub);
         put_kv("Watari EL2:   stage-2 tables used after  = ", ua);
     }
@@ -712,6 +767,7 @@ static void vgic_setup(uint64_t fdt)
         .idbits = g_plat->idbits(),
     };
     g_plat->pirq_init(&g_vgic, g_ncpu, fdt);    /* SPI policy first: vGIC effects reach it */
+    guard_install();                            /* P-6: wel2.guard; the guard sits between the policy and the backend */
     if (vgic_init(&g_vgic, &cfg) != 0)
         fatal_msg("vgic_init failed");
 }
@@ -854,6 +910,7 @@ void el2_exception(struct frame *f, unsigned idx)
     fbshadow_poll();
     if (__builtin_expect(g_canary_on, 0))
         canary_poll();                  /* U-22: one bounded CRC slice per second, only with wel2.canary=1 */
+    guard_poll();                       /* P-6: re-arm sources whose storm cool-down elapsed (a flag test when the guard is off) */
 }
 
 /* Identify this core among the redistributors and publish its index. */
@@ -1112,6 +1169,8 @@ static void __attribute__((noreturn)) chain_fdt(void)
     }
     if (usb_windows_gfdt_fill(&gi.usb, &g_usb))              /* watari-usb G1b: /watari-usb (zero when wel2.usb is off: blob unchanged) */
         fatal_msg("guest FDT: bad wel2.usb state");
+    if (spi_windows_gfdt_fill(&gi.spi, &g_spi))              /* watari-spi-kbd K-5: /watari-spi-kbd (zero when wel2.spi is off) */
+        fatal_msg("guest FDT: bad wel2.spi state");
     gi.fb_mode = "none";                                     /* wel2.fb=layer: the framebuffer stays the layer's */
     if (g_fb.fmt && g_fb_plan.mode != WEL2_FBM_LAYER) {      /* E9: a simple-framebuffer node for the guest's part */
         gfb.base = g_fbs.on ? g_fbs.base : g_fb_plan.guest_base;           /* F-44: the shadow, format x8r8g8b8, the layer converts it */
@@ -1269,6 +1328,7 @@ static void __attribute__((noreturn)) chain_to_edk2(uint64_t fdt)
  *   wel2.tid3=1|0        HCR_EL2.TID3: emulate the ID register group, GIC forced to 1 (default: on on the M1, off on QEMU)
  *   wel2.step=N          hardware ladder rung (DESIGN 9), read by stage1.c; 1 resets after the relocation, 2 after checkpoint 5 (CPU_INIT),
  *                        3..5 select the guest's checks
+ *   wel2.guard=on|off    P-6 pirq-guard storm limiter (el2/include/wel2_guard_cfg.h); default off on the M1, on on the QEMU bench platform
  *   wel2.lpi=off         do not expose LPIs/ITS (default: exposed when the physical GIC has them)
  *   wel2.trace=SKIP      log trapped GICD/GICR accesses after the first SKIP (M2 diagnostics)
  *   wel2.canary=1|0      U-22 layer canary (default 0): CRC32 of text, rodata and the stage-2 tables, re-checked 64 KB per second; LAYER CRC BAD on the panel (el2/include/wel2_canary.h)
@@ -1285,7 +1345,7 @@ static bool arg_is(const char *p, const char *key)
 static void parse_bootargs(uint64_t fdt)
 {
     char args[256];
-    const char *usb_err;
+    const char *usb_err;          /* also the refusal text of the SPI and canary parsers */
 
     if (!fdt || (fdt & 7) || fdt_check((void *)fdt) || fdt_get_bootargs((void *)fdt, args, sizeof(args)) < 0)
         return;
@@ -1293,10 +1353,15 @@ static void parse_bootargs(uint64_t fdt)
     usb_err = usb_windows_parse(args, &g_usb);
     if (usb_err)
         fatal_msg(usb_err);
+    /* watari-spi-kbd K-5: the whole string too; a mode without its gate or power mask stops the boot here. */
+    usb_err = spi_windows_parse(args, &g_spi);
+    if (usb_err)
+        fatal_msg(usb_err);
     /* watari-usb U-22: wel2.canary=1|0 (default off); wel2.canary.test=flip only in a WEL2_CANARY_TEST bench build. Bad value: fatal. */
     usb_err = canary_parse(args);
     if (usb_err)
         fatal_msg(usb_err);
+    g_guard_arg = wel2_guard_parse(args);       /* P-6: wel2.guard=on|off, applied by guard_install() */
     for (const char *p = args; *p; p++) {
         if (p != args && p[-1] != ' ')
             continue;

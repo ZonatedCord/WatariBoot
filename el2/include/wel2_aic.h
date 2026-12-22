@@ -180,6 +180,8 @@ struct pirq_aic_drain {
 	 * returned for AIC_EV_IRQ (INTR_INVALID: denied), 0 otherwise. */
 	void (*note)(void *ctx, const struct aic_event *ev, uint32_t vintid);
 	void *ctx;
+	/* Optional (P-6): replaces pirq_arrive() for each hardware source (the pirq-guard); NULL = pirq_arrive. */
+	uint32_t (*arrive)(struct pirq *p, unsigned vcpu, uint32_t phys);
 };
 struct aic_drain_result {
 	unsigned polls;                     /* EVENT reads, including the one that returned nothing */

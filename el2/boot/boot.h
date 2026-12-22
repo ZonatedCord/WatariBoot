@@ -229,6 +229,17 @@ unsigned cpu_from_mpidr(uint64_t mpidr);     /* index into g_pcpu, or ~0u */
 
 /* pirq_qemu.c: SPI policy (wel2_pirq.h) on the QEMU physical GICv3. */
 extern struct pirq g_pirq;
+#include "wel2_guard_cfg.h"
+/* guard.c (P-6): the pirq-guard between the SPI policy and its backend. wel2.guard=on|off, default off on the M1, on on the bench. */
+extern bool g_guard_on;
+extern enum wel2_guard_arg g_guard_arg;      /* parse_bootargs() */
+void guard_install(void);                    /* after g_plat->pirq_init() */
+uint32_t guard_arrive(struct pirq *p, unsigned vcpu, uint32_t phys);   /* pirq_arrive() with the budget applied (a plain pirq_arrive when off) */
+void guard_effect(struct pirq *p, enum vgic_effect eff, uint32_t intid, int arg);
+void guard_poll(void);                       /* end of every EL2 exit */
+#ifdef WEL2_GUARD_PEAK
+void guard_peak_report(void);                /* U-41 measurement build only */
+#endif
 void pirq_qemu_init(struct vgic *v, unsigned nr_vcpus);   /* before the guest can touch the vGIC */
 /* #42: the hybrid machine (QEMU patched with aic=on) also has a Watari AIC that owns some devices' lines. */
 struct fdt_aic_info;

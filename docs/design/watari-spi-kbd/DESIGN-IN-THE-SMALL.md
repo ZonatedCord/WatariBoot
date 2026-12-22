@@ -64,9 +64,12 @@ wsh_err wsh_ctrl_init(wsh_ctrl *c, const wsh_io *io, const wsh_regmap *rm,
 wsh_err wsh_ctrl_cs(wsh_ctrl *c, bool active);
 wsh_err wsh_ctrl_xfer(wsh_ctrl *c, const uint8_t *tx /*may be null: idle bytes*/,
                       uint8_t *rx /*may be null: discard*/, uint32_t len, uint32_t timeout_us);
+wsh_err wsh_ctrl_peek(const wsh_io *io, const wsh_regmap *rm, uint32_t off,
+                      enum wsh_mode mode, uint32_t *val);   /* one read, never a write */
 ```
+- `peek` (probe use): reads one word of the list in section 5. `WSH_E_PARAM` for a null or a mode above `irq`; `WSH_E_NOTREADY` in mode `off`; `WSH_E_REGMAP` for any other offset, for a `pop_regs` offset or `rx`, for a table that does not give the popping port, and, with `usable = false`, in any mode but `probe`.
 - Pre: `rm->usable` or mode < poll for reads only; `ref_clk_hz > 0`; `bus_hz > 0`; `len > 0`; buffers valid for `len`.
-- Post: `init` leaves the controller in PIO mode (DMA/IRQ-mode bit cleared and read back; mismatch -> `WSH_E_REGMAP`), FIFOs reset, chip select released. `xfer` returns after `len` bytes moved both ways or an error; on error the FIFOs are reset and chip select is **not** changed (the caller releases it).
+- Post: `init` releases chip select first, then leaves the controller in PIO mode: the config word is written whole with the table's `cfg_value` and its mode field read back (mismatch -> `WSH_E_REGMAP`), FIFOs reset, both interrupt-enable words zero. In `v1` the mode field is 1 ("IRQ"), not 0: that is what the Linux driver writes for its polled transfers too, and no interrupt is enabled; 2 (DMA) is never written [verified: Linux `drivers/spi/spi-apple.c`, `apple_spi_init`, `apple_spi_wait`; hypothesis on our machine]. A transfer programs both word counts, ends only when the received bytes and the completion flags are both in, and writes the control word to zero. `xfer` returns after `len` bytes moved both ways or an error; on error the FIFOs are reset and chip select is **not** changed (the caller releases it).
 - Errors: `WSH_E_PARAM`, `WSH_E_REGMAP` (table not usable, divider out of range), `WSH_E_TIMEOUT`, `WSH_E_FIFO`, `WSH_E_NOTREADY`.
 - Decision recorded: the clock divider is computed from the **measured** reference clock (ADT clock gate / G1), rounded up so the bus never exceeds `bus_hz`; no literal frequency appears in code [hypothesis H-2 for the first value].
 - Example: `wsh_ctrl_cs(&c, true); wsh_ctrl_xfer(&c, tx, rx, 256, 200000); wsh_ctrl_cs(&c, false);`
@@ -74,9 +77,16 @@ wsh_err wsh_ctrl_xfer(wsh_ctrl *c, const uint8_t *tx /*may be null: idle bytes*/
 ### 2.2 `spihid-pin`
 ```c
 typedef struct wsh_pinmap {
-    const uint32_t *allowed_pins; uint32_t n_allowed;   /* the two pins of the FDT node */
+    const uint32_t *allowed_pins; uint32_t n_allowed;   /* exactly 1: this window's pin of the FDT node */
+    enum wsh_mode mode;                                 /* in >= probe, out >= poll, irq_* irq */
+    bool usable;                                        /* false while the rows are ASM: writes refused */
+    uint32_t win_len;                                   /* no access past the mapped window */
     uint32_t base_off, stride;                          /* per-pin register at base_off + stride * pin */
     uint32_t out_bit, in_bit, irq_mode_shift, irq_mode_mask;  /* ASM until measured */
+    uint32_t out_cfg_mask, out_cfg_val;                 /* forced when driving; 0/0 = none */
+    uint32_t irq_off_code, trig_code[WSH_TRIG_COUNT], settle_us;
+    uint32_t irq_cfg_mask, irq_cfg_val;                 /* irq_enable also forces group 0, mux 0, input enable */
+    uint32_t irq_stat_base, irq_group_stride, irq_group_shift, irq_group_mask;
 } wsh_pinmap;
 
 wsh_err wsh_pin_out(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin, bool level);
@@ -85,9 +95,9 @@ wsh_err wsh_pin_irq_enable(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin,
 wsh_err wsh_pin_irq_mask  (const wsh_io *io, const wsh_pinmap *pm, uint32_t pin);
 wsh_err wsh_pin_irq_ack   (const wsh_io *io, const wsh_pinmap *pm, uint32_t pin);
 ```
-- Pre: `pin` equals one of the two pins named in the FDT node (the function takes the allowed set in `pm`; any other pin -> `WSH_E_PARAM`, no access). Writes need mode >= poll (`out`) or irq (`irq_*`).
-- Post: read-modify-write of the pin's own register only; read-back must show the new level, else `WSH_E_TIMEOUT` after one bounded wait.
-- The pin register layout is Linux-driver knowledge and is **unmeasured** [hypothesis H-5]; the `wsh_pinmap` is a table with `ASM` rows until G1b reads a pin whose level is known (the ready pin level against the device state).
+- Pre: one map per controller window; `pin` equals the single allowed pin of `pm`, taken from the FDT node (any other pin, or `n_allowed != 1` -> `WSH_E_PARAM`, no access). Writes need mode >= poll (`out`) or irq (`irq_*`).
+- Post: `out` and `irq_enable`/`irq_mask` read-modify-write the pin's own register only; read-back must show the new level, else `WSH_E_TIMEOUT` after one bounded wait. A register reading all ones (unpowered block) is `WSH_E_TIMEOUT`, with no write if it is seen before one. `irq_ack` writes one bit (`pin % 32`) to the status word `irq_stat_base + irq_group_stride * group + 4 * (pin / 32)`, group read from the pin register; the word of the highest group must fit in `win_len`, and `irq_stat_base` must lie past the 512 pin registers.
+- The `v1` layout (4 bytes per pin, data b0, mode b3:1, mux b6:5, input enable b9, group b18:16, status words from 0x800) is taken as hardware facts from Linux `drivers/pinctrl/pinctrl-apple-gpio.c` (`REG_GPIO`, `REG_GPIOx_*`, `REG_IRQ`); it is **unmeasured** on the machine: every row stays `ASM` and `usable` false until a measurement (G1b reads a pin whose level is known).
 
 ### 2.3 `spihid-core` (protocol, sans-I/O)
 ```c
@@ -103,7 +113,8 @@ wsh_err wsh_disc_step(wsh_disc *d, const wsh_event *ev, wsh_action *out);
 - `wsh_wire` is the **wire profile**: packet size, data size, header layout, flag values, device codes and the CRC variant (polynomial, initial value, reflection, final xor) as a table with `ASM` rows (H-3). Nothing about the wire is a literal in the functions.
 - `wsh_disc_step` is a pure function: given an event (`READY_SEEN`, `PACKET_RX{...}`, `TIMEOUT`, `START`) it fills `out` with one action (`SEND_PACKET{...}`, `WAIT_READY{timeout}`, `DONE{descriptors}`, `FAIL{err}`) and moves the state. The order of the requests is a **table** (`wsh_disc_script`), `ASM` rows from H-4, so a different order is data.
 - Pre (`decode`): `in` is exactly one packet; Post: the CRC and every length/offset relation have been checked; `data` points inside `in` (no copy). Errors: `WSH_E_CRC`, `WSH_E_FRAME`, `WSH_E_PARAM`.
-- Pre (`feed`): headers arrive in order; Post: `complete` is true exactly when the declared total has arrived; a message larger than the caller's buffer -> `WSH_E_FRAME` and the state resets. A repeated or out-of-order fragment -> `WSH_E_PROTO`.
+- Input after discovery: `wsh_input_report(w, flags, device, msg, total, &rep, &len)` is the pure function (keyboard device, flag 0x20, type0 0x10, payload > 0, bounds-checked; anything else `WSH_E_UNSUPPORTED`, to be ignored); `wsh_input_feed(&in, w, pkt, &rep, &len)` is the pump (decode, reassemble keyboard fragments only, report). The report is forwarded unchanged (FR-7); there is no keyboard report decoder in `spihid-core`.
+- Pre (`feed`): headers arrive in order; Post: `complete` is true exactly when the declared total has arrived; a message larger than the caller's buffer -> `WSH_E_FRAME` and the state resets. An out-of-order fragment -> `WSH_E_PROTO`; a new first fragment (offset 0) drops the unfinished message and starts again.
 - Invariant (property tested): `decode(encode(x)) == x` for every valid header; flipping any one bit of an encoded packet makes `decode` fail with `WSH_E_CRC` or `WSH_E_FRAME`, never succeed with different content.
 - Example (host test): feed the script's events from a fixture trace; the expected action list is a golden file.
 
@@ -134,7 +145,7 @@ Callbacks and what each does (nothing else): `EvtDriverDeviceAdd` (create device
 ASL fields: `_HID` (placeholder `WBHI0001`, final ID is Q-6), `_UID` 0, `_STA` 0x0F, `_CRS` = three `QWordMemory (... ResourceConsumer ...)` and zero to two `Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive)`, `_DSD` with the device-properties UUID and string/integer properties (`wsh,regmap`, `wsh,enable-pin`, `wsh,ready-pin`, `wsh,layout`). `tools/check-dsdt-spikbd.py` (a copy of the USB checker's approach) rejects `Memory32Fixed` above 4 GB, a missing `_HID`, a second device, and any resource not in the FDT node.
 
 ### 2.8 `ehw4` (host)
-`ehw4.py --step A0..A5 [--dry-run]`: A0 PMGR base and trust guard; A1 PMGR state of `sio`, `sio_cpu`, `spi_p`, `spi3` (and the pin-controller domains); A2 ADT `/arm-io/spi3` and children: `reg`, `interrupts`, `clock-gates`, `compatible`, all properties as a raw table; A3 ADT pin-controller nodes: `reg`, `interrupts` (all, with their order), `compatible`, GPIO phandle properties of `spi3/ipd`; A4 existence of `dockchannel-mtp` and `/options`; A5 reference clock from the clock-gate mapping. The class has a `read32` primitive and **no write primitive**; a unit test greps the module for write calls.
+`ehw4.py --step A0..A5 [--dry-run]`: A0 PMGR base and trust guard; A1 PMGR state of `sio`, `sio_cpu`, `spi_p`, `spi3` (and the pin-controller domains); A2 ADT `/arm-io/spi3` and children: `reg`, `interrupts`, `clock-gates`, `compatible`, all properties as a raw table; A3 ADT pin-controller nodes: `reg`, `interrupts` (all, with their order), `compatible`, GPIO phandle properties of `spi3/ipd`; A4 existence of `dockchannel-mtp` and `/options`; A5 reference clock from the ADT: the node's `clock-ids`, each taken as an index `id - 0x100` into `/arm-io` `clock-frequencies` [hypothesis: the rule is unverified; the value is printed as a candidate, never `[HW]`, and G1b checks it against the divider word]. The class has a `read32` primitive and **no write primitive**; a unit test greps the module for write calls.
 
 ## 3. Examples of use
 1. **Host test of discovery.** `wsh_disc_step` is driven from `tests/fixtures/disc-ok.trace` (lines `dir hex-bytes`, a header naming where the bytes came from: bench model or, after G2, the real device); the test asserts the action list equals `disc-ok.actions`.
@@ -147,4 +158,4 @@ ASL fields: `_HID` (placeholder `WBHI0001`, final ID is Q-6), `_UID` 0, `_STA` 0
 - Idle packets: when the ready pin is not asserted the driver does not clock the bus (default); a `poll-always` fallback exists as a driver option if H-6 shows the ready pin cannot be read in `poll` mode.
 
 ## 5. Probe rules for the G1b guest read (ARCHITECTURE reference)
-`WatariSpiKbdProbeDxe` in mode `probe` reads only the offsets of a **whitelist** table `probe_words[]` (control, config, pin, clock divider, FIFO status, interrupt flag/enable words, shift config, pin config, delays) and **never** the offsets listed in `wsh_regmap.pop_regs` (the data FIFO ports, whose read may consume a byte [hypothesis H-11]). The whitelist can only shrink what is read: it uses hypothesis H-1 as an exclusion list, not as proof of anything. Each value is printed as `offset=value`; unexpected values (all ones, all zeros everywhere) are printed too: they are a measurement.
+`WatariSpiKbdProbeDxe` in mode `probe` reads only the offsets of a **whitelist** `probe_words[]`: control 0x000, config 0x004, pin 0x00c, clock divider 0x030, FIFO status 0x10c, transfer and FIFO interrupt enable/flag words 0x130/0x134/0x138/0x13c, shift config 0x150, pin config 0x154, delays 0x160/0x168 (the `v1` rows, all `ASM`, source Linux `drivers/spi/spi-apple.c`; `wsh_ctrl_peek` enforces this list). It **never** reads the offsets in `wsh_regmap.pop_regs`: in `v1` the RX data port 0x020, the only known read with a side effect [hypothesis H-11]. The whitelist can only shrink what is read: it uses hypothesis H-1 and the Linux-derived offsets as an exclusion list, not as proof of anything. Each value is printed as `offset=value`; unexpected values (all ones, all zeros everywhere) are printed too: they are a measurement.

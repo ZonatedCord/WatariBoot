@@ -1,0 +1,48 @@
+## @file
+#  Watari Boot, watari-spi-kbd K-7: installs the SSDT of the internal keyboard (one device, WBHI0001, three QWordMemory windows, up to two
+#  interrupts, _DSD wsh,* properties) at EndOfDxe, only when the layer's /watari-spi-kbd node says poll or irq. Builds the AML with a pure,
+#  host-tested function (WatariSpiKbdSsdtCore.c); the readable form is AcpiTables/WatariSpiKbdSsdt.asl.template.
+#  TEST BUILD ONLY: part of the firmware only with `-D WATARI_M1_SPIKBD=TRUE` (tools/build-edk2-m1.sh --spikbd); the production build does not
+#  contain it and the build script's forbidden-module check enforces that.
+#  Design: docs/design/watari-spi-kbd/ (ARCHITECTURE 3 and 6, DESIGN-IN-THE-SMALL 2.7, TASKS K-7).
+#
+#  Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WatariSpiKbdSsdtDxe
+  FILE_GUID                      = 0b8f3d72-a4c1-4e69-8d25-71e6b09c3a58
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = WatariSpiKbdSsdtEntry
+
+[Sources]
+  WatariSpiKbdSsdtDxe.c
+  WatariSpiKbdSsdtCore.c
+  WatariSpiKbdSsdtCore.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  WatariM1Pkg/WatariM1Pkg.dec
+
+[LibraryClasses]
+  BaseLib
+  DebugLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  WatariSpiKbdPlatformLib
+
+[Protocols]
+  gEfiAcpiTableProtocolGuid                     ## CONSUMES
+  gFdtClientProtocolGuid                        ## CONSUMES
+
+[Guids]
+  gEfiEndOfDxeEventGroupGuid                    ## CONSUMES
+
+[Depex]
+  gEfiAcpiTableProtocolGuid AND
+  gFdtClientProtocolGuid

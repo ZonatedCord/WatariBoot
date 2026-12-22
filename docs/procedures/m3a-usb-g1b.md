@@ -4,6 +4,8 @@
 Status: **prepared, not run on hardware.** Written 2026-11-29 for gate **G1b** of `docs/design/watari-usb/` (TASKS U-13b, TEST-STRATEGY section 7 row G1b). Nothing in this procedure is approved by being written: **Marco's go of the day is required**, and so is the G1 read-only day (stage S3) before it.
 Facts and tags: **[verified: source]** / **[hypothesis]**. What the bench shows is "bench-consistent", never "works on the M1".
 
+**Day 6 (2026-12-22):** do not build anything and do not use `m3a-payload-g1b` (arm64-only host tools, F-47). The bundle is `day6b-usbprobe` and the commands are those of `m3a-day6.md` section 3; the Build and Dry-run sections below are history.
+
 ## What this step does and does not do
 - The layer maps the DWC3 window (0x1_0000 bytes) and the two DART windows (0x4000 each) of **one** controller into the guest's stage 2 as **read-only Device** memory, and describes them in the guest FDT (`/watari-usb@<base>`). It does not trap or emulate any of those registers.
 - The EDK2 test firmware (`--usbprobe`) contains one extra driver, `WatariUsbProbeDxe`, that **only reads**: the DART status registers (PARAMS1/2, ERROR, CONFIG lock, STREAMS_ENABLE, TCR of the controller's stream) and the DWC3 identification (GSNPSID, GCTL with PRTCAPDIR, GHWPARAMS0). It prints the verdict (`already-bypass`, `can-set-bypass`, `locked-translating`, `no-bypass-support`, `error-pending`, `no-enabled-stream`, and `not-read` when a DART was not read) on the hypercall console (layer log and panel ticker) and, once more, on the screen just before the boot manager starts the self-test, then holds for 20 s so the screen can be photographed.

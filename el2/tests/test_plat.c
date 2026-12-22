@@ -48,6 +48,7 @@ unsigned g_ncpu;
 struct vgic g_vgic;
 struct m1_platform g_m1;
 struct pirq g_pirq;
+uint32_t guard_arrive(struct pirq *p, unsigned vcpu, uint32_t phys) { return pirq_arrive(p, vcpu, phys); }   /* P-6: the guard is off in this test */
 struct pirq_aic g_aic;
 bool g_aic_on;
 bool g_fb_mute;

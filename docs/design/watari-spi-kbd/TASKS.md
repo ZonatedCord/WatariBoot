@@ -73,5 +73,5 @@ Critical path to the goal: K-1..K-3, K-5, K-7, K-8 -> G1 -> G1b -> G2/G3 -> K-12
 
 ## 4. What an agent may and may not do on this subsystem
 - May: write host code and tests, bench models, documents; read public documentation and public specifications.
-- May not: start or request a hardware write step; run `wel2.spi=poll|irq` on a real M1; download or install anything (including a WDK) without the backup confirmation; read or cite code of other projects that is GPL-licensed; read NT-for-ASi / NTASP or its forks.
+- May not: start or request a hardware write step; run `wel2.spi=poll|irq` on a real M1; download or install anything (including a WDK) without the backup confirmation; copy code from GPL-licensed projects (reading them as hardware facts, cited, is allowed: Marco, 2026-12-14; Glass is a map only, never cited, see `ralph/PROMPT-kbd.md`); read NT-for-ASi / NTASP or its forks.
 - Every finding is checked by an independent verifier (CLAUDE.md); the bench model's author does not read the libraries (`draft-m1-bench-independence.md`).

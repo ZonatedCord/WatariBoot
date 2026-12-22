@@ -1,0 +1,40 @@
+## @file
+#  Watari Boot, watari-spi-kbd K-7: WatariSpiKbdPlatformLib. Reads the layer's /watari-spi-kbd node (compatible "watari,spi-kbd") into a
+#  WATARI_SPIKBD_NODE (windows with roles, bases, sizes and read/write flags, pins, interrupts, layout, register-map name), failing closed
+#  on anything missing, duplicated, malformed or unknown; gives the keyboard DXE drivers a WATARI_SPIKBD_MMIO_OPS table and a window mapper.
+#  The pure parser is in WatariSpiKbdPlatformCore.c, tested on the host (Library/WatariSpiKbdPlatformLib/tests).
+#  Design: docs/design/watari-spi-kbd/ARCHITECTURE.md 3 and 6, DESIGN-IN-THE-SMALL 2.7.
+#  NOT linked by any production module: only the modules of a -D WATARI_M1_SPIKBD build link it.
+#
+#  Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x0001001A
+  BASE_NAME                      = WatariSpiKbdPlatformLib
+  FILE_GUID                      = 5c2d8e41-b7a3-4f06-9d18-e0a7c3b64f29
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  LIBRARY_CLASS                  = WatariSpiKbdPlatformLib|DXE_DRIVER UEFI_DRIVER UEFI_APPLICATION
+
+[Sources]
+  WatariSpiKbdPlatformCore.c
+  WatariSpiKbdPlatformLib.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  ArmPkg/ArmPkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  WatariM1Pkg/WatariM1Pkg.dec
+
+[LibraryClasses]
+  ArmLib
+  BaseLib
+  BaseMemoryLib
+  DxeServicesTableLib
+  IoLib
+  UefiBootServicesTableLib
+
+[Protocols]
+  gFdtClientProtocolGuid                        ## CONSUMES

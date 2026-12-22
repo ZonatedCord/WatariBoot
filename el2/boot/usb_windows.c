@@ -6,6 +6,27 @@
 
 #define GRANULE 0x4000ULL
 
+/* The G3 (DART bypass, running xHCI) code paths are reachable only in a test build. Every gate below tests G3_BUILD first. */
+#ifdef WEL2_USB_G3_TEST
+#define G3_BUILD 1
+#else
+#define G3_BUILD 0
+#endif
+
+bool usb_windows_g3_build(void)
+{
+	return G3_BUILD;
+}
+
+const char *usb_windows_g3_marker(void)
+{
+#ifdef WEL2_USB_G3_TEST
+	return "WEL2-USB-G3-TEST-BUILD";
+#else
+	return 0;
+#endif
+}
+
 /* The window table (absolute addresses as data, no offset arithmetic). Sizes: DWC3 0x1_0000 = four 16 KB granules, DART 0x4000.
  * [verified: re/usb-route.md 1.2; the same addresses are in tools/m3a/ehw2.py DWC3 / DARTS and in the bench model, patch 0010] */
 static const struct wel2_usb_win g_win[2][WEL2_USB_NWIN] = {
@@ -91,13 +112,16 @@ static bool hex_val(const char *v, unsigned n, uint32_t *out)
 const char *usb_windows_parse(const char *cmdline, struct wel2_usb_cfg *cfg)
 {
 	bool seen_mode = false, seen_ctl = false, seen_powered = false;
-	bool have_mode_val = false, seen_gate = false;
+	bool have_mode_val = false, seen_gate = false, seen_dmatype = false;
 
 	cfg->mode = WEL2_USB_OFF;
 	cfg->ctl = 0;
 	cfg->powered = 0;
 	cfg->have_powered = false;
 	cfg->gate_g2 = false;
+	cfg->gate_g3 = false;
+	cfg->gate_g5 = false;
+	cfg->noncoherent = false;
 	if (!cmdline)
 		return 0;
 	for (const char *p = cmdline; *p;) {
@@ -130,7 +154,10 @@ const char *usb_windows_parse(const char *cmdline, struct wel2_usb_cfg *cfg)
 				cfg->mode = WEL2_USB_HOST;
 				have_mode_val = true;
 			} else if (tok_eq(v, vn, "dma")) {
-				return "wel2.usb=dma refused: gate G3 (DART bypass and DMA) is not implemented in this build, only wel2.usb=probe exists";
+				if (!G3_BUILD)
+					return "wel2.usb=dma refused: gate G3 (DART bypass and DMA) is not implemented in this build (G3 test build only)";
+				cfg->mode = WEL2_USB_DMA;
+				have_mode_val = true;
 			} else {
 				return "wel2.usb: bad value (off|probe|host)";
 			}
@@ -157,16 +184,33 @@ const char *usb_windows_parse(const char *cmdline, struct wel2_usb_cfg *cfg)
 			if (seen_gate)
 				return "wel2.usb.gate given twice";
 			seen_gate = true;
-			if (tok_eq(t + k, n - k, "G2"))
+			if (tok_eq(t + k, n - k, "G2")) {
 				cfg->gate_g2 = true;
-			else if (tok_eq(t + k, n - k, "G3"))
-				return "wel2.usb.gate=G3 refused: gate G3 (DART bypass and DMA) is not implemented in this build";
-			else
-				return "wel2.usb.gate: bad value (only G2, with wel2.usb=host)";
+			} else if (tok_eq(t + k, n - k, "G3")) {
+				if (!G3_BUILD)
+					return "wel2.usb.gate=G3 refused: gate G3 (DART bypass and DMA) is not implemented in this build";
+				cfg->gate_g3 = true;
+			} else if (tok_eq(t + k, n - k, "G5")) {
+				if (!G3_BUILD)
+					return "wel2.usb.gate=G5 refused: gate G5 (DART bypass, USB install target) is not implemented in this build";
+				cfg->gate_g5 = true;
+			} else {
+				return "wel2.usb.gate: bad value (G2 with wel2.usb=host, G3|G5 with wel2.usb=dma)";
+			}
+		} else if ((k = tok_key(t, n, "wel2.usb.dmatype="))) {
+			if (seen_dmatype)
+				return "wel2.usb.dmatype given twice";
+			seen_dmatype = true;
+			if (tok_eq(t + k, n - k, "noncoherent"))
+				cfg->noncoherent = true;
+			else if (!tok_eq(t + k, n - k, "coherent"))
+				return "wel2.usb.dmatype: bad value (coherent|noncoherent)";
 		} else {
 			return "wel2.usb: unknown option";
 		}
 	}
+	if (seen_dmatype && cfg->mode != WEL2_USB_DMA)
+		return "wel2.usb.dmatype refused: it is accepted only together with wel2.usb=dma";
 	if (!have_mode_val) {
 		if (seen_gate)
 			return "wel2.usb.gate refused: it is accepted only together with wel2.usb=host";
@@ -176,8 +220,16 @@ const char *usb_windows_parse(const char *cmdline, struct wel2_usb_cfg *cfg)
 	}
 	if (cfg->mode == WEL2_USB_PROBE && seen_gate)
 		return "wel2.usb.gate refused: it is accepted only together with wel2.usb=host (not with probe)";
+	if (cfg->mode == WEL2_USB_HOST && (cfg->gate_g3 || cfg->gate_g5))
+		return "wel2.usb.gate=G3|G5 refused with wel2.usb=host (host is gate G2)";
 	if (cfg->mode == WEL2_USB_HOST && !cfg->gate_g2)
 		return "wel2.usb=host refused: gate G2 (DWC3 register writes) needs the deliberate token wel2.usb.gate=G2";
+	if (cfg->mode == WEL2_USB_DMA && (!(cfg->gate_g3 || cfg->gate_g5) || cfg->gate_g2))
+		return "wel2.usb=dma refused: gate G3 or G5 (DART bypass and DMA) needs the deliberate token wel2.usb.gate=G3 or G5";
+	if (!cfg->have_powered && cfg->mode == WEL2_USB_DMA)
+		return "wel2.usb=dma needs wel2.usb.powered=0x7 (the loader's ADT power check): refusing to guess";
+	if (cfg->mode == WEL2_USB_DMA && cfg->powered != WEL2_USB_POWERED_ALL)
+		return "wel2.usb=dma refused: wel2.usb.powered must have the DWC3 bit and both DART bits set (0x7)";
 	if (!cfg->have_powered)
 		return cfg->mode == WEL2_USB_HOST
 		    ? "wel2.usb=host needs wel2.usb.powered=0x7 (the loader's ADT power check): refusing to guess"
@@ -204,9 +256,15 @@ unsigned usb_windows_select(const struct wel2_usb_cfg *cfg, const struct wel2_us
 	return n;
 }
 
+/* The one place that says what a G3 or G5 configuration is (G5: same windows as G3, G5-ARCHITECTURE; gate token only differs). */
+static bool dma_allowed(const struct wel2_usb_cfg *cfg)
+{
+	return G3_BUILD && cfg->mode == WEL2_USB_DMA && (cfg->gate_g3 || cfg->gate_g5) && cfg->powered == WEL2_USB_POWERED_ALL;
+}
+
 bool usb_windows_is_rw(const struct wel2_usb_cfg *cfg, const struct wel2_usb_win *w)
 {
-	return cfg->mode == WEL2_USB_HOST && cfg->gate_g2 && w->block == 0;
+	return (cfg->mode == WEL2_USB_HOST && cfg->gate_g2 && w->block == 0) || dma_allowed(cfg);
 }
 
 int usb_windows_map(struct wel2_pt *pt, const struct wel2_usb_cfg *cfg, unsigned *used_before, unsigned *used_after)
@@ -222,7 +280,7 @@ int usb_windows_map(struct wel2_pt *pt, const struct wel2_usb_cfg *cfg, unsigned
 			*used_after = pt->used;
 		return 0;
 	}
-	if (cfg->mode != WEL2_USB_PROBE && !(cfg->mode == WEL2_USB_HOST && cfg->gate_g2))
+	if (cfg->mode != WEL2_USB_PROBE && !(cfg->mode == WEL2_USB_HOST && cfg->gate_g2) && !dma_allowed(cfg))
 		return WEL2_USB_E_MODE;
 	n = usb_windows_select(cfg, sel);
 	if (!n)
@@ -259,6 +317,8 @@ int usb_windows_gfdt_fill(struct wel2_gfdt_usb *out, const struct wel2_usb_cfg *
 	}
 	out->nwin = n;
 	out->mode = usb_windows_mode_name(cfg->mode);
+	if (cfg->mode == WEL2_USB_DMA)
+		out->dma_type = cfg->noncoherent ? "noncoherent" : "coherent";
 	out->ctl = cfg->ctl;
 	out->gsiv = WEL2_USB_GSIV;
 	out->powered = cfg->powered;

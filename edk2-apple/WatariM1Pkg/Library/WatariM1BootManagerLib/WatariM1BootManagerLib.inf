@@ -18,6 +18,8 @@
 
 [Sources]
   WatariM1BootManagerLib.c
+  WatariBootSource.c
+  WatariBootSource.h
 
 [Packages]
   ArmPkg/ArmPkg.dec
@@ -60,3 +62,7 @@
   gEfiGraphicsOutputProtocolGuid
   gEfiSimpleFileSystemProtocolGuid
   gEfiLoadedImageProtocolGuid
+  gEfiBlockIoProtocolGuid
+  gWatariUsbDiskGuardProtocolGuid               ## SOMETIMES_CONSUMES (--usbboot only)
+  gWatariUsbWriteTestProtocolGuid               ## SOMETIMES_CONSUMES (--usbwrite)
+  gWatariUsbDiskApprovedProtocolGuid            ## SOMETIMES_CONSUMES (--usbboot only)

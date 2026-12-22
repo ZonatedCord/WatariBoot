@@ -3,7 +3,7 @@
 """Host test of the watari-usb G1b loader side: tools/m3a/usb_power.py and `watari-load.py --usb probe` and `--usb host --gate G2` (U-8).
 Run: python3 -I tools/m3a/test_usb_load.py   (no device, no m1n1 checkout, nothing downloaded)
 Asserts: the power check reads and never writes; the mask; every refusal happens before the first proxy write; the boot arguments are
-exactly `wel2.usb=probe wel2.usb.ctl=N wel2.usb.powered=0x7` (probe) or `wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=N wel2.usb.powered=0x7` (host + --gate G2); wel2.usb* in --args and host|dma|gate tokens are refused unless the loader generated them (host needs --gate G2, dma never); D0 sends no wel2
+exactly `wel2.usb=probe wel2.usb.ctl=N wel2.usb.powered=0x7` (probe) or `wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=N wel2.usb.powered=0x7` (host + --gate G2); wel2.usb* in --args and host|dma|gate tokens are refused unless the loader generated them (host needs --gate G2, dma only from a G3 test bundle with --gate G3, or --gate G5 when the firmware manifest says usbboot=1; --repeat N needs --gate G5); D0 sends no wel2
 argument; the argument-length guard."""
 import contextlib
 import hashlib
@@ -45,9 +45,9 @@ def image(size_hdr, body=b""):
     return bytes(d)
 
 
-def make_bundle(tmp):
+def make_bundle(tmp, chain=b"CHAIN"):
     files = {
-        "wel2-m1.bin": image(0x100000, b"M1"), "wel2-chain.bin": image(0x100000, b"CHAIN"), "m1guest.bin": image(0x20000, b"GUEST"),
+        "wel2-m1.bin": image(0x100000, b"M1"), "wel2-chain.bin": image(0x100000, chain), "m1guest.bin": image(0x20000, b"GUEST"),
         "j293-minimal.dtb": b"\xd0\x0d\xfe\xed" + struct.pack(">I", 64) + b"\0" * 56,
         "WATARI_M1_EFI.fd": image(0x300000, b"EDK2"),
     }
@@ -242,6 +242,13 @@ with tempfile.TemporaryDirectory() as tmp:
     t = Fake()
     rc, out = run(EDK + ["--usb", "dma"], t, tmp)
     check("G3" in out and "not implemented" in out, "--usb dma names G3")
+    check(not any(x in names(t) for x in ("ps_read", "malloc", "kboot_boot")), "a production bundle: --usb dma stops before any proxy call")
+    for argv in (["--usb", "host", "--gate", "G3"], ["--usb", "probe", "--gate", "G3"], ["--gate", "G3"],
+                 ["--usb", "host", "--gate", "G2", "--usb-dma-type", "noncoherent"], ["--usb-dma-type", "coherent"],
+                 ["--args", "wel2.usb.dmatype=coherent"], ["--args", "wel2.usb=dma wel2.usb.gate=G3 wel2.usb.powered=0x7"]):
+        t = Fake()
+        rc, out = run(EDK + argv, t, tmp)
+        check(rc == 2 and t.calls == [], "production bundle: %r refused, no proxy call" % (argv,))
     for bad in ("wel2.usb=host", "wel2.usb.gate=G2", "wel2.usb.powered=7", "wel2.usb=host wel2.usb.gate=G2", "wel2.usb=dma"):
         t = Fake()
         rc, out = run(EDK + ["--usb", "host", "--gate", "G2", "--args", bad], t, tmp)
@@ -311,10 +318,287 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, out = run(EDK + ["--args", "wel2.test=" + "x" * 200], t, tmp)
     check(rc == 0, "the length guard applies only to --usb probe (other runs are as before)")
 
+# ---- gate G3: a G3 TEST bundle (its wel2-chain.bin carries the marker of the test build) --------------------------------------
+with tempfile.TemporaryDirectory() as tmp:
+    files = make_bundle(tmp, chain=b"CHAIN " + wl.USB_G3_MARKER)
+    EDK = ["--rung", "D2", "--edk2", "WATARI_M1_EFI.fd", "--go", "--no-smp"]
+    DMA = ["--usb", "dma", "--gate", "G3"]
+
+    t = Fake()
+    rc, out = run(EDK + DMA, t, tmp)
+    n = names(t)
+    ba = [c for c in t.calls if c[0] == "kboot_set_chosen"]
+    check(rc == 0 and len(ba) == 1, "G3 test bundle: D2 --usb dma --gate G3 exits 0")
+    check(ba and "wel2.usb=dma wel2.usb.gate=G3 wel2.usb.ctl=0 wel2.usb.powered=0x7" in ba[0][2] and "dmatype" not in ba[0][2],
+          "dma+G3 tokens exactly: %r" % (ba[0][2] if ba else None))
+    check(n.count("ps_read") == 3 and max(i for i, x in enumerate(n) if x == "ps_read") < n.index("malloc"), "dma+G3: power reads before the first write")
+    t = Fake()
+    rc, out = run(EDK + DMA + ["--usb-ctl", "1", "--usb-dma-type", "noncoherent"], t, tmp)
+    ba = [c for c in t.calls if c[0] == "kboot_set_chosen"]
+    check(rc == 0 and ba and "wel2.usb.ctl=1 wel2.usb.powered=0x7 wel2.usb.dmatype=noncoherent" in ba[0][2], "dma type and controller 1")
+    for argv, why in ((["--usb", "dma"], "no --gate"), (["--usb", "dma", "--gate", "G2"], "--gate G2"), (DMA + ["--args", "wel2.usb=dma"], "--args duplicate"),
+                      (DMA + ["--args", "wel2.usb.dmatype=noncoherent"], "--args dmatype")):
+        t = Fake()
+        rc, out = run(EDK + argv, t, tmp)
+        check(rc == 2 and not any(x in names(t) for x in ("malloc", "writemem", "kboot_set_chosen", "kboot_boot")), "G3 bundle: %s refused" % why)
+    t = Fake()
+    t.ps_values = {addr("atc0_usb"): 0x44}
+    rc, out = run(EDK + DMA, t, tmp)
+    check(rc == 2 and "not ACTIVE" in out and "kboot_boot" not in names(t), "G3 bundle, unpowered block: refused")
+    t = Fake()
+    rc, out = run(["--rung", "L3", "--go"] + DMA, t, tmp)
+    check(rc == 2 and t.calls == [], "dma without --edk2 is refused")
+    rd = os.path.join(tmp, "winram.img")
+    with open(rd, "wb") as f:
+        f.write(b"\0" * (1 << 20))
+    with open(rd + ".sha256", "w") as f:
+        f.write(hashlib.sha256(b"\0" * (1 << 20)).hexdigest() + "  winram.img\n")
+    t = Fake()
+    rc, out = run(EDK + DMA + ["--ramdisk", rd], t, tmp)
+    check(rc == 2 and "RAM disk" in out and "kboot_boot" not in names(t), "dma with --ramdisk is refused")
+    t = Fake()
+    rc, out = run(["--rung", "D0", "--edk2", "WATARI_M1_EFI.fd"] + DMA, t, tmp)
+    check(rc == 0 and "kboot_set_chosen" not in names(t) and "kboot_boot" not in names(t), "D0 preview with dma: checks only, no jump")
+
+# ---- gate G5 (U-36): a G3/G5 TEST bundle whose firmware manifest says usbboot=1; --repeat N ------------------------------------
+def add_manifest(tmp, text):
+    """Write WATARI_M1_EFI.fd.build.txt into the bundle and list it in SHA256SUMS (build-m1-payload.sh does the same)."""
+    data = text.encode()
+    with open(os.path.join(tmp, "WATARI_M1_EFI.fd.build.txt"), "wb") as f:
+        f.write(data)
+    lines = [l for l in open(os.path.join(tmp, "SHA256SUMS")) if not l.rstrip().endswith("WATARI_M1_EFI.fd.build.txt")]
+    lines.append("%s  WATARI_M1_EFI.fd.build.txt\n" % hashlib.sha256(data).hexdigest())
+    with open(os.path.join(tmp, "SHA256SUMS"), "w") as f:
+        f.writelines(sorted(lines, key=lambda l: l.split()[1]))
+
+
+check(wl.manifest_usbboot(b"tag=x\nusbboot=1\n") and not wl.manifest_usbboot(b"tag=x\n") and not wl.manifest_usbboot(b"usbboot=0\n")
+      and not wl.manifest_usbboot(b"usbboot=11\n") and not wl.manifest_usbboot(b"usbboot=1\nusbboot=0\n") and not wl.manifest_usbboot(b"# usbboot=1\n"),
+      "manifest_usbboot: strictly one line usbboot=1")
+with tempfile.TemporaryDirectory() as tmp:
+    files = make_bundle(tmp, chain=b"CHAIN " + wl.USB_G3_MARKER)
+    EDK = ["--rung", "D2", "--edk2", "WATARI_M1_EFI.fd", "--go", "--no-smp"]
+    G5 = ["--usb", "dma", "--gate", "G5"]
+
+    def sent(t):
+        return not (set(names(t)) & {"malloc", "writemem", "kboot_set_chosen", "kboot_boot"})
+
+    # no manifest in the bundle: refused before anything is sent
+    t = Fake()
+    rc, out = run(EDK + G5, t, tmp)
+    check(rc == 2 and "build.txt" in out and sent(t), "G5: no manifest in the bundle: refused")
+    for text, why in (("tag=old\n", "manifest without the field (old build)"), ("usbboot=0\n", "usbboot=0"), ("usbboot=true\n", "usbboot=true"),
+                      ("usbboot=1\nusbboot=0\n", "conflicting fields")):
+        add_manifest(tmp, text)
+        t = Fake()
+        rc, out = run(EDK + G5, t, tmp)
+        check(rc == 2 and "usbboot=1" in out and sent(t), "G5 refused: %s" % why)
+    add_manifest(tmp, "tag=u36\nusbboot=1\nusbwrite=0\n")
+    t = Fake()
+    rc, out = run(EDK + G5, t, tmp)
+    ba = [c for c in t.calls if c[0] == "kboot_set_chosen"]
+    check(rc == 0 and len(ba) == 1 and "wel2.usb=dma wel2.usb.gate=G5 wel2.usb.ctl=0 wel2.usb.powered=0x7" in ba[0][2],
+          "G5 + usbboot=1 manifest: exit 0, tokens: %r" % (ba[0][2] if ba else None))
+    check(names(t).count("ps_read") == 3 and max(i for i, x in enumerate(names(t)) if x == "ps_read") < names(t).index("malloc"),
+          "G5: power reads before the first write")
+    t = Fake()
+    rc, out = run(EDK + ["--usb", "dma", "--gate", "G3"], t, tmp)
+    check(rc == 2 and "usbboot=1" in out and not t.calls, "G3 with the same usbboot=1 bundle: refused, nothing sent")
+    for argv, why in ((["--usb", "dma"], "no --gate"), (["--usb", "host", "--gate", "G5"], "host + G5"), (["--usb", "probe", "--gate", "G5"], "probe + G5"),
+                      (["--gate", "G5"], "G5 alone"), (G5 + ["--args", "wel2.usb.gate=G5"], "--args token"),
+                      (G5 + ["--spi", "poll"], "G5 with --spi")):
+        t = Fake()
+        rc, out = run(EDK + argv, t, tmp)
+        check(rc == 2 and sent(t), "G5 bundle: %s refused" % why)
+    t = Fake()
+    rc, out = run(["--rung", "D0", "--edk2", "WATARI_M1_EFI.fd"] + G5, t, tmp)
+    check(rc == 0 and "kboot_boot" not in names(t) and "kboot_set_chosen" not in names(t), "G5 D0 preview: checks only, no jump")
+    # a production bundle (no test marker) with a usbboot=1 manifest is still refused
+    with tempfile.TemporaryDirectory() as tmp2:
+        make_bundle(tmp2, chain=b"CHAIN")
+        add_manifest(tmp2, "usbboot=1\nusbwrite=0\n")
+        t = Fake()
+        rc, out = run(EDK + G5, t, tmp2)
+        check(rc == 2 and "test build" in out and sent(t), "G5: production layer refused even with usbboot=1")
+
+    # --- --repeat N --------------------------------------------------------------------------------------------------
+    def run_rep(argv, factory):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = wl.main(["--bundle", tmp, "--out", os.path.join(tmp, "out"), "--fdt-dump", os.path.join(tmp, "fdt_m1_dump"),
+                          "--gfdt-dump", os.path.join(tmp, "gfdt_dump")] + argv, target=Fake(), target_factory=factory)
+        return rc, out.getvalue()
+
+    made = []
+
+    def factory(i):
+        t = Fake()
+        made.append(t)
+        return t
+
+    rc, out = run_rep(EDK + G5 + ["--repeat", "3"], factory)
+    sets = [c[2] for t in made for c in t.calls if c[0] == "kboot_set_chosen"]
+    check(rc == 0 and len(made) == 3 and all(names(t).count("kboot_boot") == 1 for t in made) and "3 identical pushes" in out, "repeat 3: three pushes, three jumps, exit 0")
+    strip = lambda b: [x for x in b.split() if x.startswith("wel2.usb")]
+    check(len(sets) == 3 and strip(sets[0]) == strip(sets[1]) == strip(sets[2]), "repeat 3: identical wel2.usb tokens on every push")
+    writes = [[c for c in t.calls if c[0] == "writemem" or c[0] == "write"] for t in made]
+    check(len({tuple(c[1:] for c in w) for w in writes}) == 1,
+          "repeat 3: the same data written on every push")
+    # bounds
+    for n in ("0", "-1", str(wl.REPEAT_MAX + 1), "100"):
+        made.clear()
+        rc, out = run_rep(EDK + G5 + ["--repeat", n], factory)
+        check(rc == 2 and not made and "--repeat must be" in out, "repeat %s: refused, no target used" % n)
+    rc, out = run_rep(EDK + G5 + ["--repeat", str(wl.REPEAT_MAX)], factory)
+    check(rc == 0 and len(made) == wl.REPEAT_MAX, "repeat %d (the maximum) is allowed" % wl.REPEAT_MAX)
+    # gate required
+    for argv, why in ((["--usb", "dma", "--gate", "G3"], "G3"), (["--usb", "host", "--gate", "G2"], "G2"), ([], "no gate"), (["--usb", "dma"], "dma, no gate")):
+        made.clear()
+        rc, out = run_rep(EDK + argv + ["--repeat", "2"], factory)
+        check(rc == 2 and not made and "--gate G5" in out, "repeat 2 without G5 (%s): refused before any push" % why)
+    made.clear()
+    rc, out = run_rep(["--rung", "D0", "--edk2", "WATARI_M1_EFI.fd"] + G5 + ["--repeat", "2"], factory)
+    check(rc == 2 and not made, "repeat 2 on the D0 preview: refused")
+    # repeat 1 is the old single run
+    made.clear()
+    rc, out = run_rep(EDK + G5 + ["--repeat", "1"], factory)
+    check(rc == 0 and len(made) == 0, "repeat 1 does not use the factory (single run on the given target)")
+    # stop on the first failure
+    class Failing(Fake):
+        def prepare_dt(self, addr):
+            self.calls.append(("kboot_prepare_dt", addr))
+            return 1
+
+    made.clear()
+
+    def factory_fail(i):
+        t = Failing() if i == 2 else Fake()
+        made.append(t)
+        return t
+
+    rc, out = run_rep(EDK + G5 + ["--repeat", "4"], factory_fail)
+    check(rc == 1 and len(made) == 2 and "push 2 of 4 failed" in out and "kboot_boot" not in names(made[1]), "repeat 4: stops at the first failure (push 2), no push 3")
+    # a refusal inside the second push stops too (not ACTIVE block)
+    made.clear()
+
+    def factory_unpowered(i):
+        t = Fake()
+        if i == 2:
+            t.ps_values = {addr("atc0_usb"): 0x44}
+        made.append(t)
+        return t
+
+    rc, out = run_rep(EDK + G5 + ["--repeat", "3"], factory_unpowered)
+    check(rc == 2 and len(made) == 2 and "kboot_boot" not in names(made[1]), "repeat 3: a refusal on push 2 stops the run")
+    # a different payload on push 2 stops the run
+    made.clear()
+
+    def factory_changed(i):
+        t = Fake()
+        if i == 2:
+            new = image(0x300000, b"EDK2-CHANGED")
+            with open(os.path.join(tmp, "WATARI_M1_EFI.fd"), "wb") as f:
+                f.write(new)
+            lines = [l for l in open(os.path.join(tmp, "SHA256SUMS")) if not l.rstrip().endswith(" WATARI_M1_EFI.fd")]
+            lines.append("%s  WATARI_M1_EFI.fd\n" % hashlib.sha256(new).hexdigest())
+            with open(os.path.join(tmp, "SHA256SUMS"), "w") as f:
+                f.writelines(lines)
+        made.append(t)
+        return t
+
+    rc, out = run_rep(EDK + G5 + ["--repeat", "3"], factory_changed)
+    check(rc == 1 and len(made) == 2 and "different payload" in out, "repeat 3: a payload that differs from push 1 stops the run")
+    check(not ({"malloc", "writemem", "kboot_set_chosen", "kboot_prepare_dt", "kboot_boot"} & set(names(made[1]))),
+          "repeat 3: the differing push 2 wrote nothing and did not jump")
+    # G3 must never run a usbboot firmware
+    G3 = ["--usb", "dma", "--gate", "G3"]
+    for text, why in (("tag=x\nusbboot=1\n", "usbboot=1"), ("usbboot=0\nusbboot=1\n", "conflicting fields")):
+        add_manifest(tmp, text)
+        t = Fake()
+        rc, out = run(EDK + G3, t, tmp)
+        check(rc == 2 and "usbboot=1" in out and not t.calls, "G3 refused, nothing sent: %s" % why)
+        try:
+            wl.prevalidate(wl.parse_args(["--bundle", tmp] + EDK + G3))
+            check(False, "prevalidate: G3 + %s refused" % why)
+        except wl.LoadError as e:
+            check(e.code == 2 and "usbboot=1" in str(e), "prevalidate: G3 + %s refused before connect" % why)
+    for text, why in (("tag=usbg3\nusbboot=0\n", "usbboot=0"), ("tag=old\n", "manifest without the field")):
+        add_manifest(tmp, text)
+        t = Fake()
+        rc, out = run(EDK + G3, t, tmp)
+        check(rc == 0 and "kboot_boot" in names(t), "G3 still accepted: %s" % why)
+
+    # U-38: the --usbwrite firmware (it WRITES to the disk) needs --gate G5 AND --allow-usb-write; the flag runs with no other firmware
+    FLAG = ["--allow-usb-write"]
+    add_manifest(tmp, "usbboot=1\nusbwrite=1\n")
+    t = Fake()
+    rc, out = run(EDK + G5 + FLAG, t, tmp)
+    check(rc == 0 and "kboot_boot" in names(t), "usbwrite=1 with G5 + --allow-usb-write: accepted")
+    for argv, why in ((G5, "G5 without the flag"), (["--usb", "dma", "--gate", "G3"], "G3"), (["--usb", "dma", "--gate", "G3"] + FLAG, "G3 with the flag"),
+                      (["--usb", "host", "--gate", "G2"], "G2"), (["--usb", "host", "--gate", "G2"] + FLAG, "G2 with the flag"),
+                      ([], "no --usb (the G4 plain boot)"), (FLAG, "no --usb with the flag"), (["--usb", "probe", "--gate", "G1b"], "G1b"),
+                      (G5 + FLAG + ["--repeat", "2"], "--repeat 2")):
+        t = Fake()
+        rc, out = run(EDK + argv, t, tmp)
+        check(rc == 2 and sent(t), "usbwrite=1 refused: %s" % why)
+    for argv, why in ((G5, "G5"), ([], "no --usb")):
+        try:
+            wl.prevalidate(wl.parse_args(["--bundle", tmp] + EDK + argv))
+            check(False, "prevalidate: usbwrite=1 without the flag refused (%s)" % why)
+        except wl.LoadError as e:
+            check(e.code == 2 and "usbwrite=1" in str(e), "prevalidate: usbwrite=1 without the flag refused before connect (%s)" % why)
+    for text, why in (("usbboot=1\n", "usbwrite line missing"), ("usbboot=1\nusbwrite=0\n", "usbwrite=0"),
+                      ("usbboot=1\nusbwrite=1\nusbwrite=0\n", "conflicting fields")):
+        add_manifest(tmp, text)
+        t = Fake()
+        rc, out = run(EDK + G5 + FLAG, t, tmp)
+        check(rc == 2 and sent(t), "--allow-usb-write refused: %s" % why)
+    for text, why in (("usbboot=1\n", "missing"), ("usbboot=1\nusbwrite=0\nusbwrite=0\n", "duplicate"), ("usbboot=1\nusbwrite=yes\n", "garbage"),
+                      ("usbboot=1\nusbwrite=\n", "empty")):
+        add_manifest(tmp, text)
+        t = Fake()
+        rc, out = run(EDK + G5, t, tmp)
+        check(rc == 2 and "exactly one usbwrite" in out and sent(t), "G5 refused, nothing sent: usbwrite %s" % why)
+        try:
+            wl.prevalidate(wl.parse_args(["--bundle", tmp] + EDK + G5))
+            check(False, "prevalidate: usbwrite %s refused" % why)
+        except wl.LoadError as e:
+            check(e.code == 2 and "exactly one usbwrite" in str(e), "prevalidate: usbwrite %s refused before connect" % why)
+    add_manifest(tmp, "usbboot=1\nusbwrite=1\nusbwrite=0\n")
+    t = Fake()
+    rc, out = run(EDK + G5, t, tmp)
+    check(rc == 2 and sent(t), "conflicting usbwrite fields without the flag: refused (fail closed)")
+    add_manifest(tmp, "usbboot=1\nusbwrite=0\n")
+    t = Fake()
+    rc, out = run(EDK + G5, t, tmp)
+    check(rc == 0, "usbwrite=0: G5 unchanged")
+    os.remove(os.path.join(tmp, "WATARI_M1_EFI.fd.build.txt"))
+    lines = [l for l in open(os.path.join(tmp, "SHA256SUMS")) if not l.rstrip().endswith("build.txt")]
+    open(os.path.join(tmp, "SHA256SUMS"), "w").writelines(lines)
+    t = Fake()
+    rc, out = run(EDK + FLAG, t, tmp)
+    check(rc == 2 and sent(t), "--allow-usb-write with no manifest: refused")
+    add_manifest(tmp, "usbboot=1\nusbwrite=0\n")
+    # prevalidate (before connect): the G5 manifest is checked without a device
+    add_manifest(tmp, "usbboot=0\n")
+    pa = wl.parse_args(["--bundle", tmp] + EDK + G5)
+    try:
+        wl.prevalidate(pa)
+        check(False, "prevalidate: usbboot=0 manifest refused")
+    except wl.LoadError as e:
+        check(e.code == 2 and "usbboot=1" in str(e), "prevalidate: usbboot=0 manifest refused before connect")
+    add_manifest(tmp, "usbboot=1\nusbwrite=0\n")
+    try:
+        wl.prevalidate(pa)
+        check(True, "prevalidate: usbboot=1 manifest passes")
+    except wl.LoadError as e:
+        check(False, "prevalidate: usbboot=1 manifest passes (%s)" % e)
+
 # the pure helpers
 check(wl.build_bootargs(None, None, None, "", usb=(1, 5)) == "wel2.usb=probe wel2.usb.ctl=1 wel2.usb.powered=0x5", "build_bootargs formats the usb arguments")
 check(wl.build_bootargs(None, None, None, "", usb=(1, 5, "host", "G2")) == "wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=1 wel2.usb.powered=0x5", "build_bootargs formats host+G2")
 check(wl.build_bootargs(None, None, None, "") == "", "build_bootargs without usb is unchanged")
+check(wl.build_bootargs(None, None, None, "", usb=(0, 7, "dma", "G3", None)) == "wel2.usb=dma wel2.usb.gate=G3 wel2.usb.ctl=0 wel2.usb.powered=0x7", "build_bootargs formats dma+G3")
 check(wl.usb_arg_tokens("a wel2.usb=probe b wel2.usb.ctl=0 wel2.us=3") == ["wel2.usb=probe", "wel2.usb.ctl=0"], "usb_arg_tokens finds the wel2.usb* tokens")
 
 print("\n%s" % ("ALL PASSED" if not FAILED else "%d FAILED" % len(FAILED)))

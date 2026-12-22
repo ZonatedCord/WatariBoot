@@ -31,6 +31,18 @@
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/LoadedImage.h>
 #include <Protocol/SimpleFileSystem.h>
+#ifdef WATARI_M1_USB_G3
+#include <Protocol/WatariUsbG3.h>
+#endif
+#ifdef WATARI_M1_USBBOOT
+#include <Protocol/BlockIo.h>
+#include <Protocol/WatariUsbDiskGuard.h>
+#include <Protocol/WatariUsbDartReport.h>
+#ifdef WATARI_M1_USBWRITE
+#include <Protocol/WatariUsbWriteTest.h>
+#endif
+#include "WatariBootSource.h"
+#endif
 
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
@@ -287,6 +299,236 @@ VolumeHasFile (
   return !EFI_ERROR (Status);
 }
 
+#ifdef WATARI_M1_USBBOOT
+//
+// watari-usb U-34 (--usbboot flavour only): the boot-source policy. The decision itself is WbsDecide () (WatariBootSource.c, host
+// tested); this is the glue: find out whether a RAM disk exists, ask the disk guard (Decide, EFI_ACCESS_DENIED, StillApproved) in every boot, and then let only boot options of the chosen source start. Never a fallback from one source to the other.
+//
+STATIC WBS_SOURCE                         mWbsSource     = WbsSourceNone;
+STATIC WATARI_USB_DISK_APPROVED_PROTOCOL  *mWbsApproved  = NULL;
+
+/**
+  TRUE if the path has a RAM-disk node (what EFI_RAM_DISK_PROTOCOL.Register gives the disk of WatariM1RamDiskDxe).
+**/
+STATIC
+BOOLEAN
+WbsPathIsRamDisk (
+  IN EFI_DEVICE_PATH_PROTOCOL  *Path
+  )
+{
+  while (!IsDevicePathEnd (Path)) {
+    if ((DevicePathType (Path) == MEDIA_DEVICE_PATH) && (DevicePathSubType (Path) == MEDIA_RAM_DISK_DP)) {
+      return TRUE;
+    }
+
+    Path = NextDevicePathNode (Path);
+  }
+
+  return FALSE;
+}
+
+/**
+  TRUE if a RAM disk is registered: a Block I/O handle whose device path has a RAM-disk node.
+**/
+STATIC
+BOOLEAN
+WbsRamDiskPresent (
+  VOID
+  )
+{
+  EFI_STATUS                Status;
+  EFI_HANDLE                *Handles;
+  UINTN                     NoHandles;
+  UINTN                     Idx;
+  EFI_DEVICE_PATH_PROTOCOL  *Path;
+  BOOLEAN                   Found;
+
+  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &NoHandles, &Handles);
+  if (EFI_ERROR (Status)) {
+    return FALSE;
+  }
+
+  Found = FALSE;
+  for (Idx = 0; Idx < NoHandles && !Found; Idx++) {
+    Path = DevicePathFromHandle (Handles[Idx]);
+    if ((Path != NULL) && WbsPathIsRamDisk (Path)) {
+      Found = TRUE;
+    }
+  }
+
+  FreePool (Handles);
+  return Found;
+}
+
+/**
+  Ask the disk guard for the final decision (call only after ConnectAll; in every boot: the RAM disk is not counted and a denial then only means no SSDT, no writes).
+  Contract of the guard (U-32b): Decide () is EFI_SUCCESS only for exactly one approved disk, EFI_ACCESS_DENIED otherwise; the approved
+  protocol exists only then; StillApproved () is checked, not the protocol's presence.
+**/
+STATIC
+WBS_USB_STATE
+WbsAskGuard (
+  VOID
+  )
+{
+  EFI_STATUS                      Status;
+  WATARI_USB_DISK_GUARD_PROTOCOL  *Guard;
+
+  mWbsApproved = NULL;
+  if (EFI_ERROR (gBS->LocateProtocol (&gWatariUsbDiskGuardProtocolGuid, NULL, (VOID **)&Guard)) || (Guard == NULL)) {
+    return WbsUsbNoGuard;
+  }
+
+  Status = Guard->Decide (Guard);
+  if (Status != EFI_SUCCESS) {
+    return WbsUsbDenied;   // EFI_ACCESS_DENIED (or any other error): the guard printed the refusal line
+  }
+
+  if (EFI_ERROR (gBS->LocateProtocol (&gWatariUsbDiskApprovedProtocolGuid, NULL, (VOID **)&mWbsApproved)) ||
+      (mWbsApproved == NULL) || !mWbsApproved->StillApproved (mWbsApproved))
+  {
+    mWbsApproved = NULL;
+    return WbsUsbDenied;
+  }
+
+  return WbsUsbApproved;
+}
+
+/**
+  TRUE if the path lies on the approved USB disk: the approved unit's device path (without the end node) is a whole-node prefix of it
+  (WbsPrefixMatch), and the approval still holds right now.
+**/
+STATIC
+BOOLEAN
+WbsPathIsApprovedUsb (
+  IN EFI_DEVICE_PATH_PROTOCOL  *Path
+  )
+{
+  if ((mWbsApproved == NULL) || !mWbsApproved->StillApproved (mWbsApproved)) {
+    return FALSE;
+  }
+
+  if (mWbsApproved->Ident.PathLen > WATARI_USB_DISK_PATH_MAX) {
+    return FALSE;
+  }
+
+  return WbsPrefixMatch ((CONST UINT8 *)Path, GetDevicePathSize (Path), mWbsApproved->Ident.Path, mWbsApproved->Ident.PathLen) != 0;
+}
+
+/**
+  May a boot option on this path be started under the chosen source?
+**/
+STATIC
+BOOLEAN
+WbsAllows (
+  IN EFI_DEVICE_PATH_PROTOCOL  *Path
+  )
+{
+  return WbsPathAllowed (mWbsSource, WbsPathIsRamDisk (Path), WbsPathIsApprovedUsb (Path)) != 0;
+}
+
+/**
+  Print a message on the console and on the debug port, and halt: nothing else is tried.
+**/
+STATIC
+VOID
+WbsHalt (
+  IN WBS_MSG  Msg
+  )
+{
+  AsciiPrint ("%a\n", WbsMessage (Msg));
+  DEBUG ((DEBUG_ERROR, "%a: %a\n", __func__, WbsMessage (Msg)));
+  CpuDeadLoop ();
+}
+
+/**
+  The policy: decide once, after ConnectAll. A decision of "nothing" halts here.
+**/
+STATIC
+VOID
+WbsChooseSource (
+  VOID
+  )
+{
+  BOOLEAN        Ram;
+  WBS_USB_STATE  Usb;
+  WBS_DECISION   D;
+
+  Ram = WbsRamDiskPresent ();
+  Usb = WbsAskGuard ();   // every boot, RAM disk or not (G5-ARCHITECTURE 2.7 step 4); a denial only halts when there is no RAM disk
+  D   = WbsDecide (Ram, Usb);
+  AsciiPrint ("%a\n", WbsMessage (D.Msg));
+  DEBUG ((DEBUG_INFO, "%a: %a\n", __func__, WbsMessage (D.Msg)));
+  if (D.Source == WbsSourceNone) {
+    CpuDeadLoop ();
+  }
+
+  mWbsSource = D.Source;
+}
+
+/**
+  Connect the drivers of the chosen source only (U-39): a disk that enumerated while Decide () was waiting for the bus is
+  approved but may not be fully connected. Only handles that WbsAllows () are touched, so no other device is started again
+  and nothing is reported to the disk guard by this call.
+**/
+STATIC
+VOID
+WbsConnectSource (
+  VOID
+  )
+{
+  EFI_STATUS  Status;
+  EFI_HANDLE  *Handles;
+  UINTN       NoHandles;
+  UINTN       Idx;
+
+  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiDevicePathProtocolGuid, NULL, &NoHandles, &Handles);
+  if (EFI_ERROR (Status)) {
+    return;
+  }
+
+  for (Idx = 0; Idx < NoHandles; Idx++) {
+    if (WbsAllows (DevicePathFromHandle (Handles[Idx]))) {
+      gBS->ConnectController (Handles[Idx], NULL, NULL, TRUE);
+    }
+  }
+
+  FreePool (Handles);
+}
+
+#ifdef WATARI_M1_USBWRITE
+/**
+  watari-usb U-38 (--usbboot --usbwrite TEST build only, gate G5a): ask the guard, run the write test on the approved disk, halt.
+  Never returns and never boots anything, a RAM disk included.
+**/
+STATIC
+VOID
+WbsWriteTestAndHalt (
+  VOID
+  )
+{
+  EFI_GUID                        Guid = WATARI_USB_WRITE_TEST_PROTOCOL_GUID;
+  WATARI_USB_WRITE_TEST_PROTOCOL  *Test;
+
+  AsciiPrint ("USBWT: write-test firmware, no operating system is booted\n");
+  if (WbsAskGuard () != WbsUsbApproved) {
+    AsciiPrint ("USBWT: REFUSED (the disk guard did not approve): nothing written\n");
+  } else if (EFI_ERROR (gBS->LocateProtocol (&Guid, NULL, (VOID **)&Test))) {
+    AsciiPrint ("USBWT: REFUSED (no write test driver): nothing written\n");
+  } else {
+    mWbsSource = WbsSourceUsb;
+    WbsConnectSource ();   // a disk that appeared during the settle wait (U-39)
+    Test->Run ();
+  }
+
+  AsciiPrint ("USBWT: done, halting\n");
+  CpuDeadLoop ();
+}
+
+#endif // WATARI_M1_USBWRITE
+
+#endif // WATARI_M1_USBBOOT
+
 /**
   T16a: EfiBootManagerRefreshAllBootOption only creates options for the removable-media default
   file (\EFI\BOOT\BOOTAA64.EFI) [verified: MdeModulePkg/Library/UefiBootManagerLib/BmBoot.c
@@ -333,6 +575,13 @@ BootWindowsBootManagers (
       continue;
     }
 
+#ifdef WATARI_M1_USBBOOT
+    if (!WbsAllows (FilePath)) {
+      FreePool (FilePath);
+      continue;
+    }
+
+#endif
     Known = FALSE;
     for (Opt = 0; Opt < BootOptionCount; Opt++) {
       if ((GetDevicePathSize (BootOptions[Opt].FilePath) == GetDevicePathSize (FilePath)) &&
@@ -398,12 +647,35 @@ PlatformBootManagerAfterConsole (
   )
 {
   Print (L"Watari M1 firmware (WatariM1Pkg) under Watari EL2\n");
+#ifdef WATARI_M1_USBBOOT
+  {
+    //
+    // WatariDartDxe ran before the consoles: print its STOP / registration lines now.
+    //
+    EFI_GUID                         Guid = WATARI_USB_DART_REPORT_PROTOCOL_GUID;
+    WATARI_USB_DART_REPORT_PROTOCOL  *DartReport;
+
+    if (!EFI_ERROR (gBS->LocateProtocol (&Guid, NULL, (VOID **)&DartReport))) {
+      DartReport->Report ();
+    }
+  }
+#endif
 
   //
   // The Shell is listed in the boot menu but inactive: nothing starts it unasked, and no key
   // is ever waited for.
   //
   RegisterFvBootOption (&gUefiShellFileGuid, L"UEFI Shell", 0);
+#ifdef WATARI_M1_USBBOOT
+  //
+  // U-39: the boot-source policy must run BEFORE BdsDxe processes any load option. BdsDxe starts \EFI\BOOT\BOOTAA64.EFI
+  // from any file system (PlatformRecovery####, and the same default path when recovery is off) before it calls
+  // PlatformBootManagerUnableToBoot(), which would bypass the disk guard and the RAM-disk priority [verified: bench B U-39;
+  // MdeModulePkg/Universal/BdsDxe/BdsEntry.c]. This call never returns: it boots the chosen source or halts.
+  //
+  PlatformBootManagerUnableToBoot ();
+  CpuDeadLoop ();
+#endif
 }
 
 VOID
@@ -430,6 +702,27 @@ PlatformBootManagerUnableToBoot (
   UINTN                         Index;
 
   EfiBootManagerConnectAll ();
+#ifdef WATARI_M1_USB_G3
+  {
+    //
+    // watari-usb gate G3 test build only: read the stick here, at TPL_APPLICATION, where the USB hub timers run.
+    //
+    EFI_GUID                Guid = WATARI_USB_G3_PROTOCOL_GUID;
+    WATARI_USB_G3_PROTOCOL  *UsbG3;
+
+    if (!EFI_ERROR (gBS->LocateProtocol (&Guid, NULL, (VOID **)&UsbG3))) {
+      UsbG3->Run ();
+    }
+  }
+
+#endif
+#ifdef WATARI_M1_USBWRITE
+  WbsWriteTestAndHalt ();   // U-38: never returns, no boot option is ever built or started
+#endif
+#ifdef WATARI_M1_USBBOOT
+  WbsChooseSource ();    // halts when there is nothing to boot from; waits for the USB bus to settle
+  WbsConnectSource ();   // the boot options below must include a disk that appeared during that wait (U-39)
+#endif
   EfiBootManagerRefreshAllBootOption ();
 
   //
@@ -443,6 +736,12 @@ PlatformBootManagerUnableToBoot (
       continue;
     }
 
+#ifdef WATARI_M1_USBBOOT
+    if (!WbsAllows (BootOptions[Index].FilePath)) {
+      continue;   // an option of the other source (or of no approved source) is never started
+    }
+
+#endif
     DEBUG ((DEBUG_INFO, "%a: trying boot option %u (%s)\n", __func__, (UINT32)BootOptions[Index].OptionNumber, BootOptions[Index].Description));
     EfiBootManagerBoot (&BootOptions[Index]);
   }
@@ -453,6 +752,13 @@ PlatformBootManagerUnableToBoot (
   BootWindowsBootManagers (BootOptions, BootOptionCount);
 
   EfiBootManagerFreeLoadOptions (BootOptions, BootOptionCount);
+
+#ifdef WATARI_M1_USBBOOT
+  //
+  // Every option of the chosen source returned: no fallback to the other source, no Shell, no self-test, no menu.
+  //
+  WbsHalt ((mWbsSource == WbsSourceRamDisk) ? WbsMsgBootFailedRamDisk : WbsMsgBootFailedUsb);
+#endif
 
   if (FixedPcdGetBool (PcdUefiShellDefaultBootEnable)) {
     //

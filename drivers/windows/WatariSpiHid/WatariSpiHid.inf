@@ -1,0 +1,64 @@
+; SPDX-License-Identifier: MIT
+; WatariSpiHid: KMDF HID source driver on VHF for the internal keyboard (watari-spi-kbd, K-13).
+; Bound to our own ACPI _HID (WBHI0001 is a development placeholder, Q-6: the final ID is Marco's decision).
+; vhf is a lower filter of this device. BUILD NOT VERIFIED: the INF follows the public INF documentation, never run through InfVerif.
+[Version]
+Signature="$WINDOWS NT$"
+Class=System
+ClassGuid={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%ProviderName%
+CatalogFile=WatariSpiHid.cat
+DriverVer=
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+WatariSpiHid.sys = 1,,
+
+[Manufacturer]
+%ManufacturerName%=Standard,NTarm64.10.0...16299
+
+[Standard.NTarm64.10.0...16299]
+%DeviceDesc%=WatariSpiHid_Device, ACPI\WBHI0001
+
+[WatariSpiHid_Device.NT]
+CopyFiles=Drivers_Dir
+
+[Drivers_Dir]
+WatariSpiHid.sys
+
+[WatariSpiHid_Device.NT.HW]
+AddReg=WatariSpiHid_Filter_AddReg
+
+[WatariSpiHid_Filter_AddReg]
+; REG_MULTI_SZ append (0x00010008): vhf sits below this driver in the device stack
+HKR,,"LowerFilters",0x00010008,"vhf"
+
+[WatariSpiHid_Device.NT.Services]
+AddService=WatariSpiHid,%SPSVCINST_ASSOCSERVICE%,WatariSpiHid_Service
+
+[WatariSpiHid_Service]
+DisplayName    = %ServiceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %13%\WatariSpiHid.sys
+
+[WatariSpiHid_Device.NT.Wdf]
+KmdfService = WatariSpiHid, WatariSpiHid_wdfsect
+
+[WatariSpiHid_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+ProviderName = "Watari Boot"
+ManufacturerName = "Watari Boot"
+DiskName = "Watari SPI HID Installation Disk"
+DeviceDesc = "Watari SPI HID keyboard (Apple SPI)"
+ServiceDesc = "Watari SPI HID keyboard service"

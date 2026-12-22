@@ -8,6 +8,7 @@ import importlib.util
 import io
 import os
 import re
+import struct
 import sys
 import tempfile
 
@@ -576,10 +577,68 @@ for cand in (os.environ.get("MONDAY_TEST_BUNDLE"),):
     if cand and os.path.isdir(cand):
         code, txt = mon(cand, out, "preflight", "--quick", "--no-record")
         check(code == 0 and "PREFLIGHT PASS" in txt, "preflight on %s passes" % cand)
+kb = tempfile.mkdtemp()
+open(os.path.join(kb, "WATARI_M1_EFI.fd.build.txt"), "w").write("model=j293\nbench=0\nramdisk_standin=0\nspikbd=1\n")
+code, txt = mon(kb, out, "preflight", "--quick", "--no-record")
+check("keyboard test bundle files: missing: ehw3.py, ehw4.py, usb_power.py, spi_power.py" in txt, "preflight on a --spikbd manifest asks for ehw3/ehw4/usb_power/spi_power")
+for n in ("ehw3.py", "ehw4.py", "usb_power.py", "spi_power.py"):
+    open(os.path.join(kb, n), "w").write("x")
+code, txt = mon(kb, out, "preflight", "--quick", "--no-record")
+check("PASS keyboard test bundle files" in txt, "preflight on a --spikbd bundle with the four files passes that item")
+print("== host architecture of the shipped binaries ==")
+
+
+def macho(arch, minos, lc=0x32):
+    """A header-only 64-bit Mach-O: one LC_BUILD_VERSION (0x32) or LC_VERSION_MIN_MACOSX (0x24) command."""
+    v = (minos[0] << 16) | (minos[1] << 8)
+    cmd = struct.pack("<IIII", lc, 16, 1, v) if lc == 0x32 else struct.pack("<IIII", lc, 16, v, v)
+    return struct.pack("<8I", 0xFEEDFACF, {"x86_64": 0x01000007, "arm64": 0x0100000C}[arch], 0, 2, 1, len(cmd), 0, 0) + cmd
+
+
+def universal(*thin):
+    head, body, off = struct.pack(">II", 0xCAFEBABE, len(thin)), b"", 4096
+    for t in thin:
+        cpu = struct.unpack_from("<I", t, 4)[0]
+        head += struct.pack(">5I", cpu, 0, off, len(t), 12)
+        body += t.ljust(4096, b"\0")
+        off += 4096
+    return head.ljust(4096, b"\0") + body
+
+
+def toolbundle(data):
+    d = tempfile.mkdtemp()
+    for t in ("gfdt_dump", "fdt_m1_dump"):
+        open(os.path.join(d, t), "wb").write(data)
+    return d
+
+
+fat = toolbundle(universal(macho("x86_64", (10, 13), 0x24), macho("arm64", (11, 0))))
+for arch in ("x86_64", "arm64"):
+    ok, det = mo.check_host_tools(fat, arch, "15.1")
+    check(ok and det.startswith(arch + ", macOS 15.1") and "gfdt_dump [arm64 x86_64]" in det, "universal tools pass on %s: %s" % (arch, det))
+arm_only = toolbundle(macho("arm64", (11, 0)))
+ok, det = mo.check_host_tools(arm_only, "x86_64", "15.1")
+check(not ok and "gfdt_dump has no x86_64 slice (has arm64)" in det and "fdt_m1_dump has no x86_64" in det, "arm64-only tools FAIL on an Intel host: %s" % det)
+ok, det = mo.check_host_tools(toolbundle(universal(macho("x86_64", (26, 0)), macho("arm64", (26, 0)))), "x86_64", "15.1")
+check(not ok and "needs macOS 26.0" in det, "a too-new minimum macOS FAILs: %s" % det)
+ok, det = mo.check_host_tools(toolbundle(b"#!/bin/sh\n"), "x86_64", "15.1")
+check(not ok and "not a Mach-O binary" in det, "a script in place of a tool FAILs")
+real = mo.platform.machine
+mo.platform.machine = lambda: "x86_64"
+try:
+    code, txt = mon(arm_only, out, "preflight", "--quick", "--no-record")
+finally:
+    mo.platform.machine = real
+check(code == 1 and "FAIL host architecture: x86_64" in txt and "no x86_64 slice" in txt, "preflight prints the host architecture and fails on it")
+
 bld = open(os.path.join(HERE, "build-m1-payload.sh")).read()
+check("-arch arm64 -arch x86_64" in bld and bld.count('check_universal "$OUT/') == 2, "build-m1-payload.sh builds both host tools universal and checks them")
 check('cp "$HERE/monday.py" "$OUT/"' in bld, "build-m1-payload.sh copies monday.py into the bundle (so it is in SHA256SUMS)")
 check('monday.py' in open(os.path.join(HERE, "README-m1-payload.md")).read(), "README-m1-payload.md lists monday.py")
 check('cp "$HERE/idregs.py" "$OUT/"' in bld and "idregs.py" in open(os.path.join(HERE, "README-m1-payload.md")).read(), "the bundle build copies idregs.py and the README lists it")
+check('cp "$HERE/ehw4.py" "$OUT/"' in bld and "ehw4.py" in open(os.path.join(HERE, "README-m1-payload.md")).read(), "the bundle build copies ehw4.py (keyboard G1) and the README lists it")
+check("ehw4.py" in open(os.path.join(HERE, "build-m1-payload.sh")).read().split("set -euo pipefail")[0], "the bundle script header lists ehw4.py")
+check('cp "$HERE/spi_power.py" "$OUT/"' in bld and 'cp "$HERE/usb_power.py" "$OUT/"' in bld, "the bundle build copies spi_power.py and usb_power.py (--spi needs them)")
 check('cp "$HERE/hacr_probe.py" "$OUT/"' in bld and "hacr_probe.py" in open(os.path.join(HERE, "README-m1-payload.md")).read(), "the bundle build copies hacr_probe.py and the README lists it")
 
 print("== the module itself ==")

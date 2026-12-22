@@ -19,6 +19,15 @@
   ## watari-usb U-1 (docs/design/watari-usb/DESIGN-IN-THE-SMALL.md 3.1): node parser, MMIO ops, panel strings.
   WatariUsbPlatformLib|Include/Library/WatariUsbPlatformLib.h
 
+  ## watari-usb U-32 (G5-ARCHITECTURE 4.1): the pure disk classifier (verdicts, tag, GPT checks); reads through a callback, cannot write.
+  ## watari-usb G5-FR-7: DART bypass + DWC3 host init + xHCI registration, shared by WatariUsbRoReadDxe (G3) and WatariDartDxe (--usbboot).
+  WatariUsbDmaBringupLib|Include/Library/WatariUsbDmaBringupLib.h
+
+  WatariDiskClassifyLib|Include/Library/WatariDiskClassifyLib.h
+
+  ## watari-spi-kbd K-7 (docs/design/watari-spi-kbd/ARCHITECTURE.md 3): node parser, MMIO ops, window mapper.
+  WatariSpiKbdPlatformLib|Include/Library/WatariSpiKbdPlatformLib.h
+
 [Guids]
   gWatariM1TokenSpaceGuid = { 0xc61e90b3, 0x5d27, 0x4a08, { 0x9b, 0x4e, 0x71, 0xa3, 0x0f, 0xd8, 0x26, 0xc5 } }
 
@@ -32,6 +41,16 @@
   ## FILE_GUID of Application/WatariM1SelfTest/WatariM1SelfTest.inf: WatariM1BootManagerLib starts the
   #  self-test from the firmware volume under this name.
   gWatariM1SelfTestFileGuid = { 0x7c4e1a96, 0xd035, 0x4b8f, { 0x82, 0xa1, 0x5e, 0x6f, 0x09, 0xb3, 0xd4, 0xc2 } }
+
+[Protocols]
+  ## watari-usb U-32b: service of WatariUsbDiskGuardDxe for WatariUsbMassStorageDxe (G5-ARCHITECTURE 4.1).
+  gWatariUsbDiskGuardProtocolGuid = { 0x3a5f1c82, 0xd7e4, 0x4b19, { 0x8c, 0x06, 0xe9, 0x41, 0x72, 0xb5, 0x0d, 0x38 } }
+
+  ## watari-usb U-38: the write test of a --usbboot --usbwrite TEST build (gate G5a).
+  gWatariUsbWriteTestProtocolGuid   = { 0x7b1d3e90, 0x52c4, 0x4a8f, { 0xa1, 0x6b, 0x0c, 0x9e, 0x27, 0xf4, 0x83, 0x15 } }
+
+  ## watari-usb U-32b: installed only after the final decision approved exactly one disk (SSDT, boot manager and write test consume it).
+  gWatariUsbDiskApprovedProtocolGuid = { 0xb64e0d97, 0x1a3c, 0x45f8, { 0x92, 0x7d, 0x06, 0xc3, 0xa8, 0x5e, 0x1f, 0x24 } }
 
 [PcdsFixedAtBuild]
   ## BENCH ONLY (-D WATARI_M1_BENCH_PL011=TRUE): physical address of the PL011 that the QEMU bench

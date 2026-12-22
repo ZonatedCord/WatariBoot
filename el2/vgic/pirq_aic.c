@@ -232,7 +232,7 @@ struct aic_drain_result pirq_aic_drain(struct pirq_aic *a, struct pirq *p, unsig
 			return r;
 		if (ev.kind == AIC_EV_IRQ) {
 			r.irqs++;
-			id = pirq_arrive(p, vcpu, d->key | ev.num);
+			id = d->arrive ? d->arrive(p, vcpu, d->key | ev.num) : pirq_arrive(p, vcpu, d->key | ev.num);
 			if (id != INTR_INVALID && !p->ops->auto_masks && pirq_is_edge(p, id))
 				a->ops.unmask(a->ops.ctx, ev.num);
 		} else {

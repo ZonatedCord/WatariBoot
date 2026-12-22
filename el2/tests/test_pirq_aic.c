@@ -398,7 +398,7 @@ static void t_guard_storm(void)
 	CHECK_EQ(n_log, 1);
 	CHECK(!anything_pending(0));
 	CHECK(!guard_round(111));                                  /* silent now */
-	CHECK_EQ(pirq_guard_tick(&G, 110 + 5000), 1);
+	CHECK_EQ(pirq_guard_tick(&G, &P, 0, 110 + 5000), 1);
 	CHECK(!fa_bit(FA.mask, ANS_PHYS));                         /* back after the cool-down */
 	CHECK(guard_round(110 + 5001));
 }
@@ -648,7 +648,7 @@ static void note_cb(void *ctx, const struct aic_event *ev, uint32_t vintid)
 
 static void t_drain_several_sources(void)
 {
-	struct pirq_aic_drain d = { 0, 0, note_cb, NULL };
+	struct pirq_aic_drain d = { 0, 0, note_cb, NULL, NULL };
 	struct aic_drain_result r;
 
 	setup_aic(true, false);
@@ -685,7 +685,7 @@ static void t_drain_several_sources(void)
 
 static void t_drain_spurious_zero_first(void)
 {
-	struct pirq_aic_drain d = { 0, 0, note_cb, NULL };
+	struct pirq_aic_drain d = { 0, 0, note_cb, NULL, NULL };
 	struct aic_drain_result r;
 
 	setup_aic(false, false);
@@ -700,7 +700,7 @@ static void t_drain_spurious_zero_first(void)
 
 static void t_drain_bad_and_ipi_events(void)
 {
-	struct pirq_aic_drain d = { 0, 0, note_cb, NULL };
+	struct pirq_aic_drain d = { 0, 0, note_cb, NULL, NULL };
 	struct aic_drain_result r;
 
 	setup_aic(false, false);
@@ -730,7 +730,7 @@ static void t_drain_bad_and_ipi_events(void)
 
 static void t_drain_denied_source(void)
 {
-	struct pirq_aic_drain d = { 0, 0, note_cb, NULL };
+	struct pirq_aic_drain d = { 0, 0, note_cb, NULL, NULL };
 	struct aic_drain_result r;
 
 	setup_aic(false, false);
@@ -748,7 +748,7 @@ static void t_drain_denied_source(void)
 
 static void t_drain_budget(void)
 {
-	struct pirq_aic_drain d = { 0, 2, note_cb, NULL };
+	struct pirq_aic_drain d = { 0, 2, note_cb, NULL, NULL };
 	struct aic_drain_result r;
 
 	setup_aic(false, false);
@@ -770,7 +770,7 @@ static void t_drain_budget(void)
 /* A source that cannot be quieted keeps the line asserted: the loop is bounded and the next IRQ drains again. */
 static void t_drain_stuck_source_bounded(void)
 {
-	struct pirq_aic_drain d = { 0, 0, NULL, NULL };           /* default budget */
+	struct pirq_aic_drain d = { 0, 0, NULL, NULL, NULL };           /* default budget */
 	struct aic_drain_result r;
 
 	setup_aic(true, false);
@@ -788,7 +788,7 @@ static void t_drain_stuck_source_bounded(void)
 /* The hybrid machine's backend does not report auto_masks: the drain unmasks an edge source itself (key AIC_KEY). */
 static void t_drain_without_auto_masks(void)
 {
-	struct pirq_aic_drain d = { 0, 0, NULL, NULL };
+	struct pirq_aic_drain d = { 0, 0, NULL, NULL, NULL };
 	struct pirq_ops o;
 	struct aic_drain_result r;
 

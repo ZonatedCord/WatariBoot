@@ -1,0 +1,47 @@
+## @file
+#  Watari Boot, watari-usb U-32b: the final decision of the USB disk guard (G5-ARCHITECTURE 4.1): exactly one USB device, a mass-storage
+#  device with one unit, approved by the classifier; zero, two, a hub, or a late device: refused, latched. Produces the guard service for
+#  WatariUsbMassStorageDxe and, only on approval, gWatariUsbDiskApprovedProtocolGuid. NOT part of any build flavour yet (U-33 adds it
+#  to the --usbboot flavour); not syntax-checked against a real EDK2 build tonight, see docs/design/watari-usb/DESIGN-STATUS.md.
+#
+#  Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WatariUsbDiskGuardDxe
+  FILE_GUID                      = 6c2f9a47-e0b3-4d81-95a6-37d1b8e4f052
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = WatariUsbDiskGuardEntry
+
+[Sources]
+  WatariUsbDiskGuardDxe.c
+  WatariUsbGuardCore.c
+  WatariUsbGuardCore.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  WatariM1Pkg/WatariM1Pkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+  WatariDiskClassifyLib
+
+[Protocols]
+  gEfiUsbIoProtocolGuid                         ## CONSUMES
+  gEfiDevicePathProtocolGuid                    ## CONSUMES
+  gWatariUsbDiskGuardProtocolGuid               ## PRODUCES
+  gWatariUsbDiskApprovedProtocolGuid            ## SOMETIMES_PRODUCES
+
+[Depex]
+  TRUE

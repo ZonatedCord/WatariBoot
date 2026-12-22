@@ -275,6 +275,11 @@ Run `t16k-2` (bench, RAM at 0x8_0000_0000, EDK2 at 0x874000000 like the loader's
 Context: `re/m3b-winram-day4.md` (W2 and W1c). The 713 MiB image arrives intact (crc32 `0xe3eb84c7`), the layer carves the RAM disk, `WatariM1RamDiskDxe` registers it and BDS starts `\EFI\BOOT\BOOTAA64.EFI` from `VirtualDisk(0x812000000,…)`. About 0.1 s later EDK2's default exception handler prints a dump and stops on `ASSERT [ARMCPUDXE] CPUEXCEPTIONHANDLERLIB.C(438): ((BOOLEAN)(0==1))`. From video frames: `ESR 0X02000000`, `FAR 0X0000000000000000`, `SYNCHRONOUS EXCEPTION AT 0X00000009?BED00?4…` (partly unreadable), backtrace PCs inside DxeCore. Same stop with `trap-notc` + eight cores (W2) and with `trap` + one core (W1c); `LAST ERROR: NONE`, no `CPU_ON`. **[verified: photos/video]**. ESR EC 0x00 is "unknown reason" **[verified: Arm ARM ESR_ELx]**; that an instruction is UNDEFINED at EL1 on the M1 but implemented by QEMU (the bench reaches Setup) is a **[hypothesis]**.
 - **Not done on the day:** no analysis of the Microsoft binary (F-01), no retry with fallbacks (not a core-count symptom, day-4 table 6.3).
 - **Next:** reproduce on the bench with the M1's CPU feature set; make the full exception dump readable on hardware (it scrolls through the one-line ticker in ~0.4 s, and the post-mortem ring does not survive a power-off, see PM0 in `re/m3a-day3-edk2.md`): e.g. keep EDK2's exception text on screen or in the band.
+- **Bench attempt 2026-12-22 (B-5): NOT reproduced** (`el2/boot/run-f39.sh`, M1-shaped bench, TCG, `-cpu max,pmu=off`, bgr8 `j293` firmwares built with `PcdWatariEl1SysregEmulation` FALSE = `b5noemu` and TRUE = `b5emu`; logs `$WATARI_DATA/logs/winram/f39-*-b5*`):
+  - `pmu=off` does **not** make the PMUv3 registers UNDEFINED in this QEMU: with `wel2.catch=pmu` the layer still traps them (`PMCCNTR_EL0` at `0xfdec3dd4` first, then `PMCR_EL0`, ...), and with the traps answered the Windows kernel starts (`PMUSERENR_EL0` at `0xfffff8035229de3c`). **[verified: serial log of run `f39-noemu-b5b`]**
+  - With `wel2.catch=actlr` (no PMU trap) both firmwares stop the same way: no EC 0x00 synchronous exception, no `GUEST EXC`, no `EL1EMU` line. bootmgr executes `BRK #0xF004` (ESR `0xf200f004`, ELR `0xfdf18e78`, image base `0xfde85000`), takes it on its own vectors and stays at PC `0xfdec2a0c`. **[verified: `int.log` (`-d int`) of `f39-noemu-b5d` and `f39-emu-b5d`; `pc.log` of `f39-noemu-b5c`]** (`int.log` does hold lines `with ESR 0x0/...`: they all belong to IRQ entries, where QEMU prints a stale syndrome)
+  - Meaning of the immediate 0xF004 (Windows ARM64 integer divide-by-zero), caused by a PMU counter that does not count: **[hypothesis]**. Not checked (F-01). It is not the M1's symptom.
+  - **Still open:** the `GUEST EXCEPTION` row (ESR, ELR, FAR) has not been seen on any bench screen, because no run reached EDK2's handler; host tests only. In the `b5c` screenshot the catch area shows `GUEST EXCEPTION: NONE`, readable only at full size (small font) **[verified: `f39-noemu-b5c/shot-0007.png`]**. Next: a deliberate `UDF` in a test build, or a QEMU CPU model that leaves the PMU registers unimplemented.
 
 ## F-40 · M3a Monday: three false FAILs of `monday.py`'s automatic checks (2026-11-16; renumber at merge if the number is taken)
 All three were checked by hand on the day; the bundle (covered by `SHA256SUMS`) was not changed.
@@ -320,3 +325,43 @@ Context: `docs/sessions/2026-12-11-ciani-01.md`, rung G1. Two defects [verified:
 In band mode the `USB:` lines appear only on the one-line ticker, each for about one video frame. During the 20 s hold the panel shows just `USB: PROBE DONE, HOLDING 20 S` and the area below is black [verified: photos, video]. The verdict was read from a single 60 fps frame, after a second jump.
 - **Fixed 2026-12-11** (`docs/sessions/2026-12-11-marco-01.md`): cause [verified: `el2/vgic/fb.c` `ticker_putc`] the band-mode ticker is one row that every console line wipes. `WatariUsbProbeDxe` now paints its result block (all `USB:` lines and a countdown footer) into the bottom rows of the guest GOP framebuffer and repaints it ten times a second for the whole 20 s hold. Host test `tests/test_block.c`. Not yet seen on the real panel.
 - **Lesson:** a key line must stay on screen during the hold that exists to photograph it.
+
+## F-47 · Day-6 bundles could not run on the hardware-day host, and `day6-j293` had no RAM-disk image (2026-12-21; renumber at merge if the number is taken)
+Context: preparing the day of 2026-12-22, when the host is an Intel MacBook Air.
+- `gfdt_dump` and `fdt_m1_dump` in every bundle built before 2026-12-21 are arm64-only with minimum macOS 26.0 [verified: H-1, `ralph/PROGRESS-kbd.md` log]; an Intel host cannot start them.
+- `$WATARI_DATA/day6-j293/bundle` has no `winram/` folder, although `m3a-day6.md` said "with `winram/`"; the soak loads `winram/winram.img` [verified: `find`, 2026-12-21].
+- **Fixed 2026-12-21:** new `day6b-*` bundles (universal tools, `--winram default` for `day6b-j293`); the old folders are marked do-not-use in the procedures and kept. Not tried on a real Intel Mac [hypothesis].
+- **Lesson:** check a bundle against the procedure's own commands (dry run from the bundle folder), not only its checksums.
+
+
+## F-48 · Bench G3: the first runs enumerated no stick (2026-12-21; renumber at merge if the number is taken)
+Two causes, both in our test setup and driver, neither in EDK2.
+- The driver read at the first ReadyToBoot signal. BDS signals one while it processes `PlatformRecovery####`, before `ConnectAll`, so `XhciDxe` had not bound (`usbcmd_writes=0`) [verified: serial log and `BmLoadOption.c`]. Fixed (later the same day) by not using ReadyToBoot at all: the test build's boot manager calls the read after `ConnectAll`.
+- With `-device usb-storage` and no port, QEMU put a `usb-hub` between the single root port and the stick; the hub's ports are polled by a timer that cannot run at the driver's TPL [verified: `UsbHubInit: hub 1 has 8 ports` in the log]. Fixed: the read runs at TPL_APPLICATION and waits for the hubs (needed: the stick of the G3 day is behind a dock with two hubs). A third bench cause appeared behind hubs: the modelled controller offered one device slot (`HCSPARAMS1` = 0x02000101, "Enable Slot Failed"), so the bench now passes `-global sysbus-xhci.slots=64`.
+- **Lesson:** "registered" is not "bound": check the controller's own counters before reading a "no device" line.
+
+## F-49 · Bench G3 noncoherent: XhciDxe ASSERTs while allocating its memory pool (2026-12-21; renumber at merge if the number is taken)
+With `wel2.usb.dmatype=noncoherent`: `ASSERT [XhciDxe] XhciSched.c: Xhc->MemPool != NULL`. EDK2's NonDiscoverablePciIo allocates common buffers as uncached memory and returns UNSUPPORTED when the RAM's GCD capabilities have neither WC nor UC; this firmware declares its RAM without them [verified: bench; `NonDiscoverablePciDeviceIo.c`].
+- **Fixed:** `WatariUsbRoReadDxe` adds the WC capability to system memory, only in the G3 test build and only for noncoherent. The bench passes with both DMA types.
+- [hypothesis] The same is needed on the M1; the production memory map is unchanged.
+
+## F-50 · Build VM: no guest network, and the autologon is used up (2026-12-21; renumber at merge if the number is taken)
+- No QEMU NIC model gave the Windows 11 ARM64 bench guest a working network without extra drivers: e1000, e1000e, igb, rtl8139, pcnet, i82559er and usb-net each left an empty capture [verified: `$WATARI_DATA/logs/n6-nic/*.pcap`, 24 bytes each]. **Workaround:** no network in the guest. The EWDK ISO (Build Tools + SDK + WDK) is downloaded on the host and attached to the VM as a USB CD, and sources come in on a second ISO (`docs/design/watari-spi-kbd/BUILD-ENV.md`).
+- The overlay of `win11.qcow2` boots to a password prompt: the answer file's `AutoLogon` had `LogonCount` 1, and the first boot used it up [verified: screens `n6-a4.png`, `n6-a7.png`; `tools/autounattend/README.md`]. Typing the account password is left to Marco (one login, or a persistent autologon set by him). Also, `vm.py shot` sends `shift`, which cancels a pending autologon: during boot, take screenshots with `vm.py SOCK mon 'screendump FILE -f png'`.
+
+## F-51 · usbboot firmware: BDS started a USB disk before the disk guard decided (2026-12-22; renumber at merge if the number is taken)
+First boot ever of the `--usbboot` test firmware (QEMU, bench B, task U-39; issue 116). BdsDxe's default `PlatformRecovery####` option starts `\EFI\BOOT\BOOTAA64.EFI` from any file system before it calls `PlatformBootManagerUnableToBoot()`, where the boot-source policy lived. The guard never decided, the SSDT was not installed, and the USB disk won over a RAM disk [verified: `$WATARI_DATA/run-g5-u39/g5-boot-20261222T003913Z`, `g5-ramdisk-20261222T004008Z`].
+- **Fixed** (7de1817): the usbboot flavour runs the policy at the end of `PlatformBootManagerAfterConsole()`, before any load option is processed; it never returns to BdsDxe.
+- Only this test flavour is concerned; it never ran on hardware.
+- **Lesson:** the host tests of the policy were all green; they could not see that BDS never asked it. A boot policy needs a boot test.
+
+## F-52 · Applied Windows image does not boot from a UAS disk (2026-12-22; renumber at merge if the number is taken)
+- **Tried:** U-30, the applied image (no tweak) with the disk on QEMU `usb-uas` when Windows takes the xHCI.
+- **What happened:** `INACCESSIBLE_BOOT_DEVICE (0x7B)` at every boot [verified: `$WATARI_DATA/run-u30/A3-uas-20261222T031722Z`]. The same swap with `usb-storage` boots on [verified: `A3-control-swap-storage-20261222T032236Z`].
+- **Control (05:57):** a second, empty disk on `usb-uas` beside a `usb-storage` boot disk also got no `usb_uas_command` in two full Windows sessions [verified: `A5-uasdata-20261222T035859Z/trace.log`]. The bench therefore cannot tell a missing boot-start driver from Windows not driving this device model at all; the trace point itself has never been seen to fire.
+- **Why:** unknown. [hypothesis] Windows does not bind QEMU's `usb-uas`; [hypothesis] `uaspstor` is not boot-start in an image applied with DISM. Next check: Device Manager in the guest with the data disk attached.
+- **For now:** BOT-only target disk. The tweak needs an offline registry edit (question Q5-8).
+
+## F-53 · WinPE of ISO 26300 has no findstr; applying over usb-storage is far too slow on the data disk (2026-12-22; renumber at merge if the number is taken)
+- `findstr` is not in this Windows PE: checks written with it silently matched nothing; use `for /f` and `!VAR:text=!`. The `list disk` status column is localised and can be two words ("In linea"). No `\\.\COM1` in PE [verified: screens of the `build-*` runs].
+- `dism /Apply-Image` to a `usb-storage` disk on the external USB hard disk reached 8 % in 3.5 minutes; NVMe with `cache=unsafe` took about 17 minutes in total.

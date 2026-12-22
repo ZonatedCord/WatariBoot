@@ -1,0 +1,62 @@
+## @file
+#  Watari Boot, watari-usb gate G3: the read-only USB stick test driver (WatariUsbRoReadDxe.c).
+#  TEST BUILD ONLY: part of the firmware only with `-D WATARI_M1_USB=TRUE` (tools/build-edk2-m1.sh --usbg3), together with EDK2's
+#  NonDiscoverablePciDeviceDxe, XhciDxe and UsbBusDxe. No UsbMassStorageDxe, no Block I/O, no SCSI write opcode anywhere.
+#  It acts only when the layer's node says `watari,mode` = "dma" (a G3 layer test build with wel2.usb.gate=G3).
+#
+#  Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WatariUsbRoReadDxe
+  FILE_GUID                      = 2b9e61c4-0d7a-4f35-9a86-7c1f3e5b8d20
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = WatariUsbRoReadEntry
+
+[Sources]
+  WatariUsbRoReadDxe.c
+  WatariDartCore.h
+  WatariUsbBotCore.c
+  WatariUsbBotCore.h
+  WatariXhciRingCore.c
+  WatariXhciRingCore.h
+  ../WatariDwc3HostDxe/WatariDwc3HostCore.h
+  ../WatariUsbProbeDxe/WatariUsbProbeBlock.c
+  ../WatariUsbProbeDxe/WatariUsbProbeBlock.h
+  ../WatariUsbProbeDxe/WatariUsbProbeCore.h
+  ../WatariUsbProbeDxe/WatariUsbProbeFont.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  WatariM1Pkg/WatariM1Pkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  CacheMaintenanceLib
+  DebugLib
+  DxeServicesTableLib
+  IoLib
+  MemoryAllocationLib
+  NonDiscoverableDeviceRegistrationLib
+  PrintLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+  UefiUsbLib
+  WatariUsbPlatformLib
+  WatariUsbDmaBringupLib
+
+[Protocols]
+  gEfiGraphicsOutputProtocolGuid                ## CONSUMES
+  gEfiUsbIoProtocolGuid                         ## CONSUMES
+  gEdkiiNonDiscoverableDeviceProtocolGuid       ## CONSUMES
+  gFdtClientProtocolGuid                        ## CONSUMES
+
+[Depex]
+  gFdtClientProtocolGuid

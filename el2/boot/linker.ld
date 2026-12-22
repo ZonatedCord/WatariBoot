@@ -48,5 +48,10 @@ SECTIONS
     __image_size = ABSOLUTE(__layer_end - __image_start);
     ASSERT(__el1_stack_top - __el2_stacks == 9 * 0x4000, "stack area must be WEL2_NSTACKS * WEL2_STACK_SIZE (include/wel2_coreidx.h) + the EL1 slot")
     ASSERT(__layer_end <= 0x180000, "Watari EL2 image and stacks must fit the 2 MB QEMU carve-out when loaded at its 0x80000 text_offset (the run-time fit is checked in stage1.c)")
+    /* N-0 (#106): fail the build while there is still room to react, not when the limit is hit. 0x180000 = 2 MB carve-out
+     * (WEL2_CARVE_SIZE_QEMU, boot.h) - 0x80000 text_offset; EDK2 sits right behind the carve-out (boot.h EDK2_ENTRY), so
+     * raising it moves the EDK2 load address too. 16 KB of headroom also keeps run-moved.sh (text_offset 0x84000) inside
+     * the carve-out. [verified: el2/boot/boot.h, el2/boot/run-moved.sh] */
+    ASSERT(__layer_end + 0x4000 <= 0x180000, "Watari EL2: less than 16 KB of headroom below the 0x180000 image limit: shrink .bss (llvm-nm --size-sort build/wel2.elf), see el2/boot/linker.ld")
     /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) *(.dynamic) *(.dynsym) *(.dynstr) *(.hash) *(.gnu.hash) *(.interp) }
 }

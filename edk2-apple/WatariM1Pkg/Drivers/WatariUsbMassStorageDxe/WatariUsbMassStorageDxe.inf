@@ -1,0 +1,62 @@
+## @file
+#  Watari Boot, watari-usb U-32b: guarded project copy of MdeModulePkg/Bus/Usb/UsbMassStorageDxe (edk2-stable202608), BSD-2-Clause-Patent,
+#  upstream headers kept. Differences: a unit is classified with raw reads (WatariDiskClassifyLib) BEFORE Block I/O is installed and gets
+#  no Block I/O unless approved; WriteBlocks goes through WatariUsbGuardCore and returns EFI_WRITE_PROTECTED until WatariUsbDiskGuardDxe
+#  approved exactly this disk. The stock UsbMassStorageDxe must not be in the same build (build check in U-33).
+#  NOT in any build flavour yet (U-33); written against the EDK2 headers but not built in this task.
+#
+# Copyright (c) 2006 - 2018, Intel Corporation. All rights reserved.<BR>
+# Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WatariUsbMassStorageDxe
+  FILE_GUID                      = d3a85e61-7b94-4f20-8c1d-2e60a9f4b7c3
+  MODULE_TYPE                    = UEFI_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = USBMassStorageEntryPoint
+
+[Sources]
+  UsbMassBoot.h
+  UsbMassImpl.h
+  UsbMassBot.h
+  UsbMassBot.c
+  ComponentName.c
+  UsbMassImpl.c
+  UsbMassBoot.c
+  UsbMassCbi.h
+  UsbMass.h
+  UsbMassCbi.c
+  UsbMassDiskInfo.h
+  UsbMassDiskInfo.c
+  UsbMassGuard.c
+  ../WatariUsbDiskGuardDxe/WatariUsbGuardCore.c
+  ../WatariUsbDiskGuardDxe/WatariUsbGuardCore.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  WatariM1Pkg/WatariM1Pkg.dec
+
+[LibraryClasses]
+  BaseLib
+  MemoryAllocationLib
+  UefiLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  WatariDiskClassifyLib
+
+[Protocols]
+  gEfiUsbIoProtocolGuid                         ## TO_START
+  gEfiDevicePathProtocolGuid                    ## TO_START
+  gEfiBlockIoProtocolGuid                       ## BY_START
+  gEfiDiskInfoProtocolGuid                      ## BY_START
+  gWatariUsbDiskGuardProtocolGuid               ## CONSUMES
+
+[Depex]
+  gWatariUsbDiskGuardProtocolGuid

@@ -48,6 +48,7 @@ run "run-pmlog (T16j: wel2.pmlog= ring contents, guest FDT node, reset survival,
 run "run-fb (E9: wel2.fb=band|guest, fake panel in both formats, G12, pmemsave pixels)" ./run-fb.sh
 [ "${SKIP_M14:-0}" = 1 ] || run "run-m1-8 (-m 6G, EDK2 image above 4 GB, RISKS R-E4)" HIGH=1 ./run-m1-8.sh
 [ "${SKIP_M14:-0}" = 1 ] || run "run-m1-9 (full matrix: band/guest x both formats, unknown format, no framebuffer node)" ./run-m1-9.sh
+run "run-storm (P-6: a storming SPI trips the pirq-guard, re-arms after the cool-down; guard=off control)" ./run-storm.sh
 run "run-g5b-negative (TC bit disagrees with the mode)" ./run-g5b-negative.sh
 rm -f /tmp/wel2-run-all.$$
 exit $fail

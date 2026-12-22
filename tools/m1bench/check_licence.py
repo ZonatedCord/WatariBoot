@@ -57,7 +57,7 @@ def strip_comments(text):
 def walk(root, sub):
     base = os.path.join(root, sub)
     for d, dirs, files in os.walk(base):
-        dirs[:] = [x for x in dirs if x not in (".git", "build", "build-chain", "__pycache__")]
+        dirs[:] = [x for x in dirs if x not in (".git", "build", "build-chain", "__pycache__", "golden")]   # golden: dtc text goldens of the bench, data without a licence tag
         for f in files:
             yield os.path.join(d, f)
 
