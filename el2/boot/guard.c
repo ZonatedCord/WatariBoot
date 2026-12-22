@@ -8,6 +8,13 @@
 #include "plat.h"
 #include "wel2_guard_cfg.h"
 #include "wel2_pirq.h"
+#ifdef WEL2_GUARD_PEAK                       /* U-41 measurement build only (make chain-guardpeak) */
+#include "wel2_guard_peak.h"
+#define GUARD_PEAK_REPORT_S 10u
+static struct wel2_guard_peak g_peak;
+static uint64_t g_peak_t0, g_peak_next;
+static void guard_peak_poll(void);
+#endif
 
 bool g_guard_on;
 enum wel2_guard_arg g_guard_arg;           // set by parse_bootargs()
@@ -48,6 +55,10 @@ void guard_install(void)
         g_pirq.ops = pirq_guard_ops(&g_guard);
         g_guard_tick_ticks = wel2_guard_tick_ticks(frq);
         g_guard_next = now_ticks() + g_guard_tick_ticks;
+#ifdef WEL2_GUARD_PEAK
+        g_peak_t0 = now_ticks();
+        g_peak_next = g_peak_t0 + (uint64_t)GUARD_PEAK_REPORT_S * frq;
+#endif
     }
     puts_(g_guard_on ? "Watari EL2: wel2.guard = on" : "Watari EL2: wel2.guard = off");
     puts_(g_guard_arg == WEL2_GUARD_ARG_ABSENT ? " (default for this platform)\n" : " (boot argument)\n");
@@ -59,7 +70,14 @@ uint32_t guard_arrive(struct pirq *p, unsigned vcpu, uint32_t phys)
 {
     if (__builtin_expect(!g_guard_on, 1))
         return pirq_arrive(p, vcpu, phys);
+#ifdef WEL2_GUARD_PEAK
+    uint32_t id = pirq_guard_arrive(&g_guard, p, vcpu, phys, now_ticks());
+
+    wel2_guard_peak_note(&g_peak, &g_guard, phys);
+    return id;
+#else
     return pirq_guard_arrive(&g_guard, p, vcpu, phys, now_ticks());
+#endif
 }
 
 void guard_effect(struct pirq *p, enum vgic_effect eff, uint32_t intid, int arg)
@@ -75,6 +93,9 @@ void guard_poll(void)
 {
     uint64_t now;
 
+#ifdef WEL2_GUARD_PEAK
+    guard_peak_poll();
+#endif
     if (__builtin_expect(!g_guard_on, 1) || g_guard.st.trips == g_guard.st.reenabled)
         return;
     now = now_ticks();
@@ -89,3 +110,51 @@ void guard_poll(void)
     }
     big_unlock();
 }
+
+#ifdef WEL2_GUARD_PEAK
+// One line per source seen; "interval" values restart at every report, so that the phases of a run can be told apart.
+// Big lock held. Also printed with the final statistics (cpuif_stats).
+void guard_peak_report(void)
+{
+    uint64_t frq;
+
+    if (!g_guard_on)
+        return;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frq));
+    unsigned t = (unsigned)((now_ticks() - g_peak_t0) / frq);
+
+    for (unsigned i = 0; i < g_peak.n; i++) {
+        struct wel2_guard_peak_src *s = &g_peak.src[i];
+
+        put_kn("Watari EL2: guard-peak: t_s=", t, "");
+        put_kn(" key=", s->phys, "");
+        put_kn(" total=", s->total, "");
+        put_kn(" peak=", s->peak, "");
+        put_kn(" ival_total=", s->ival_total, "");
+        put_kn(" ival_peak=", s->ival_peak, "");
+        put_kn(" trips=", g_guard.st.trips, "");
+        put_kn(" max=", g_guard.cfg.max_events, "\n");
+        s->ival_total = s->ival_peak = 0;
+    }
+    if (g_peak.dropped)
+        put_kn("Watari EL2: guard-peak: table full, arrivals not counted = ", g_peak.dropped, "\n");
+}
+
+static void guard_peak_poll(void)
+{
+    uint64_t now, frq;
+
+    if (!g_guard_on)
+        return;
+    now = now_ticks();
+    if ((int64_t)(now - g_peak_next) < 0)
+        return;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frq));
+    big_lock();
+    if ((int64_t)(now - g_peak_next) >= 0) {
+        g_peak_next = now + (uint64_t)GUARD_PEAK_REPORT_S * frq;
+        guard_peak_report();
+    }
+    big_unlock();
+}
+#endif

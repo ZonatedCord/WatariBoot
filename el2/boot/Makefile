@@ -44,7 +44,12 @@ chain-usbg3:
 chain-canary:
 	$(MAKE) OUT=build-canary-chain XFLAGS="-DWEL2_CHAIN=1 -DWEL2_CANARY_TEST=1" PAYLOAD_OBJS= build-canary-chain/wel2.bin
 
-$(OUT)/%.o: %.c pie.h boot.h plat.h gic_phys.h fdt.h fdt_m1.h ../include/wel2_vgic.h ../include/wel2_vcif.h ../include/wel2_pirq.h ../include/wel2_intr_map.h ../include/wel2_ram.h ../include/wel2_aic.h ../include/wel2_coreidx.h ../include/wel2_uart.h ../include/wel2_fb.h ../include/wel2_maps.h ../include/wel2_apple_fiq.h ../include/wel2_apple_sysreg.h ../include/wel2_cpu_start.h ../include/wel2_hvc.h ../include/wel2_hvc_vendor.h ../include/wel2_sysreg_catch.h ../include/wel2_vpmu_pmc0.h ../include/wel2_diag.h ../include/wel2_guest_info.h ../include/wel2_chk.h ../include/wel2_idreg.h ../include/wel2_guest_place.h ../include/wel2_fdt_build.h ../include/wel2_fbshadow.h ../include/wel2_usb.h ../include/wel2_spi.h ../include/wel2_canary.h ../include/wel2_pirq_guard.h ../include/wel2_guard_cfg.h | $(OUT)
+# U-41 measurement image (el2/include/wel2_guard_peak.h): the chain image plus the pirq-guard peak counter. Separate OUT, never
+# part of a production bundle.
+chain-guardpeak:
+	$(MAKE) OUT=build-peak-chain XFLAGS="-DWEL2_CHAIN=1 -DWEL2_GUARD_PEAK=1" PAYLOAD_OBJS= build-peak-chain/wel2.bin
+
+$(OUT)/%.o: %.c pie.h boot.h plat.h gic_phys.h fdt.h fdt_m1.h ../include/wel2_vgic.h ../include/wel2_vcif.h ../include/wel2_pirq.h ../include/wel2_intr_map.h ../include/wel2_ram.h ../include/wel2_aic.h ../include/wel2_coreidx.h ../include/wel2_uart.h ../include/wel2_fb.h ../include/wel2_maps.h ../include/wel2_apple_fiq.h ../include/wel2_apple_sysreg.h ../include/wel2_cpu_start.h ../include/wel2_hvc.h ../include/wel2_hvc_vendor.h ../include/wel2_sysreg_catch.h ../include/wel2_vpmu_pmc0.h ../include/wel2_diag.h ../include/wel2_guest_info.h ../include/wel2_chk.h ../include/wel2_idreg.h ../include/wel2_guest_place.h ../include/wel2_fdt_build.h ../include/wel2_fbshadow.h ../include/wel2_usb.h ../include/wel2_spi.h ../include/wel2_canary.h ../include/wel2_pirq_guard.h ../include/wel2_guard_cfg.h ../include/wel2_guard_peak.h | $(OUT)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(OUT)/pirq_guard.o: ../vgic/pirq_guard.c ../include/wel2_pirq_guard.h ../include/wel2_pirq.h | $(OUT)
@@ -153,6 +158,6 @@ check-fdt-m1: $(OUT)/fdt_m1.o
 	@if $(LLVM)/llvm-nm $< | grep -E ' U (memcpy|memset|memcmp|strlen)$$'; then echo "fdt_m1.o needs libc"; exit 1; fi
 
 clean:
-	rm -rf build build-chain build-canary build-canary-chain
+	rm -rf build build-chain build-canary build-canary-chain build-peak-chain
 
-.PHONY: all chain chain-canary check check-fdt-m1 clean
+.PHONY: all chain chain-guardpeak chain-canary check check-fdt-m1 clean
