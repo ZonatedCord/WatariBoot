@@ -10,12 +10,16 @@ set -euo pipefail
 
 usage() {
     cat <<USAGE
-Usage: $0 [--iso PATH] [--out PATH] [--gpt|--mbr|--superfloppy] [--force] [--verify-only]
+Usage: $0 [--iso PATH] [--out PATH] [--gpt|--mbr|--superfloppy] [--setup-media] [--force] [--verify-only]
   --iso PATH       Windows 11 ARM64 ISO (default: \$WATARI_DATA/iso/Windows11_Client_arm64_it-it_26300_9457.iso)
   --out PATH       output image (default: \$WATARI_DATA/winram/winram.img); never inside the repo
   --gpt            GPT + one EFI System Partition, FAT32 (default)
   --mbr            MBR + one FAT32 partition
   --superfloppy    FAT32 directly on the disk, no partition table
+  --setup-media    off by default; GPT only. Lets Windows Setup find "install media" on the image and pass the driver page
+                   (re/driver-page-tests.md): partition type Microsoft basic data (Windows gives an ESP no drive letter), plus
+                   sources\\SetupHost.exe from the ISO and a stub sources\\install.wim (tools/m3a/make-stub-wim.py, our content).
+                   Nothing can be installed from such an image. Pass it with --verify-only too.
   --force          overwrite an existing output
   --verify-only    only verify an existing image (read-only attach, list, detach)
 Writes <out>.sha256 and <out>.manifest.txt (relative paths + sizes only).
@@ -32,6 +36,7 @@ OUT="$WATARI_DATA/winram/winram.img"
 LAYOUT=gpt
 FORCE=0
 VERIFY_ONLY=0
+SETUP_MEDIA=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --iso) ISO="$2"; shift 2 ;;
@@ -39,6 +44,7 @@ while [ $# -gt 0 ]; do
         --gpt) LAYOUT=gpt; shift ;;
         --mbr) LAYOUT=mbr; shift ;;
         --superfloppy) LAYOUT=superfloppy; shift ;;
+        --setup-media) SETUP_MEDIA=1; shift ;;
         --force) FORCE=1; shift ;;
         --verify-only) VERIFY_ONLY=1; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -46,6 +52,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+if [ "$SETUP_MEDIA" = 1 ] && [ "$LAYOUT" != gpt ]; then echo "ERROR: --setup-media needs the GPT layout" >&2; exit 2; fi
 case "$OUT" in /dev/*) echo "ERROR: --out must be a regular file path, not a device" >&2; exit 1 ;; esac
 # Refuse any output inside the repo (Microsoft binaries must never land there).
 mkdir -p "$(dirname "$OUT")"
@@ -127,7 +134,16 @@ verify_image() {
     ls -l "$mnt"; echo "-- sources:"; ls -l "$mnt/sources"
     [ -f "$mnt/sources/boot.wim" ] || { echo "FAIL: boot.wim missing" >&2; return 1; }
     [ -f "$mnt/efi/boot/bootaa64.efi" ] || { echo "FAIL: efi/boot/bootaa64.efi missing" >&2; return 1; }
-    [ "$(ls "$mnt/sources" | wc -l)" -eq 1 ] || { echo "FAIL: sources has more than boot.wim" >&2; return 1; }
+    local want=1
+    if [ "$SETUP_MEDIA" = 1 ]; then
+        want=3
+        [ -f "$mnt/sources/setuphost.exe" ] || { echo "FAIL: sources/setuphost.exe missing" >&2; return 1; }
+        python3 -I "$SCRIPT_DIR/make-stub-wim.py" "$TMP/stub-ref.wim" && cmp -s "$TMP/stub-ref.wim" "$mnt/sources/install.wim" ||
+            { echo "FAIL: sources/install.wim is not our stub WIM" >&2; return 1; }
+        python3 -I -c 'import sys; f = open(sys.argv[1], "rb"); f.seek(1024); sys.exit(f.read(16).hex() != "a2a0d0ebe5b9334487c068b6b72699c7")' "$img" ||
+            { echo "FAIL: partition 1 is not Microsoft basic data" >&2; return 1; }
+    fi
+    [ "$(ls "$mnt/sources" | wc -l)" -eq "$want" ] || { echo "FAIL: sources does not hold exactly $want file(s)" >&2; return 1; }
     diskutil unmount "$mnt" >/dev/null
     hdiutil detach "$IMG_DEV" -quiet; IMG_DEV=""
     echo "== partition table"; (gpt -r show "$img" 2>&1 || fdisk "$img" 2>&1) | head -12
@@ -168,6 +184,10 @@ for f in "$ISO_MNT"/bootmgr* "$ISO_MNT"/bootmgfw*; do
     if [ -f "$f" ]; then COPY_FILES+=("$(basename "$f")"); fi
 done
 COPY_FILES+=(sources/boot.wim)
+if [ "$SETUP_MEDIA" = 1 ]; then
+    [ -f "$ISO_MNT/sources/setuphost.exe" ] || { echo "ERROR: sources/setuphost.exe not in ISO" >&2; exit 1; }
+    COPY_FILES+=(sources/setuphost.exe)
+fi
 
 # Size: payload + per-entry cluster slack + 5% + 16 MiB, rounded up to 1 MiB.
 PAYLOAD=0; NENT=0
@@ -217,6 +237,7 @@ for f in "${COPY_FILES[@]}"; do
     mkdir -p "$IMG_MNT/$(dirname "$f")"
     cp -X "$ISO_MNT/$f" "$IMG_MNT/$f"
 done
+if [ "$SETUP_MEDIA" = 1 ]; then python3 -I "$SCRIPT_DIR/make-stub-wim.py" "$IMG_MNT/sources/install.wim"; fi
 # Drop macOS housekeeping so the image holds only Windows files.
 rm -rf "$IMG_MNT/.fseventsd" "$IMG_MNT/.Spotlight-V100" "$IMG_MNT/.Trashes" 2>/dev/null || true
 find "$IMG_MNT" -name '._*' -delete 2>/dev/null || true
@@ -238,7 +259,7 @@ if [ "$ISO_ATTACHED" = 1 ]; then hdiutil detach "$ISO_MNT" -quiet; ISO_ATTACHED=
 # diskutil makes a "Microsoft Basic Data" partition; retype it as an EFI System
 # Partition by patching the GPT entry in both tables and fixing the CRCs
 # (macOS gpt(8) needs root to modify, so do it on the detached file).
-if [ "$LAYOUT" = gpt ]; then
+if [ "$LAYOUT" = gpt ] && [ "$SETUP_MEDIA" != 1 ]; then
     python3 -I - "$WORK" <<'PY'
 import struct, sys, zlib
 ESP = bytes.fromhex("28732ac11ff8d211ba4b00a0c93ec93b")  # C12A7328-F81F-11D2-BA4B-00A0C93EC93B

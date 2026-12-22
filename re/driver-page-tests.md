@@ -52,17 +52,28 @@ Both runs use `el2/boot/run-winram-ref.sh` (plain QEMU TCG, stock EDK2, original
 - T2: Windows did not use a raw ISO 9660 image presented as a USB disk as an install source (UDF/ISO 9660 are mounted by the CD-ROM driver only; a mass-storage disk needs a partition table with NTFS/FAT/exFAT) [hypothesis for the reason; the outcome is verified]. Stopped as instructed: no FAT/NTFS stick image was built (no tools). For the M1 a USB stick must carry a FAT32/NTFS volume with `sources\install.wim` (FAT32 needs the WIM split in <4 GiB `.swm` files) [hypothesis, untested].
 - Next: a USB stick image (FAT/NTFS with the ISO contents) as `EXTRA_DISK` is the real M1-shaped test; needs a tool to build it (backup first).
 
-## 2026-12-22: valid WIM, answer file, WIM inside boot.wim (branch `marco/day7-driverpage`, partial)
+## 2026-12-22: PASS, the driver page is gone (branch `marco/day7-driverpage`)
 
-The bench was needed for another VM, so only one run was started and it was stopped early. **No hypothesis is decided.** `$WATARI_DATA/driverpage/` holds the work files.
+**Cause.** Windows Setup recognises install media by `sources\SetupHost.exe`: it looks on each drive for a file matching the one it runs from `X:\Sources`. Setup's own log on the failing image says `Module to hash is [X:\Sources\SetupHost.exe]`, `Drive [C] did not contain [C:\Sources\SetupHost.exe] at expected location`, `Unable to find media` [verified: `$WATARI_DATA/driverpage/d7i1-bt-setupact.log`]. A valid `install.wim` alone does not help.
 
-| Test | Question | State |
-|---|---|---|
-| A1 | stub WIM (`tools/m3a/make-stub-wim.py`, 2038 bytes, one empty image) as `sources\install.wim` on the RAM image (`driverpage/ram-stubwim.img`, NVMe, `run-winram-ref.sh`) | **interrupted, repeat**. Provisional: driver page at 251 s [`logs/winram/d7a1/shot-0005.png`]. The stub has not been validated by DISM, so this says nothing yet about "a valid WIM" |
-| A-control | extra disk `driverpage/ctl-bootwim-as-install.img` with a copy of `boot.wim` as `sources\install.wim` (run with `EXTRA_DISK=`) | image built, not run |
-| B | answer file `tools/m3a/winpe-answer/autounattend.xml` (InstallFrom; no DiskConfiguration, no InstallTo) | written, not run |
-| C / C+B | WIM (and answer file) inside `boot.wim` image 2: `tools/m3a/inject-boot-wim.py --in winram.img --payload driverpage/payload-c` (or `payload-cb`) `--out NEW.img` | written, **never run**: the injector is untested |
-| D | does Windows PE see the NFIT RAM disk as a volume? Same injector with `--payload tools/m3a/winpe-diag`, then boot the result with `run-winram.sh` (`WEL2_ARGS="wel2.vgicipa=m1 wel2.vmpidr=m1"`) and read the screenshot; the diagnostic needs no keyboard | written, not run |
+**Fix.** `tools/m3a/build-winram-image.sh --setup-media` (off by default): GPT partition type *Microsoft basic data* instead of EFI System, `sources\SetupHost.exe` copied from the ISO, and a 2038-byte stub `sources\install.wim` written by `tools/m3a/make-stub-wim.py`. Nothing can be installed from this image.
 
-- The firmware side of D is in place: `WatariM1RamDiskDxe` registers a `gEfiVirtualDiskGuid` disk in Reserved memory, so `RamDiskDxe` publishes an NFIT and the NVDIMM SSDT [verified: driver source; `re/m3b-winram-bench.md` r14]. Whether Windows PE turns that into a volume is **unknown** [hypothesis]. If it does not, only files inside `boot.wim` (X:) are reachable on the M1, and test C is the only route.
-- Suggested order when the bench is free: inject the diagnostic (D, decisive), A1 repeat, A-control, C, C+B. `dism /Get-ImageInfo` on the stub (in the diagnostic shell or added to `watari-diag.cmd`) would settle whether the stub is a valid WIM.
+Shots under `$WATARI_DATA/logs/winram/<TAG>/`. Times are host time, QEMU TCG.
+
+| TAG | Image / bench | Result | Time |
+|---|---|---|---|
+| d7a1 | stub `install.wim`, ESP type, NVMe | stopped early (bench taken by another VM); driver page at 251 s | - |
+| d7e1b | stub `install.wim`, **basic data** type, NVMe | driver page (`shot-0005.png`) | 251 s |
+| d7i1 | same, Shift+F10 console | volume mounted as `C:`; `dism /Get-ImageInfo` reads the stub ("Windows 11 Pro", index 1); Setup log as above | - |
+| d7f1 | plus `sources\SetupHost.exe`, NVMe | **PASS**: language page (`shot-0006.png`) | <= 317 s |
+| d7m2 | the d7f1 image as **RAM disk**, M1-shaped bench, 8 cores (`UP 01234567`), RAM at 0x40000000, `RDPAD=1` | **PASS**: language page (`shot-0006-as8.png`) | <= 463 s |
+| d7m3 | image built by `--setup-media`, RAM disk, **RAM at 0x8_0000_0000** (patched QEMU), 8 cores | **PASS**: language page (`shot-0006-as8.png`) | <= 460 s |
+
+- **D answered:** Windows PE does see the NFIT RAM disk of `WatariM1RamDiskDxe` as a volume, since Setup finds its media there [verified on the bench: d7m2, d7m3; on the M1: hypothesis].
+- Hypothesis A (a valid WIM): refuted as sufficient. C (WIM inside `boot.wim`): not needed, not run. The extra-disk control was not run.
+- **ESP type:** a first DISM injection run could not find the volume on an ESP-typed image, which is consistent with Windows giving an ESP no drive letter [hypothesis]. Whether `SetupHost.exe` on an ESP-typed image would still fail, and whether the stub `install.wim` is needed next to `SetupHost.exe`, were not isolated.
+- The DISM injector (`tools/m3a/inject-boot-wim.py`) failed its only run and has not run since the fixes it needs: it must assign a letter to the partition, and Windows PE on this VM has no COM1, so its success marker never arrives. It is **not** part of the result and was removed.
+- The language page has its default button (`Avanti`) focused: going on needs one key press, or an answer file.
+- **B, answer file** (`tools/m3a/winpe-answer/autounattend.xml`, `@INSTALLWIM@` = `C:\\sources\\install.wim`, at the root of a copy of the `--setup-media` image; NVMe only, not tried on the RAM disk): it is picked up with no input. With an empty `<ProductKey>` element Setup stops at "cannot validate the product key" [verified: `d7b1/shot-0007.png`]. Without the element it skips the language and keyboard pages and stops at **"Codice Product Key"**, which needs input (the link "Non ho un codice Product Key", or a key) [verified: `d7b2/shot-0008.png`]. The committed file is the second form. It is not part of the built image.
+- **Image:** `$WATARI_DATA/driverpage/winram-setup-media.img`, 748683264 bytes (714 MiB; 715 MiB as padded RAM-disk range, under the 896 MiB cap), sha256 `ba017bfd033cbe5f77d24e244386be08badc4e3ee93307b703f7afedfc448a10`. It is 1 MiB larger than `winram.img`, so the padded range is `0x2cb00000` (was `0x2ca00000`). The loader's dry run has not been run with it.
+- **Unknown for the M1:** everything above is QEMU. Not tried: this image on the hardware, and any input device.
