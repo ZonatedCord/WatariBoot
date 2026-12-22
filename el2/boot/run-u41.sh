@@ -11,7 +11,7 @@
 # it uses its wired INTx line (slot 1 pin A = INTID 36 on the virt machine); MSI-X would arrive as LPIs, which the guard
 # does not count. Exit status 1: QEMU died early, no `key=36` count above 0, or that count far from the INTx assertions
 # QEMU traced. Arrivals after the last periodic report (10 s) are lost when QEMU is killed.
-# Output: $WATARI_DATA/run-u41/<TAG>/ serial.log (layer + guest COM1), trace.log (QEMU INTx levels of the xHCI),
+# Output: $WATARI_DATA/run-u41/<TAG>/ serial.log (layer + guest COM1), trace.log (QEMU SPI level changes at the GIC),
 # shot-NNNN.png, copy.txt (marks), qemu.pid, sockdir.txt (mon.sock = QEMU monitor).
 set -u
 KEY=36
@@ -21,9 +21,10 @@ last_ts() { tr -d '\r' < "$1/serial.log" | sed -n 's/.*guard-peak: t_s=\([0-9]*\
 summary() {     # <outdir>: print the numbers; status 1 when they cannot be trusted
     local out="$1" rc=0 total edges cs ce
     total=$(tr -d '\r' < "$out/serial.log" | sed -n "s/.*guard-peak: t_s=[0-9]* key=$KEY total=\([0-9]*\) .*/\1/p" | tail -1)
-    # 0 -> 1 transitions of the line: QEMU traces every update, not only changes. A level line can arrive again at the layer
+    # 0 -> 1 transitions of SPI INTID $KEY at QEMU's GIC distributor; the xHCI is the only PCI function, so they are its own
+    # (usb_xhci_irq_intx does not fire for INTx raised by an event). A level line can arrive again at the layer
     # without a new transition, and a pulse can be gone before it is taken, so the match with the counter is rough.
-    edges=$(awk '/usb_xhci_irq_intx level/ { v = $NF + 0; if (v && !p) n++; p = v } END { print n + 0 }' "$out/trace.log" 2>/dev/null)
+    edges=$(awk -v k="$KEY" '/gicv3_dist_set_irq/ { for (i = 1; i <= NF; i++) if ($i == "interrupt") break; if ($(i + 1) + 0 == k) { v = $NF + 0; if (v && !p) n++; p = v } } END { print n + 0 }' "$out/trace.log" 2>/dev/null)
     cs=$(awk '$1 == "start" { print $2 }' "$out/copy.txt" 2>/dev/null | tail -1)
     ce=$(awk '$1 == "end" { print $2 }' "$out/copy.txt" 2>/dev/null | tail -1)
     grep -a "pirq-guard: STORM\|FATAL\|UNEXPECTED" "$out/serial.log" | tail -10
@@ -90,7 +91,7 @@ trap 'exit 130' INT TERM HUP
     -blockdev "driver=qcow2,node-name=hd,cache.no-flush=on,file.driver=file,file.filename=$OUT/overlay.qcow2" \
     -device usb-storage,bus=xhci.0,drive=hd,serial=WATARITARGET,removable=false,bootindex=0 \
     -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0 \
-    -msg timestamp=on -D "$OUT/trace.log" -trace usb_xhci_irq_intx \
+    -msg timestamp=on -D "$OUT/trace.log" -trace gicv3_dist_set_irq \
     >"$OUT/qemu.out" 2>&1 < /dev/null &
 QPID=$!
 echo "$QPID" > "$OUT/qemu.pid"; date +%s > "$OUT/start.txt"

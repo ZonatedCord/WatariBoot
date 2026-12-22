@@ -387,3 +387,23 @@ Also to decide: whether the M1 default stays OFF until a real-hardware day has r
 **QEMU storm case: `./run-storm.sh`** (in `run-all.sh`, about 22 s). The storm guest (`el2/guest/storm.c`, `make -C el2/guest storm`) arms the PL031 RTC alarm (level SPI 34) and its handler never clears RTCICR, so the passed-through line fires again at every end of interrupt. Case `trip` (guard on): after exactly 20000 interrupts (asserted; = `WEL2_GUARD_MAX_EVENTS`, reached inside one window under TCG) the layer prints `pirq-guard: STORM, source masked, layer continues, phys key 0x22` exactly once and the guest sees the interrupts stop; the guest keeps running (hypercalls answered); after the 5 s cool-down the layer prints `cool-down over, sources re-armed, total 1`, the interrupt comes back (at least 4000 ms after the guest saw the storm stop, asserted; about 4.6 s observed), the guest clears the device at it and at most 2 interrupts follow (asserted: this count is what detects a second trip, because the STORM line is logged once per source). Case `off` (`wel2.guard=off`, negative control): same guest, no STORM line, the storm starves the guest, which never finishes. Result `PASS: pirq-guard storm case` in `CPUIF=hw|trap|trap-notc` and with `WEL2_ARGS="wel2.e2h=0 wel2.gran=4k"`. Only the cool-down re-arm is covered; the guest-disable/enable path stays host-tested only. No layer code changed.
 
 **`run-m2.sh` once** (guard on by default, 4 cores, 4 GB, `snapshot=on` verified in the script): Windows 11 boots through EDK2 on the layer to the lock screen (clock 22:16, screenshots read: `shot-0004.png`, then the wallpaper after display sleep in `shot-0005.png`); no `FATAL`, `UNEXPECTED` or `pirq-guard` line in the serial log, so the guard never tripped on a healthy Windows boot. Not logged in (a login needs the VM's password: `m2-login.sh`), so "desktop" is not shown; the lock screen is the last state seen. Logs: `$WATARI_DATA/logs/m2/b3-guard/` (about 6 min of run).
+
+### U-41: interrupt rate of the xHCI line under Windows (2026-12-22)
+
+**A proxy only:** QEMU TCG speed and a PCIe INTx line, not the M1's xHCI on the AIC **[hypothesis: says nothing about rates on the M1]**. One run (`./run-u41.sh`), 4 cores, 4 GB, Windows 11 on a `usb-storage` disk that is the only disk, on the layer through EDK2, guard on, `qemu-xhci,msi=off,msix=off` in PCI slot 1. The layer is the measurement build (`make chain-guardpeak`, `include/wel2_guard_peak.h`); the production images are byte-identical to the ones built without the counter.
+
+| Phase (guard report time `t_s`) | Duration | Arrivals of INTID 36 | Peak in one guard window | Trips |
+|---|---|---|---|---|
+| Boot and logon (0 to 420 s) | about 7 min | 57 202 | 445 | 0 |
+| Desktop, `chkdsk C:` running (420 to 730 s) | about 5 min | 40 419 | 721 | 0 |
+| File copy (730 to 1440 s; it started about 40 s before 730) | 12 min | 34 395 | 343 | 0 |
+| Whole run (to 1450 s) | about 24 min | 132 288 | **721** | **0** |
+
+**Result [verified: run of 2026-12-22, QEMU 11.1.2]:** no trip, and the peak (721 per 1000 ms window) is 3.6 % of `WEL2_GUARD_MAX_EVENTS` (20000); the U-41 limit is half of it. The window is the guard's own fixed window, so a burst across two windows can be up to twice as dense as the number shown.
+
+- **The counted line is the xHCI's:** slot 1 pin A is INTID 36 on the `virt` machine, the QEMU monitor's `info pci` (first, aborted run with the same devices) shows `IRQ 36, pin A` for the xHCI (the only PCI function besides the host bridge), and QEMU's GIC saw 132 403 assertions of SPI 36 (`gicv3_dist_set_irq`) against 132 288 arrivals at the last 10 s report. With the default MSI-X the guard would count nothing (LPIs are not limited).
+- **`chkdsk` overlap:** it was still running when the copy started and had finished at most 4 min later (screenshots). The copy alone (920 to 1440 s): 21 977 arrivals, peak 299. The run's peak of 721 is at about 500 s, before the copy.
+- **The copy:** typed into Win+R on the autologged-on desktop, a `cmd` loop of `robocopy c:\windows\system32 c:\watari\copy /e /is`, source and destination on the USB disk; screenshots show it running at the start, in the middle and at the end. The amount copied was not measured, and the copy was not checked against the source.
+- **Not covered:** arrivals after the last report are lost (QEMU is stopped from outside); UAS, other USB devices and a second run were not measured.
+- **M1:** there the physical key is the AIC hwirq itself, below 1024, so the xHCI line would be limited when `wel2.guard=on`; the default on the M1 is off.
+- Files: `$WATARI_DATA/run-u41/r2/` (`serial.log`, `trace.log`, `copy.txt`, `shot-*.png`, `copy-mid.png`, `copy-end.png`).
