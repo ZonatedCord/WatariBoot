@@ -185,6 +185,53 @@ static void t_measured_denied_list(void)
 	CHECK_EQ(intr_map_validate(&m), INTR_OK);
 }
 
+/* Cross-check against the measurements: every wired interrupt line the ADT of the real j293 lists in
+ * re/m3a-ehw0-measurements.md (sections "ANS / NVMe", "USB", "PCIe", "UART", row 10-13 and the AIC INFO
+ * register) is either routed to the guest (allow-list, default level 1) or deliberately denied. The routed set
+ * of the design (docs/design/watari-el2-devirq/ARCHITECTURE.md: ANS NVMe, DWC3, PCIe root ports, MSI pool
+ * kept masked at level 1) is asserted here as exposed; the extra lines are asserted as denied (their
+ * trigger type was not measured). A wired line measured but in neither set would fail this test. The
+ * Thunderbolt MSI offsets 738/818 and msi-parent 112 are not wired lines: they stay default-denied. */
+static void t_measured_irqs_vs_ehw0(void)
+{
+	static const struct { uint32_t h; uint32_t vintid; const char *name; } routed[] = {
+		{ 590, 622, "ans-nvme" },                               /* ANS NVMe */
+		{ 777, 809, "dwc3_0" }, { 857, 889, "dwc3_1" },         /* usb-drd0 / usb-drd1 first line */
+		{ 695, 727, "pcie-port0" }, { 698, 730, "pcie-port1" }, { 701, 733, "pcie-port2" },   /* apcie */
+	};
+	static const uint32_t denied_nums[] = {
+		583, 584, 585, 586,                                      /* ANS mailbox lines */
+		778, 779, 780, 736, 858, 859, 860, 816,                  /* usb-drd0 / usb-drd1 extra lines */
+		770, 772, 850, 852,                                      /* Thunderbolt apciec0/1 and pio-DMA */
+		605, 607,                                                /* uart0, uart2 */
+	};
+
+	CHECK_EQ(T8103->wired_max, 896);                             /* AIC INFO NR_IRQ = 896 (row 1) */
+	for (unsigned i = 0; i < sizeof routed / sizeof routed[0]; i++) {
+		const struct intr_entry *e = intr_find(T8103, routed[i].h);
+
+		CHECK(e != NULL);
+		if (e)
+			CHECK(!strcmp(e->name, routed[i].name));
+		CHECK_EQ(intr_exposed_vintid(T8103, routed[i].h), routed[i].vintid);
+		CHECK(intr_find_denied(T8103, routed[i].h) == NULL);
+	}
+	CHECK_EQ(T8103->n_allow, sizeof routed / sizeof routed[0]);   /* nothing routed that was not measured */
+	for (unsigned i = 0; i < sizeof denied_nums / sizeof denied_nums[0]; i++) {
+		CHECK(intr_find_denied(T8103, denied_nums[i]) != NULL);
+		CHECK(intr_find(T8103, denied_nums[i]) == NULL);
+		CHECK_EQ(intr_exposed_vintid(T8103, denied_nums[i]), INTR_INVALID);
+	}
+	CHECK_EQ(T8103->n_denied, sizeof denied_nums / sizeof denied_nums[0]);
+	/* PCIe MSI pool 704..735 (apcie msi-vector-offset 704, #msi-vectors 32): in the table, masked at level 1 */
+	CHECK_EQ(T8103->msi_hwirq_base, 704);
+	CHECK_EQ(T8103->msi_count, 32);
+	CHECK_EQ(intr_msi_vintid(T8103, 704), 928);
+	CHECK_EQ(intr_msi_vintid(T8103, 735), 959);
+	CHECK_EQ(intr_exposed_vintid(T8103, 704), INTR_INVALID);
+	CHECK_EQ(intr_exposed_vintid(T8103, 735), INTR_INVALID);
+}
+
 static void t_msi_pool_exposed(void)
 {
 	struct intr_map m = INTR_MAP_T8103;
@@ -648,6 +695,7 @@ int main(void)
 	RUN(t_bijection);
 	RUN(t_allow_list_default_deny);
 	RUN(t_measured_denied_list);
+	RUN(t_measured_irqs_vs_ehw0);
 	RUN(t_msi_pool_exposed);
 	RUN(t_trigger);
 	RUN(t_validate);

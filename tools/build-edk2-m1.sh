@@ -159,6 +159,8 @@ if [ "$RAMDISK" = 0 ]; then FORBID="$FORBID|WatariM1BenchBootTest"; fi
 if [ "$USBPROBE" = 0 ]; then FORBID="$FORBID|WatariUsbProbe"; else BUILT="$(echo "$BUILT" | grep -v 'WatariUsbProbeDxe' || true)"; fi
 # watari-usb G2: the same for WatariDwc3HostDxe (its name has no Usb/Xhci, so only the without-flag exclusion is needed).
 if [ "$USBHOST" = 0 ]; then FORBID="$FORBID|WatariDwc3Host"; fi
+# watari-usb P-4c: the shared helper library of those two test drivers has `Usb` in its name; it is built only because one of them links it.
+if [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ]; then BUILT="$(echo "$BUILT" | grep -v 'Library/WatariUsbPlatformLib' || true)"; fi
 if echo "$BUILT" | grep -E "$FORBID"; then
     echo "ERROR: forbidden module(s) listed above are part of this build (bench=$BENCH)" >&2
     exit 1

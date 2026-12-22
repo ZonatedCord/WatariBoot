@@ -622,6 +622,8 @@ int wel2_gfdt_place_ramdisk(const struct wel2_range *ranges, unsigned n, uint64_
 		return WEL2_RD_ZERO;
 	if ((rd_base & ((1ULL << gshift) - 1)) || (rd_size & 0xfff))
 		return WEL2_RD_ALIGN;
+	if (rd_size & 0xffff)      /* F-38: EDK2's DxeCore rounds AllocatePages(AllocateAddress) up to 64 KiB on AArch64 */
+		return WEL2_RD_SIZE_64K;
 	if (!in_one_range(ranges, n, rd_base, rd_size))
 		return WEL2_RD_NOT_IN_RAM;
 	if (rd_base < out->fdt_end && rd_base + rd_size > out->entry)

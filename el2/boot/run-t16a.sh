@@ -5,7 +5,7 @@
 # stand-in application WatariM1BenchBootTest.efi) on the layer, QEMU TCG, -smp 4.
 # The M1 platform has no storage driver by design, so the bench loads a 16 MiB GPT disk image (FAT16 partition) + the 4 KiB RAM-disk
 # trailer (tools/m3a/winram_trailer.py) into RAM at 0xB0000000 (-device loader) and starts the layer with
-# wel2.ramdisk=0xB0000000,0x1001000: the layer puts /reserved-memory/ramdisk@b0000000 into the guest FDT and takes the range out of
+# wel2.ramdisk=0xB0000000,0x1010000: the layer puts /reserved-memory/ramdisk@b0000000 into the guest FDT and takes the range out of
 # /memory; WatariM1RamDiskDxe (in every build, FDT driven) claims it, checks the CRC-32 and registers the RAM disk. The image holds the
 # EDK2-built stand-in (prints "T16A BOOTED from <path>" and resets); no Windows or Microsoft binary is involved.
 # Cases:
@@ -23,7 +23,7 @@ CPUIF="${CPUIF:-hw}"
 CASES="${CASES:-removable bootmgfw both empty crcbad notrailer}"
 ENTRY=0x40280000
 RAMBASE=0xB0000000
-RDSIZE=0x1001000       # 16 MiB image + 4 KiB trailer
+RDSIZE=0x1010000       # 16 MiB image + zero pad + 4 KiB trailer in the last 4 KiB: a 64 KiB multiple (F-38)
 TAGSUF=""; [ -n "${WATARI_M1_BUILD_TAG:-}" ] && TAGSUF="-$WATARI_M1_BUILD_TAG"
 # shellcheck source=/dev/null
 source ../../tools/env.sh || { echo "FAIL: data disk not mounted"; exit 2; }
@@ -37,7 +37,7 @@ IMG=$OUT/t16a-img
 mkdir -p "$IMG"
 total_rc=0
 
-# mkimg <case>  -> $IMG/<case>.raw: the 16 MiB disk + the 4 KiB trailer (exactly 0x1001000 bytes)
+# mkimg <case>  -> $IMG/<case>.raw: the 16 MiB disk + 60 KiB zero pad + the 4 KiB trailer (exactly 0x1010000 bytes, a 64 KiB multiple, F-38)
 mkimg() {
     local c="$1" src="$IMG/$1-src" base="$1"
     case "$c" in crcbad|notrailer) base=removable ;; esac
@@ -54,6 +54,11 @@ mkimg() {
     mv "$IMG/$base.cdr" "$IMG/$c.disk"
     [ "$(stat -f %z "$IMG/$c.disk")" = 16777216 ] || return 1
     python3 -I "$TRL" append "$IMG/$c.disk" "$IMG/$c.raw" || return 1
+    # F-38: the layer refuses a size that is not a 64 KiB multiple; pad between image and trailer like watari-load.py / run-winram.sh
+    python3 -I -c "
+import sys
+d = open(sys.argv[1], 'rb').read(); n = (len(d) + 0xFFFF) & ~0xFFFF
+open(sys.argv[1], 'wb').write(d[:-4096] + b'\\0' * (n - len(d)) + d[-4096:])" "$IMG/$c.raw" || return 1
     case "$c" in
         crcbad)    # flip one byte of the image (inside the FAT data area, far from the headers) after the trailer was made
                    python3 -I -c "
@@ -61,7 +66,7 @@ import sys
 f = open(sys.argv[1], 'r+b'); f.seek(9 * 1024 * 1024); b = f.read(1); f.seek(9 * 1024 * 1024); f.write(bytes([b[0] ^ 0xFF])); f.close()" "$IMG/$c.raw" ;;
         notrailer) python3 -I -c "
 import sys
-f = open(sys.argv[1], 'r+b'); f.seek(16 * 1024 * 1024); f.write(b'\0' * 4096); f.close()" "$IMG/$c.raw" ;;
+f = open(sys.argv[1], 'r+b'); f.seek(0x1010000 - 4096); f.write(b'\0' * 4096); f.close()" "$IMG/$c.raw" ;;
     esac
     [ "$(stat -f %z "$IMG/$c.raw")" = $((RDSIZE)) ]
 }

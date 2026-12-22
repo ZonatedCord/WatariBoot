@@ -39,3 +39,9 @@ Prompt `ralph/PROMPT-g2.md`, tasks `ralph/TASKS-g2.md` (G2-1..G2-9: gate G2 in c
 ```
 /ralph-loop "Run the instructions in ralph/PROMPT-g2.md" --completion-promise "RALPH STOP" --max-iterations 25
 ```
+
+## G3 prep (2026-12-14, 10:00-15:00)
+Prompt `ralph/PROMPT-g3prep.md`, tasks `ralph/TASKS-g3prep.md` (Main P-1..P-6: day-6 photo path, STATUS cleanup, F-38, `WatariUsbPlatformLib`, `WatariUsbSsdtDxe`, pirq-guard behind a switch; then a Backlog so the window is used to the end), log and handoff `ralph/PROGRESS-g3prep.md`. Branch `ralph/g3-prep` (stacks on `ralph/g2-night`, PR 104), one instance, nobody else on the branch, data disk plugged in. The loop ends only at 14:15 (wrap-up) or on a blocker that stops every task.
+```
+/ralph-loop:ralph-loop "Run the instructions in ralph/PROMPT-g3prep.md" --completion-promise "RALPH STOP" --max-iterations 40
+```
