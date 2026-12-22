@@ -292,7 +292,7 @@ def boot(a):
         args += ["-device", "usb-kbd,bus=xhci.0", "-device", "usb-tablet,bus=xhci.0"]
     storage = {"driver": "usb-storage", "id": "disk", "bus": "xhci.0", "drive": "hd", "serial": "WATARITARGET",
                "removable": a.dev == "removable"}
-    args += ["-blockdev", "driver=qcow2,node-name=hd,file.driver=file,file.filename=" + spacefree(overlay),
+    args += ["-blockdev", "driver=qcow2,node-name=hd,cache.no-flush=on,file.driver=file,file.filename=" + spacefree(overlay),
              "-device", json.dumps(storage),
              "-serial", "file:" + spacefree(os.path.join(run, "serial.log")),
              "-msg", "timestamp=on", "-D", spacefree(os.path.join(run, "trace.log")),
