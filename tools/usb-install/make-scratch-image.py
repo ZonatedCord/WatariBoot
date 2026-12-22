@@ -79,10 +79,16 @@ def header(my, alt, first, last, disk_guid, ent_lba, ecrc):
     return bytes(h).ljust(SECTOR, b"\0")
 
 
-def build(path, size_mib, data_mib, seed):
+def build(path, size_mib, data_mib, seed, esp=None):
+    """`esp` (opt-in): bytes of a FAT volume (whole MiB) placed in a fourth partition of type ESP, after the scratch range."""
     if os.path.realpath(path).startswith("/dev/") or path.startswith("/dev/"):
         raise ValueError("refusing a /dev path: this tool writes regular files only")
-    scratch_mib = size_mib - 1 - data_mib - TAG_MIB - 1
+    esp_mib = 0
+    if esp is not None:
+        if not esp or len(esp) % MIB:
+            raise ValueError("the ESP volume must be a whole number of MiB")
+        esp_mib = len(esp) // MIB
+    scratch_mib = size_mib - 1 - data_mib - TAG_MIB - esp_mib - 1
     if data_mib < 1 or scratch_mib < 1:
         raise ValueError("size too small: need head 1 + data + tag 1 + scratch >= 1 + tail 1 MiB")
     total = size_mib * MIB // SECTOR
@@ -92,14 +98,18 @@ def build(path, size_mib, data_mib, seed):
     t_end = t_start + TAG_MIB * MIB // SECTOR - 1
     s_start = t_end + 1
     s_end = s_start + scratch_mib * MIB // SECTOR - 1
+    e_start = s_end + 1
+    e_end = e_start + esp_mib * MIB // SECTOR - 1
     last_usable = total - 34
-    assert s_end <= last_usable
+    assert (e_end if esp_mib else s_end) <= last_usable
     disk = derived_guid(seed, "disk")
     ents = bytearray(ENTRY_SIZE * wtag.ENTRY_COUNT)
-    for i, (ty, lab, s, e, nm) in enumerate([
-            (wtag.TYPE_BASIC, "data", d_start, d_end, "WATARI-DATA"),
-            (wtag.TYPE_TAG, "tag", t_start, t_end, "WATARI-TAG"),
-            (wtag.TYPE_SCRATCH, "scratch", s_start, s_end, "WATARI-SCRATCH")]):
+    parts = [(wtag.TYPE_BASIC, "data", d_start, d_end, "WATARI-DATA"),
+             (wtag.TYPE_TAG, "tag", t_start, t_end, "WATARI-TAG"),
+             (wtag.TYPE_SCRATCH, "scratch", s_start, s_end, "WATARI-SCRATCH")]
+    if esp_mib:
+        parts.append((wtag.TYPE_ESP, "esp", e_start, e_end, "WATARI-ESP"))
+    for i, (ty, lab, s, e, nm) in enumerate(parts):
         ents[i * ENTRY_SIZE:(i + 1) * ENTRY_SIZE] = entry(ty, derived_guid(seed, lab), s, e, nm)
     ecrc = zlib.crc32(bytes(ents))
     mbr = bytearray(SECTOR)
@@ -116,6 +126,9 @@ def build(path, size_mib, data_mib, seed):
         f.seek(t_start * SECTOR)
         f.write(wtag.tag_sector(wtag.guid_text(disk)))
         # scratch partition: left as a hole (zeros)
+        if esp_mib:
+            f.seek(e_start * SECTOR)
+            f.write(esp)
         f.seek((total - 33) * SECTOR)
         f.write(ents)
         f.write(header(total - 1, 1, 34, last_usable, disk, total - 33, ecrc))

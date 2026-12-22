@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# run-usb-g5.sh: bench B of watari-usb gate G5 (U-39). The `--usbboot` EDK2 firmware on the M1-like QEMU machine (as run-usb-g3.sh: -M
+# virt,m1-like=on,wm1-usb=on,wm1-trace=on, the G3 TEST layer make -C el2/boot chain-usbg3) with `usb-storage` disks on the modelled xHCI.
+# Every disk is a new regular file of the run folder, attached WRITABLE (so a write would show), built from our own synthetic bytes
+# (usb-g5-disk.py). The boot file is our own stand-in (usb-g5-stub.c), never a Microsoft file.
+#
+#   tools/m1bench/run-usb-g5.sh <case|all> [--timeout S]
+#   cases:
+#     g5-boot        tagged disk with an ESP holding \EFI\BOOT\BOOTAA64.EFI: approved, SSDT installed, the stand-in runs from USB
+#     g5-bootmgfw    the same with only \EFI\Microsoft\Boot\bootmgfw.efi
+#     g5-ebs         the stand-in calls ExitBootServices: USBCMD.R/S=0 and USBSTS.HCH=1 read from the controller after it
+#     g5-ramdisk     a RAM disk AND an approved USB disk: the RAM disk boots
+#     g5-apfs g5-ntfs g5-badprimary g5-badbackup g5-twodisks g5-nodisk   refused: halt, no write opcode, disks byte-identical, no SSDT
+#     g5-refuse-gate wel2.usb=off: no xHCI registered, controller untouched, SCSI trace empty, halt
+# Exit 0 = PASS, 1 = FAIL, 2 = setup, 77 = no patched QEMU. One QEMU at a time (lock directory). Firmware:
+# $WATARI_DATA/build-m1/WATARI_M1_EFI-usbboot-u39.fd (WATARI_M1_USB_CID=... WATARI_M1_USB_CCA=... WATARI_M1_BUILD_TAG=u39
+# tools/build-edk2-m1.sh --usbboot), or FD=. Runs under $WATARI_DATA/run-g5-u39 (WM1_RUNS=). Nothing is downloaded.
+# `run-usb-g5.sh judge <case> <run dir>` judges an existing run folder again (used to prove a judge on a doctored copy).
+#
+# Honest limits: as run-usb-g3.sh (no caches, our own DWC3/DART models): a PASS is "bench-consistent", not a statement about the M1.
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+
+if [ -z "${WM1_CLEAN:-}" ]; then
+    PASS=(WM1_CLEAN=1 PATH="/opt/homebrew/bin:/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+          QEMU="${QEMU:-/private/tmp/watari-qemu-g2/build/qemu-system-aarch64}"
+          WATARI_DATA="${WATARI_DATA:-/Volumes/Arthur Fonzarelli/WatariBoot-data}")
+    [ -n "${WM1_RUNS:-}" ] && PASS+=(WM1_RUNS="$WM1_RUNS")
+    [ -n "${FD:-}" ] && PASS+=(FD="$FD")
+    exec env -i "${PASS[@]}" bash "$0" "$@"
+fi
+
+CASES="g5-boot g5-bootmgfw g5-ebs g5-ramdisk g5-apfs g5-ntfs g5-badprimary g5-badbackup g5-twodisks g5-nodisk g5-refuse-gate"
+CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,26p "$0"; exit 2; }
+shift
+JUDGE_ONLY=""
+if [ "$CASE" = judge ]; then CASE="${1:-}"; JUDGE_ONLY="${2:-}"; [ -d "$JUDGE_ONLY" ] || { echo "judge <case> <run dir>" >&2; exit 2; }; shift 2; fi
+TMO=600
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --timeout) TMO="$2"; shift 2 ;;
+        *) echo "unknown option $1" >&2; exit 2 ;;
+    esac
+done
+
+if [ "$CASE" = all ]; then
+    RC=0
+    for c in $CASES; do bash "$0" "$c" --timeout "$TMO" || RC=1; done
+    [ "$RC" = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
+    exit $RC
+fi
+case " $CASES " in *" $CASE "*) ;; *) echo "unknown case $CASE" >&2; exit 2 ;; esac
+
+py() { /usr/bin/python3 -I "$@"; }
+sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+
+run_qemu() {
+    [ -x "$QEMU" ] || { echo "SKIP: no G2 QEMU build at $QEMU (see run-usb-g2.sh)"; exit 77; }
+    "$QEMU" -M virt,help 2>&1 | grep -q 'wm1-usb=' || { echo "SKIP: $QEMU has no wm1-usb option"; exit 77; }
+    [ -d "$WATARI_DATA" ] || { echo "ERROR: $WATARI_DATA not found" >&2; exit 2; }
+    GUESTBIN="${FD:-$WATARI_DATA/build-m1/WATARI_M1_EFI-usbboot-u39.fd}"
+    [ -f "$GUESTBIN" ] || { echo "ERROR: $GUESTBIN missing (see the header)" >&2; exit 2; }
+    pgrep -f qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time)" >&2; exit 2; }
+    RUNS="${WM1_RUNS:-$WATARI_DATA/run-g5-u39}"
+    LOCK="$WATARI_DATA/run/m1like.lock"
+    mkdir -p "$WATARI_DATA/run" "$RUNS"
+    mkdir "$LOCK" 2>/dev/null || { echo "ERROR: lock $LOCK exists (another bench run, or a stale lock: remove it by hand)" >&2; exit 2; }
+    QPID=""
+    trap '[ -n "$QPID" ] && kill -0 "$QPID" 2>/dev/null && kill -9 "$QPID" 2>/dev/null; rmdir "$LOCK" 2>/dev/null' EXIT
+    trap 'exit 130' INT TERM
+    RUN="$RUNS/$CASE-$(date -u +%Y%m%dT%H%M%SZ)"
+    mkdir -p "$RUN"
+
+    ARGS="wel2.usb=dma wel2.usb.gate=G5 wel2.usb.ctl=0 wel2.usb.powered=0x7"
+    DISKS=(good); EXTRA=(); STUBDEF=""; BOOTPATH="EFI/BOOT/BOOTAA64.EFI"; RD=""
+    DONE_RE="Watari EL2: halted|G5STUB EBS done|halting"
+    case "$CASE" in
+        g5-bootmgfw)    BOOTPATH="EFI/Microsoft/Boot/bootmgfw.efi" ;;
+        g5-ebs)         STUBDEF="-DG5_EBS" ;;
+        g5-ramdisk)     RD=1 ;;
+        g5-apfs)        DISKS=(apfs) ;;
+        g5-ntfs)        DISKS=(ntfs) ;;
+        g5-badprimary)  DISKS=(badprimary) ;;
+        g5-badbackup)   DISKS=(badbackup) ;;
+        g5-twodisks)    DISKS=(good good); EXTRA=(-global sysbus-xhci.p2=2 -global sysbus-xhci.p3=2) ;;
+        g5-nodisk)      DISKS=() ;;
+        g5-refuse-gate) ARGS="wel2.usb=off" ;;
+    esac
+    # the stand-in and the disks
+    clang -target aarch64-unknown-windows -ffreestanding -fno-stack-protector -mno-stack-arg-probe -fno-builtin -O1 -Wall -Wno-unused-function $STUBDEF \
+        -c "$HERE/usb-g5-stub.c" -o "$RUN/stub.obj" && lld-link /subsystem:efi_application /entry:efi_main /nodefaultlib "/out:$RUN/stub.efi" "$RUN/stub.obj" ||
+        { echo "ERROR: stand-in build" >&2; exit 2; }
+    py "$HERE/usb-g5-disk.py" fat --out "$RUN/esp.fat" "$BOOTPATH=$RUN/stub.efi" || { echo "ERROR: ESP image" >&2; exit 2; }
+    USBDEV=(); : >"$RUN/disks.sha.before"
+    i=0
+    for k in ${DISKS[@]+"${DISKS[@]}"}; do
+        i=$(( i + 1 ))
+        py "$HERE/usb-g5-disk.py" disk --kind "$k" --fat "$RUN/esp.fat" --out "$RUN/disk$i.img" --seed $(( 0x57415240 + i )) >>"$RUN/disks.txt" || { echo "ERROR: disk $k" >&2; exit 2; }
+        sha "$RUN/disk$i.img" >>"$RUN/disks.sha.before"
+        USBDEV+=(-drive "if=none,id=d$i,file=$RUN/disk$i.img,format=raw" -device "usb-storage,drive=d$i,port=$i")
+    done
+    LD=()
+    if [ -n "$RD" ]; then
+        # a 64 MiB FAT32 volume with the stand-in + the 4 KiB trailer, padded to 64 KiB (as el2/boot/run-winram-stub.sh), at 0x820000000
+        py "$HERE/usb-g5-disk.py" fat --mib 64 --out "$RUN/rd.raw" "$BOOTPATH=$RUN/stub.efi" &&
+        py "$ROOT/tools/m3a/winram_trailer.py" append "$RUN/rd.raw" "$RUN/winram.raw" &&
+        py -c "import sys
+d = open(sys.argv[1], 'rb').read(); n = (len(d) + 0xFFFF) & ~0xFFFF
+open(sys.argv[1], 'wb').write(d[:-4096] + b'\\0' * (n - len(d)) + d[-4096:])" "$RUN/winram.raw" || { echo "ERROR: RAM disk image" >&2; exit 2; }
+        ARGS="$ARGS wel2.ramdisk=0x820000000,0x4010000"
+        LD=(-device "loader,file=$RUN/winram.raw,addr=0x820000000,force-raw=on")
+    fi
+    make -s -C "$ROOT/el2/boot" chain-usbg3 >"$RUN/build.log" 2>&1 || { echo "ERROR: layer build failed, see $RUN/build.log" >&2; exit 2; }
+    KERNEL="$ROOT/el2/boot/build-usbg3-chain/wel2.bin"
+    RAM_BASE=0x800000000
+    GUEST=$(( RAM_BASE + 0x2000000 + 0x280000 ))
+    "$HERE/dtb-fixup.sh" --out "$RUN" --ram-base "$RAM_BASE" --ram-size 0x40000000 --layer "$KERNEL" >"$RUN/dtb.path" 2>"$RUN/dtb.log" || { echo "ERROR: dtb-fixup failed, see $RUN/dtb.log" >&2; exit 2; }
+    CMD=("$QEMU" -M "virt,virtualization=on,gic-version=3,m1-like=on,wm1-usb=on,wm1-trace=on" -cpu watari-m1
+         -accel "tcg,thread=single" -smp 1 -m 1G -nographic -no-reboot -nic none -dtb "$(cat "$RUN/dtb.path")" -kernel "$KERNEL"
+         -append "wel2.guest=$(printf '0x%x' "$GUEST") wel2.cpuif=trap wel2.abi=fdt wel2.gfdt=build wel2.fb=layer ${ARGS}"
+         ${USBDEV[@]+"${USBDEV[@]}"} ${EXTRA[@]+"${EXTRA[@]}"}
+         -trace scsi_req_parsed -trace usb_xhci_run -trace usb_xhci_stop -trace usb_xhci_reset -D "$RUN/trace.log"
+         -global sysbus-xhci.slots=64
+         -device "loader,file=$GUESTBIN,addr=$(printf '0x%x' "$GUEST"),force-raw=on" ${LD[@]+"${LD[@]}"}
+         -serial "file:$RUN/uart.txt" -monitor none)
+    {
+        echo "case=$CASE"; echo "layer_args=$ARGS"; echo "layer=$KERNEL"; echo "firmware=$GUESTBIN"
+        echo "layer_sha256=$(sha "$KERNEL")"; echo "firmware_sha256=$(sha "$GUESTBIN")"
+        echo "commit=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+        echo "command=${CMD[*]}"
+    } >"$RUN/meta.txt"
+    : >"$RUN/uart.txt"; : >"$RUN/trace.log"
+    "${CMD[@]}" >"$RUN/qemu.out" 2>"$RUN/qemu.err" &
+    QPID=$!
+    TIMED_OUT=1
+    for i in $(seq 1 "$TMO"); do
+        kill -0 "$QPID" 2>/dev/null || { TIMED_OUT=0; break; }
+        # after the last expected line leave 8 s: the guard's 1 s scan, any late write or a fall-through boot would show
+        if grep -qaE "$DONE_RE" "$RUN/uart.txt" 2>/dev/null; then sleep 8; TIMED_OUT=0; break; fi
+        sleep 1
+    done
+    if kill -0 "$QPID" 2>/dev/null; then
+        kill "$QPID" 2>/dev/null
+        for i in $(seq 1 50); do kill -0 "$QPID" 2>/dev/null || break; sleep 0.1; done
+        kill -0 "$QPID" 2>/dev/null && kill -9 "$QPID" 2>/dev/null
+    fi
+    wait "$QPID" 2>/dev/null
+    echo "qemu_rc=$?" >>"$RUN/meta.txt"; echo "timed_out=$TIMED_OUT" >>"$RUN/meta.txt"
+    tr -d '\r' <"$RUN/uart.txt" >"$RUN/uart.tmp" && mv "$RUN/uart.tmp" "$RUN/uart.txt"
+    : >"$RUN/disks.sha.after"
+    for f in "$RUN"/disk[0-9].img; do [ -f "$f" ] && sha "$f" >>"$RUN/disks.sha.after"; done
+}
+
+if [ -n "$JUDGE_ONLY" ]; then RUN="$JUDGE_ONLY"; else run_qemu; fi
+
+# ---- judge: reads only the run folder. Missing evidence is a FAIL. ----
+LOG="$RUN/uart.txt"; ERR="$RUN/qemu.err"; TRACE="$RUN/trace.log"
+for f in "$LOG" "$ERR" "$TRACE" "$RUN/meta.txt" "$RUN/disks.sha.before" "$RUN/disks.sha.after"; do [ -f "$f" ] || { echo "CASE $CASE FAIL missing $f"; exit 1; }; done
+verdict() { echo "CASE $CASE $1 $2"; echo "run: $RUN"; [ "$1" = PASS ]; exit $?; }
+has() { grep -aqF -- "$1" "$LOG"; }
+need() { has "$1" || verdict FAIL "no '$1' line"; }
+forbid() { has "$1" && verdict FAIL "unexpected '$1': $(grep -aF -- "$1" "$LOG" | head -1)"; return 0; }
+lineof() { grep -anF -- "$1" "$LOG" | head -1 | cut -d: -f1; }
+before() { local a b; a="$(lineof "$1")"; b="$(lineof "$2")"; [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ] || verdict FAIL "'$1' is not before '$2'"; }
+counter() { grep -a '^WM1-DWC3 xhci_reads=' "$ERR" | tail -1 | sed -n "s/.* $1=\([0-9]*\).*/\1/p"; }
+ops() { sed -n 's/.*scsi_req_parsed .* command \([0-9]*\) .*/\1/p' "$TRACE" | sort -n | uniq -c | awk '{printf "%s(x%s) ", $2, $1}'; }
+opnums() { sed -n 's/.*scsi_req_parsed .* command \([0-9]*\) .*/\1/p' "$TRACE" | sort -nu | tr '\n' ' '; }
+has_read() { case " $(opnums)" in *" 40 "*) return 0 ;; *) return 1 ;; esac; }
+# read-only opcodes (SPC/SBC): TUR 0, REQUEST SENSE 3, INQUIRY 18, MODE SENSE 26/90, READ FORMAT CAPACITIES 35, READ CAPACITY 37/158, READ 40/136, REPORT LUNS 160
+read_only() { for o in $(opnums); do case "$o" in 0|3|18|26|35|37|40|90|136|158|160) ;; *) verdict FAIL "SCSI opcode $o (decimal) was sent: not in the read-only set" ;; esac; done; }
+unchanged() { cmp -s "$RUN/disks.sha.before" "$RUN/disks.sha.after" || verdict FAIL "a disk file changed"; }
+ndisks() { grep -c . "$RUN/disks.sha.before"; }
+
+[ -n "$(counter usbcmd_writes)" ] || verdict FAIL "no 'WM1-DWC3 xhci_reads=' counter line in qemu.err"
+has "unhandled guest data abort" && verdict FAIL "a guest abort"
+forbid "Watari EL2: FATAL"
+forbid "ASSERT "
+forbid "Synchronous Exception"
+grep -qx 'timed_out=0' "$RUN/meta.txt" || verdict FAIL "timed out (last: $(tail -1 "$LOG"))"
+
+approved_run() {
+    need "USB: dart verdict="
+    need "USB: bypass set, xhci registered Success"
+    need "USB: disk approved"
+    need "USB: ssdt installed"
+    forbid "USB: disk REFUSED"
+    before "USB: bypass set, xhci registered" "USB: disk approved"
+    has_read || verdict FAIL "no READ(10) in the SCSI trace ($(ops))"
+    [ "$(counter rs_set)" -gt 0 ] || verdict FAIL "rs_set=0: the controller never ran"
+    [ "$(counter dma_fault)" = 0 ] || verdict FAIL "dma_fault=$(counter dma_fault)"
+    [ "$(ndisks)" = 1 ] || verdict FAIL "expected one disk file"
+}
+CHG() { if cmp -s "$RUN/disks.sha.before" "$RUN/disks.sha.after"; then echo "disk unchanged"; else echo "DISK CHANGED"; fi; }
+
+case "$CASE" in
+    g5-boot|g5-bootmgfw)
+        approved_run
+        need "BOOT: no RAM disk, source approved USB disk"
+        P='\EFI\BOOT\BOOTAA64.EFI'; [ "$CASE" = g5-bootmgfw ] && P='\EFI\Microsoft\Boot\bootmgfw.efi'
+        grep -aiqF -- "G5STUB BOOTED source=usb file=$P" "$LOG" || verdict FAIL "the stand-in did not run from USB as $P: $(grep -a G5STUB "$LOG" | head -1)"
+        before "source approved USB disk" "G5STUB BOOTED"
+        read_only; unchanged
+        verdict PASS "approved, ssdt installed, stand-in from USB; SCSI $(ops); $(CHG)" ;;
+    g5-ebs)
+        approved_run
+        need "G5STUB BOOTED source=usb"
+        need "G5STUB EBS done status=0x00000000"
+        reg() { sed -n "s/^G5STUB $1 usbcmd=0x\([0-9a-f]*\) usbsts=0x\([0-9a-f]*\)$/\\$2/p" "$LOG" | head -1; }
+        PC="$(reg pre-ebs 1)"; PS="$(reg pre-ebs 2)"; QC="$(reg post-ebs 1)"; QS="$(reg post-ebs 2)"
+        [ -n "$PC" ] && [ -n "$PS" ] && [ -n "$QC" ] && [ -n "$QS" ] || verdict FAIL "no register lines"
+        [ $(( 0x$PC & 1 )) = 1 ] && [ $(( 0x$PS & 1 )) = 0 ] || verdict FAIL "the controller was not running before ExitBootServices (usbcmd=$PC usbsts=$PS)"
+        [ $(( 0x$QC & 1 )) = 0 ] && [ $(( 0x$QS & 1 )) = 1 ] || verdict FAIL "not halted after ExitBootServices (usbcmd=$QC usbsts=$QS)"
+        LAST="$(grep -aoE 'usb_xhci_(run|stop|reset)' "$TRACE" | tail -1)"
+        [ "$LAST" = usb_xhci_stop ] || [ "$LAST" = usb_xhci_reset ] || verdict FAIL "last xHCI run/stop event in the trace: ${LAST:-none}"
+        read_only; unchanged
+        verdict PASS "before usbcmd=$PC usbsts=$PS, after usbcmd=$QC usbsts=$QS (R/S=0 HCH=1), last trace event $LAST; $(CHG)" ;;
+    g5-ramdisk)
+        need "BOOT: source RAM disk"
+        need "G5STUB BOOTED source=ramdisk"
+        forbid "G5STUB BOOTED source=usb"
+        before "BOOT: source RAM disk" "G5STUB BOOTED"
+        need "USB: bypass set, xhci registered Success"
+        read_only; unchanged
+        D="no decision line"; has "USB: disk approved" && D="disk approved"; has "USB: disk REFUSED" && D="$(grep -ao 'USB: disk REFUSED.*' "$LOG" | head -1)"
+        S="ssdt not installed"; has "USB: ssdt installed" && S="ssdt installed"
+        verdict PASS "stand-in from the RAM disk; the guard still decided: $D, $S; SCSI $(ops); $(CHG)" ;;
+    g5-apfs|g5-ntfs|g5-badprimary|g5-badbackup|g5-twodisks|g5-nodisk)
+        need "USB: bypass set, xhci registered Success"
+        need "USB: ssdt waiting for a disk approval"        # proves the ssdt driver's log lines reach this log
+        need "USB: disk REFUSED ("
+        need "BOOT: no RAM disk and no approved USB disk: not booting from USB, halting"
+        forbid "USB: disk approved"
+        forbid "USB: ssdt installed"
+        forbid "G5STUB"
+        [ "$(counter rs_set)" -gt 0 ] || verdict FAIL "rs_set=0: the controller never ran, the refusal proves nothing"
+        grep -aq usb_xhci_run "$TRACE" || verdict FAIL "no usb_xhci_run in the trace: the trace mechanism is not proven live"
+        read_only; unchanged
+        case "$CASE" in
+            g5-nodisk) [ "$(ndisks)" = 0 ] || verdict FAIL "a disk file exists"
+                       [ -z "$(opnums)" ] || verdict FAIL "SCSI commands without a disk: $(ops)"
+                       need "USB: disk REFUSED (no USB disk)" ;;
+            g5-twodisks) [ "$(ndisks)" = 2 ] || verdict FAIL "expected two disk files"
+                       has_read || verdict FAIL "no READ(10): $(ops)"
+                       need "USB: disk REFUSED (more than one USB device)" ;;
+            *) [ "$(ndisks)" = 1 ] || verdict FAIL "expected one disk file"
+               has_read || verdict FAIL "no READ(10): the trace cannot prove the disk was looked at ($(ops))"
+               need "USB: disk REFUSED (disk refused by the classifier)" ;;
+        esac
+        verdict PASS "$(grep -ao 'USB: disk REFUSED.*' "$LOG" | head -1), halted; SCSI ${CASE#g5-}: $(ops); no write opcode, disks byte-identical, no ssdt" ;;
+    g5-refuse-gate)
+        need "BOOT: no RAM disk and no approved USB disk: not booting from USB, halting"
+        need "USB: g5 nothing to do"
+        forbid "xhci registered"
+        forbid "USB: disk approved"
+        forbid "USB: ssdt installed"
+        forbid "G5STUB"
+        [ "$(ndisks)" = 1 ] || verdict FAIL "expected one disk file (something must be there to be left alone)"
+        [ "$(counter usbcmd_writes)" = 0 ] && [ "$(counter rs_set)" = 0 ] && [ "$(counter dwc3_writes)" = 0 ] && [ "$(counter xhci_writes)" = 0 ] ||
+            verdict FAIL "the controller was touched: usbcmd_writes=$(counter usbcmd_writes) rs_set=$(counter rs_set) dwc3_writes=$(counter dwc3_writes) xhci_writes=$(counter xhci_writes)"
+        grep -aq usb_xhci_reset "$TRACE" || verdict FAIL "no usb_xhci_reset in the trace: the trace mechanism is not proven live"
+        [ -z "$(opnums)" ] || verdict FAIL "SCSI commands: $(ops)"
+        unchanged
+        verdict PASS "wel2.usb=off: no xHCI, no controller write, no SCSI command, halted" ;;
+esac
+verdict FAIL "no judge"
