@@ -6,7 +6,7 @@
   usbimage.py boot IMG --case NAME [--dev storage|removable|uas] [--input] [--minutes N]
       boot a throw-away overlay of IMG as the only disk; screendumps and a meta file go to
       $WATARI_DATA/run-u30/NAME-<UTC>/. --dev uas: the firmware has no UAS driver, so it boots from
-      usb-storage and the device is swapped for usb-uas when Windows resets the xHCI (bench only).
+      usb-storage and the device is swapped for usb-uas when the firmware halts the xHCI at ExitBootServices (bench only).
 One QEMU at a time; only the process started here is ever stopped.
 """
 import argparse
@@ -301,7 +301,7 @@ def boot(a):
     q = Qemu(args, os.path.join(run, "qemu.log"), "/tmp/watari-u30.sock")
     print("QEMU pid", q.p.pid, "run", run, flush=True)
     trace = os.path.join(run, "trace.log")
-    start, last, seen, mode, stops, notes = time.time(), 0, 0, "storage", 0, []
+    start, last, seen, mode, notes = time.time(), 0, 0, "storage", []
 
     def note(t):
         notes.append("t+%ds %s" % (time.time() - start, t))
@@ -319,7 +319,6 @@ def boot(a):
             ev = q.poll_events()
             if "RESET" in ev:
                 note("guest reset")
-                stops = 0
                 if mode == "uas":
                     q.qmp("stop")
                     unplug("sd")
@@ -337,9 +336,9 @@ def boot(a):
                     for w in ("usb_xhci_reset", "usb_xhci_run", "usb_xhci_stop"):
                         if w in line:
                             note(w)
-                    # The firmware never resets the xHCI late: the first reset after %d s is Windows'.
-                    if ("usb_xhci_reset" in line and a.dev == "uas" and mode == "storage"
-                            and el > a.swap_after and el - stops > a.swap_after):
+                    # usb_xhci_stop is the firmware halting the controller at ExitBootServices: it has read all it
+                    # needs, and Windows has not enumerated yet (its reset follows about 0.8 s later).
+                    if "usb_xhci_stop" in line and a.dev == "uas" and mode == "storage":
                         q.qmp("stop")
                         unplug("disk")
                         q.qmp("device_add", driver="usb-uas", id="uas", bus="xhci.0")
@@ -354,7 +353,7 @@ def boot(a):
                 q.shot(spacefree(os.path.join(run, "shot-timeout.png")))
                 result = "stopped at the time limit"
                 break
-            time.sleep(0.2 if a.dev == "uas" else 2)
+            time.sleep(0.05 if a.dev == "uas" else 2)
     finally:
         q.stop()
         manifest = image + ".manifest.txt"
@@ -382,7 +381,6 @@ def main(argv):
     c.add_argument("--input", action="store_true", help="attach usb-kbd and usb-tablet")
     c.add_argument("--minutes", type=int, default=20)
     c.add_argument("--every", type=int, default=30)
-    c.add_argument("--swap-after", type=int, default=15)
     a = p.parse_args(argv)
     (build if a.op == "build" else boot)(a)
 
