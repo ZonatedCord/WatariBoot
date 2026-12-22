@@ -25,7 +25,7 @@ G3 (key echo) is the same firmware and the same jump as G2: the driver does rese
 |---|---|---|
 | 1 | **Marco has decided the G2 scope** (this firmware, on the M1, writing with unmeasured rows) and says so in chat for the day | chat; write the sentence in the diary |
 | 2 | Time Machine backup finished **today**, confirmed by Marco in chat; nothing is downloaded or installed on any Mac | `CLAUDE.md` rule; `python3 monday.py confirm backup ...` as in `m3a-day6.md` section 0.1 |
-| 3 | **G1 passed and was graded**: window table, pin numbers and roles (A3), the nub address, the reference-clock candidate (A5), all four power states | `re/m3a-spikbd-measurements.md` (to be written from the G1 day; **does not exist yet**) |
+| 3 | **G1 passed and was graded**: window table, pin numbers and roles (A3), the nub address, the reference-clock candidate (A5), all four power states | `re/m3a-spikbd-measurements.md` (exists since 2026-12-22 with the day-6 and macOS values; **the 13 words are not in it yet**) |
 | 4 | **G1b passed and was graded**, including the later run with the 13 words if Marco accepted it (Q-5): every value read compared with **each unmeasured register row** it can confirm: CTRL 0x000, CFG 0x004, PIN 0x00c, CLKDIV 0x030, FIFO status 0x10c, interrupt words 0x130..0x13c, SHIFT 0x150, PIN_CFG 0x154, delays 0x160/0x168, and the two pin registers read with their levels (H-1, H-5, H-7). A row a measured value contradicts is a **stop**, not a footnote | the graded table of the G1b day; rows are `HW` only when a measured value confirms them |
 | 5 | **The reference clock and the bus clock are confirmed**: the G2 firmware has `WATARI_M1_SPIKBD_REFCLK_HZ` and `WATARI_M1_SPIKBD_BUS_HZ` compiled in; the bundle of 2026-12-21 (`day6b-spikbd-g2`) was built with **120000000** and **8000000**, both **[hypothesis: H-2, a round number of the 120 MHz class and about 8 MHz]**, not measurements. They stand only if G1 A5 and the G1b divider word (0x030) agree. If not, **rebuild the firmware with the measured values and make a new bundle**; never use a bundle whose manifest (`spikbd_refclk_hz=`, `spikbd_bus_hz=`) disagrees with the measurement | manifest in the bundle: `WATARI_M1_EFI.fd.build.txt` |
 | 6 | The power state is ACTIVE for all four blocks **again on the day** (the loader checks it, exit 2 before anything is sent) | S1 of `m3a-spikbd-g1b.md` and the loader's `SPI power check` |
@@ -113,6 +113,6 @@ Name `HHMMSS-spikbd-g2-<what>.jpg` (or `-g3-`) in `$HOSTDIR/work/photos/`; list 
 
 ## Open questions for Marco (not decided in this text)
 1. **Does the G2 firmware run on the M1 at all, and on which day?** (scope decision; this procedure is a draft until he says yes.)
-2. Which clock values to compile in once G1 A5 and G1b are graded (120 MHz / 8 MHz are hypotheses).
+2. Which clock values to compile in once G1 A5 and G1b are graded (macOS on the same Mac agrees with 120 MHz and 8 MHz, `re/m3a-spikbd-measurements.md`; the divider register on the M1 is not read yet).
 3. Whether the later G1b run (13 words) happens before G2 (Q-5 says he accepted the risk on 2026-12-14; a day-of yes is still asked).
 4. Whether a failure of the **ready** line (pin 13, nub) should be treated as a stop or as a result when `reset ok` and discovery otherwise succeed.

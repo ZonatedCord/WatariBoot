@@ -22,7 +22,7 @@ M3a on the real M1 (13" MacBook Pro, j293), tethered to a second Mac through m1n
 
 ## Where to resume
 - **Start here:** `docs/procedures/m3a-day7.md` (work without hardware, then the next M1 day). Day 6 results: `docs/sessions/2026-12-22-marco-01.md`. Bench and keyboard work left from the nights: `ralph/PROGRESS-kbd.md`, Final summary.
-- The night work (G2, G3 preparation, keyboard, G5 test code; PRs 104, 105, 108, 110) is on `main` since 2026-12-22.
+- The night work (G2, G3 preparation, keyboard, G5 test code; PRs 104, 105, 108, 110) and the day-7 preparation (PR 121) are on `main` since 2026-12-22. The seven `day7-*` bundles are built; what is left is the M1 day itself (issue #119).
 - Tests to run first: `make -C el2 test`, `el2/boot/run-all.sh` (or `SKIP_M14=1`), `make -C tools/acpigen test`.
 - Failures and lessons learned: `docs/FAILURES.md` (read by all sessions).
 

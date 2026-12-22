@@ -8,7 +8,7 @@
 - **Name:** Watari Boot (渡, "to cross over"). Public repo `ZonatedCord/WatariBoot`.
 - **Goal:** **dual boot** of Windows ARM64 on Apple Silicon, **without macOS underneath**, on top of a minimal EL2 layer ("Watari EL2", Plan B adopted on 2026-10-14: `docs/adr/draft-plan-b-el2-layer.md`). First target: 13" M1 MacBook Pro (t8103, j293); then all Apple Silicon. Full plan: `docs/PLAN.md`; current state: `docs/STATUS.md`.
 - **Stack:** C11 (freestanding) + AArch64 assembly, clang/lld (Homebrew llvm); EDK2 `edk2-stable202608` (toolchain CLANGDWARF); QEMU 11.1 (HVF / TCG) as test bench; bash + Python 3 for tooling.
-- **Status:** research done (Phase 0), QEMU bench working, Watari EL2 designed (`docs/design/watari-el2/`); M0 done; M1 in progress (see `docs/STATUS.md`).
+- **Status:** Phase 0, M0, M1, M1.5 and M2 done (M0 to M2 in QEMU); M3a on the real M1 in progress. Current state: `docs/STATUS.md`.
 
 ## Commands
 - Environment (mounts check, `/tmp/watari-data` link): `source tools/env.sh` (the external disk "Arthur Fonzarelli" must be plugged in)
@@ -19,16 +19,19 @@
 - Headless smoke test: `tools/test-qemu-windows.sh`
 - Token/cost counter: `python3 -I tools/token-usage.py --autore <marco|ciani>`
 - Everything installed/downloaded and how to remove it: `docs/INSTALLED.md`, `tools/uninstall-watari.sh` (dry-run unless `--yes`)
-- Real-hardware day 1 (M3a, Marco's M1 + Ciani's host Mac, read-only, zero footprint on the host): `docs/procedures/m3a-day1-hardware.md`
+- Real-hardware days (M3a, Marco's M1 + a second Mac as host): latest plan `docs/procedures/m3a-day7.md`, host setup `docs/procedures/m3a-host-setup.md`. Every run on the M1 needs Marco's yes on that day
+- M1 host tools: `tools/m3a/README.md`; tests `tools/m3a/test_*.py`
 - Lint/format: none yet.
 
 ## Structure
 - `re/`: research notes (Windows ARM64 HAL, interrupts, M1 FIQ/timer, NTASP, plan B feasibility)
 - `docs/`: plan, status, sessions, ADRs, design (`design/watariboot/`, `design/watari-el2/`), `FAILURES.md`, `INSTALLED.md`
-- `edk2-apple/WatariQemuPkg/`: our EDK2 drivers (`WatariAcpiOverride`, `WatariTimerFiqDxe`, `WatariParkingDxe`)
-- `tools/`: `acpigen` (ACPI table generator + tests), build/run scripts, `autounattend/`
+- `el2/`: the Watari EL2 layer (vGIC, PSCI, timers, M1 platform code), its QEMU run scripts and host tests
+- `edk2-apple/`: `WatariQemuPkg/` (EDK2 drivers for the QEMU bench) and `WatariM1Pkg/` (platform and drivers for the real M1)
+- `tools/`: `acpigen` (ACPI table generator + tests), `m3a/` (M1 host tools and bundles), `m1bench/` (M1-like QEMU bench), `qemu-watari/` (our QEMU patches), build/run scripts, `autounattend/`
 - `ralph/`: Ralph-loop prompts, task lists and progress logs
-- `halext-aic/`, `drivers/`: placeholders (plan A, currently unused)
+- `drivers/`: keyboard library and Windows driver (`spi-hid/`, `windows/WatariSpiHid/`, never loaded on the M1); the other folders are empty placeholders
+- `halext-aic/`: placeholder (plan A, unused)
 - Large data (EDK2 sources/builds, ISO, VM disk, logs): `/Volumes/Arthur Fonzarelli/WatariBoot-data/`, never in the repo
 
 ## Code conventions

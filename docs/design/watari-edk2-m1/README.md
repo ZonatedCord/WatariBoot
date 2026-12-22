@@ -19,7 +19,7 @@ As in `watari-el2-m1boot`: no PRD and no separate TEST_STRATEGY; the requirement
 
 ```mermaid
 flowchart TD
-  H[Host Mac: boot_wel2.py over the m1n1 proxy] -->|RAM: layer, EDK2 image, minimal DTB| M[m1n1 v1.6.1]
+  H[Host Mac: watari-load.py over the m1n1 proxy] -->|RAM: layer, EDK2 image, minimal DTB| M[m1n1 v1.6.1]
   M -->|x0 = m1n1 FDT, EL2| L[Watari EL2]
   L -->|builds a new, small guest FDT in guest RAM| G[Guest FDT: memory ranges, arm,gic-v3, armv8-timer, psci hvc, simple-framebuffer]
   L -->|eret, EL1h, MMU off, x0 = guest FDT| P[EDK2 PrePi: ArmVirtPrePiUniCoreRelocatable]
