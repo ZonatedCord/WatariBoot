@@ -7,7 +7,7 @@
 # Usage: el2/boot/run-f39.sh noemu|emu
 #   noemu  firmware without the EL1 sysreg emulation (the day-4 behaviour). PASS = the guest reports ESR 0x02000000 to the layer
 #          (WEL2_REPORT_EXC, "GUEST EXC" line). The last screenshot, taken >= 20 s later, must show it: LOOK AT IT (not checked here).
-#   emu    firmware with the emulation (the default build): PASS = an "EL1EMU R|W <register> PC=..." line names the register.
+#   emu    firmware with the emulation (the default build): PASS = an "EL1EMU R|W <register> PC=..." line names the register. (this says nothing about a later fault: read the log)
 # The two firmwares (never the bundled ones) are built with:
 #   WATARI_M1_BUILD_TAG=b5emu tools/build-edk2-m1.sh --bgr8
 #   WATARI_M1_BUILD_TAG=b5noemu WATARI_M1_BUILD_PCD="gWatariM1TokenSpaceGuid.PcdWatariEl1SysregEmulation=FALSE" tools/build-edk2-m1.sh --bgr8
