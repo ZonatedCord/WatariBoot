@@ -18,6 +18,14 @@
 #                    byte-identical, no SSDT. g5-twodisks goes through a usb-hub (the DWC3 model has ONE root port, so the hub is counted
 #                    as a device too); g5-twoluns is one usb-bot device with two approvable units
 #     g5-refuse-gate wel2.usb=off: no xHCI registered, controller untouched, SCSI trace empty, halt
+#   U-38 write cases (gate G5a; firmware --usbboot --usbwrite, default WATARI_M1_EFI-usbboot-usbwrite-u38b.fd; `all-write` runs them):
+#     g5-write-coherent, g5-write-noncoherent   the firmware writes the seeded pattern and halts; PASS only if verify-write-test.py
+#                    reads it in the backing file, everything outside the written region is byte-identical, every WRITE of the SCSI
+#                    trace falls inside the region (which they cover exactly once) and no OS or stand-in ran
+#     g5-write-twice two runs on the same image (the second reuses the first one's disk): seeds differ, both verified
+#     g5-write-untagged   untagged disk: refused, zero write opcodes, file unchanged
+#     g5-write-corrupt    negative of the judge: doctored copies of the newest passing g5-write-coherent run (one flipped byte inside,
+#                    one outside the region, one extra WRITE in the trace) must all FAIL, the untouched copy must PASS. No QEMU.
 # Exit 0 = PASS, 1 = FAIL, 2 = setup, 77 = no patched QEMU. One QEMU at a time (lock directory). Firmware:
 # $WATARI_DATA/build-m1/WATARI_M1_EFI-usbboot-u39b.fd (WATARI_M1_USB_CID=... WATARI_M1_USB_CCA=... WATARI_M1_BUILD_TAG=u39b
 # tools/build-edk2-m1.sh --usbboot), or FD=. Runs under $WATARI_DATA/run-g5-u39 (WM1_RUNS=). Nothing is downloaded.
@@ -34,11 +42,13 @@ if [ -z "${WM1_CLEAN:-}" ]; then
           WATARI_DATA="${WATARI_DATA:-/Volumes/Arthur Fonzarelli/WatariBoot-data}")
     [ -n "${WM1_RUNS:-}" ] && PASS+=(WM1_RUNS="$WM1_RUNS")
     [ -n "${FD:-}" ] && PASS+=(FD="$FD")
+    [ -n "${WM1_DISK:-}" ] && PASS+=(WM1_DISK="$WM1_DISK")
     exec env -i "${PASS[@]}" bash "$0" "$@"
 fi
 
 CASES="g5-boot g5-bootmgfw g5-ebs g5-ramdisk g5-late g5-toolate g5-apfs g5-ntfs g5-badprimary g5-badbackup g5-twodisks g5-twoluns g5-nodisk g5-refuse-gate"
-CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,31p "$0"; exit 2; }
+WCASES="g5-write-coherent g5-write-noncoherent g5-write-twice g5-write-untagged g5-write-corrupt"
+CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,39p "$0"; exit 2; }
 shift
 JUDGE_ONLY=""
 if [ "$CASE" = judge ]; then CASE="${1:-}"; JUDGE_ONLY="${2:-}"; [ -d "$JUDGE_ONLY" ] || { echo "judge <case> <run dir>" >&2; exit 2; }; shift 2; fi
@@ -50,25 +60,28 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-if [ "$CASE" = all ]; then
+if [ "$CASE" = all ] || [ "$CASE" = all-write ]; then
     RC=0
+    [ "$CASE" = all-write ] && CASES="$WCASES"
     for c in $CASES; do bash "$0" "$c" --timeout "$TMO" || RC=1; done
     [ "$RC" = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
     exit $RC
 fi
-case " $CASES " in *" $CASE "*) ;; *) echo "unknown case $CASE" >&2; exit 2 ;; esac
+case " $CASES $WCASES " in *" $CASE "*) ;; *) echo "unknown case $CASE" >&2; exit 2 ;; esac
 
 py() { /usr/bin/python3 -I "$@"; }
+VERIFY="$ROOT/tools/usb-install/verify-write-test.py"
+IS_WRITE=""; case "$CASE" in g5-write-*) IS_WRITE=1 ;; esac
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 
 run_qemu() {
     [ -x "$QEMU" ] || { echo "SKIP: no G2 QEMU build at $QEMU (see run-usb-g2.sh)"; exit 77; }
     "$QEMU" -M virt,help 2>&1 | grep -q 'wm1-usb=' || { echo "SKIP: $QEMU has no wm1-usb option"; exit 77; }
     [ -d "$WATARI_DATA" ] || { echo "ERROR: $WATARI_DATA not found" >&2; exit 2; }
-    GUESTBIN="${FD:-$WATARI_DATA/build-m1/WATARI_M1_EFI-usbboot-u39b.fd}"
+    GUESTBIN="${FD:-$WATARI_DATA/build-m1/WATARI_M1_EFI-usbboot$([ -n "$IS_WRITE" ] && echo -usbwrite-u38b || echo -u39b).fd}"
     [ -f "$GUESTBIN" ] || { echo "ERROR: $GUESTBIN missing (see the header)" >&2; exit 2; }
     pgrep qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time)" >&2; exit 2; }
-    RUNS="${WM1_RUNS:-$WATARI_DATA/run-g5-u39}"
+    RUNS="${WM1_RUNS:-$WATARI_DATA/run-g5-$([ -n "$IS_WRITE" ] && echo u38 || echo u39)}"
     LOCK="$WATARI_DATA/run/m1like.lock"
     mkdir -p "$WATARI_DATA/run" "$RUNS"
     mkdir "$LOCK" 2>/dev/null || { echo "ERROR: lock $LOCK exists (another bench run, or a stale lock: remove it by hand)" >&2; exit 2; }
@@ -94,6 +107,9 @@ run_qemu() {
         g5-twoluns)     DISKS=(good good) ;;
         g5-nodisk)      DISKS=() ;;
         g5-refuse-gate) ARGS="wel2.usb=off" ;;
+        g5-write-coherent)    ARGS="$ARGS wel2.usb.dmatype=coherent" ;;
+        g5-write-noncoherent) ARGS="$ARGS wel2.usb.dmatype=noncoherent" ;;
+        g5-write-untagged)    DISKS=(ntfs) ;;   # no tag partition (it keeps a scratch partition, which must stay untouched)
     esac
     # the stand-in and the disks
     clang -target aarch64-unknown-windows -ffreestanding -fno-stack-protector -mno-stack-arg-probe -fno-builtin -O1 -Wall -Wno-unused-function $STUBDEF \
@@ -113,6 +129,7 @@ run_qemu() {
         i=$(( i + 1 ))
         py "$HERE/usb-g5-disk.py" disk --kind "$k" --fat "$RUN/$([ "$CASE" = g5-toolate ] && [ "$i" = 2 ] && echo esp2.fat || echo esp.fat)" --out "$RUN/disk$i.img" --seed $(( 0x57415240 + i )) >>"$RUN/disks.txt" || { echo "ERROR: disk $k" >&2; exit 2; }
         sha "$RUN/disk$i.img" >>"$RUN/disks.sha.before"
+        [ -n "$IS_WRITE" ] && [ -n "${WM1_DISK:-}" ] && { cp "$WM1_DISK" "$RUN/disk$i.img" && sha "$RUN/disk$i.img" >"$RUN/disks.sha.before" || { echo "ERROR: WM1_DISK" >&2; exit 2; }; }
         USBDEV+=(-drive "if=none,id=d$i,file=$RUN/disk$i.img,format=raw")
         case "$CASE" in
             g5-twodisks) USBDEV+=(-device "usb-storage,drive=d$i,port=1.$i") ;;
@@ -125,6 +142,9 @@ run_qemu() {
     done
     # the hub and the BOT device must exist before what sits on them; usb-bot is plugged in by hand once its units exist
     [ "$CASE" = g5-twodisks ] && USBDEV=(-device usb-hub,port=1 "${USBDEV[@]}")
+    if [ -n "$IS_WRITE" ] && [ "$CASE" != g5-write-untagged ]; then
+        py "$VERIFY" snapshot "$RUN/disk1.img" --out "$RUN/snap.json" >"$RUN/snapshot.txt" || { echo "ERROR: snapshot" >&2; exit 2; }
+    fi
     MON=(-monitor none)
     [ "$CASE" = g5-twoluns ] && { USBDEV=(-device usb-bot,id=bot,port=1 "${USBDEV[@]}"); MON=(-monitor stdio); }
     case "$CASE" in g5-late|g5-toolate) MON=(-monitor stdio) ;; esac
@@ -148,7 +168,7 @@ open(sys.argv[1], 'wb').write(d[:-4096] + b'\\0' * (n - len(d)) + d[-4096:])" "$
          -accel "tcg,thread=single" -smp 1 -m 1G -nographic -no-reboot -nic none -dtb "$(cat "$RUN/dtb.path")" -kernel "$KERNEL"
          -append "wel2.guest=$(printf '0x%x' "$GUEST") wel2.cpuif=trap wel2.abi=fdt wel2.gfdt=build wel2.fb=layer ${ARGS}"
          ${USBDEV[@]+"${USBDEV[@]}"} ${EXTRA[@]+"${EXTRA[@]}"}
-         -trace scsi_req_parsed -trace usb_xhci_run -trace usb_xhci_stop -trace usb_xhci_reset -D "$RUN/trace.log"
+         -trace scsi_req_parsed -trace scsi_req_parsed_lba -trace usb_xhci_run -trace usb_xhci_stop -trace usb_xhci_reset -D "$RUN/trace.log"
          -global sysbus-xhci.slots=64
          -device "loader,file=$GUESTBIN,addr=$(printf '0x%x' "$GUEST"),force-raw=on" ${LD[@]+"${LD[@]}"}
          -serial "file:$RUN/uart.txt" "${MON[@]}")
@@ -202,6 +222,58 @@ hotplug() {
     esac
 }
 
+seed_of() { sed -n 's/^USBWT: scratch lba .* seed \(0x[0-9a-f]\{8\}\)$/\1/p' "$1/uart.txt" | head -1; }
+
+if [ "$CASE" = g5-write-twice ] && [ -z "$JUDGE_ONLY" ]; then
+    A="$(WM1_DISK= bash "$0" g5-write-coherent --timeout "$TMO")" || { echo "CASE $CASE FAIL first run: $A"; exit 1; }
+    RA="$(echo "$A" | sed -n 's/^run: //p')"
+    B="$(WM1_DISK="$RA/disk1.img" bash "$0" g5-write-coherent --timeout "$TMO")" || { echo "CASE $CASE FAIL second run: $B"; exit 1; }
+    RB="$(echo "$B" | sed -n 's/^run: //p')"
+    SA="$(seed_of "$RA")"; SB="$(seed_of "$RB")"
+    [ -n "$SA" ] && [ -n "$SB" ] && [ "$SA" != "$SB" ] || { echo "CASE $CASE FAIL seeds '$SA' and '$SB'"; exit 1; }
+    cmp -s "$RA/disk1.img" "$RB/disk1.img" && { echo "CASE $CASE FAIL the second run changed nothing"; exit 1; }
+    echo "CASE $CASE PASS two runs on the same image, seeds $SA and $SB, both verified"
+    echo "runs: $RA $RB"
+    exit 0
+fi
+
+if [ "$CASE" = g5-write-corrupt ] && [ -z "$JUDGE_ONLY" ]; then
+    RUNS="${WM1_RUNS:-$WATARI_DATA/run-g5-u38}"
+    SRC=""
+    for d in "$RUNS"/g5-write-coherent-*; do
+        [ -d "$d" ] && bash "$0" judge g5-write-coherent "$d" >/dev/null 2>&1 && SRC="$d"
+    done
+    [ -n "$SRC" ] || { echo "CASE $CASE FAIL no passing g5-write-coherent run in $RUNS (run it first)"; exit 1; }
+    OUT="$RUNS/$CASE-$(date -u +%Y%m%dT%H%M%SZ)"
+    mkdir -p "$OUT"
+    : >"$OUT/result.txt"
+    for kind in none inside outside trace; do
+        D="$OUT/$kind"
+        cp -R "$SRC" "$D"
+        py - "$D" "$kind" <<'PY' || { echo "CASE $CASE FAIL doctoring"; exit 1; }
+import json, sys
+d, kind = sys.argv[1], sys.argv[2]
+s = json.load(open(d + "/snap.json"))
+if kind in ("inside", "outside"):
+    off = (s["start"] + 7) * 512 + 11 if kind == "inside" else (s["start"] - 1) * 512 + 11
+    with open(d + "/disk1.img", "r+b") as f:
+        f.seek(off); c = f.read(1)[0]; f.seek(off); f.write(bytes([c ^ 1]))
+elif kind == "trace":
+    with open(d + "/trace.log", "a") as f:
+        f.write("scsi_req_parsed target 0 lun 0 tag 999999 command 42 dir 2 length 512\n")
+        f.write("scsi_req_parsed_lba target 0 lun 0 tag 999999 command 42 lba %d\n" % (s["start"] - 1))
+PY
+        R="$(bash "$0" judge g5-write-coherent "$D" 2>&1 | head -1)"
+        echo "$kind: $R" >>"$OUT/result.txt"
+    done
+    cat "$OUT/result.txt"
+    echo "run: $OUT (from $SRC)"
+    grep -q '^none: CASE g5-write-coherent PASS' "$OUT/result.txt" && grep -q '^inside: CASE g5-write-coherent FAIL write verifier' "$OUT/result.txt" &&
+        grep -q '^outside: CASE g5-write-coherent FAIL write verifier' "$OUT/result.txt" && grep -q '^trace: CASE g5-write-coherent FAIL SCSI writes' "$OUT/result.txt" &&
+        { echo "CASE $CASE PASS the judge catches a corrupted byte inside and outside the region and a WRITE outside it"; exit 0; }
+    echo "CASE $CASE FAIL the judge missed a doctored copy"; exit 1
+fi
+
 if [ -n "$JUDGE_ONLY" ]; then RUN="$JUDGE_ONLY"; else run_qemu; fi
 
 # ---- judge: reads only the run folder. Missing evidence is a FAIL. ----
@@ -249,7 +321,87 @@ approved_run() {
 }
 CHG() { if cmp -s "$RUN/disks.sha.before" "$RUN/disks.sha.after"; then echo "disk unchanged"; else echo "DISK CHANGED"; fi; }
 
+# every WRITE(10)/(16) of the trace inside [start, start+sectors), together covering it exactly once; other opcodes read-only
+write_trace() {
+    py - "$TRACE" "$RUN/snap.json" <<'PY'
+import json, re, sys
+s = json.load(open(sys.argv[2]))
+start, end = s["start"], s["start"] + s["sectors"]
+length, seen, n = {}, [], 0
+READ_ONLY = {0, 3, 18, 26, 35, 37, 40, 90, 136, 158, 160}
+for ln in open(sys.argv[1], errors="replace"):
+    m = re.search(r"scsi_req_parsed target \d+ lun \d+ tag (\d+) command (\d+) dir \d+ length (\d+)", ln)
+    if m:
+        tag, op, size = map(int, m.groups())
+        if op in (42, 138):
+            length[tag] = size
+            n += 1
+        elif op not in READ_ONLY:
+            sys.exit("opcode %d is neither a read nor WRITE(10)/(16)" % op)
+        continue
+    m = re.search(r"scsi_req_parsed_lba target \d+ lun \d+ tag (\d+) command (42|138) lba (\d+)", ln)
+    if m:
+        tag, lba = int(m.group(1)), int(m.group(3))
+        size = length.pop(tag, 0)
+        if size <= 0 or size % 512:
+            sys.exit("WRITE at lba %d without a usable length" % lba)
+        if lba < start or lba + size // 512 > end:
+            sys.exit("WRITE lba %d + %d sectors is outside the region %d..%d" % (lba, size // 512, start, end - 1))
+        seen.append((lba, size // 512))
+if not n or length or n != len(seen):
+    sys.exit("%d WRITE commands, %d with an LBA" % (n, len(seen)))
+pos = start
+for lba, c in sorted(seen):
+    if lba != pos:
+        sys.exit("the writes do not tile the region: gap or overlap at lba %d" % pos)
+    pos += c
+if pos != end:
+    sys.exit("the writes stop at lba %d, the region ends at %d" % (pos, end))
+print("%d WRITE commands, lba %d..%d" % (n, start, end - 1))
+PY
+}
+
 case "$CASE" in
+    g5-write-coherent|g5-write-noncoherent)
+        need "USB: bypass set, xhci registered Success"
+        need "USB: disk approved"
+        forbid "USB: disk REFUSED"
+        need "USBWT: write-test firmware, no operating system is booted"
+        need "USBWT: PASS"
+        need "USBWT: done, halting"
+        forbid "USBWT: REFUSED"
+        forbid "USBWT: FAIL"
+        forbid "G5STUB"
+        forbid "BOOT: "
+        before "USB: disk approved" "USBWT: scratch lba"
+        [ "$(counter dma_fault)" = 0 ] || verdict FAIL "dma_fault=$(counter dma_fault)"
+        [ "$(ndisks)" = 1 ] || verdict FAIL "expected one disk file"
+        grep -q "wel2.usb.dmatype=${CASE#g5-write-}\$\|wel2.usb.dmatype=${CASE#g5-write-} " "$RUN/meta.txt" || verdict FAIL "not run with dmatype ${CASE#g5-write-}"
+        SHA="$(sed -n 's/^USBWT: expected sha256 \([0-9a-f]\{64\}\)$/\1/p' "$LOG" | head -1)"
+        N="$(sed -n 's/^USBWT: verify on another machine: .*, sectors \([0-9]*\)$/\1/p' "$LOG" | head -1)"
+        [ -n "$SHA" ] && [ -n "$N" ] || verdict FAIL "no expected sha256 / sector line"
+        SEED="$(seed_of "$RUN")"
+        [ -n "$SEED" ] || verdict FAIL "no seed line"
+        W="$(py "$VERIFY" check "$RUN/disk1.img" --snapshot "$RUN/snap.json" --seed "$SEED" --expect-sha "$SHA" --sectors "$N" 2>&1)" ||
+            verdict FAIL "write verifier: $(echo "$W" | grep -E 'MISMATCH|verify-write-test' | head -1)"
+        cmp -s "$RUN/disks.sha.before" "$RUN/disks.sha.after" && verdict FAIL "the disk file did not change"
+        T="$(write_trace 2>&1)" || verdict FAIL "SCSI writes: $T"
+        verdict PASS "${CASE#g5-write-}: $N sectors, sha256 $SHA; verifier PASS; $T; seed $SEED; SCSI $(ops); $(grep -ao 'read stale.*' "$LOG" | head -1)" ;;
+    g5-write-untagged)
+        need "USB: bypass set, xhci registered Success"
+        need "USB: disk REFUSED (disk refused by the classifier)"
+        need "USBWT: REFUSED (the disk guard did not approve): nothing written"
+        need "USBWT: done, halting"
+        forbid "USB: disk approved"
+        forbid "USBWT: scratch lba"
+        forbid "USBWT: PASS"
+        forbid "G5STUB"
+        forbid "BOOT: "
+        [ "$(ndisks)" = 1 ] || verdict FAIL "expected one disk file"
+        [ "$(counter rs_set)" -gt 0 ] || verdict FAIL "rs_set=0: the controller never ran"
+        has_read || verdict FAIL "no READ(10): the trace cannot prove the disk was looked at ($(ops))"
+        read_only; unchanged
+        verdict PASS "untagged disk refused; SCSI $(ops); no write opcode, disk byte-identical" ;;
     g5-boot|g5-bootmgfw)
         approved_run
         need "BOOT: no RAM disk, source approved USB disk"

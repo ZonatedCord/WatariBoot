@@ -46,6 +46,9 @@
   ## watari-usb U-32b: service of WatariUsbDiskGuardDxe for WatariUsbMassStorageDxe (G5-ARCHITECTURE 4.1).
   gWatariUsbDiskGuardProtocolGuid = { 0x3a5f1c82, 0xd7e4, 0x4b19, { 0x8c, 0x06, 0xe9, 0x41, 0x72, 0xb5, 0x0d, 0x38 } }
 
+  ## watari-usb U-38: the write test of a --usbboot --usbwrite TEST build (gate G5a).
+  gWatariUsbWriteTestProtocolGuid   = { 0x7b1d3e90, 0x52c4, 0x4a8f, { 0xa1, 0x6b, 0x0c, 0x9e, 0x27, 0xf4, 0x83, 0x15 } }
+
   ## watari-usb U-32b: installed only after the final decision approved exactly one disk (SSDT, boot manager and write test consume it).
   gWatariUsbDiskApprovedProtocolGuid = { 0xb64e0d97, 0x1a3c, 0x45f8, { 0x92, 0x7d, 0x06, 0xc3, 0xa8, 0x5e, 0x1f, 0x24 } }
 

@@ -28,6 +28,9 @@
 #    -D WATARI_M1_USBBOOT=TRUE       watari-usb G5 U-33 (TEST BUILD ONLY, tools/build-edk2-m1.sh --usbboot; not together with another test flag): add the disk guard
 #                                    WatariUsbDiskGuardDxe, the guarded mass-storage driver WatariUsbMassStorageDxe and the library class WatariDiskClassifyLib.
 #                                    The stock UsbMassStorageDxe is in no flavour. The USB stack and bring-up drivers of G5-PRD FR-3 come with U-34 and later.
+#    -D WATARI_M1_USBWRITE=TRUE      watari-usb G5 U-38 (TEST BUILD ONLY, only with WATARI_M1_USBBOOT, tools/build-edk2-m1.sh --usbboot --usbwrite):
+#                                    add WatariUsbWriteTest; the boot manager runs it after the disk approval and HALTS, no OS is ever
+#                                    booted. It writes, only inside WATARI-SCRATCH. WATARI_M1_USBWRITE_MIB (1024) sizes it; the seed is chosen at run time.
 #    -D WATARI_M1_SPIKBD=TRUE        watari-spi-kbd K-7 (TEST BUILD ONLY, tools/build-edk2-m1.sh --spikbd; not together with WATARI_M1_USBPROBE / WATARI_M1_USBHOST): add
 #                                    WatariSpiKbdSsdtDxe, which installs the internal keyboard's SSDT when the /watari-spi-kbd node says poll or irq, and
 #                                    WatariSpiKbdProbeDxe (G1b read-only probe; with the G2 define also reset + discovery + key echo). Never in production yet.
@@ -60,6 +63,8 @@
   DEFINE WATARI_M1_USBHOST       = FALSE
   DEFINE WATARI_M1_USB           = FALSE
   DEFINE WATARI_M1_USBBOOT       = FALSE
+  DEFINE WATARI_M1_USBWRITE      = FALSE
+  DEFINE WATARI_M1_USBWRITE_MIB  = 1024
   DEFINE WATARI_M1_USB_CID       = UNSET
   DEFINE WATARI_M1_USB_CCA       = UNSET
   DEFINE WATARI_M1_SPIKBD        = FALSE
@@ -110,6 +115,13 @@
 !if $(WATARI_M1_USBBOOT) == TRUE
   # watari-usb U-34: WatariM1BootManagerLib's boot-source policy (WatariBootSource.c) is compiled only with this define.
   GCC:*_*_*_CC_FLAGS = -DWATARI_M1_USBBOOT=1
+!endif
+!if $(WATARI_M1_USBWRITE) == TRUE
+!if $(WATARI_M1_USBBOOT) != TRUE
+!error "WATARI_M1_USBWRITE needs WATARI_M1_USBBOOT=TRUE (the write test runs only behind the disk guard)"
+!endif
+  # watari-usb U-38: the boot manager runs the write test and halts; no OS is booted.
+  GCC:*_*_*_CC_FLAGS = -DWATARI_M1_USBWRITE=1
 !endif
 !if $(WATARI_M1_USB) == TRUE
   # watari-usb G3 test build: WatariM1BootManagerLib calls the G3 read after ConnectAll.
@@ -640,6 +652,13 @@
   # G5-FR-7: DART bypass + DWC3 host init + xHCI registration (the G3 bring-up, shared lib); only with the layer's dma node.
   WatariM1Pkg/Drivers/WatariDartDxe/WatariDartDxe.inf
   WatariM1Pkg/Drivers/WatariUsbDiskGuardDxe/WatariUsbDiskGuardDxe.inf
+!if $(WATARI_M1_USBWRITE) == TRUE
+  # U-38 (gate G5a): the write test. Only with --usbwrite.
+  WatariM1Pkg/Drivers/WatariUsbWriteTest/WatariUsbWriteTest.inf {
+    <BuildOptions>
+      GCC:*_*_*_CC_FLAGS = -DWATARI_USBWRITE_MIB=$(WATARI_M1_USBWRITE_MIB)
+  }
+!endif
   WatariM1Pkg/Drivers/WatariUsbMassStorageDxe/WatariUsbMassStorageDxe.inf
   # U-40: the xHCI SSDT, installed only after the guard approved a disk. _CID (Q-3) and _CCA (Q-4) are REQUIRED build inputs: no default, the build stops without them.
   WatariM1Pkg/Drivers/WatariUsbSsdtDxe/WatariUsbSsdtDxe.inf {

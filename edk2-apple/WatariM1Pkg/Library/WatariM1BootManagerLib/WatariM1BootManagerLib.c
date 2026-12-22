@@ -38,6 +38,9 @@
 #include <Protocol/BlockIo.h>
 #include <Protocol/WatariUsbDiskGuard.h>
 #include <Protocol/WatariUsbDartReport.h>
+#ifdef WATARI_M1_USBWRITE
+#include <Protocol/WatariUsbWriteTest.h>
+#endif
 #include "WatariBootSource.h"
 #endif
 
@@ -493,6 +496,37 @@ WbsConnectSource (
   FreePool (Handles);
 }
 
+#ifdef WATARI_M1_USBWRITE
+/**
+  watari-usb U-38 (--usbboot --usbwrite TEST build only, gate G5a): ask the guard, run the write test on the approved disk, halt.
+  Never returns and never boots anything, a RAM disk included.
+**/
+STATIC
+VOID
+WbsWriteTestAndHalt (
+  VOID
+  )
+{
+  EFI_GUID                        Guid = WATARI_USB_WRITE_TEST_PROTOCOL_GUID;
+  WATARI_USB_WRITE_TEST_PROTOCOL  *Test;
+
+  AsciiPrint ("USBWT: write-test firmware, no operating system is booted\n");
+  if (WbsAskGuard () != WbsUsbApproved) {
+    AsciiPrint ("USBWT: REFUSED (the disk guard did not approve): nothing written\n");
+  } else if (EFI_ERROR (gBS->LocateProtocol (&Guid, NULL, (VOID **)&Test))) {
+    AsciiPrint ("USBWT: REFUSED (no write test driver): nothing written\n");
+  } else {
+    mWbsSource = WbsSourceUsb;
+    WbsConnectSource ();   // a disk that appeared during the settle wait (U-39)
+    Test->Run ();
+  }
+
+  AsciiPrint ("USBWT: done, halting\n");
+  CpuDeadLoop ();
+}
+
+#endif // WATARI_M1_USBWRITE
+
 #endif // WATARI_M1_USBBOOT
 
 /**
@@ -681,6 +715,9 @@ PlatformBootManagerUnableToBoot (
     }
   }
 
+#endif
+#ifdef WATARI_M1_USBWRITE
+  WbsWriteTestAndHalt ();   // U-38: never returns, no boot option is ever built or started
 #endif
 #ifdef WATARI_M1_USBBOOT
   WbsChooseSource ();    // halts when there is nothing to boot from; waits for the USB bus to settle

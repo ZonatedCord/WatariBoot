@@ -33,7 +33,7 @@ WatariM1Pkg/Drivers/WatariUsbMassStorageDxe
 WatariM1Pkg/Library/WatariDiskClassifyLib
 WatariM1Pkg/Drivers/WatariUsbSsdtDxe'
 want() {   # $1 label, $2 expected rc, $3 list text, $4 flag, $5 optional usbg3 flag
-    printf '%s\n' "$3" > "$T/l.txt"; "$CHK" "$T/l.txt" "$4" ${5:+"$5"} >/dev/null 2>"$T/err"; local rc=$?
+    printf '%s\n' "$3" > "$T/l.txt"; "$CHK" "$T/l.txt" "$4" ${5:+"$5"} ${6:+"$6"} >/dev/null 2>"$T/err"; local rc=$?
     [ "$rc" = "$2" ] && ok "$1" || { bad "$1 (rc=$rc, wanted $2)"; cat "$T/err"; }
 }
 want "production list, usbboot=0: accepted" 0 "$BASE" 0
@@ -99,6 +99,45 @@ $STACK
 MdeModulePkg/Bus/Usb/UsbMassStorageDxe" 1
 want "NEGATIVE: stock UsbMassStorageDxe in production: refused" 1 "$BASE
 MdeModulePkg/Bus/Usb/UsbMassStorageDxe" 0
+WT='WatariM1Pkg/Drivers/WatariUsbWriteTest'
+FULL="$BASE
+$USB3
+$STACK"
+want "U-38: --usbboot --usbwrite list with the write test: accepted" 0 "$FULL
+$WT" 1 0 1
+want "NEGATIVE (U-38): plain --usbboot carrying the write test: refused" 1 "$FULL
+$WT" 1
+want "NEGATIVE (U-38): production carrying the write test: refused" 1 "$BASE
+$WT" 0
+want "NEGATIVE (U-38): usbg3 carrying the write test: refused" 1 "$BASE
+$STACK
+$RORD
+$DMALIB
+$WT" 0 1
+want "NEGATIVE (U-38): --usbwrite build without the write test: refused" 1 "$FULL" 1 0 1
+want "NEGATIVE (U-38): --usbwrite without --usbboot: refused" 1 "$BASE
+$WT" 0 0 1
+out="$("$HERE/build-edk2-m1.sh" --usbwrite 2>&1)"; rc=$?
+[ "$rc" = 2 ] && echo "$out" | grep -q "needs --usbboot" && ok "NEGATIVE (U-38): --usbwrite without --usbboot: build refused (exit 2)" || bad "--usbwrite alone (rc=$rc)"
+for v in "WATARI_M1_USBWRITE_MIB=0" "WATARI_M1_USBWRITE_MIB=2048"; do
+    out="$(env "$v" WATARI_M1_USB_CID=PNP0D10 WATARI_M1_USB_CCA=0 "$HERE/build-edk2-m1.sh" --usbboot --usbwrite 2>&1)"; rc=$?
+    [ "$rc" = 2 ] && echo "$out" | grep -q "WATARI_M1_USBWRITE" && ok "NEGATIVE (U-38): $v refused" || bad "$v (rc=$rc)"
+done
+grep -q '^    echo "usbwrite=\$USBWRITE"$' "$HERE/build-edk2-m1.sh" && grep -q '^USBWRITE=0$' "$HERE/build-edk2-m1.sh" && ok "build script: default USBWRITE=0, manifest always writes usbwrite=" || bad "manifest usbwrite"
+python3 -I - "$REPO/edk2-apple/WatariM1Pkg/WatariM1Pkg.dsc" "$REPO/edk2-apple/WatariM1Pkg/WatariM1Pkg.fdf" <<'PY' && ok "U-38: dsc/fdf list the write test only under !if WATARI_M1_USBWRITE == TRUE (inside the USBBOOT block)" || bad "write test placement"
+import sys
+for p in sys.argv[1:]:
+    stack, seen = [], 0
+    for ln in open(p):
+        t = ln.strip()
+        if t.startswith("!if"): stack.append(t.replace(" ", ""))
+        elif t.startswith("!endif"): stack.pop()
+        if t.startswith("#"): continue
+        if "WatariUsbWriteTest.inf" in t:
+            assert "!if$(WATARI_M1_USBWRITE)==TRUE" in stack and "!if$(WATARI_M1_USBBOOT)==TRUE" in stack, (p, stack)
+            seen += 1
+    assert seen == 1, (p, seen)
+PY
 "$CHK" >/dev/null 2>&1; [ "$?" = 2 ] && ok "no arguments: usage, exit 2" || bad "no arguments"
 
 # build script: exclusivity is checked before anything else happens

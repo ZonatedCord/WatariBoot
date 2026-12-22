@@ -528,6 +528,46 @@ with tempfile.TemporaryDirectory() as tmp:
         rc, out = run(EDK + G3, t, tmp)
         check(rc == 0 and "kboot_boot" in names(t), "G3 still accepted: %s" % why)
 
+    # U-38: the --usbwrite firmware (it WRITES to the disk) needs --gate G5 AND --allow-usb-write; the flag runs with no other firmware
+    FLAG = ["--allow-usb-write"]
+    add_manifest(tmp, "usbboot=1\nusbwrite=1\n")
+    t = Fake()
+    rc, out = run(EDK + G5 + FLAG, t, tmp)
+    check(rc == 0 and "kboot_boot" in names(t), "usbwrite=1 with G5 + --allow-usb-write: accepted")
+    for argv, why in ((G5, "G5 without the flag"), (["--usb", "dma", "--gate", "G3"], "G3"), (["--usb", "dma", "--gate", "G3"] + FLAG, "G3 with the flag"),
+                      (["--usb", "host", "--gate", "G2"], "G2"), (["--usb", "host", "--gate", "G2"] + FLAG, "G2 with the flag"),
+                      ([], "no --usb (the G4 plain boot)"), (FLAG, "no --usb with the flag"), (["--usb", "probe", "--gate", "G1b"], "G1b"),
+                      (G5 + FLAG + ["--repeat", "2"], "--repeat 2")):
+        t = Fake()
+        rc, out = run(EDK + argv, t, tmp)
+        check(rc == 2 and sent(t), "usbwrite=1 refused: %s" % why)
+    for argv, why in ((G5, "G5"), ([], "no --usb")):
+        try:
+            wl.prevalidate(wl.parse_args(["--bundle", tmp] + EDK + argv))
+            check(False, "prevalidate: usbwrite=1 without the flag refused (%s)" % why)
+        except wl.LoadError as e:
+            check(e.code == 2 and "usbwrite=1" in str(e), "prevalidate: usbwrite=1 without the flag refused before connect (%s)" % why)
+    for text, why in (("usbboot=1\n", "old manifest without the field"), ("usbboot=1\nusbwrite=0\n", "usbwrite=0"),
+                      ("usbboot=1\nusbwrite=1\nusbwrite=0\n", "conflicting fields")):
+        add_manifest(tmp, text)
+        t = Fake()
+        rc, out = run(EDK + G5 + FLAG, t, tmp)
+        check(rc == 2 and sent(t), "--allow-usb-write refused: %s" % why)
+    add_manifest(tmp, "usbboot=1\nusbwrite=1\nusbwrite=0\n")
+    t = Fake()
+    rc, out = run(EDK + G5, t, tmp)
+    check(rc == 2 and sent(t), "conflicting usbwrite fields without the flag: refused (fail closed)")
+    add_manifest(tmp, "usbboot=1\nusbwrite=0\n")
+    t = Fake()
+    rc, out = run(EDK + G5, t, tmp)
+    check(rc == 0, "usbwrite=0: G5 unchanged")
+    os.remove(os.path.join(tmp, "WATARI_M1_EFI.fd.build.txt"))
+    lines = [l for l in open(os.path.join(tmp, "SHA256SUMS")) if not l.rstrip().endswith("build.txt")]
+    open(os.path.join(tmp, "SHA256SUMS"), "w").writelines(lines)
+    t = Fake()
+    rc, out = run(EDK + FLAG, t, tmp)
+    check(rc == 2 and sent(t), "--allow-usb-write with no manifest: refused")
+    add_manifest(tmp, "usbboot=1\n")
     # prevalidate (before connect): the G5 manifest is checked without a device
     add_manifest(tmp, "usbboot=0\n")
     pa = wl.parse_args(["--bundle", tmp] + EDK + G5)

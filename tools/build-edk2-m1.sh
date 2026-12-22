@@ -3,7 +3,7 @@
 # Build of edk2-apple/WatariM1Pkg/WatariM1Pkg.dsc: the EDK2 firmware for the Apple M1 (j293) at EL1
 # on top of Watari EL2 (docs/design/watari-edk2-m1/, PLAN E1-E4).
 #
-# Usage: tools/build-edk2-m1.sh [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--usbboot|--spikbd] [--model <acpigen model>] [DEBUG|RELEASE]
+# Usage: tools/build-edk2-m1.sh [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--usbboot [--usbwrite]|--spikbd] [--model <acpigen model>] [DEBUG|RELEASE]
 #   (default)  production configuration: no UART of any kind, ACPI tables of acpigen model j293.
 #              Output: $WATARI_DATA/build-m1/WATARI_M1_EFI.fd
 #   --bench    QEMU bench configuration (-D WATARI_M1_BENCH_PL011=TRUE): serial and debug through
@@ -36,6 +36,11 @@
 #              any work. The script fills the template (tools/fill-usb-ssdt.py), runs tools/check-dsdt-usb.py --filled and iasl on it, and records usb_cid/usb_cca
 #              and usb_inputs=decided (only with WATARI_M1_USB_INPUTS_DECIDED=1, i.e. Q-3/Q-4 are Marco's decisions) or usb_inputs=placeholder
 #              in the manifest. No other flavour contains the module (the guard exists only here).
+#   --usbwrite watari-usb G5 U-38 (only with --usbboot), TEST BUILD ONLY: adds WatariUsbWriteTest (-D WATARI_M1_USBWRITE=TRUE). The firmware
+#              asks the disk guard, writes a seeded pattern inside the WATARI-SCRATCH partition ONLY, reads it back, prints SHA-256 and HALTS:
+#              it never boots an OS. A plain --usbboot firmware does not contain it (check-m1-usbboot.sh). Optional WATARI_M1_USBWRITE_MIB
+#              (size limit, default 1024; the partition limits it further); the pattern seed is chosen at run time and printed. Suffix
+#              "-usbwrite", manifest usbwrite=1 (usbwrite=0 in EVERY other build); build-m1-payload.sh needs WATARI_M1_USBWRITE_OK=1.
 #   --spikbd   watari-spi-kbd K-7, TEST BUILD ONLY: -D WATARI_M1_SPIKBD=TRUE adds WatariSpiKbdSsdtDxe (edk2-apple/WatariM1Pkg/Drivers/WatariSpiKbdSsdtDxe), which installs the
 #              internal keyboard's SSDT at EndOfDxe when the /watari-spi-kbd node says poll or irq (and nothing otherwise). Not together with --usbprobe or --usbhost.
 #              Output name gets "-spikbd", separate WORKSPACE. A build WITHOUT the flag must not contain WatariSpiKbd* (check 2); a build WITH it must contain the driver.
@@ -75,6 +80,7 @@ USBPROBE=0
 USBHOST=0
 USBG3=0
 USBBOOT=0
+USBWRITE=0
 SPIKBD=0
 SPIKBD_G2=0
 SPIKBD_WORDS=0
@@ -89,12 +95,13 @@ while [ $# -gt 0 ]; do
         --usbhost) USBHOST=1 ;;
         --usbg3) USBG3=1 ;;
         --usbboot) USBBOOT=1 ;;
+        --usbwrite) USBWRITE=1 ;;
         --spikbd) SPIKBD=1 ;;
         --spikbd-g2) SPIKBD=1; SPIKBD_G2=1 ;;
         --spikbd-words) SPIKBD=1; SPIKBD_WORDS=1 ;;
         --model) MODEL="$2"; shift ;;
         DEBUG|RELEASE|NOOPT) TARGET="$1" ;;
-        *) echo "usage: $0 [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--usbg3|--usbboot|--spikbd [--spikbd-g2] [--spikbd-words]] [--model <name>] [DEBUG|RELEASE]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--usbg3|--usbboot [--usbwrite]|--spikbd [--spikbd-g2] [--spikbd-words]] [--model <name>] [DEBUG|RELEASE]" >&2; exit 2 ;;
     esac
     shift
 done
@@ -102,6 +109,12 @@ if [ "$USBPROBE" = 1 ] && [ "$USBHOST" = 1 ]; then echo "ERROR: --usbprobe and -
 if [ "$USBG3" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ] || [ "$SPIKBD" = 1 ]; }; then echo "ERROR: --usbg3 cannot be combined with another test firmware flag (one test firmware per gate)" >&2; exit 2; fi
 if [ "$SPIKBD" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ]; }; then echo "ERROR: --spikbd cannot be combined with --usbprobe or --usbhost (one test firmware per gate)" >&2; exit 2; fi
 if [ "$USBBOOT" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ] || [ "$USBG3" = 1 ] || [ "$SPIKBD" = 1 ] || [ "$BENCH" = 1 ] || [ "$RAMDISK" = 1 ]; }; then echo "ERROR: --usbboot cannot be combined with another test flag, --bench or --ramdisk (one test firmware per gate)" >&2; exit 2; fi
+if [ "$USBWRITE" = 1 ] && [ "$USBBOOT" != 1 ]; then echo "ERROR: --usbwrite needs --usbboot (the write test runs only behind the disk guard)" >&2; exit 2; fi
+USBWRITE_MIB="${WATARI_M1_USBWRITE_MIB:-1024}"
+if [ "$USBWRITE" = 1 ]; then
+    case "$USBWRITE_MIB" in ''|*[!0-9]*|0*) echo "ERROR: WATARI_M1_USBWRITE_MIB must be a decimal number of MiB, 1..1024" >&2; exit 2 ;; esac
+    [ "${#USBWRITE_MIB}" -le 4 ] && [ "$USBWRITE_MIB" -le 1024 ] || { echo "ERROR: WATARI_M1_USBWRITE_MIB must be a decimal number of MiB, 1..1024" >&2; exit 2; }
+fi
 if [ "$USBBOOT" = 1 ]; then
     # U-40: _CID and _CCA are required inputs, never defaulted (Q-3, Q-4 are Marco's decisions; a wrong _CCA corrupts silently, R-4).
     case "${WATARI_M1_USB_CID:-}" in PNP0D10|PNP0D15) ;; *) echo "ERROR: --usbboot needs WATARI_M1_USB_CID=PNP0D10 or PNP0D15 (Q-3), no default" >&2; exit 2 ;; esac
@@ -127,6 +140,7 @@ fi
 [ "$USBHOST" = 1 ] && SUFFIX="${SUFFIX}-usbhost"
 [ "$USBG3" = 1 ] && SUFFIX="${SUFFIX}-usbg3"
 [ "$USBBOOT" = 1 ] && SUFFIX="${SUFFIX}-usbboot"
+[ "$USBWRITE" = 1 ] && SUFFIX="${SUFFIX}-usbwrite"
 [ "$SPIKBD" = 1 ] && SUFFIX="${SUFFIX}-spikbd"
 [ "$SPIKBD_G2" = 1 ] && SUFFIX="${SUFFIX}-g2"
 [ "$SPIKBD_WORDS" = 1 ] && SUFFIX="${SUFFIX}-words"
@@ -189,6 +203,7 @@ fi
 [ "$USBHOST" = 1 ] && DEFS+=(-D WATARI_M1_USBHOST=TRUE)
 [ "$USBG3" = 1 ] && DEFS+=(-D WATARI_M1_USB=TRUE)
 [ "$USBBOOT" = 1 ] && DEFS+=(-D WATARI_M1_USBBOOT=TRUE -D WATARI_M1_USB_CID="$WATARI_M1_USB_CID" -D WATARI_M1_USB_CCA="$WATARI_M1_USB_CCA")
+[ "$USBWRITE" = 1 ] && DEFS+=(-D WATARI_M1_USBWRITE=TRUE -D WATARI_M1_USBWRITE_MIB="$USBWRITE_MIB")
 [ "$SPIKBD" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD=TRUE)
 [ "$SPIKBD_G2" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD_G2=TRUE -D WATARI_M1_SPIKBD_REFCLK_HZ="$WATARI_M1_SPIKBD_REFCLK_HZ" -D WATARI_M1_SPIKBD_BUS_HZ="$WATARI_M1_SPIKBD_BUS_HZ")
 [ "$SPIKBD_WORDS" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD_WORDS_ALL=TRUE)
@@ -253,7 +268,8 @@ fi
 # watari-usb G5 U-33: the guard, the guarded mass-storage driver and the disk classifier exist only in a --usbboot build, which must contain all three;
 # the stock UsbMassStorageDxe is in no flavour. Done by tools/check-m1-usbboot.sh (host-tested: tools/test-usbboot-flavour.sh), on the list BEFORE the
 # exact names are let through the unanchored `Usb` pattern below.
-"$HERE/check-m1-usbboot.sh" "$WORKSPACE/built-modules.txt" "$USBBOOT" "$USBG3"
+"$HERE/check-m1-usbboot.sh" "$WORKSPACE/built-modules.txt" "$USBBOOT" "$USBG3" "$USBWRITE"
+if [ "$USBWRITE" = 1 ]; then BUILT="$(echo "$BUILT" | grep -vE '(^|/)WatariUsbWriteTest$' || true)"; fi
 if [ "$USBBOOT" = 1 ]; then BUILT="$(echo "$BUILT" | grep -vE '(^|/)(WatariUsbDiskGuardDxe|WatariUsbMassStorageDxe|WatariDiskClassifyLib|WatariUsbSsdtDxe|WatariDartDxe)$' || true)"; fi
 if echo "$BUILT" | grep -E "$FORBID"; then
     echo "ERROR: forbidden module(s) listed above are part of this build (bench=$BENCH)" >&2
@@ -292,6 +308,8 @@ cp "$FD" "$DEST"
     echo "usbhost=$USBHOST"
     echo "usbg3=$USBG3"
     echo "usbboot=$USBBOOT"
+    echo "usbwrite=$USBWRITE"
+    echo "usbwrite_mib=$([ "$USBWRITE" = 1 ] && echo "$USBWRITE_MIB")"
     echo "usb_cid=$([ "$USBBOOT" = 1 ] && echo "$WATARI_M1_USB_CID")"
     echo "usb_cca=$([ "$USBBOOT" = 1 ] && echo "$WATARI_M1_USB_CCA")"
     echo "usb_inputs=$([ "$USBBOOT" = 1 ] && { [ "${WATARI_M1_USB_INPUTS_DECIDED:-}" = 1 ] && echo decided || echo placeholder; })"

@@ -19,7 +19,7 @@ Sources: `docs/design/watari-usb/G5-ARCHITECTURE.md` (4.1 guard, 4.2 tag, 4.3 wr
 | **A bundle with the G5-capable layer** | the bundler switches the chain layer to the test build (marker `WEL2-USB-G3-TEST-BUILD`) for a `--usbg3` firmware **and**, since issue 114, for a `--usbboot` firmware bundled with `WATARI_M1_USBBOOT_OK=1`; production firmware keeps the production layer [verified: `tools/m3a/build-m1-payload.sh`, `tools/m3a/test_fallback_guard.sh` section 3d] | step 6 on; **fixed (issue 114)** |
 | Boot-source policy (U-34), USB stack in the `--usbboot` build | **done** (policy U-34; stack U-33b, 2026-12-21): the build carries `NonDiscoverablePciDeviceDxe`, `XhciDxe`, `UsbBusDxe` besides the guard, the guarded mass-storage driver and the SSDT driver; never `WatariUsbRoReadDxe` or the stock `UsbMassStorageDxe` [verified: `tools/check-m1-usbboot.sh`, `tools/test-usbboot-flavour.sh`] | done |
 | DART bypass + DWC3 host init + xHCI registration in the `--usbboot` build (`WatariDartDxe`, G5-FR-7, task U-1) | **not done**: without a module that registers the xHCI window, the stack above finds no controller [hypothesis: the registration is today only in the G3-only `WatariUsbRoReadDxe`] | G5a, G5b firmware |
-| Write-test driver and coherency probe (U-38) | not done | **G5a** (also the Mac-side checksum recipe: no read-back command is given here; U-38 adds the reviewed one) |
+| Write-test driver and coherency probe (U-38) | **done, bench only** (QEMU bench B `g5-write-*`: no caches, our DWC3 model, so "bench-consistent" only) [verified: `tools/m1bench/run-usb-g5.sh`]; never run on hardware | G5a waits for Marco's go |
 | Bench B guard cases (U-39), SSDT consuming the approval (U-40), interrupt rate (U-41) | not done | G5b |
 | Windows image: bench run for the boot-start set (U-30) and `make-image.sh` (U-31) | not present in `tools/usb-install/` | G5b disk |
 | Prerequisites on hardware: G2, G3 (read-only, U-44), G4 with the `--usbboot` firmware | none has run on the M1; `_CCA`, `_CID` and the DMA type must be decided first (U-50) | the whole day |
@@ -88,30 +88,53 @@ python3 -I tools/usb-install/write-image.py "$WATARI_DATA/usb-g5/scratch.img" /d
 
 **Step 5.3: the real write (Marco types it, never pasted, never by an agent).** It is the same command as 5.2 with `--write` added. The tool then prints `TARGET <id> (device), <size> bytes, model: <name>`, the image size, the warning (blank) or the tag note, and asks you to type exactly `<size in bytes> <model>`. **Before typing, compare that TARGET line with the paper note from `diskutil info`: size in bytes and model must be identical.** If anything differs, press Return on an empty line (the mismatch refuses, nothing is written) and stop. It needs an interactive terminal, looks at the target again after the confirmation and refuses if it changed, writes through a byte allow-list, reads back by hash and re-classifies; success ends with `done: written, read back, hashes equal, target classifies as DiskApproved` [verified: `write-image.py`]. Exit 1 with `FAILED [verify]`: the stick is not trusted; rewrite it only after Marco looks.
 
-**Step 5.4: eject** the target (`diskutil eject` on the target, by hand), delete the image copy from the writing Mac, plug the stick into the M1's dock/port **before** the boot. If macOS on the M1 says the disk is not readable at that boot, choose **Ignore**, never Initialize [as `m3a-day6.md` 4b].
+**Step 5.4 (G5a only): snapshot, BEFORE the stick leaves this Mac and before it ever touches the M1.** It only reads: the node is opened `O_RDONLY`. `<N>` is replaced by hand after looking at `diskutil info` again. Reading a raw device may need `sudo` [hypothesis]. It reads the whole stick (minutes). Every run of G5a needs its own snapshot file (`run1`, `run2`, `run3`), and nothing may write to the stick between it and the check of 6.3: choose Ignore, never Initialize.
+```sh
+python3 -I tools/usb-install/verify-write-test.py snapshot /dev/rdisk<N> --device-read-only --out "$WATARI_DATA/usb-g5/g5a-run1-snapshot.json"
+```
+**Step 5.5: eject** the target (`diskutil eject` on the target, by hand), delete the image copy from the writing Mac, plug the stick into the M1's dock/port **before** the boot. If macOS on the M1 says the disk is not readable at that boot, choose **Ignore**, never Initialize [as `m3a-day6.md` 4b].
 
-## 6. G5a: write proof on the tagged scratch stick -- U-34 (USB stack) done; blocked until U-1 (bring-up + xHCI registration) and U-38
+## 6. G5a: write proof on the tagged scratch stick -- built and bench-checked (U-38); **every step on the M1 waits for Marco's go of the day**
 Prerequisites: G2, G3 and G4 passed on the M1 on earlier days with Marco's yes, the DMA type and `_CCA`/`_CID` decided (U-50); Q5-7 and Q5-10 answered (**if Marco answers Q5-10 that G5a comes before G4, the prerequisites change: G4 drops out of this list and G5a runs right after G3; record his answer**); sections 2 to 5 done; a **fresh power cycle** (power off, macOS once, m1n1 again).
 
-**Copy the bundle to the host first:** `bundle/` of `$WATARI_DATA/m3a-payload-g5` goes (AirDrop or stick) to `$HOSTDIR/work/m3a-payload-g5` (as `m3a-day6.md` section 0.4), then `shasum -a 256 -c SHA256SUMS` again there.
+**What the G5a firmware does.** It is the `--usbboot --usbwrite` TEST build (not the plain `--usbboot` one, which does not contain the write test and is used for G4 and G5b). After the guard approves the disk it writes a seeded pattern into the first 1 GiB of the one `WATARI-SCRATCH` partition (first half written back to memory before the write, second half with no cache maintenance: the write-direction coherency probe). The seed is new at every run (counter and disk GUID, for uniqueness only) and is on the screen; the region is read first and a sector already holding this run's pattern refuses the run. **What the probe can show:** with the noncoherent DMA type EDK2 writes the source buffer back itself and invalidates the read buffer [verified: `NonDiscoverablePciDeviceIo.c`, `NonCoherentPciIoMap`/`Unmap`], so "dirty" equals "clean" and stale reads are masked; with the coherent type **a PASS does not prove coherency** (the lines may have been evicted before the DMA): only a FAIL is conclusive, reads it back, prints length, seed, both SHA-256 and PASS/FAIL, and **halts. It never boots an operating system.**
+
+**6.1 Build and bundle (Marco's Mac, before the day; a folder of its own, never mixed with the G5b bundle):**
+```sh
+source tools/env.sh
+WATARI_M1_USB_CID=<PNP0D10|PNP0D15> WATARI_M1_USB_CCA=<0|1> tools/build-edk2-m1.sh --usbboot --usbwrite   # values: Marco's decision (U-50); size 1024 MiB is the default; the pattern seed is chosen by the firmware at every run
+WATARI_M1_EFI="$WATARI_DATA/build-m1/WATARI_M1_EFI-usbboot-usbwrite.fd" WATARI_M1_USBBOOT_OK=1 WATARI_M1_USBWRITE_OK=1 \
+  tools/m3a/build-m1-payload.sh "$WATARI_DATA/m3a-payload-g5a"
+grep -E '^(usbboot|usbwrite|usbwrite_mib|commit|dirty)=' "$WATARI_DATA/m3a-payload-g5a/bundle/WATARI_M1_EFI.fd.build.txt"   # usbboot=1, usbwrite=1, dirty=0
+```
+**6.2 On the M1 (waits for Marco's go; the snapshot of step 5.4 is already taken).**
+
+**Copy the bundle to the host first:** `bundle/` of `$WATARI_DATA/m3a-payload-g5a` goes (AirDrop or stick) to `$HOSTDIR/work/m3a-payload-g5a` (as `m3a-day6.md` section 0.4), then `shasum -a 256 -c SHA256SUMS` again there.
 
 Read-only preparation on the host (the dry run sends nothing; the D0 preview reads PMGR power state read-only over the proxy and is covered by Marco's go of the day):
 ```sh
-cd "$HOSTDIR/work/m3a-payload-g5"
-grep -E '^(usbboot|commit|dirty|fd_sha256)=' WATARI_M1_EFI.fd.build.txt      # usbboot=1, dirty=0
+cd "$HOSTDIR/work/m3a-payload-g5a"
+grep -E '^(usbboot|usbwrite|commit|dirty|fd_sha256)=' WATARI_M1_EFI.fd.build.txt      # usbboot=1, usbwrite=1, dirty=0
 shasum -a 256 -c SHA256SUMS
-python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb dma --gate G5 --usb-ctl <N> --dry-run --args wel2.hold=1 | grep -E 'boot arguments|USB power'
-python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --fb band --usb dma --gate G5 --usb-ctl <N> --args wel2.hold=1 --m1n1 "$HOSTDIR/work/m1n1-main"      # preview, never jumps
+python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb dma --gate G5 --usb-ctl <N> --allow-usb-write --dry-run --args wel2.hold=1 | grep -E 'boot arguments|USB power'
+python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --fb band --usb dma --gate G5 --usb-ctl <N> --allow-usb-write --args wel2.hold=1 --m1n1 "$HOSTDIR/work/m1n1-main"      # preview, never jumps
 ```
 - `--usb dma --gate G5` needs a bundle whose layer is the test build **and** a firmware manifest with exactly one line `usbboot=1`; otherwise the loader exits 2 before anything is sent [verified: `tools/m3a/README.md`]. `--usb-ctl` is 0 or 1: the controller whose port holds the disk and is **not** the proxy-cable port, chosen from the G1 table and the physical cable, never from the loader's PASS (as G1b). Never type a `wel2.usb*` token by hand (refused).
+- A `usbwrite=1` firmware is refused without `--allow-usb-write`, and that flag is refused with any other firmware, any other gate, or `--repeat` [verified: `tools/m3a/test_usb_load.py`].
 - Dry run expected: `boot arguments: "... wel2.usb=dma wel2.usb.gate=G5 wel2.usb.ctl=<N> wel2.usb.powered=0x7 wel2.hold=1"` [verified in form: README; exact line **[check]** at run]. D0 reads the PMGR power state of the blocks and exits 2 before sending anything if one is not ACTIVE.
 - **The jump (`--rung D2 ... --go`, the same options plus `--go` and `--m1n1`) is not shown as a block**: with the G5 firmware it can write to a disk. Marco gives a "go" for the jump in chat, on a stopwatch video, and types it himself, once. `--repeat N` is **not** used in G5a.
 
-What the screen must show, in order (the test driver and the guard lines are defined by U-32/U-38; the lines here are the design's, exact text **[check]**): the guard line `USB: disk approved` (any other verdict, or `USB: disk REFUSED (<reason>)`, is a stop: no SSDT, no writes), the DART verdict `can-set-bypass` or `already-bypass`, the write of a 1 GiB seeded pattern **without** cache maintenance and then **with** it, `USB: ... ok` per step, then the hold. Photograph the whole block several times during the hold (at least four sharp photos).
+What the screen must show, in order (lines as on the bench [verified: bench B `g5-write-*`; the panel rendering on the M1 is **[hypothesis]**]): `USB: dart verdict=...` (`can-set-bypass` or `already-bypass`), `USBWT: write-test firmware, no operating system is booted`, `USB: disk approved` (any other verdict, or `USB: disk REFUSED (<reason>)` followed by `USBWT: REFUSED`, is a stop: nothing was written), `USBWT: scratch lba <a>..<b>, writing 1073741824 bytes (2097152 sectors) seed 0x<this run>`, the `precheck n/total` lines before it, the two variants, `USBWT: write n/total` and `read n/total` progress, `length`, `expected sha256`, `read     sha256`, `read stale bytes cached=0 (0xAA 0) after-invalidate=0`, `verify on another machine: ... start lba <a>, sectors <n>`, `USBWT: PASS`, the `note:` line on coherency, `USBWT: done, halting`. **Write the seed down from the photo.** Photograph the whole block several times (at least four sharp photos). A `PASS` here is **not** the proof: reading back through the same controller can hide an error.
 
-Then, **power off fully** (the bypass stays set until power off [hypothesis]), eject nothing while it runs, move the stick to a Mac and compare the SHA-256 of the written region with the expected one. **The Mac-side read command is not given here: blocked until U-38 provides the reviewed recipe** (no `dd` appears in this file). Pass: equal SHA-256 in **three runs in total** (the first, then two repeats, each after a full power cycle) [G5-TEST-STRATEGY G5a-2, G5a-3]. Result lines to record: verdict, both patterns (without/with cache maintenance), DART `ERROR` pre/post.
+No SYNCHRONIZE CACHE command is sent: **wait at least one minute after `done, halting` before the power off** [hypothesis: the stick's own volatile cache].
 
-**Abort (G5a):** a guard line other than approved; DART `ERROR` set; checksum differs; SoC reset; a layer `FATAL`, `LAYER CRC BAD`, permission fault or `unhandled guest data abort`; the screen frozen. Photograph, **power off at once** (hold about 10 s), no retry today, no G5b [verified: G5-PRD gate table]. A mismatch means: the stick is not trusted, repeat G3 reads (G3 first, as `m3a-day6.md` 4b) before anything else.
+**6.3 The proof, on another machine.** **Power off fully** (the bypass stays set until power off [hypothesis]), unplug the stick only then, move it to the writing Mac (Ignore, never Initialize) and run (read-only, `O_RDONLY`):
+```sh
+python3 -I tools/usb-install/verify-write-test.py check /dev/rdisk<N> --device-read-only --snapshot "$WATARI_DATA/usb-g5/g5a-run1-snapshot.json" --seed <the seed of the photo> --expect-sha <the expected sha256 of the photo> --sectors <the sectors of the photo>
+```
+Pass: `PASS: region equals the pattern, everything outside it is unchanged` (exit 0), in **three runs in total** (the first, then two repeats, each after a full power cycle and with a new snapshot) [G5-TEST-STRATEGY G5a-2, G5a-3]. A repeat on the same stick finds the previous run's pattern: the new seed, the firmware's precheck and the verifier (a region byte-identical to the snapshot is a FAIL) keep a write that stored nothing from passing, so rewriting the stick between runs is optional. A `MISMATCH` line names the first bad byte and its variant (clean or dirty). Result lines to record: verdict, both SHA-256, the stale counts, the Mac's output, DART `ERROR` pre/post.
+
+**Abort (G5a):** a guard line other than approved; `USBWT: FAIL` or `USBWT: REFUSED`; DART `ERROR` set; checksum differs; SoC reset; a layer `FATAL`, `LAYER CRC BAD`, permission fault or `unhandled guest data abort`; the screen frozen. Photograph, **power off at once** (hold about 10 s), no retry today, no G5b [verified: G5-PRD gate table]. A mismatch means: the stick is not trusted, repeat G3 reads (G3 first, as `m3a-day6.md` 4b) before anything else.
 
 ## 7. G5b: first boot of Windows from the USB disk -- blocked until U-30, U-31, U-1 (bring-up + xHCI registration; the U-34 stack is done), U-39, U-40, U-41
 Prerequisites: **G5a passed** (R5-5: no G5b before the write direction is proven); G4 passed; the bench image boots from USB (U-30) with no keyboard and no pointer (A4); the guard cases pass on bench B (U-39); the SSDT values `_CID` and `_CCA` come from measurement, not from the bench defaults (G5-ARCHITECTURE 2.3); the Windows disk is written as in section 5 (**a new disposable disk**, its image checked with `--check` before). Marco's separate go.
@@ -147,9 +170,12 @@ Photograph every screen (bugcheck codes, lock screen, the panel at the hold). Th
 | `write-image.py <image> /dev/rdisk<N>` | positional `image`, `target`; no `--write` = dry run | `--help`, source |
 | `watari-load.py --rung D2 --edk2 <fd> --fb band --usb dma --gate G5 --usb-ctl <N> --dry-run --args wel2.hold=1` | `--usb dma`, `--gate G5`, `--usb-ctl`, `--dry-run`, `--args` | `--help`, README |
 | `watari-load.py --rung D0 ... --m1n1 <dir>` | D0 = preview, never jumps | `--help` |
+| `tools/build-edk2-m1.sh --usbboot --usbwrite`, `WATARI_M1_USBWRITE_OK=1` | write-test build and bundler guard | `tools/build-edk2-m1.sh`, `build-m1-payload.sh` |
+| `verify-write-test.py snapshot/check ... --device-read-only` | opens the node `O_RDONLY`; writes only the snapshot file | the tool, `test_verify_write_test.py` (files only; **never run on a real device**: the raw-device size handling is **[hypothesis]**) |
+| `watari-load.py ... --allow-usb-write` | required with a `usbwrite=1` firmware | `--help`, `test_usb_load.py` |
 | `shasum -a 256 -c SHA256SUMS`, `grep` of the manifest | macOS tools | |
 
-Prose only (Marco types): `diskutil unmountDisk`, `diskutil eject`, `write-image.py ... --write`, the D2 `--go` jump, `--repeat N`, any blanking, any Mac-side read-back.
+Prose only (Marco types): `diskutil unmountDisk`, `diskutil eject`, `write-image.py ... --write`, the D2 `--go` jump, `--repeat N`, any blanking.
 
 ## 10. End of day
 Collect and zip as in `m3a-day6.md` section 6 (photos, `work/photos-manifest.txt`, the loader console logs without `prepared-fdt.dtb`, hashes of bundle, layer, firmware, image and stick, every power cycle with its time); store on Marco's Mac under `$WATARI_DATA/hw-photos/` and `hw-results/`; never commit photos or images. Any `rm` is run by hand. Diary `docs/sessions/`, `docs/STATUS.md`, new failures in `docs/FAILURES.md`, token counter, branch and PR (never push to `main`).

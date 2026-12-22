@@ -120,6 +120,16 @@ FIRM="$T/ub.fd" WATARI_M1_USBBOOT_OK=1 run
 mkfd "$T/ubd.fd" 16; mkman "$T/ubd.fd" j293 0 0 1 "" "" 0 $C; printf 'usbboot=1\nusb_inputs=decided\nusb_cid=PNP0D10\nusb_cca=1\n' >> "$T/ubd.fd.build.txt"
 FIRM="$T/ubd.fd" WATARI_M1_USBBOOT_OK=1 run
 [ "$RC" = 0 ] && ! echo "$OUTTXT" | grep -q "PLACEHOLDERS" && ok "--usbboot firmware with usb_inputs=decided: no placeholder note" || bad "decided manifest still noted as placeholder"
+# U-38: the --usbwrite firmware needs a SECOND switch, needs usbboot=1, is never a fallback; an old manifest without the field is usbwrite=0.
+mkfd "$T/uw.fd" 17; mkman "$T/uw.fd" j293 0 0 1 "" "" 0 $C; printf 'usbboot=1\nusbwrite=1\nusbwrite_mib=1024\n' >> "$T/uw.fd.build.txt"
+FIRM="$T/uw.fd" WATARI_M1_USBBOOT_OK=1 refuse "--usbwrite firmware without WATARI_M1_USBWRITE_OK" "is a --usbwrite TEST build"
+FIRM="$T/uw.fd" WATARI_M1_USBWRITE_OK=1 refuse "--usbwrite firmware without WATARI_M1_USBBOOT_OK" "is a --usbboot TEST build"
+FIRM="$T/uw.fd" WATARI_M1_USBBOOT_OK=1 WATARI_M1_USBWRITE_OK=1 run
+[ "$RC" = 0 ] && echo "$OUTTXT" | grep -q -- "--usbwrite test firmware" && grep -qx "usbwrite=1" "$OUT/bundle/WATARI_M1_EFI.fd.build.txt" && ok "--usbwrite firmware with both switches: bundled, manifest carries usbwrite=1" || { bad "--usbwrite bundle"; echo "$OUTTXT" | tail -3; }
+mkfd "$T/uw0.fd" 18; mkman "$T/uw0.fd" j293 0 0 1 "" "" 0 $C; echo "usbwrite=1" >> "$T/uw0.fd.build.txt"
+FIRM="$T/uw0.fd" WATARI_M1_USBWRITE_OK=1 refuse "usbwrite=1 without usbboot=1" "without usbboot=1"
+mkfd "$T/fbuw.fd" 19; mkman "$T/fbuw.fd" j293-e4 0 0 1 e4 "" 0 $C; echo "usbwrite=1" >> "$T/fbuw.fd.build.txt"
+refuse "a --usbwrite build as a fallback" "a --usbwrite test build cannot be a fallback" --fallback-efi "e4=$T/fbuw.fd"
 mkfd "$T/ub0.fd" 15; mkman "$T/ub0.fd" j293 0 0 1 "" "" 0 $C; echo "usbboot=0" >> "$T/ub0.fd.build.txt"
 FIRM="$T/ub0.fd" run
 [ "$RC" = 0 ] && grep -qx "usbboot=0" "$OUT/bundle/WATARI_M1_EFI.fd.build.txt" && ! grep -qa "WEL2-USB-G3-TEST-BUILD" "$OUT/bundle/wel2-chain.bin" && ok "usbboot=0 firmware: bundled without any switch, manifest keeps usbboot=0, production layer" || { bad "usbboot=0 bundle"; echo "$OUTTXT" | tail -3; }

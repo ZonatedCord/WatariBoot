@@ -158,6 +158,13 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
             fi
             echo "  NOTE: --usbboot test firmware (gate G5: USB disk guard + guarded mass storage; manifest usbboot=1); the chain layer is the G3 test build"
         fi
+        # watari-usb G5 U-38: a --usbwrite build (WatariUsbWriteTest) WRITES to the scratch partition of the approved disk. It needs its
+        # own second switch and only exists together with usbboot=1. An old manifest without the field counts as usbwrite=0.
+        if [ "$(mval usbwrite)" = 1 ]; then
+            [ "${WATARI_M1_USBWRITE_OK:-0}" = 1 ] || die "firmware is a --usbwrite TEST build ($MANIFEST): it WRITES to the USB disk (gate G5a only, Marco's go); set WATARI_M1_USBWRITE_OK=1 to bundle it on purpose"
+            [ "$(mval usbboot)" = 1 ] || die "firmware manifest says usbwrite=1 without usbboot=1 ($MANIFEST): inconsistent"
+            echo "  NOTE: !!! --usbwrite test firmware (gate G5a): writes $(mval usbwrite_mib) MiB at most (seed chosen at run time) into WATARI-SCRATCH, then halts; it boots nothing !!!"
+        fi
         # watari-spi-kbd K-8: a --spikbd build (WatariSpiKbdSsdtDxe + WatariSpiKbdProbeDxe) is a TEST firmware: only on a keyboard gate day, only on purpose.
         # A --spikbd-g2 build also WRITES to the enable pin and SPI3 with unmeasured register rows: it needs its own, second switch.
         if [ "$(mval spikbd)" = 1 ]; then
@@ -194,6 +201,7 @@ if [ "${#FALLBACKS[@]}" -gt 0 ]; then
         [ "$(fval usbprobe)" != 1 ] || die "--fallback-efi $fbn: a --usbprobe test build cannot be a fallback ($fbm)"
         [ "$(fval usbhost)" != 1 ] || die "--fallback-efi $fbn: a --usbhost test build cannot be a fallback ($fbm)"
         [ "$(fval usbg3)" != 1 ] || die "--fallback-efi $fbn: a --usbg3 test build cannot be a fallback ($fbm)"
+        [ "$(fval usbwrite)" != 1 ] || die "--fallback-efi $fbn: a --usbwrite test build cannot be a fallback ($fbm)"
         [ "$(fval usbboot)" != 1 ] || die "--fallback-efi $fbn: a --usbboot test build cannot be a fallback ($fbm)"
         [ "$(fval spikbd)" != 1 ] || die "--fallback-efi $fbn: a --spikbd test build cannot be a fallback ($fbm)"
         [ "$(fval spikbd_g2)" != 1 ] || die "--fallback-efi $fbn: a --spikbd-g2 test build cannot be a fallback ($fbm)"
