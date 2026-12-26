@@ -116,16 +116,16 @@ Watari Boot is developed by **Marco** ([@ZonatedCord](https://github.com/Zonated
 
 ## Tokens and costs
 <!-- TOKEN-COUNTER:START -->
-**Total tokens: 4,303,959,053 · Estimated cost: $1615.74** (updated 2026-12-22; ciani: 15 sessions, $102.16, marco: 42 sessions, $1513.59)
+**Total tokens: 4,315,498,172 · Estimated cost: $1615.79** (updated 2026-12-26; ciani: 15 sessions, $102.16, marco: 43 sessions, $1513.63)
 
 | Model | Input | Output | Cache written | Cache read | Estimated cost |
 |---|---:|---:|---:|---:|---:|
 | `claude-fable-5-2` | 492 | 445,448 | 3,182,474 | 36,831,998 | $80.26 |
-| `claude-haiku-5-5` | 1,166 | 797,554 | 5,798,012 | 50,518,614 | $1.63 |
+| `claude-haiku-5-5` | 1,194 | 817,170 | 6,002,885 | 51,574,160 | $1.67 |
 | `claude-opus-5-5` | 14,376 | 4,403,612 | 42,100,375 | 1,741,427,340 | $772.36 |
-| `claude-opus-5-6` | 876 | 281,649 | 1,881,244 | 82,183,955 | n/d |
+| `claude-opus-5-6` | 992 | 321,266 | 2,127,789 | 89,897,976 | n/d |
 | `claude-sonnet-5-5` | 28,876 | 12,442,938 | 87,228,482 | 2,085,262,988 | $761.49 |
-| `claude-sonnet-5-6` | 1,714 | 989,954 | 9,800,966 | 138,333,950 | n/d |
+| `claude-sonnet-5-6` | 1,756 | 1,043,533 | 10,051,278 | 140,288,774 | n/d |
 
 <sub>Estimate at Anthropic API prices, computed from local Claude Code transcripts with `tools/token-usage.py`. With a subscription (Pro/Max) the real cost is the subscription fee: this is the equivalent pay-as-you-go cost. Subagent output may be under-reported in the logs.</sub>
 <!-- TOKEN-COUNTER:END -->
