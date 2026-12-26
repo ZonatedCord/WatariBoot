@@ -387,3 +387,4 @@ First boot ever of the `--usbboot` test firmware (QEMU, bench B, task U-39; issu
 - **Missing evidence:** nobody noted whether the hub's light was on.
 - **Seen in macOS the same day** (`re/m3a-spikbd-measurements.md`): on the same port and controller, with the same connection as on day 6 (confirmed by Marco), the hub works as host without a charger. So hub, port and 5 V are fine under macOS, and the hub hypothesis is weak: what is missing is something macOS sets up and we do not, or we looked too early. `PORT0` is the USB2 port, `PORT1` the USB3 one.
 - **To do:** read `PORTSC` again during the hold, then tell the other causes apart with reads and a stick that has a light, before any new kind of write (`docs/procedures/m3a-day7.md`).
+- **To do:** after the stick run, repeat G2 with an Arduino UNO Q as a logging USB device (`docs/procedures/unoq-usb-probe.md`; not run yet).
