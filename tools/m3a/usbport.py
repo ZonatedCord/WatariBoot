@@ -423,13 +423,13 @@ def run(p, adt, ctl, cd3217, guard_skip_silent, guard_off, out, trail=None, cloc
         if isinstance(e, Forbidden):
             raise
         code = 3                # a broken proxy link (e.g. after Ctrl-C inside an exchange): no traceback, the text is the record
-        say("STOP: %s %s. The state of the target is not known." % (type(e).__name__, e))
+        say("STOP: %s %s. The state of the target is not known." % (type(e).__name__, e2.scrub(e)))
     finally:
         if guard_set:
             try:
                 gp.set_exc_guard(guard_off)
             except Exception as e:
-                say("WARNING: exception guard not restored: %s %s" % (type(e).__name__, e))
+                say("WARNING: exception guard not restored: %s %s" % (type(e).__name__, e2.scrub(e)))
     rep = {"tool": "usbport", "version": 1, "ctl": ctl, "cd3217_requested": cd3217, "exit": code,
            "rows": R.rows if R else [], "gates": R.gates if R else [], "refused": R.refused if R else [], "cd3217": R.cd if R else {}}
     return code, rep, lines
@@ -484,7 +484,7 @@ def main(argv=None):
         print("usbport: interrupted before any read", file=sys.stderr)
         return 3
     except Exception as e:
-        print("usbport: cannot open the m1n1 proxy: %s %s" % (type(e).__name__, e), file=sys.stderr)
+        print("usbport: cannot open the m1n1 proxy: %s %s" % (type(e).__name__, e2.scrub(e)), file=sys.stderr)
         return 1
     code, rep, _ = run(raw, adt, a.ctl, a.cd3217, GUARD.SKIP | GUARD.SILENT, GUARD.OFF, out, trail)
     if a.out and code in (0, 2):

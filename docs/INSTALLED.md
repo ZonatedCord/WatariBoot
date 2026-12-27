@@ -53,6 +53,13 @@ rm -rf "/Volumes/Arthur Fonzarelli/WatariBoot-data"
 ```
 To compare: `comm -13 <(sort brew-prima.txt) <(brew list --formula | sort)` must return empty.
 
+## On the Arduino UNO Q (the board, not the Mac)
+The M1 host of `docs/procedures/m3a-host-unoq.md`. Installed 2026-12-27 [verified: board]:
+- With `apt`: `gcc`, `libc6-dev`, `make`, `python3-venv`, and their dependencies.
+- Claude Code 2.1.358 under `~/.local`, with a `PATH` line added to `~/.bashrc`.
+
+Removal (`tools/uninstall-watari.sh` does not cover the board): remove the four packages with `apt` and then the dependencies it reports as no longer needed, checking the proposed list first; delete the Claude Code files under `~/.local`; take the added `PATH` line out of `~/.bashrc`.
+
 ## Night of 2026-10-14 (N3/N4)
 - Repo: `edk2-apple/WatariQemuPkg/`, `tools/build-edk2-watari.sh`, `tools/acpigen/src/{fadt,dbg2,qemu_virt_model}.c`.
 - External disk: `WatariBoot-data/vm/QEMU_EFI-watari.fd`, `/tmp/watari-data/build-watari/` (separate EDK2 workspace), `win11.qcow2` (~14 GB, Windows 11 installed). Removal: delete these paths.

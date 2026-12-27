@@ -27,8 +27,10 @@ Usage: python3 hacr_probe.py [--out FILE] [--el1]      (FILE default hacr-out.tx
 import argparse
 import json
 import os
+import re
 import sys
 import time
+import traceback
 
 # name -> (op0, op1, CRn, CRm, op2)   [verified: llvm-mc encodes HACR_EL2 as S3_4_C1_C1_7, AFSR1_EL2 as S3_4_C5_C1_1; Arm ARM D24.2]
 ENC = {
@@ -74,6 +76,12 @@ class Probe:
         if self.p.get_exc_count() > 0:
             return "faulted"
         return None
+
+
+def redacted_hook(etype, value, tb):
+    """The serial device name carries the target's serial number: never print it (as ehw2.py)."""
+    text = "".join(traceback.format_exception(etype, value, tb))
+    print(re.sub(r"/dev/(cu\.|tty\.|serial/by-id/|serial/by-path/)[^\s'\"]+", r"/dev/\1<redacted>", text), end="", file=sys.stderr)
 
 
 def ec_of(esr):
@@ -277,4 +285,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    sys.excepthook = redacted_hook
     sys.exit(main())

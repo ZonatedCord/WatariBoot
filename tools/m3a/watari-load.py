@@ -47,12 +47,14 @@ Exit codes: 0 ok / handed over, 1 error, 2 usage or bundle problem, 3 L0/D0: pre
 import argparse
 import hashlib
 import os
+import platform
 import re
 import shutil
 import struct
 import subprocess
 import sys
 import time
+import traceback
 import zlib
 import importlib.util
 
@@ -614,7 +616,9 @@ def connect(m1n1_dir, device=None):
     if device:
         os.environ["M1N1DEVICE"] = device
     if "M1N1DEVICE" not in os.environ:
-        raise LoadError("no device: set M1N1DEVICE=/dev/cu.usbmodem...1 (the proxy port) or pass --device")
+        example = ("/dev/serial/by-id/...-if00 (the proxy port [hypothesis]; docs/procedures/m3a-host-unoq.md)" if is_linux()
+                   else "/dev/cu.usbmodem...1 (the proxy port)")
+        raise LoadError("no device: set M1N1DEVICE=%s or pass --device" % example)
     from m1n1.proxy import UartInterface, M1N1Proxy, UartError
     csum_src, feature = (), None
     try:
@@ -740,8 +744,11 @@ def load_ramdisk(args):
 def prevalidate(args):
     """Everything about the ramdisk options that needs no device, done BEFORE the proxy is opened: opening it already sends
     requests (bootstrap_port: NOP, set_baud; ProxyUtils: reads, heapblock_set_limit), so the SHA-256 check must come first."""
+    if args.host_tools and not is_linux():
+        raise LoadError("--host-tools is only for a Linux host; here use the bundle's tools, --fdt-dump or --gfdt-dump", 2)
     if not 1 <= args.ramdisk_slice <= 64:
         raise LoadError("--ramdisk-slice must be 1..64 MiB", 2)
+    check_dump_tools(args)
     if args.ramdisk_test is not None:
         if not 1 <= args.ramdisk_test <= RD_MAX // MIB - 4:
             raise LoadError("--ramdisk-test %d: between 1 and %d MiB" % (args.ramdisk_test, RD_MAX // MIB - 4), 2)
@@ -762,6 +769,14 @@ def prevalidate(args):
         if not (args.edk2 and args.rung in EDK2_RUNGS):
             raise LoadError("--ramdisk goes with --edk2 on rung D0 (preview) or D2 (jump): the layer needs wel2.abi=fdt for it", 2)
         args._rd = load_ramdisk(args)
+
+
+def check_dump_tools(args):
+    """Linux host: refuse missing or foreign dump tools BEFORE the proxy is opened, not after the target was prepared."""
+    if is_linux() and args.ramdisk_test is None:
+        ensure_dump_tool(args.bundle, args.fdt_dump, host_tools=args.host_tools)
+        if args.edk2:
+            ensure_dump_tool(args.bundle, args.gfdt_dump, "gfdt_dump", args.host_tools)
 
 
 def build_trailer(image, crc=None, sha=None):
@@ -888,8 +903,20 @@ def run_ramdisk_test(args, target):
 # The run
 # ----------------------------------------------------------------------------------------------------------------------
 
+# The serial device name carries the target's serial number: nothing this script prints may hold it.
+DEVICE_RE = re.compile(r"/dev/(cu\.|tty\.|serial/by-id/|serial/by-path/)[^\s'\"]+")
+
+
+def scrub(s):
+    return DEVICE_RE.sub(r"/dev/\1<redacted>", str(s))
+
+
+def redacted_hook(etype, value, tb):
+    sys.stderr.write(scrub("".join(traceback.format_exception(etype, value, tb))))
+
+
 def say(*a):
-    print(*a, flush=True)
+    print(*[scrub(x) for x in a], flush=True)
 
 
 def find_fdt_addr(console, manual):
@@ -967,9 +994,103 @@ def run_dump(dump_tool, blob_path):
     return r.stdout
 
 
-def ensure_dump_tool(bundle, given, name="fdt_m1_dump"):
+# --- Linux host (docs/procedures/m3a-host-unoq.md). The bundle's prebuilt dump tools are Mach-O: the Linux ones are built
+# from the bundle's own fdt-dump-src into a directory OUTSIDE the bundle, so that SHA256SUMS keeps its meaning. ----------
+ELF_MACHINES = {"aarch64": 183, "x86_64": 62}                     # e_machine [verified: ELF specification, EM_*]
+MACHO_MAGICS = (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce", b"\xca\xfe\xba\xbe")
+TOOL_STAMP = "SOURCES.sha256"                                     # written by fdt-dump-src/build.sh <dir>
+
+
+def is_linux():
+    return platform.system() == "Linux"
+
+
+def native_tool_problem(path, require_elf=False):
+    """Linux only: why the file at `path` cannot be a dump tool of this host, or None. Without require_elf a file that is
+    neither ELF nor Mach-O (a script) is left to the kernel to run or refuse."""
+    try:
+        with open(path, "rb") as f:
+            h = f.read(20)
+    except OSError as e:
+        return "cannot be read (%s)" % e.strerror
+    if h[:4] in MACHO_MAGICS:
+        return "is a Mach-O (macOS) binary, which cannot run on Linux"
+    if h[:4] != b"\x7fELF":
+        return "is not an ELF binary" if require_elf else None
+    machine = platform.machine()
+    if len(h) < 20 or h[4] != 2 or h[5] != 1 or struct.unpack_from("<H", h, 18)[0] != ELF_MACHINES.get(machine):
+        return "is an ELF binary for another architecture (this host is %s, 64-bit little endian)" % machine
+    return None
+
+
+def build_hint(bundle):
+    return ("build the native tools from this bundle's own sources, outside the bundle: sh %s <dir>, then "
+            "export WATARI_HOST_TOOLS=<dir> (or --host-tools <dir>); see docs/procedures/m3a-host-unoq.md" %
+            os.path.join(bundle, "fdt-dump-src", "build.sh"))
+
+
+def host_tools_problem(bundle, tools_dir):
+    """Why a native tool directory is refused, or None: absolute, outside the bundle, and built from exactly the sources
+    that the bundle's SHA256SUMS lists, and still the binaries it built (the record that build.sh leaves next to the tools)."""
+    if not os.path.isabs(tools_dir):
+        return "%s is not an absolute path" % tools_dir
+    real, root = os.path.realpath(tools_dir), os.path.realpath(bundle)
+    if os.path.commonpath([real, root]) == root:
+        return "%s is inside the bundle" % tools_dir
+    want, got = {}, {}
+    try:
+        for path, prefix, out in ((os.path.join(bundle, "SHA256SUMS"), "fdt-dump-src/", want),
+                                  (os.path.join(tools_dir, TOOL_STAMP), "", got)):
+            with open(path) as f:
+                for line in f:
+                    m = re.match(r"^([0-9a-f]{64})\s+\*?(.+)$", line.rstrip("\n"))
+                    if m and m.group(2).startswith(prefix):
+                        out[m.group(2)[len(prefix):]] = m.group(1)
+    except OSError as e:
+        return "cannot read %s (%s)" % (e.filename, e.strerror)
+    built = {n: got.pop(n, None) for n in ("fdt_m1_dump", "gfdt_dump")}
+    if not want or want != got:                                   # an empty record proves nothing
+        return "%s of %s does not match the fdt-dump-src files of this bundle's SHA256SUMS" % (TOOL_STAMP, tools_dir)
+    for name, digest in built.items():
+        try:
+            with open(os.path.join(tools_dir, name), "rb") as f:
+                have = sha256(f.read())
+        except OSError:
+            have = None
+        if digest is None or have != digest:
+            return "%s of %s does not match the built %s (rebuild with build.sh)" % (TOOL_STAMP, tools_dir, name)
+    return None
+
+
+def linux_dump_tool(bundle, given, name, host_tools):
+    """The Linux form of ensure_dump_tool: nothing is ever built here, and a bad tool never falls back to another one."""
+    tools_dir = None
+    if given:
+        tool = given
+    else:
+        tools_dir = host_tools or os.environ.get("WATARI_HOST_TOOLS")
+        if tools_dir:
+            why = host_tools_problem(bundle, tools_dir)
+            if why:
+                raise LoadError("native tool directory refused: %s; %s" % (why, build_hint(bundle)))
+        tool = os.path.join(tools_dir or bundle, name)
+    why = native_tool_problem(tool, require_elf=tools_dir is not None) if os.path.isfile(tool) else "is missing"
+    if why is None and not os.access(tool, os.X_OK):
+        why = "is not executable"
+    if why:
+        raise LoadError("no usable %s: %s %s; %s" % (name, tool, why, build_hint(bundle)))
+    with open(tool, "rb") as f:
+        say("host tool %s: %s sha256 %s" % (name, tool, sha256(f.read())))
+    return tool
+
+
+def ensure_dump_tool(bundle, given, name="fdt_m1_dump", host_tools=None):
     """Prefer the prebuilt (universal) tool of the bundle (covered by SHA256SUMS). Never run `cc` blind: on a Mac
     without the Command Line Tools /usr/bin/cc can open the installer (an install on a zero-footprint host)."""
+    if is_linux():
+        return linux_dump_tool(bundle, given, name, host_tools)
+    if host_tools:
+        raise LoadError("--host-tools is only for a Linux host; here use the bundle's tools, --fdt-dump or --gfdt-dump", 2)
     for tool in (given, os.path.join(bundle, name)):
         if not tool:
             continue
@@ -980,12 +1101,15 @@ def ensure_dump_tool(bundle, given, name="fdt_m1_dump"):
         if tool == given:
             raise LoadError("--fdt-dump %s is not usable" % given)
     build = os.path.join(bundle, "fdt-dump-src", "build.sh")
-    if os.path.isfile(build) and subprocess.run(["xcode-select", "-p"], capture_output=True).returncode == 0:
-        say("building %s with the installed Command Line Tools (output stays in the bundle folder) ..." % name)
-        subprocess.run(["sh", build], check=True)
-        built = os.path.join(bundle, "fdt-dump-src", name)
-        if os.access(built, os.X_OK):
-            return built
+    try:
+        if os.path.isfile(build) and subprocess.run(["xcode-select", "-p"], capture_output=True).returncode == 0:
+            say("building %s with the installed Command Line Tools (output stays in the bundle folder) ..." % name)
+            subprocess.run(["sh", build], check=True)
+            built = os.path.join(bundle, "fdt-dump-src", name)
+            if os.access(built, os.X_OK):
+                return built
+    except (OSError, subprocess.CalledProcessError) as e:       # no xcode-select, or cc failed: refuse, no traceback
+        say("could not build %s: %s: %s" % (name, type(e).__name__, e))
     raise LoadError("no usable %s (prebuilt one missing or not runnable, Command Line Tools not installed): "
                     "the prepared FDT is saved; check it on Marco's Mac with the same tool" % name)
 
@@ -1459,7 +1583,7 @@ def run(args, target, expect_digest=None):
             if isinstance(target, DryTarget):
                 say("(dry run: the 'prepared' FDT is the unmodified DTB; on hardware m1n1 adds memory, cpus, framebuffer)")
             try:
-                dump_text = run_dump(ensure_dump_tool(bundle, args.fdt_dump), path)
+                dump_text = run_dump(ensure_dump_tool(bundle, args.fdt_dump, host_tools=args.host_tools), path)
             except OSError as e:
                 say("fdt_m1_dump could not be run (%s: %s): NOT jumping." % (type(e).__name__, e))
                 return 1
@@ -1499,7 +1623,7 @@ def run(args, target, expect_digest=None):
             if edk2_name:
                 gaddr = l0_blocks["edk2"] if preview else edk2_addr
                 laddr = l0_blocks["layer"] if preview else layer_addr
-                gtool = ensure_dump_tool(bundle, args.gfdt_dump, "gfdt_dump")
+                gtool = ensure_dump_tool(bundle, args.gfdt_dump, "gfdt_dump", args.host_tools)
                 rdopt = (rd_addr, rd.range_size) if rd is not None else None
                 if rdopt and not tool_has_option(gtool, "--ramdisk"):
                     say("NOTE: this gfdt_dump has no --ramdisk option (T21a adds it): the carve of the ramdisk out of /memory is "
@@ -1569,6 +1693,8 @@ def parse_args(argv):
     ap.add_argument("--fdt-addr", type=lambda s: int(s, 0), help="address of the prepared FDT if the console line is not captured")
     ap.add_argument("--fdt-dump", help="path of the fdt_m1_dump binary (default: built from the bundle's sources)")
     ap.add_argument("--gfdt-dump", help="path of the gfdt_dump binary (default: the bundle's)")
+    ap.add_argument("--host-tools", metavar="DIR", help="Linux host only: directory outside the bundle with the native dump tools built by "
+                    "fdt-dump-src/build.sh DIR (default: env WATARI_HOST_TOOLS)")
     ap.add_argument("--edk2", help="EDK2 image, a file of the bundle (WATARI_M1_EFI.fd), for rungs D0 (preview) and D2 (jump); "
                     "loaded into its own 32 MB block, passes wel2.guest=<entry> wel2.abi=fdt wel2.gfdt=build wel2.fb=<--fb>")
     ap.add_argument("--ramdisk", metavar="IMAGE", help="Windows RAM-disk image (winram.img, with its .sha256 sidecar next to it; a path, "
@@ -1692,4 +1818,5 @@ def main(argv=None, target=None, target_factory=None):
 
 
 if __name__ == "__main__":
+    sys.excepthook = redacted_hook
     sys.exit(main())

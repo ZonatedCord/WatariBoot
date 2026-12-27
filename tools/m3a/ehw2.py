@@ -18,8 +18,22 @@ The USB2 PHY words are read only with --phy (OFF by default), which needs Marco'
 Usage: python3 ehw2.py [--out FILE] [--ram START:END ...] [--phy] ; python3 ehw2.py --dry-run   (dry run: plan only, no proxy at all)
 """
 import argparse
+import re
 import struct
 import sys
+import traceback
+
+# The serial device name carries the target's serial number: never print it.
+DEVICE_RE = re.compile(r"/dev/(cu\.|tty\.|serial/by-id/|serial/by-path/)[^\s'\"]+")
+
+
+def scrub(s):
+    return DEVICE_RE.sub(r"/dev/\1<redacted>", str(s))
+
+
+def redacted_hook(etype, value, tb):
+    print(scrub("".join(traceback.format_exception(etype, value, tb))), end="", file=sys.stderr)
+
 
 # ---- constants from the public sources (see the table in re/m3b-inherited-state.md section 5) ----
 PMGR0 = 0x23b700000          # main PMGR (linux t8103.dtsi:547-552)
@@ -553,4 +567,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    sys.excepthook = redacted_hook
     sys.exit(main())

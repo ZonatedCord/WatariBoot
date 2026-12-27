@@ -869,5 +869,216 @@ for node in ast.walk(tree):
             bad.append(mod)
 check(not bad, "the loader imports only m1n1.proxy, m1n1.proxyutils, m1n1.sysreg: %s" % (bad or "ok"))
 
+# --- Linux host (the Arduino UNO Q in place of the Mac): the dump tools ------------------------------------------------
+
+
+@contextlib.contextmanager
+def host_os(system, machine="aarch64", tools_env=None):
+    real = wl.platform.system, wl.platform.machine, os.environ.pop("WATARI_HOST_TOOLS", None)
+    wl.platform.system, wl.platform.machine = lambda: system, lambda: machine
+    if tools_env is not None:
+        os.environ["WATARI_HOST_TOOLS"] = tools_env
+    try:
+        yield
+    finally:
+        wl.platform.system, wl.platform.machine = real[0], real[1]
+        os.environ.pop("WATARI_HOST_TOOLS", None)
+        if real[2] is not None:
+            os.environ["WATARI_HOST_TOOLS"] = real[2]
+
+
+@contextlib.contextmanager
+def fake_run(fn):
+    real = wl.subprocess.run
+    wl.subprocess.run = fn
+    try:
+        yield
+    finally:
+        wl.subprocess.run = real
+
+
+def elf(machine=183, cls=2):
+    return b"\x7fELF" + bytes([cls, 1, 1]) + bytes(9) + struct.pack("<HH", 3, machine) + bytes(44)
+
+
+MACHO = b"\xcf\xfa\xed\xfe" + bytes(60)
+UNIVERSAL = b"\xca\xfe\xba\xbe" + bytes(60)
+
+
+def put(path, data, mode=0o755):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data)
+    os.chmod(path, mode)
+    return path
+
+
+def refusal(fn):
+    """The LoadError message of fn(), or None when it does not refuse. Any other exception is a failure of the test."""
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            fn()
+    except wl.LoadError as e:
+        return str(e)
+    return None
+
+
+def no_subprocess(*a, **kw):
+    raise AssertionError("no process may be started here: %r" % (a,))
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    b = os.path.join(tmp, "bundle")
+    native = os.path.join(tmp, "native")
+    srcs = {"fdt-dump-src/build.sh": b"#!/bin/sh\n", "fdt-dump-src/fdt.c": b"int x;\n"}
+    for n, d in srcs.items():
+        put(os.path.join(b, n), d, 0o644)
+    with open(os.path.join(b, "SHA256SUMS"), "w") as f:
+        f.write("".join("%s  %s\n" % (hashlib.sha256(d).hexdigest(), n) for n, d in sorted(srcs.items())))
+    stamp = "".join("%s  %s\n" % (hashlib.sha256(d).hexdigest(), os.path.basename(n)) for n, d in sorted(srcs.items()))
+    for n in ("fdt_m1_dump", "gfdt_dump"):
+        put(os.path.join(b, n), UNIVERSAL)
+        put(os.path.join(native, n), elf())
+
+    def record(d, sources=stamp):
+        lines = "".join("%s  %s\n" % (hashlib.sha256(open(os.path.join(d, n), "rb").read()).hexdigest(), n)
+                        for n in ("fdt_m1_dump", "gfdt_dump") if os.path.exists(os.path.join(d, n)))
+        put(os.path.join(d, "SOURCES.sha256"), (sources + lines).encode(), 0o644)
+
+    record(native)
+
+    with host_os("Linux"), fake_run(no_subprocess):
+        m = refusal(lambda: wl.ensure_dump_tool(b, None))
+        check(m and "Mach-O" in m and "build.sh" in m and "WATARI_HOST_TOOLS" in m,
+              "Linux: the bundle's Mach-O tool is refused with the way to build the native one (no xcode-select, no cc): %s" % m)
+        m = refusal(lambda: wl.ensure_dump_tool(b, os.path.join(b, "gfdt_dump"), "gfdt_dump"))
+        check(m and "Mach-O" in m, "Linux: a Mach-O given explicitly is refused: %s" % m)
+        good = os.path.join(native, "fdt_m1_dump")
+        check(refusal(lambda: wl.ensure_dump_tool(b, good)) is None, "Linux: an explicit native ELF aarch64 tool is accepted")
+        x86 = put(os.path.join(tmp, "x86", "fdt_m1_dump"), elf(62))
+        m = refusal(lambda: wl.ensure_dump_tool(b, x86))
+        check(m and "aarch64" in m, "Linux: an x86_64 ELF is refused on an aarch64 host: %s" % m)
+        e32 = put(os.path.join(tmp, "e32", "fdt_m1_dump"), elf(40, 1))
+        check(refusal(lambda: wl.ensure_dump_tool(b, e32)) is not None, "Linux: a 32-bit ARM ELF is refused")
+        check(refusal(lambda: wl.ensure_dump_tool(b, os.path.join(tmp, "nothing"))) is not None, "Linux: a missing tool is refused")
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            got = wl.ensure_dump_tool(b, None, "gfdt_dump", native)
+        sha = hashlib.sha256(elf()).hexdigest()
+        check(got == os.path.join(native, "gfdt_dump") and sha in out.getvalue() and got in out.getvalue(),
+              "Linux: --host-tools gives the native tool and the log records its path and SHA-256")
+        m = refusal(lambda: wl.ensure_dump_tool(b, None, "gfdt_dump", "native"))
+        check(m and "absolute" in m, "Linux: a relative tool directory is refused: %s" % m)
+        inside = os.path.join(b, "native")
+        put(os.path.join(inside, "gfdt_dump"), elf())
+        record(inside)
+        m = refusal(lambda: wl.ensure_dump_tool(b, None, "gfdt_dump", inside))
+        check(m and "inside the bundle" in m, "Linux: a tool directory inside the bundle is refused: %s" % m)
+        for label, text in (("another source", stamp.replace(stamp[:8], "00000000", 1)), ("a missing source", stamp.splitlines(True)[0]),
+                            ("an extra source", stamp + "%s  extra.h\n" % ("0" * 64))):
+            record(native, text)
+            m = refusal(lambda: wl.ensure_dump_tool(b, None, "gfdt_dump", native))
+            check(m and "SOURCES.sha256" in m, "Linux: tools built from %s are refused: %s" % (label, m))
+        os.remove(os.path.join(native, "SOURCES.sha256"))
+        m = refusal(lambda: wl.ensure_dump_tool(b, None, "gfdt_dump", native))
+        check(m and "SOURCES.sha256" in m, "Linux: a tool directory without the source record is refused")
+        record(native)
+        gtool = os.path.join(native, "gfdt_dump")
+        put(gtool, elf() + b"rebuilt")
+        m = refusal(lambda: wl.ensure_dump_tool(b, None, "gfdt_dump", native))
+        check(m and "SOURCES.sha256" in m, "Linux: a binary that is not the recorded one is refused: %s" % m)
+        put(gtool, elf())
+        record(native, "")
+        with open(os.path.join(b, "SHA256SUMS")) as f:
+            sums = f.read()
+        put(os.path.join(b, "SHA256SUMS"), b"", 0o644)
+        m = refusal(lambda: wl.ensure_dump_tool(b, None, "gfdt_dump", native))
+        check(m and "SOURCES.sha256" in m, "Linux: an empty source record is refused: %s" % m)
+        put(os.path.join(b, "SHA256SUMS"), sums.encode(), 0o644)
+        put(gtool, b"#!/bin/sh\n")
+        record(native)
+        m = refusal(lambda: wl.ensure_dump_tool(b, None, "gfdt_dump", native))
+        check(m and "not an ELF" in m, "Linux: a script in the tool directory is refused: %s" % m)
+        os.chmod(put(gtool, elf()), 0o644)
+        record(native)
+        for label, args in (("in the tool directory", (None, "gfdt_dump", native)), ("given explicitly", (gtool, "gfdt_dump"))):
+            m = refusal(lambda: wl.ensure_dump_tool(b, *args))
+            check(m and "not executable" in m, "Linux: a tool %s without the executable bit is refused: %s" % (label, m))
+        os.chmod(gtool, 0o755)
+        record(native, stamp.replace(stamp[:8], "00000000", 1))
+        os.environ["WATARI_HOST_TOOLS"] = native
+        m = refusal(lambda: wl.ensure_dump_tool(b, None, "gfdt_dump"))
+        check(m and "SOURCES.sha256" in m, "Linux: a stale record is refused through WATARI_HOST_TOOLS too: %s" % m)
+        del os.environ["WATARI_HOST_TOOLS"]
+        record(native)
+        put(gtool, MACHO)
+        record(native)
+        check("Mach-O" in (refusal(lambda: wl.ensure_dump_tool(b, None, "gfdt_dump", native)) or ""), "Linux: a Mach-O in the tool directory is refused")
+        os.remove(os.path.join(native, "gfdt_dump"))
+        put(os.path.join(b, "gfdt_dump"), elf())
+        check(refusal(lambda: wl.ensure_dump_tool(b, None, "gfdt_dump", native)) is not None,
+              "Linux: a tool missing from the given directory is refused, with no fallback to the bundle")
+        put(os.path.join(native, "gfdt_dump"), elf())
+        record(native)
+
+    with host_os("Darwin", "arm64", tools_env=native):
+        check(wl.ensure_dump_tool(b, None) == os.path.join(b, "fdt_m1_dump"), "macOS: the bundle's tool is used, WATARI_HOST_TOOLS is ignored")
+        m = refusal(lambda: wl.ensure_dump_tool(b, None, "fdt_m1_dump", native))
+        check(m and "Linux" in m, "macOS: --host-tools is refused: %s" % m)
+        for extra in (["--rung", "L0"], ["--ramdisk-test", "64"]):
+            a = wl.parse_args(extra + ["--bundle", b, "--host-tools", native])
+            a._pm_size = None
+            m = refusal(lambda: wl.prevalidate(a))
+            check(m and "Linux" in m, "macOS: --host-tools is refused before the proxy is opened (%s): %s" % (extra[0], m))
+
+    os.remove(os.path.join(b, "fdt_m1_dump"))
+
+    def missing_xcode(cmd, **kw):
+        raise FileNotFoundError(2, "No such file or directory", cmd[0])
+
+    def cc_fails(cmd, **kw):
+        if cmd[0] == "xcode-select":
+            return wl.subprocess.CompletedProcess(cmd, 0)
+        raise wl.subprocess.CalledProcessError(127, cmd)
+
+    for label, fn in (("xcode-select is missing", missing_xcode), ("cc fails or is missing", cc_fails)):
+        with host_os("Darwin", "arm64"), fake_run(fn):
+            m = refusal(lambda: wl.ensure_dump_tool(b, None))
+            check(m and "fdt_m1_dump" in m, "%s: a clean refusal, no traceback: %s" % (label, m))
+
+# --- Linux host: a whole run refuses cleanly, before the jump -----------------------------------------------------------
+with tempfile.TemporaryDirectory() as tmp:
+    make_bundle(tmp)
+    edk = ["--rung", "D2", "--edk2", "WATARI_M1_EFI.fd", "--go"]
+    with host_os("Linux", tools_env=os.path.join(tmp, "..", "no-such-directory")):
+        t = Fake()
+        rc, out = run(edk, t, tmp)
+        check(rc == 1 and "ERROR:" in out and "kboot_boot" not in names(t), "Linux: an unusable WATARI_HOST_TOOLS refuses D2 before the jump")
+    for n in ("fdt_m1_dump", "gfdt_dump"):
+        stub = os.path.join(tmp, n + ".stub")
+        os.rename(os.path.join(tmp, n), stub)
+        put(os.path.join(tmp, n), UNIVERSAL)
+        with host_os("Linux"):
+            t = Fake()
+            rc, out = run(edk, t, tmp)
+            check(rc == 1 and "Mach-O" in out and "kboot_boot" not in names(t), "Linux: a Mach-O %s refuses D2 before the jump: rc %s" % (n, rc))
+            a = wl.parse_args(edk + ["--bundle", tmp])
+            a._pm_size = None
+            m = refusal(lambda: wl.prevalidate(a))
+            check(m and "Mach-O" in m, "Linux: prevalidate refuses a Mach-O %s before the proxy is opened: %s" % (n, m))
+        os.remove(os.path.join(tmp, n))
+        os.rename(stub, os.path.join(tmp, n))
+    saved = os.environ.pop("M1N1DEVICE", None)
+    os.makedirs(os.path.join(tmp, "pc", "m1n1"))
+    open(os.path.join(tmp, "pc", "m1n1", "proxy.py"), "w").close()
+    path = list(sys.path)
+    with host_os("Linux"):
+        m = refusal(lambda: wl.connect(os.path.join(tmp, "pc")))
+    sys.path[:] = path
+    check(m and "/dev/serial/by-id" in m and "cu.usbmodem" not in m, "Linux: the no-device message names the Linux ports: %s" % m)
+    if saved is not None:
+        os.environ["M1N1DEVICE"] = saved
+
 print("\n%s" % ("ALL PASSED" if not FAILED else "%d FAILED" % len(FAILED)))
 sys.exit(1 if FAILED else 0)

@@ -7,6 +7,7 @@ Written 2026-12-26. **Status: plan.** The probe's tests run on a Mac against a f
 F-56: G2 reaches host mode but reads `CCS=0`. A stick with a light answers one question (is there power). The board is a USB device that also keeps a timestamped log of its own side, can be reached over Wi-Fi while its only USB-C port is in the M1, and can disconnect and reconnect on command. Tool: `tools/unoq/usb_probe.py` (tests: `python3 -I tools/unoq/test_usb_probe.py`).
 
 ## Limits
+- While the board is the m1n1 host (`m3a-host-unoq.md`) it cannot also be this probe: day-7 step 6c is then impossible.
 - It cannot run Watari EL2: its kernel starts at EL1, with no HYP mode and no `/dev/kvm` [verified: board, boot log].
 - No VBUS reading was found on the board: sysfs exposes no `/sys/class/power_supply` entry [verified: board, sysfs].
 - It does not replace the stick with the light: that stick stays the control.

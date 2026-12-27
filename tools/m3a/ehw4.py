@@ -47,12 +47,12 @@ def _load_ehw3():
     return m
 
 
-DEVICE_RE = re.compile(r"/dev/(cu|tty)\.\S+")
+DEVICE_RE = re.compile(r"/dev/(cu\.|tty\.|serial/by-id/|serial/by-path/)\S+")
 
 
 def scrub(s):
     """The serial device name carries the target's serial number: never print it."""
-    return DEVICE_RE.sub(r"/dev/\1.<redacted>", str(s))
+    return DEVICE_RE.sub(r"/dev/\1<redacted>", str(s))
 
 
 try:

@@ -335,12 +335,22 @@ cp "$REPO"/el2/include/*.h "$SRC/"
 cat > "$SRC/build.sh" <<'EOF'
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# Builds fdt_m1_dump and gfdt_dump with the host's own cc (Command Line Tools are enough). Output: ./fdt_m1_dump ./gfdt_dump
+# Builds fdt_m1_dump and gfdt_dump with the host's own cc (macOS: Command Line Tools are enough; Linux: a C compiler and
+# the libc headers). Usage: build.sh [DIR]. Without DIR the output stays in this folder. With DIR (a Linux host: outside
+# the bundle) the tools go there, with SOURCES.sha256, the record of the sources they were built from.
 set -e
+out=
+if [ "$#" -gt 0 ]; then mkdir -p "$1"; out="$(cd "$1" && pwd)"; fi
 cd "$(dirname "$0")"
-cc -std=c11 -O1 -I. fdt_m1_dump.c fdt_m1.c fdt.c fb.c ram_map.c -o fdt_m1_dump
-cc -std=c11 -O1 -I. gfdt_dump.c fdt_m1.c fdt.c fb.c ram_map.c fdt_build.c maps.c pt.c -o gfdt_dump
-echo "built $(pwd)/fdt_m1_dump and $(pwd)/gfdt_dump"
+command -v cc >/dev/null 2>&1 || { echo "ERROR: no C compiler (cc) on this host: the dump tools were not built" >&2; exit 1; }
+[ -z "$out" ] || rm -f "$out/SOURCES.sha256"
+dest="${out:-$(pwd)}"
+cc -std=c11 -O1 -I. fdt_m1_dump.c fdt_m1.c fdt.c fb.c ram_map.c -o "$dest/fdt_m1_dump"
+cc -std=c11 -O1 -I. gfdt_dump.c fdt_m1.c fdt.c fb.c ram_map.c fdt_build.c maps.c pt.c -o "$dest/gfdt_dump"
+if [ -n "$out" ]; then
+    { sha256sum *.c *.h build.sh && (cd "$out" && sha256sum fdt_m1_dump gfdt_dump); } > "$out/SOURCES.sha256"
+fi
+echo "built $dest/fdt_m1_dump and $dest/gfdt_dump"
 EOF
 chmod +x "$SRC/build.sh"
 DUMP_SRCS="fdt_m1_dump.c fdt_m1.c fdt.c fb.c ram_map.c"

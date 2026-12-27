@@ -3,6 +3,8 @@
 
 Status: **written 2026-12-21, never run.** Target of this text: the Intel MacBook Air of Marco's sister ("the owner" below), macOS version and model **unknown**, assumed never used as a host. Use it the evening before `m3a-day6.md`. Repository text is English; **talk to Marco in Italian.** Claims are tagged **[verified: source]**, **[hypothesis]** or **[check]**.
 
+To use an Arduino UNO Q (Linux) as the host instead, see `m3a-host-unoq.md`.
+
 The host needs **no repository checkout, no Homebrew, no Command Line Tools, no compiler and no external disk "Arthur Fonzarelli"**. Do **not** source the repository's `tools/env.sh` on it: that file is for Marco's Mac (it needs the data disk and `brew`) [verified: `tools/env.sh`].
 
 ## Summary

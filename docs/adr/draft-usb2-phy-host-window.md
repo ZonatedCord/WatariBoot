@@ -87,3 +87,15 @@ Day-7 inputs: `CCS` over the whole hold (G2 with repeated reads), the stick ligh
 - Window (A): `wel2.usb=off` tables byte-equal; without the token a PHY write halts with the dump; with it, only the one granule is added.
 - Model: a PHY page with SIG preset, and a variant where the modelled device connects only with bits 14:12 = 7; the existing G2 cases still pass.
 - Limit: QEMU has no PHY. It tests our guards, never whether the write works.
+
+## Addendum 2026-12-27: Linux sources read again, line by line
+Still a draft: nothing here approves a write. Source: AsahiLinux/linux at commit `8488d50bbc52ada419f972adb8625a20d0d096a5`, read as hardware facts only.
+
+- **The host field is confirmed.** `USB2PHY_SIG_HOST` is `7 << 12`; host mode sets it, device mode clears it [verified: `drivers/phy/apple/atc.c:514`, `2006-2012`]. m1n1's 0x01c1000f has it at 0. We have not read this register on our M1 yet: `usbport.py` does on day 7.
+- **The order matters more than this ADR assumed.** The driver's comment says that the USB2 PHY must be set to host or device while it is still powered off and before the DWC3 uses it; otherwise the new mode sometimes applies only at the next bring-up, and the connected device does not work [verified: `drivers/usb/dwc3/dwc3-apple.c:227-233`]. That matches our symptom, but does not prove the cause.
+- **A second suspect: the eUSB2 repeater.** The same file says the D+/D- lines go through a stateful repeater, which the USB PD chip resets whenever the CC lines connect or disconnect; the PHY then needs a reset to be back in step [verified: `dwc3-apple.c:46-49`; whether it applies to the t8103 port here is a hypothesis].
+
+**Consequences**
+1. Option C (one SIG write on a powered PHY) can give a false negative: with it, `CCS=0` proves nothing. `CCS=1` would still be a clear answer.
+2. If day 7 shows 5 V, `CCS=0`, host field 0 and USBCTL 0x2, the experiment closest to Linux is: PHY off, host field, DWC3 reset release, PHY on. That is more than one write and is excluded above, so it needs its own ADR, bench case and Marco's yes. **To be designed before the next hardware day, not improvised on it.**
+3. Day 7 keeps its order: power first, then reads, G2, SUSPHY trial.

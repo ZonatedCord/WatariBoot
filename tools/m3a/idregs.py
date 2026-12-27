@@ -23,7 +23,9 @@ position was checked against the register description, [hypothesis] where it is 
 import argparse
 import json
 import os
+import re
 import sys
+import traceback
 
 # name -> (op0, op1, CRn, CRm, op2)   [verified: Arm ARM DDI0487 system register encodings]
 ENC = {
@@ -113,6 +115,12 @@ FIELDS = {
     # [verified: Arm ARM OSLSR_EL1: OSLM = bits [3,0], nTT = bit 2, OSLK = bit 1]
     "OSLSR_EL1": [("OSLM_lo", 0, 0), ("OSLK", 1, 1), ("nTT", 2, 2), ("OSLM_hi", 3, 3)],
 }
+
+
+def redacted_hook(etype, value, tb):
+    """The serial device name carries the target's serial number: never print it (as ehw2.py)."""
+    text = "".join(traceback.format_exception(etype, value, tb))
+    print(re.sub(r"/dev/(cu\.|tty\.|serial/by-id/|serial/by-path/)[^\s'\"]+", r"/dev/\1<redacted>", text), end="", file=sys.stderr)
 
 
 def bits(v, hi, lo):
@@ -319,4 +327,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    sys.excepthook = redacted_hook
     sys.exit(main())
