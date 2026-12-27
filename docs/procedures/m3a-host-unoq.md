@@ -60,7 +60,7 @@ Built 2026-12-27 at commit `4761e18` in `$WATARI_DATA/day7b-<name>/bundle`, all 
 | `day7b-j293` | Windows step, soak, E, G1; with `winram/`, 670 MB | `fdb2d443c13535b7ba3e6864fee0f447c1121708c34591fa09d99749bacb53fa` | `99c3821400f3b8046702b8c0ede8c569c1f66b00bc5a6a62cd6bfeaaf82008f8` |
 | `day7b-usbprobe` | USB G1b | `a3fa9c30a947d54fe82de77b9c83ba2f37d41d117d70cee93d3be93bf0dd06ad` | `12eed5725f6606b8e1237a3f254981aeb7e59e8a3d6ffc190e70d6326d376235` |
 | `day7b-usbhost` | port reads (`usbport.py`) | `811cc1ab2a36882d43236eac187c8ff5880a544d2a064ae7f6d1764fcd18c355` | `a506a914eadee7bb4e7dcba98e0706a79f96d2e04871e5e7ac63bbc059a0a1ed` |
-| `day7b-spikbd-g1b` | keyboard pins | `8208956801fa4476a1c4cb8ee17bc2c665ff29a3c4df6d177e03bfe7e4233a98` | `6c8ce9efe3a9fd037371cfac90a8b37e74aa399aebb67dbcb01be6876b8f510a` |
+| `day7b-spikbd-g1b` | keyboard pins (**all three keyboard bundles: rebuild first**, `re/m1-spikbd-compare.md`) | `8208956801fa4476a1c4cb8ee17bc2c665ff29a3c4df6d177e03bfe7e4233a98` | `6c8ce9efe3a9fd037371cfac90a8b37e74aa399aebb67dbcb01be6876b8f510a` |
 | `day7b-spikbd-g1b-words` | keyboard 13 words (D-3) | `159ddbab8341e57a9f1a7afc1bacb9c3d60a4b385a953c11b68c2c6d997c4b88` | `d6589f968eb2618062e6c933df39dc28274b406580f0bff084d1c784602eed5c` |
 | `day7b-spikbd-g2` | keyboard, **writes** (D-4) | `70dcabc0a9cd62ab3c1a674c5b80168c08c27c547f162641e0d9dee4dfc58073` | `0c1948d9eba33c40ff5d9849b3f90adb96cccfe00a7d69cefd60d045385e4ed3` |
 
