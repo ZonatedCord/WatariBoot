@@ -31,7 +31,57 @@ typedef struct {
   EFI_HANDLE  XhciHandle;
   UINT64      Dwc3Base;
   UINT64      DartBase[WATARI_DMA_DART_INSTANCES];
+  BOOLEAN     DartOk;                                /* WatariDmaPrepare: the DART verdict allows the bypass */
 } WATARI_DMA_BRINGUP;
+
+/**
+  The three steps of WatariDmaBringUp, for the G3 ladder test build, which runs the last two several times in one boot.
+  Prepare: node checks, DMA type, map the windows, DART verdict (reads only). Returns as WatariDmaBringUp; Out->DartOk says whether
+  to go on. HostInit: DWC3 host init with the init profile (WUH_PROFILE_*) and the AC64 check; FALSE = STOP line written.
+  Register: DART bypass, WC on RAM (noncoherent) and the NonDiscoverable registration; FALSE = not registered. DartError: TRUE if
+  either DART instance holds its error flag (reads only).
+**/
+EFI_STATUS
+WatariDmaPrepare (
+  IN  CONST CHAR8            *Tag,
+  IN  CONST WATARI_USB_NODE  *Node,
+  IN  WATARI_DMA_LINE_FN     Emit,
+  OUT WATARI_DMA_BRINGUP     *Out
+  );
+
+BOOLEAN
+WatariDmaHostInit (
+  IN     CONST CHAR8            *Tag,
+  IN     CONST WATARI_USB_NODE  *Node,
+  IN     INT32                  Profile,
+  IN     WATARI_DMA_LINE_FN     Emit,
+  IN OUT WATARI_DMA_BRINGUP     *Out
+  );
+
+BOOLEAN
+WatariDmaRegister (
+  IN     CONST CHAR8            *Tag,
+  IN     CONST WATARI_USB_NODE  *Node,
+  IN     WATARI_DMA_LINE_FN     Emit,
+  IN OUT WATARI_DMA_BRINGUP     *Out
+  );
+
+BOOLEAN
+WatariDmaDartError (
+  IN CONST WATARI_DMA_BRINGUP  *State
+  );
+
+/* Take both DARTs' registers (reads only) ... */
+VOID
+WatariDmaDartRemember (
+  IN CONST WATARI_DMA_BRINGUP  *State
+  );
+
+/* ... and TRUE if they still read the same and hold no error. */
+BOOLEAN
+WatariDmaDartUnchanged (
+  IN CONST WATARI_DMA_BRINGUP  *State
+  );
 
 /**
   Run the whole bring-up. Tag is the module tag in the panel text ("g3", "g5"). Emit receives every panel line.

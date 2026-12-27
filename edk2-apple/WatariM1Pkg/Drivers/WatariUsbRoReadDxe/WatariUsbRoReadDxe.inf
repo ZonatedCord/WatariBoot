@@ -24,6 +24,12 @@
   WatariXhciRingCore.c
   WatariXhciRingCore.h
   ../WatariDwc3HostDxe/WatariDwc3HostCore.h
+  # the ladder build (-DWATARI_USB_LADDER, tools/build-edk2-m1.sh --usbg3-ladder); without it these compile to nothing
+  WatariUsbLadderCore.c
+  WatariUsbLadderCore.h
+  WatariUsbLadderGlue.h
+  WatariUsbPhyCore.c
+  WatariUsbPhyCore.h
   ../WatariUsbProbeDxe/WatariUsbProbeBlock.c
   ../WatariUsbProbeDxe/WatariUsbProbeBlock.h
   ../WatariUsbProbeDxe/WatariUsbProbeCore.h
@@ -42,9 +48,11 @@
   DebugLib
   DxeServicesTableLib
   IoLib
+  DevicePathLib
   MemoryAllocationLib
   NonDiscoverableDeviceRegistrationLib
   PrintLib
+  TimerLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
   UefiLib
@@ -54,6 +62,7 @@
 
 [Protocols]
   gEfiGraphicsOutputProtocolGuid                ## CONSUMES
+  gEfiDevicePathProtocolGuid                    ## CONSUMES
   gEfiUsbIoProtocolGuid                         ## CONSUMES
   gEdkiiNonDiscoverableDeviceProtocolGuid       ## CONSUMES
   gFdtClientProtocolGuid                        ## CONSUMES

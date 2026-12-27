@@ -594,6 +594,125 @@ with tempfile.TemporaryDirectory() as tmp:
     except wl.LoadError as e:
         check(False, "prevalidate: usbboot=1 manifest passes (%s)" % e)
 
+# ---- the G3 ladder firmware (usbg3_ladder=1): controller 1 given explicitly, rung and PHY options --------------------------------
+class LadderAdt:
+    """usb-drd1 with its reg list (reg[3] = the pipehandler) and atc-phy1 covering the USB2 PHY; gates resolve to nothing extra."""
+    class Node:
+        def __init__(self, regs):
+            self.regs = regs
+            self._properties = {"reg": regs, "clock-gates": [1]}
+
+        def get_reg(self, i):
+            return self.regs[i]
+
+    def __init__(self, pipe=0x502a84000, pipe_size=0x4000, phy=(0x502a90000, 0x4000)):
+        self.nodes = {"/arm-io/usb-drd1": self.Node([(0x502280000, 0xcd00), (0, 4), (0, 4), (pipe, pipe_size)]),
+                      "/arm-io/atc-phy1": self.Node([phy] if phy else []), "/arm-io/dart-usb1": self.Node([])}
+
+    def __getitem__(self, k):
+        return self.nodes[k]
+
+
+chain = b"CHAIN " + wl.USB_G3_MARKER + b" " + wl.USB_LADDER_MARKER
+with tempfile.TemporaryDirectory() as tmp:
+    files = make_bundle(tmp, chain=chain)
+    EDK = ["--rung", "D2", "--edk2", "WATARI_M1_EFI.fd", "--go", "--no-smp"]
+    G3 = ["--usb", "dma", "--gate", "G3"]
+    C1 = G3 + ["--usb-ctl", "1"]
+    PHY = ["--usb-phy-host", "--confirm-usb-phy-write"]
+    BASE = "wel2.usb=dma wel2.usb.gate=G3 wel2.usb.ctl=1 wel2.usb.powered=0x7"
+    add_manifest(tmp, "usbg3=1\nusbg3_ladder=1\nusbboot=0\n")
+
+    def bootarg(t):
+        return [c for c in t.calls if c[0] == "kboot_set_chosen"][0][2]
+
+    for argv, want in ((C1, BASE + " wel2.usb.rung=all"), (C1 + ["--usb-rung", "A"], BASE + " wel2.usb.rung=A"),
+                       (C1 + ["--usb-rung", "B"], BASE + " wel2.usb.rung=B")):
+        t = Fake()
+        rc, out = run(EDK + argv, t, tmp)
+        check(rc == 0 and want in bootarg(t) and "wel2.usb.phy" not in bootarg(t) and "LADDER BUILD" in out,
+              "ladder %r: exit 0, %r, no PHY token, the plan says ladder build" % (argv[4:], want))
+    for argv, why in ((G3, "no --usb-ctl"), (G3 + ["--usb-ctl", "0"], "--usb-ctl 0"), (["--usb", "dma", "--gate", "G5", "--usb-ctl", "1"], "G5"),
+                      (C1 + ["--usb-phy-host"], "PHY without its confirmation"), (C1 + ["--confirm-usb-phy-write"], "confirmation alone"),
+                      (C1 + ["--usb-rung", "C"], "rung C without the PHY option"), (C1 + ["--usb-rung", "A"] + PHY, "PHY with rung A"),
+                      (C1 + ["--usb-rung", "B"] + PHY, "PHY with rung B"), (C1 + ["--args", "wel2.usb.phy=host"], "token in --args"),
+                      (C1 + ["--args", "wel2.usb.rung=C"], "rung token in --args")):
+        t = Fake()
+        rc, out = run(EDK + argv, t, tmp)
+        check(rc == 2 and t.calls == [], "ladder: %s refused, no proxy call (rc=%d)" % (why, rc))
+    # rung C: the PHY power check, on a dry-run target without an ADT it is the static gates; on a real target it needs the ADT
+    t = Fake()
+    rc, out = run(EDK + C1 + PHY, t, tmp)
+    check(rc == 2 and "no ADT" in out and not (set(names(t)) & {"malloc", "writemem", "kboot_set_chosen", "kboot_boot"}),
+          "PHY on a real target without an ADT: refused before the first write")
+    real = up.load_ehw2
+    for kw, ok, why in (({}, True, "good ADT"), ({"pipe": 0x502a80000}, False, "wrong pipehandler address"),
+                        ({"pipe_size": 0x20}, False, "pipehandler too small"), ({"phy": None}, False, "PHY not covered")):
+        t = Fake()
+        t.adt = LadderAdt(**kw)
+        logs = []
+        e2 = up.load_ehw2()
+        e2.pmgr_devices = lambda adt, say=None: {}
+        e2.resolve_node_gates = lambda devs, ids, skipped=None: ([], "")
+        try:
+            up.require_phy(t, logs.append, e2)
+            check(ok, "require_phy: %s passes" % why)
+        except up.PowerError as e:
+            check(not ok, "require_phy: %s refused (%s)" % (why, str(e)[:90]))
+        check(all(c[0] == "ps_read" for c in t.calls), "require_phy (%s) only reads" % why)
+    for name in ("atc1_common", "atc1_usb", "atc1_usb_aon"):
+        t = Fake()
+        t.adt = LadderAdt()
+        t.ps_values = {addr(name): 0x44}
+        try:
+            up.require_phy(t, [].append, e2)
+            check(False, "require_phy: %s not ACTIVE refused" % name)
+        except up.PowerError as e:
+            check(name in str(e), "require_phy: %s not ACTIVE refused" % name)
+    t = Fake()
+    t.dry_run = True
+    rc, out = run(EDK + C1 + PHY + ["--usb-rung", "C"], t, tmp)
+    check(rc == 0 and BASE + " wel2.usb.rung=C wel2.usb.phy=host" in bootarg(t), "rung C with PHY + confirmation: the two tokens (rc=%d)" % rc)
+    for bad, why in (("usbg3=1\nusbg3_ladder=1\nusbg3_ladder=0\n", "conflicting ladder lines"), ("usbg3_ladder=1\n", "no usbg3=1"),
+                     ("usbg3=1\nusbg3_ladder=1\nusbboot=1\n", "usbboot=1")):
+        add_manifest(tmp, bad)
+        t = Fake()
+        rc, out = run(EDK + C1, t, tmp)
+        check(rc == 2 and not (set(names(t)) & {"malloc", "writemem", "kboot_set_chosen", "kboot_boot"}), "manifest with %s: refused" % why)
+    add_manifest(tmp, "usbg3=1\nusbg3_ladder=0\n")
+    for argv in (["--usb-rung", "A"], PHY):
+        t = Fake()
+        rc, out = run(EDK + C1 + argv, t, tmp)
+        check(rc == 2 and t.calls == [], "plain G3 firmware: %r refused" % argv)
+    t = Fake()
+    rc, out = run(EDK + G3, t, tmp)
+    check(rc == 0 and "wel2.usb.ctl=0 wel2.usb.powered=0x7" in bootarg(t) and "rung" not in bootarg(t), "plain G3 firmware: tokens as before")
+    add_manifest(tmp, "usbg3=1\nusbg3_ladder=1\nusbboot=0\n")
+    for argv, why in (([], "no --usb"), (["--usb", "probe"], "--usb probe"), (["--usb", "host", "--gate", "G2"], "--usb host G2"),
+                      (["--usb", "dma", "--gate", "G5", "--usb-ctl", "1"], "--usb dma G5")):
+        t = Fake()
+        rc, out = run(EDK + argv, t, tmp)
+        check(rc == 2 and t.calls == [], "ladder firmware under %s: refused, no proxy call (rc=%d)" % (why, rc))
+        try:
+            wl.prevalidate(wl.parse_args(["--bundle", tmp] + EDK + argv))
+            check(False, "prevalidate: ladder firmware under %s refused" % why)
+        except wl.LoadError as e:
+            check(e.code == 2 and ("ladder" in str(e) or "usbboot" in str(e)), "prevalidate: ladder firmware under %s refused" % why)
+    pa = wl.parse_args(["--bundle", tmp] + EDK + G3)
+    add_manifest(tmp, "usbg3=1\nusbg3_ladder=1\n")
+    try:
+        wl.prevalidate(pa)
+        check(False, "prevalidate: ladder firmware without --usb-ctl 1 refused")
+    except wl.LoadError as e:
+        check(e.code == 2 and "--usb-ctl 1" in str(e), "prevalidate: ladder firmware without --usb-ctl 1 refused before connect")
+
+with tempfile.TemporaryDirectory() as tmp:
+    make_bundle(tmp, chain=b"CHAIN " + wl.USB_G3_MARKER)              # a G3 layer that predates the ladder
+    add_manifest(tmp, "usbg3=1\nusbg3_ladder=1\n")
+    t = Fake()
+    rc, out = run(["--rung", "D2", "--edk2", "WATARI_M1_EFI.fd", "--go", "--no-smp", "--usb", "dma", "--gate", "G3", "--usb-ctl", "1"], t, tmp)
+    check(rc == 2 and "older" in out and not (set(names(t)) & {"malloc", "writemem", "kboot_boot"}), "a layer without the ladder tokens: refused")
+
 # the pure helpers
 check(wl.build_bootargs(None, None, None, "", usb=(1, 5)) == "wel2.usb=probe wel2.usb.ctl=1 wel2.usb.powered=0x5", "build_bootargs formats the usb arguments")
 check(wl.build_bootargs(None, None, None, "", usb=(1, 5, "host", "G2")) == "wel2.usb=host wel2.usb.gate=G2 wel2.usb.ctl=1 wel2.usb.powered=0x5", "build_bootargs formats host+G2")

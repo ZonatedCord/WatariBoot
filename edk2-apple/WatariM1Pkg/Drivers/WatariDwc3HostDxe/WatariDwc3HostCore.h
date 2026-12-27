@@ -76,11 +76,33 @@ typedef UINT64  WUH_U64;
 #define WUH_GCTL_PRTCAPDIR_SHIFT 12
 #define WUH_GCTL_PRTCAPDIR_MASK  (3u << WUH_GCTL_PRTCAPDIR_SHIFT)
 #define WUH_PRTCAPDIR_HOST    1u
+#define WUH_PRTCAPDIR_DEVICE  2u
 /* GSNPSID top 16 bits accepted: 0x5533 DWC_usb3, 0x3331 DWC_usb31, 0x3332 DWC_usb32 [hypothesis: Synopsys IP id convention]. The M1
  * reads 0x33313130, family 0x3331 [verified: docs/sessions/2026-12-11-ciani-01.md]. */
 #define WUH_GSNPSID_USB3      0x5533u
 #define WUH_GSNPSID_USB31     0x3331u
 #define WUH_GSNPSID_USB32     0x3332u
+
+/* Init profiles (WUH_CFG.Profile), docs/adr/draft-usb-host-ladder.md. 0 is the G2 / G5 sequence, register trace unchanged.
+ * UBOOT (rung A): U-Boot's order (GCTL.CORESOFTRESET around both PHYSOFTRST bits, 100 ms twice, SCALEDOWN / DISSCRAMBLE cleared,
+ * DSBLCLKGTNG cleared if GHWPARAMS1 offers clock gating, PRTCAPDIR = host, SUSPHY left as found, no DCTL.CSFTRST).
+ * LINUX (rung B): profile 0 plus the GCTL bits of UBOOT's core init (SCALEDOWN, DISSCRAMBLE, clock gating), the vendor block and
+ * both SUSPHY bits. */
+#define WUH_PROFILE_DEFAULT   0
+#define WUH_PROFILE_UBOOT     1
+#define WUH_PROFILE_LINUX     2
+
+/* Bits used by the UBOOT profile. Numbers of the public DWC3 register map (Linux / U-Boot core.h) [hypothesis: not re-read for this
+ * core, never measured on the M1]. */
+#define WUH_DWC3_GHWPARAMS1       0xc144u
+#define WUH_GCTL_DSBLCLKGTNG      (1u << 0)
+#define WUH_GCTL_DISSCRAMBLE      (1u << 3)
+#define WUH_GCTL_SCALEDOWN_MASK   (3u << 4)
+#define WUH_GCTL_CORESOFTRESET    (1u << 11)
+#define WUH_PHYSOFTRST            (1u << 31)     /* GUSB2PHYCFG and GUSB3PIPECTL */
+#define WUH_HWPARAMS1_PWROPT(V)   (((V) >> 24) & 3u)
+#define WUH_PWROPT_CLOCK_GATING   1u
+#define WUH_UBOOT_RESET_US        100000u
 
 /* xHCI */
 #define WUH_XHCI_CAPLENGTH_MIN 0x20u       /* the capability block is at least 0x20 bytes (xHCI 1.2 section 5.3) */
@@ -125,6 +147,7 @@ typedef struct {
   WUH_U64  Dwc3Base, Dwc3Len;
   int      Usb3Susphy;        /* opt-in, default 0 [hypothesis]: also set GUSB3PIPECTL.SUSPHY (bit 17) after PRTCAPDIR */
   int      VendorCio;         /* opt-in, default 0 [hypothesis]: write the Apple vendor block 0xcd38/0xcd3c/0xcd40 before PRTCAPDIR */
+  int       Profile;          /* WUH_PROFILE_*; 0 unless the G3 ladder test build asks for another */
   const char *ParseError;     /* NULL, or a full refusal text ("refused ...") from WuhParseNode or the glue (cells): nothing is touched */
 } WUH_CFG;
 
@@ -158,6 +181,15 @@ typedef struct {
   int       HostWritten;                            /* PRTCAPDIR = host was written: later FAIL lines say so */
   unsigned  BadWrites;                              /* writes the guard refused: must stay 0 */
 } WUH_RESULT;
+
+/* The write guard, pure: may a write that turns Old into New land on offset Off with this configuration? The registers and the BITS
+ * each profile may change; the vendor block has no bit check (CD38 / CD3C are written whole). */
+int WuhWriteAllowed (const WUH_CFG *Cfg, unsigned Off, WUH_U32 Old, WUH_U32 New);
+
+/* The ladder's prologue before rungs B and C: clear both SUSPHY bits and set PRTCAPDIR = device, the state from which the DCTL
+ * reset has been run. Same write guard (as the LINUX profile). Returns 1 when all three read back, else 0. Call only with the
+ * xHCI halted. */
+int WuhPrologue (const WUH_CFG *Cfg, const WUH_IO *Io);
 
 /* Run the whole sequence (steps 1..6 and the formatting of step 7). Never returns an error code: the verdict is Result->Ok and the
  * last line. Any failure stops touching the hardware at once. */

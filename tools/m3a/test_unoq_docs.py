@@ -60,7 +60,8 @@ for needle, what in (("RAMDISK PLAN: winram.img: 748683264 bytes", "the RAMDISK 
                      ("setup-media image, sha256 13ee6f507d75752e", "the image-ok note"), ("still run the 20-minute soak", "the driver page rule"),
                      ("no second Windows jump", "no second jump"), ("Nobody touches the M1 until the last photo", "hands off"),
                      ("Video", "video"), ("kboot_boot", "video from the jump"), ("by-id", "the serial number warning"),
-                     ("USB G3", "not on this day"), ("D-3", "D-3"), ("D-4", "D-4")):
+                     ("USB G4 and G5", "not on this day"), ("m3a-usb-ladder.md", "the ladder procedure"), ("**two** yeses", "two consents for the ladder"),
+                     ("**You delete nothing yourself.**", "Claude deletes nothing"), ("D-3", "D-3"), ("D-4", "D-4")):
     check(needle in brief, "brief: %s" % what)
 
 print("\n%s" % ("ALL PASSED" if not FAILED else "%d FAILED" % len(FAILED)))

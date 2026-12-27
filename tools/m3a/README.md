@@ -107,6 +107,16 @@ Exit codes as `ehw3.py`: 0 ok, 1 no proxy, 2 refused (gate off, ADT address diff
 - **`--allow-usb-write` (U-38, gate G5a):** required with a firmware whose manifest says `usbwrite=1` (the `--usbboot --usbwrite` TEST build, which **writes** to the scratch partition); such a firmware is refused in every other run (G2, G3, no `--usb`, G5 without the flag), and the flag is refused with any other firmware or with `--repeat`. A manifest without the field counts as `usbwrite=0` only when it does not say `usbboot=1`: with `usbboot=1`, G5 and the bundler require exactly one `usbwrite=0` or `usbwrite=1` line (missing, duplicated or other values are refused). The bundler needs `WATARI_M1_USBWRITE_OK=1` as well as `WATARI_M1_USBBOOT_OK=1`.
 - Test: `python3 -I tools/m3a/test_usb_load.py` (fake proxy).
 
+## `watari-load.py` with the G3 ladder firmware (F-56, `docs/adr/draft-usb-host-ladder.md`)
+
+Firmware: `tools/build-edk2-m1.sh --bgr8 --usbg3-ladder` (manifest `usbg3_ladder=1`); bundle: `WATARI_M1_USBG3_OK=1 WATARI_M1_EFI=$WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-usbg3-ladder.fd tools/m3a/build-m1-payload.sh <new dir>`. Every run needs Marco's yes that day; rung C its own explicit yes.
+
+- Always `--usb dma --gate G3 --usb-ctl 1` (given explicitly; anything else is refused).
+- `--usb-rung A|B|C|all` (default `all`) runs one rung alone or the ladder.
+- `--usb-phy-host --confirm-usb-phy-write` (both, rung `all` or `C`) allows rung C, which writes the USB2 PHY and pipehandler; the loader first requires the atc-phy1 power gates ACTIVE and the ADT to cover both windows.
+
+Bench: `tools/m1bench/run-usb-g3.sh ladder` (QEMU with patch 0013).
+
 ## `ehw4.py`: internal-keyboard read-only measurement (watari-spi-kbd gate G1)
 Steps A0..A5: PMGR power state of the SPI3 chain and pin controllers (A1, the only hardware reads: PMGR words), then the ADT facts of `/arm-io/spi3`, the `gpio` nodes, `dockchannel-mtp`, `/options` (names only) and the reference-clock candidate. No write primitive; it loads `ehw3.py` and `ehw2.py` from its own folder. `--step`, `--dry-run`, `--out`; exit 0 ok, 1 no proxy, 2 refused, 3 fault. Procedure: `docs/procedures/m3a-spikbd-g1-readonly.md`. Host test: `python3 -I tools/m3a/test_ehw4.py` (synthetic ADT).
 

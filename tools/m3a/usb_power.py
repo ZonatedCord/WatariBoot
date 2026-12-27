@@ -159,3 +159,67 @@ def require_all(target, ctl, say, ehw2=None):
         raise PowerError("USB controller %d: %s not ACTIVE: refusing to send wel2.usb=probe (a read of an unpowered block can hang "
                          "the SoC). Try the other controller (--usb-ctl) or power the port" % (ctl, ", ".join(bad)))
     return mask
+
+
+# ---- G3 ladder rung C: the USB2 PHY and pipehandler of controller 1 (docs/adr/draft-usb-host-ladder.md) --------------------
+PHY_CTL = 1
+PHY_PIPE, PHY_USB2 = 0x502a84000, 0x502a90000           # as usbport.py CTL[1] and the layer's two windows (el2/boot/usb_windows.c)
+PHY_PIPE_MIN_SIZE = 0x24                                # MUX_CTRL, AON_GEN, NONSELECTED_OVERRIDE (ehw3.PIPE_MIN_SIZE)
+PHY_USB2_SIZE = 0x20                                    # USBCTL .. MISCTUNE
+PHY_NODES = ("/arm-io/atc-phy1", "/arm-io/usb-drd1")
+PHY_STATIC = ("atc1_common", "atc1_usb", "atc1_usb_aon")
+
+
+def require_phy(target, say, ehw2=None):
+    """Before wel2.usb.phy=host is sent: every gate of atc-phy1 and usb-drd1 (ADT) and atc1_common/usb/usb_aon (static) ACTIVE, and
+    the ADT covers both windows at the layer's addresses. Reads only. PowerError names what failed. Without an ADT it refuses,
+    except on a dry run."""
+    ehw2 = ehw2 or load_ehw2()
+    adt = getattr(target, "adt", None)
+    bad, gates = [], [("static %s" % n, ps_addr(ehw2, n)) for n in PHY_STATIC]
+    if adt is None:
+        if not getattr(target, "dry_run", False):
+            raise PowerError("USB PHY: no ADT: the two windows and their gates cannot be checked: refusing wel2.usb.phy=host")
+        say("  (dry run, no ADT: static PMGR gates only, the windows are not checked)")
+    else:
+        try:
+            devs = ehw2.pmgr_devices(adt, say)
+        except Exception as e:
+            raise PowerError("USB PHY: ADT PMGR table not usable (%s %s)" % (type(e).__name__, e))
+        for node in PHY_NODES:
+            skipped = []
+            found, why = adt_gates(ehw2, adt, node, devs, say, skipped)
+            for w in skipped:
+                say("  WARNING: %s %s" % (node, w))
+            if why:
+                bad.append("%s gates unresolved (%s)" % (node, why))
+            gates += [("ADT %s %s" % (node, gname), a) for _i, gname, a in found]
+
+        def regs(node):
+            try:
+                n = adt[node]
+                return [n.get_reg(i) for i in range(len(n._properties.get("reg", [])))]
+            except Exception:
+                return []
+
+        drd = regs("/arm-io/usb-drd1")
+        a, size = drd[3] if len(drd) > 3 else (None, 0)
+        if a != PHY_PIPE or size < PHY_PIPE_MIN_SIZE:
+            bad.append("usb-drd1 reg[3] is %s (size 0x%x), need 0x%x" % ("0x%x" % a if a is not None else "absent", size, PHY_PIPE))
+        if not any(b <= PHY_USB2 and PHY_USB2 + PHY_USB2_SIZE <= b + s for node in PHY_NODES for b, s in regs(node)):
+            bad.append("USB2 PHY 0x%x is not covered by a reg entry of atc-phy1 or usb-drd1" % PHY_USB2)
+    seen = set()
+    for label, addr in gates:
+        if addr in seen:
+            continue
+        seen.add(addr)
+        v = target.ps_read(addr)
+        if v is None:
+            bad.append("%s PS @0x%x unreadable" % (label, addr))
+            continue
+        active = (v >> 4) & 0xf == ehw2.PS_ACTIVE and not v & 0xc00
+        say("  usb1 PHY gate %-40s PS @0x%x = 0x%08x %s" % (label, addr, v, "ACTIVE" if active else "NOT ACTIVE"))
+        if not active:
+            bad.append("%s PS @0x%x = 0x%08x not ACTIVE" % (label, addr, v))
+    if bad:
+        raise PowerError("USB PHY of controller 1: " + "; ".join(bad) + ": refusing wel2.usb.phy=host")

@@ -26,6 +26,12 @@
  *   wel2.usb.dmatype=coherent|noncoherent   only with wel2.usb=dma; default coherent [hypothesis, TEST-STRATEGY section 8]; it only
  *                                 tells the EDK2 test driver which DMA type to use (watari,dma-type in the guest FDT).
  *
+ * G3 ladder test firmware (docs/adr/draft-usb-host-ladder.md), only in a G3 test build, only with wel2.usb=dma, gate G3 and an
+ * explicit wel2.usb.ctl=1 (controller 1 is the only one whose PHY may be touched):
+ *   wel2.usb.rung=A|B|C|all   which init sequence the firmware runs (watari,rung in the guest FDT); C needs the next token.
+ *   wel2.usb.phy=host         adds the USB2 PHY and pipehandler windows of controller 1, READ/WRITE, after the three above
+ *                             (reg-names "usb2phy" and "pipe", watari,usb-phy = "host"). Without it they are never mapped.
+ *
  * Source of the addresses: re/usb-route.md 1.2 and re/m3b-usb-display-windows.md [verified: ehw2.py table DWC3/DARTS, the
  * bench model patch 0010 uses the same]: DWC3 0x3_8228_0000 / 0x5_0228_0000, DART streams 0x3_82f0_0000, 0x3_82f8_0000 /
  * 0x5_02f0_0000, 0x5_02f8_0000. The DWC3 window is 0x1_0000 (4 granules of 16 KB: the ADT length 0xcd00 plus the Apple vendor
@@ -45,6 +51,8 @@ enum wel2_usb_mode { WEL2_USB_OFF = 0, WEL2_USB_PROBE = 1, WEL2_USB_HOST = 2, WE
 #define WEL2_USB_GSIV        809u      /* guest SPI of the xHCI line (AIC 777) */
 #define WEL2_USB_NWIN        3u        /* DWC3, DART stream 0, DART stream 1 */
 #define WEL2_USB_POWERED_ALL 0x7u      /* the three blocks above */
+#define WEL2_USB_NPHY        2u        /* USB2 PHY and pipehandler of controller 1 (wel2.usb.phy=host) */
+#define WEL2_USB_NWIN_MAX    (WEL2_USB_NWIN + WEL2_USB_NPHY)
 
 struct wel2_usb_win {
 	const char *name;                  /* "dwc3", "dart0", "dart1" (also the reg-names of the FDT node) */
@@ -62,6 +70,8 @@ struct wel2_usb_cfg {
 	bool gate_g3;                      /* wel2.usb.gate=G3 was given (test build only, accepted only with mode dma) */
 	bool gate_g5;                      /* wel2.usb.gate=G5 was given (test build only, accepted only with mode dma; same windows as G3) */
 	bool noncoherent;                  /* wel2.usb.dmatype=noncoherent (mode dma only) */
+	const char *rung;                  /* wel2.usb.rung: "A", "B", "C", "all", or NULL (not given) */
+	bool phy_host;                     /* wel2.usb.phy=host */
 };
 
 /* One window as the guest FDT states it (filled by usb_windows_gfdt_fill). */
@@ -74,12 +84,14 @@ struct wel2_gfdt_usb_win {
  * byte-identical blob it produced before this member existed (the precedent of the ramdisk and pmlog members). */
 struct wel2_gfdt_usb {
 	unsigned nwin;
-	struct wel2_gfdt_usb_win win[WEL2_USB_NWIN];
+	struct wel2_gfdt_usb_win win[WEL2_USB_NWIN_MAX];
 	const char *mode;                  /* "probe", "host" or (test build) "dma" */
 	const char *dma_type;              /* mode dma only: "coherent" | "noncoherent" (watari,dma-type; route "bypass"); else NULL */
 	uint32_t ctl;
 	uint32_t gsiv;                     /* WEL2_USB_GSIV */
 	uint32_t powered;                  /* the mask the loader found powered */
+	const char *rung;                  /* watari,rung, or NULL (no property) */
+	const char *phy;                   /* watari,usb-phy ("host") with the two PHY windows, or NULL */
 };
 
 /* Scan the whole boot-argument string (tokens separated by spaces) for wel2.usb*, fill *cfg (zeroed first).
@@ -92,9 +104,12 @@ const char *usb_windows_parse(const char *cmdline, struct wel2_usb_cfg *cfg);
 /* The window table row for (ctl, i), i < WEL2_USB_NWIN; NULL when ctl > 1 or i out of range. */
 const struct wel2_usb_win *usb_windows_table(unsigned ctl, unsigned i);
 
-/* The windows of cfg that are mapped: those whose block bit is set in cfg->powered. out[0..n) gets the row pointers (capacity
- * WEL2_USB_NWIN); returns n (0 for mode off). */
-unsigned usb_windows_select(const struct wel2_usb_cfg *cfg, const struct wel2_usb_win *out[WEL2_USB_NWIN]);
+/* The USB2 PHY / pipehandler row i < WEL2_USB_NPHY (controller 1 only); NULL when out of range. */
+const struct wel2_usb_win *usb_windows_phy_table(unsigned i);
+
+/* The windows of cfg that are mapped: those whose block bit is set in cfg->powered, then the two PHY windows when the G3 test
+ * build's ladder asked for them. out[0..n) gets the row pointers (capacity WEL2_USB_NWIN_MAX); returns n (0 for mode off). */
+unsigned usb_windows_select(const struct wel2_usb_cfg *cfg, const struct wel2_usb_win *out[WEL2_USB_NWIN_MAX]);
 
 /* Map the selected windows into the guest stage 2 (wel2_s2_map_dev_ro; in mode host the DWC3 window, block 0, goes through
  * wel2_s2_map_dev_rw and the DARTs stay read-only). Mode off maps nothing and does not touch pt. Returns 0,

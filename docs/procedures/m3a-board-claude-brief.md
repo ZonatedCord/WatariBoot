@@ -13,7 +13,7 @@ The target M1 is Marco's own Mac, so no Claude runs on it. You run on the board 
 
 **Marco types the commands that touch the M1, in a terminal of their own** (not from inside your process: the board has little memory and a kill of Claude must not cut a transfer [hypothesis]). Do not open a browser. Read the log file afterwards.
 
-Marco decides these in chat on the day, and without his yes the step does not run: D-3 (13-word keyboard read, step 7), D-4 (keyboard writes, step 8), each `usbport.py` run of step 5, and the SUSPHY trial (6b).
+Marco decides these in chat on the day, and without his yes the step does not run: D-3 (13-word keyboard read, step 7), D-4 (keyboard writes, step 8), each `usbport.py` run of step 5, the USB ladder jump and, separately, its rung C (step 6).
 
 ## Wiring
 Board cable: adapter **blue USB-A** port, A-to-C data cable, M1 **left port nearest the hinge**. Mouse on the other USB-A. M1's other port: its charger, or the stick in the USB steps. Charge the M1 first.
@@ -21,7 +21,7 @@ The host cable was on controller 0 [verified: `docs/sessions/2026-12-22-marco-01
 
 ## Safety and abort rules
 Full text: `m3a-day7.md` (and `m3a-spikbd-g2.md`, `m3a-spikbd-g1b.md`, `m3a-usb-g1b.md`, `m3a-day6.md` for their steps). The essential ones:
-- macOS and recovery are never touched. No disk write on the M1; never connect the data disk. No NVRAM, PMGR, PHY or CD3217 write. **Not on this day:** USB G3 to G5, keyboard writes without D-4.
+- macOS and recovery are never touched. No disk write on the M1; never connect the data disk. No NVRAM, PMGR or CD3217 write; PHY writes only in rung C of step 6 with Marco's own yes for it. **Not on this day:** USB G4 and G5, keyboard writes without D-4.
 - After a reset or a hang in a USB step: no retry of it that day, and G1 (step 3) again before any other USB step. Boot macOS once between sessions.
 - **No power-off until Marco has given the names of that step's photos and videos** (they stay on his phone, nothing deleted). Exception: a safety abort; photograph first.
 - One step per power cycle. A jump needs a fresh m1n1 boot (power off about 10 s, boot macOS once, boot m1n1 again).
@@ -53,17 +53,16 @@ Do not go on without the PASS of the row. Run a command once with `--dry-run` fi
 
 | # | Bundle | Commands | Jump | PASS |
 |---|---|---|---|---|
-| 1a | `day7-j293` | `python3 monday.py rung E`, then `python3 monday.py verdict E PASS\|FAIL --note "..."` | no | the report has no `OVERLAPS` of a coprocessor buffer with the RAM-disk, layer or EDK2 blocks |
-| 1b | `day7-j293` | see "Windows step"; `python3 monday.py rung W1a --force-gate "D0-D4 passed on 2026-11-17, docs/sessions/2026-11-24-ciani-01.md"` | no | read-back identical, `RESULT W1a: PASS` |
-| 2 | `day7-j293` | power cycle, m1n1 again, export `M1N1DEVICE`; `python3 monday.py rung W2 --marco-go --force-gate "D4 passed 2026-11-24 (W2 PASS); W1c-e1 not run today"` | yes | "Windows step" below |
-| 3 | `day7-j293` | `logged g1-ctl1 python3 ehw3.py --ctl 1 --out "$HOSTDIR/work/photos/ehw3-ctl1.json"`, then `logged g1-ctl0 python3 ehw3.py --ctl 0 --out "$HOSTDIR/work/photos/ehw3-ctl0.json"` | no | `exit=0` on both, verdict `CanSetBypass`, controller 1 is not the proxy port |
-| 4 | `day7-usbprobe` | `logged g1b-d0 python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --fb band --usb probe --usb-ctl 1`; `logged g1b-jump python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb probe --usb-ctl 1 --go --args wel2.hold=1` | D2 | screen |
-| 5 | `day7-usbhost` | with `CASE` = `empty`, `stick`, `hub` (the day-6 hub), three times, each from a fresh power-on: `logged usbport-$CASE python3 usbport.py --ctl 1 --cd3217 --out "$HOSTDIR/work/photos/usbport-ctl1-$CASE.json"` | no | `exit=0`; write down whether the light is on |
-| 6 | `day7-usbhost` | `logged g2-d0 python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --fb band --usb host --gate G2 --usb-ctl 1`; `logged g2-jump python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb host --gate G2 --usb-ctl 1 --go --args wel2.hold=1`. Stick with a light plugged before power-on, directly or through a plain adapter, **no hub**. Needs the step 4 PASS | D2 | screen; video from the jump to the end of the hold |
-| 6b | `day7-usbhost-susphy` | optional: as 6, only if the plain 6 ended with `CCS=0` on every port **and** the light was on during the hold; fresh power cycle; 26 s hold, film all of it | yes | screen |
+| 1a | `day7b-j293` | `python3 monday.py rung E`, then `python3 monday.py verdict E PASS\|FAIL --note "..."` | no | the report has no `OVERLAPS` of a coprocessor buffer with the RAM-disk, layer or EDK2 blocks |
+| 1b | `day7b-j293` | see "Windows step"; `python3 monday.py rung W1a --force-gate "D0-D4 passed on 2026-11-17, docs/sessions/2026-11-24-ciani-01.md"` | no | read-back identical, `RESULT W1a: PASS` |
+| 2 | `day7b-j293` | power cycle, m1n1 again, export `M1N1DEVICE`; `python3 monday.py rung W2 --marco-go --force-gate "D4 passed 2026-11-24 (W2 PASS); W1c-e1 not run today"` | yes | "Windows step" below |
+| 3 | `day7b-j293` | `logged g1-ctl1 python3 ehw3.py --ctl 1 --out "$HOSTDIR/work/photos/ehw3-ctl1.json"`, then `logged g1-ctl0 python3 ehw3.py --ctl 0 --out "$HOSTDIR/work/photos/ehw3-ctl0.json"` | no | `exit=0` on both, verdict `CanSetBypass`, controller 1 is not the proxy port |
+| 4 | `day7b-usbprobe` | `logged g1b-d0 python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --fb band --usb probe --usb-ctl 1`; `logged g1b-jump python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb probe --usb-ctl 1 --go --args wel2.hold=1` | D2 | screen |
+| 5 | `day7b-usbhost` | with `CASE` = `empty`, `stick`, `hub` (the day-6 hub), three times, each from a fresh power-on: `logged usbport-$CASE python3 usbport.py --ctl 1 --cd3217 --out "$HOSTDIR/work/photos/usbport-ctl1-$CASE.json"` | no | `exit=0`; write down whether the light is on |
+| 6 | `day7b-usbladder` | the USB ladder: follow `m3a-usb-ladder.md` word by word. Needs the PASS of steps 3 and 4 and **two** yeses from Marco: one for the jump with DMA, one for rung C (PHY writes) | D2 | `USB: RESULT rung ... shows a device`, `stop ... halted`; video from the jump to the reset |
 | 6c | none | **impossible**: the board is the host | | |
-| 7 | `day7-spikbd-g1b-words` | only with D-3. Each on its own power cycle: `logged kbd-s1 python3 ehw4.py --step A1`; `logged kbd-s2 python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --fb band --spi probe --gate G1b`; `logged kbd-s3 python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --spi probe --gate G1b --go --args wel2.hold=1` | S3 | screen; values compared with `re/m3a-spikbd-measurements.md` |
-| 8 | `day7-spikbd-g2` | only with D-4, after step 7 matched and every precondition of `m3a-spikbd-g2.md` holds. **Last step of the day.** Same three power cycles with `--spi poll --gate G2`: `logged kbd-g2-s1 python3 ehw4.py --step A1`; `logged kbd-g2-s2 python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --fb band --spi poll --gate G2`; `logged kbd-g2-s3 python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --spi poll --gate G2 --go --args wel2.hold=1` | S3 | screen |
+| 7 | `day7b-spikbd-g1b-words` | only with D-3. Each on its own power cycle: `logged kbd-s1 python3 ehw4.py --step A1`; `logged kbd-s2 python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --fb band --spi probe --gate G1b`; `logged kbd-s3 python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --spi probe --gate G1b --go --args wel2.hold=1` | S3 | screen; values compared with `re/m3a-spikbd-measurements.md` |
+| 8 | `day7b-spikbd-g2` | only with D-4, after step 7 matched and every precondition of `m3a-spikbd-g2.md` holds. **Last step of the day.** Same three power cycles with `--spi poll --gate G2`: `logged kbd-g2-s1 python3 ehw4.py --step A1`; `logged kbd-g2-s2 python3 watari-load.py --rung D0 --edk2 WATARI_M1_EFI.fd --fb band --spi poll --gate G2`; `logged kbd-g2-s3 python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --spi poll --gate G2 --go --args wel2.hold=1` | S3 | screen |
 
 Exit codes of steps 3 and 5: 2 = a part was refused, read why, never force it; 3 = a read faulted or the link broke: stop, keep the `.txt`, do not retry.
 
@@ -90,7 +89,7 @@ Ask Marco to read each line **letter by letter and digit by digit**, then repeat
 |---|---|---|---|
 | 2 (Windows, then 20 minutes) | the Windows page title; band rows: `CATCH <n>`, `GUEST EXCEPTION:`, `LAST ERROR:`, `CPU_ON OK <n> REF <n> UP <list>`, at 0, 5, 10, 15, 20 min and two 30 s apart at 20 | "Seleziona le impostazioni della lingua"; after 20 min still there, `CATCH` grew, `GUEST EXCEPTION: NONE`, `LAST ERROR: NONE`, `CPU_ON OK 7 REF 0 UP 01234567` | stop code (all four parameters), `FATAL`, red square, reset; no change for 10 minutes before Setup; no Setup page after 40 minutes |
 | 4 (USB probe, about 20 s) | `USB: PROBE CTL=1 POWERED=7 READ-ONLY`; `USB: DART VERDICT ...` | `CAN-SET-BYPASS` on at least three photos, no `FATAL`, no `NOT-READ` | hang or reset with no `USB:` line; `unhandled guest data abort` (IPA, ESR, ELR) |
-| 6, 6b (USB host) | `USB: DWC3 HOST OK` or the `FAIL` line; `HCH=`; `XHCI HCSPARAMS1=`; `PORTS READ ... LONGEST NOT SAMPLED ...`; every `PORTn ... FIRST= LATEST=` and `CCS= ... CCS-SEEN=` line; 6b: the two `SUSPHY TRIAL:` lines; **was the stick's light on during the hold** | `DWC3 HOST OK`, `HCH=1`, the `HCSPARAMS1` line, at least one `PORTn ... FIRST=` line | `FATAL`, reset; 6b: `READ-BACK MISMATCH`, all ones |
+| 6 (USB ladder) | the `USB: RESULT` line first, then every `USB: rung`, `USB: dev`, `phy after sig=`, `h1= h2= h3=` and `stop` line; **was the stick's light on, and when** | see `m3a-usb-ladder.md` | `NOT HALTED`, `FATAL`, frozen screen, no `RESULT` after 3 minutes: photograph, **power off** |
 | 7 (keyboard, pins and words) | `SPIKBD: PROBE START (READS ONLY), WORDS=ALL`; both `PROBE PIN ... LEVEL=` and `PINREG` lines; 13 lines `PROBE 0x<off>=0x<value>`; `PROBE DONE WRITES=<n>` | `WRITES=0`, no `REFUSED` | any `REFUSED`, `FAIL`, `FATAL`; hang or reset with no `SPIKBD:` line |
 | 8 (keyboard, writes) | the line list of `m3a-spikbd-g2.md` "Expected lines", including `ref=`, `bus=`, each `DISC ... OK`, `DESC KBD`, `TYPED`, `IDLE OK`, `POLL DONE WRITES=` | as in that file | `REFUSED`, no `IDLE OK`, garbled or black display |
 
@@ -110,4 +109,4 @@ provisional verdict: PASS | FAIL | ABORT | TO BE CHECKED ON THE PHOTO
 For rungs whose evidence is a text file (E, W1a) you may record the `monday.py verdict` after reading the file and telling Marco. For jumps, record the verdict in `monday.py` only if Marco asks, and write in `--note` that it is provisional, from his description.
 
 ## At the end
-List what to copy to the Mac: `$HOSTDIR/work/monday-board`, `$HOSTDIR/work/photos`, each `<bundle>/out`. Delete nothing: removal happens only after the copies are checked on the Mac and Marco says yes to the list.
+List what to copy to the Mac: `$HOSTDIR/work/monday-board`, `$HOSTDIR/work/photos`, each `<bundle>/out`. Then Marco saves everything to a USB stick and cleans the board with `tools/unoq/save_and_clean.py` (`m3a-host-unoq.md`, "After the tests"). **You delete nothing yourself.**

@@ -367,7 +367,7 @@ int guest_fdt_build(void *buf, uint32_t cap, const struct wel2_gfdt_in *in, uint
 		if (in->ranges[i].size == 0 || in->ranges[i].base + in->ranges[i].size < in->ranges[i].base)
 			return -1;
 	if (in->usb.nwin) {
-		if (in->usb.nwin > WEL2_USB_NWIN || !in->usb.mode || !in->usb.win[0].name)
+		if (in->usb.nwin > WEL2_USB_NWIN + (in->usb.phy ? WEL2_USB_NPHY : 0u) || !in->usb.mode || !in->usb.win[0].name)
 			return -1;
 		for (unsigned i = 0; i < in->usb.nwin; i++)
 			if (!in->usb.win[i].name || !in->usb.win[i].size || in->usb.win[i].base + in->usb.win[i].size < in->usb.win[i].base)
@@ -497,8 +497,8 @@ int guest_fdt_build(void *buf, uint32_t cap, const struct wel2_gfdt_in *in, uint
 	 * firmware's WatariUsbProbeDxe (nothing in EDK2 or Windows reads it); watari,gsiv is a private property, not `interrupts`
 	 * (that would need an interrupt-parent here). Absent when the member is zero: the blob is then byte-identical. */
 	if (in->usb.nwin) {
-		const char *names[WEL2_USB_NWIN];
-		uint32_t reg[4 * WEL2_USB_NWIN];
+		const char *names[WEL2_USB_NWIN_MAX];
+		uint32_t reg[4 * WEL2_USB_NWIN_MAX];
 
 		for (unsigned i = 0; i < in->usb.nwin; i++) {
 			names[i] = in->usb.win[i].name;
@@ -520,6 +520,10 @@ int guest_fdt_build(void *buf, uint32_t cap, const struct wel2_gfdt_in *in, uint
 			wel2_fdtw_prop_str(&w, "watari,dma-type", in->usb.dma_type);
 			wel2_fdtw_prop_str(&w, "watari,route", "bypass");
 		}
+		if (in->usb.rung)                                /* G3 ladder test firmware */
+			wel2_fdtw_prop_str(&w, "watari,rung", in->usb.rung);
+		if (in->usb.phy)
+			wel2_fdtw_prop_str(&w, "watari,usb-phy", in->usb.phy);
 		wel2_fdtw_end(&w);
 	}
 

@@ -3,7 +3,9 @@
 
 Written 2026-12-22 after day 6 (`docs/sessions/2026-12-22-marco-01.md`). **Status: plan. Nothing here is approved for hardware**; each jump needs Marco's explicit go.
 
-**Goal (Marco, 2026-12-22):** get past Setup's driver page, and have the internal keyboard almost working. On this day that means: find out why the USB controller sees no device (F-56), read the first keys in our own firmware (needs D-3 and D-4), and close the 20-minute soak. USB G3 (DMA) waits until a port shows `CCS=1`.
+**Goal (Marco, 2026-12-22):** get past Setup's driver page, and have the internal keyboard almost working. On this day that means: find out why the USB controller sees no device (F-56), read the first keys in our own firmware (needs D-3 and D-4), and close the 20-minute soak. USB G3 (DMA) was to wait until a port shows `CCS=1`; see the note below.
+
+> **Changed on 2026-12-27.** The host is the Arduino UNO Q (`m3a-host-unoq.md`), steps 6 and 6b are replaced by the USB ladder (`m3a-usb-ladder.md`), and `CCS=1` is no longer required before the controller runs (`docs/adr/draft-usb-host-ladder.md`). The bundle hashes below are of the **old** tools: use the table in `m3a-host-unoq.md`.
 
 ## Decisions for Marco
 | # | Question | Recommendation |

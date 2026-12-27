@@ -4,6 +4,7 @@
  * Checks: the exact write order, that nothing in the xHCI part of the window (USBCMD included) is ever written in ANY path, every
  * failure and timeout path, the refusal paths (zero accesses), the line format and the port decode. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "WatariDwc3HostCore.h"
 #include "WatariDwc3PortWatch.h"
@@ -25,7 +26,9 @@ static uint32_t STICKY[WINDOW / 4];         /* bits that stay set whatever is wr
 static uint32_t FORCE_CLEAR[WINDOW / 4];    /* bits that stay clear whatever is written */
 static unsigned READY_AFTER;                /* USBSTS reads before HCH=1/CNR=0 appear; 0 = ready at once, 100000 = never */
 static unsigned USBSTS_READS;
-static unsigned DCTL_BUSY;                  /* DCTL reads that still show CSFTRST after it was written (0 = clears at the first read) */
+static unsigned DCTL_BUSY;
+static uint32_t ID_AFTER;                   /* what GSNPSID reads from the second read on; 0 = unchanged */
+static unsigned ID_READS;                  /* DCTL reads that still show CSFTRST after it was written (0 = clears at the first read) */
 static int OPT_U3, OPT_VND;                 /* which opt-ins the test config enables (for the write-guard check) */
 static uint32_t USBSTS_NOTREADY = 0;        /* what USBSTS reads until ready */
 static uint32_t USBSTS_READY = 1;           /* HCH=1 */
@@ -36,6 +39,7 @@ static uint32_t rd(void *c, uint64_t a)
 {
 	(void)c;
 	LOG[NLOG].w = 0; LOG[NLOG].a = a; NLOG++; NREADS++;
+	if (a == BASE + WUH_DWC3_GSNPSID && ID_AFTER && ID_READS++ > 0) return ID_AFTER;
 	if (a == BASE + (REG[0] & 0xff) + WUH_OP_USBSTS) {
 		if (USBSTS_READS++ < READY_AFTER) return USBSTS_NOTREADY;
 		return USBSTS_READY;
@@ -62,7 +66,7 @@ static void fresh(void)
 {
 	memset(REG, 0, sizeof REG); memset(STICKY, 0, sizeof STICKY); memset(FORCE_CLEAR, 0, sizeof FORCE_CLEAR);
 	NLOG = NREADS = NWRITES = NDELAY = 0; DELAY_TOTAL = 0;
-	READY_AFTER = 0; USBSTS_READS = 0; DCTL_BUSY = 0; OPT_U3 = OPT_VND = 0; USBSTS_NOTREADY = 0; USBSTS_READY = 1;
+	ID_AFTER = 0; ID_READS = 0; READY_AFTER = 0; USBSTS_READS = 0; DCTL_BUSY = 0; OPT_U3 = OPT_VND = 0; USBSTS_NOTREADY = 0; USBSTS_READY = 1;
 	REG[0] = (0x0110u << 16) | 0x20u;                       /* HCIVERSION 1.10, CAPLENGTH 0x20 */
 	REG[WUH_XHCI_HCSPARAMS1 / 4] = (2u << 24) | (4u << 8) | 16u;   /* MaxPorts 2 */
 	REG[WUH_XHCI_HCCPARAMS1 / 4] = 0x0200ffc1u;             /* AC64 = 1 */
@@ -858,8 +862,224 @@ static void t_trial_bad(void)
 	CHECK(tick(&c, &r, WUT_CLEAR_SECOND, 11000) == 0 && NLOG == from && W.NumLines == r.NumLines);
 }
 
+/* ---- the init profiles of the ladder (docs/adr/draft-usb-host-ladder.md) ------------------------------------------------ */
+typedef struct { char k; unsigned off; uint32_t v; } TR;
+
+static void check_trace(const TR *want, unsigned n)
+{
+	unsigned i;
+
+	CHECK(NLOG == n);
+	for (i = 0; i < n && i < NLOG; i++) {
+		int bad = (LOG[i].w != (want[i].k == 'W')) || (LOG[i].a != BASE + want[i].off) || (LOG[i].w && LOG[i].v != want[i].v);
+		CHECK(!bad);
+		if (bad) { printf("      at access %u: %c %04x %08x\n", i, LOG[i].w ? 'W' : 'R', (unsigned)(LOG[i].a - BASE), LOG[i].w ? LOG[i].v : 0); break; }
+	}
+}
+
+static void print_trace(const char *name)
+{
+	if (!getenv("TRACE")) return;
+	printf("TRACE %s\n", name);
+	for (unsigned i = 0; i < NLOG; i++)
+		if (LOG[i].w) printf("  W %04x %08x\n", (unsigned)(LOG[i].a - BASE), LOG[i].v);
+		else printf("  R %04x\n", (unsigned)(LOG[i].a - BASE));
+}
+
+/* Profile 0: the whole access list, generated with the core as it was before the profiles (commit 23f90a3): G2 and G5 keep it. */
+static void t_profile0_trace(void)
+{
+#define PRE   {'R',0xc120,0},{'R',0xc704,0},{'W',0xc704,0x40000300u},{'R',0xc704,0}
+#define VND   {'W',0xcd38,0x0f800f80u},{'W',0xcd3c,0x0fc00fc0u},{'R',0xcd40,0},{'W',0xcd40,0x00140a10u}
+#define MID   {'R',0xc110,0},{'W',0xc110,0x00001400u},{'R',0xc110,0},{'R',0xc630,0},{'R',0xc100,0},{'R',0xc104,0},{'R',0xc200,0},{'W',0xc200,0x00000140u}
+#define U3W   {'R',0xc2c0,0},{'W',0xc2c0,0x00030000u}
+#define POST  {'R',0xc200,0},{'R',0xc2c0,0},{'R',0,0},{'R',0x24,0},{'R',0x20,0},{'R',0x04,0},{'R',0x10,0},{'R',0x420,0},{'R',0x430,0}
+	static const TR plain[] = { PRE, MID, POST };
+	static const TR u3[]    = { PRE, MID, U3W, POST };
+	static const TR vnd[]   = { PRE, VND, MID, POST };
+	static const TR both[]  = { PRE, VND, MID, U3W, POST };
+	const TR *want[4] = { plain, u3, vnd, both };
+	unsigned n[4] = { sizeof plain / sizeof plain[0], sizeof u3 / sizeof u3[0], sizeof vnd / sizeof vnd[0], sizeof both / sizeof both[0] };
+
+	printf("  profile 0: register trace unchanged\n");
+	for (int v = 0; v < 4; v++) {
+		WUH_CFG c = ok_cfg(); WUH_RESULT r;
+
+		fresh(); c.Usb3Susphy = v & 1; c.VendorCio = v >> 1;
+		WuhRun(&c, &IO, &r);
+		CHECK(r.Ok == 1 && r.BadWrites == 0);
+		check_trace(want[v], n[v]);
+	}
+}
+
+static void uboot_regs(void)
+{
+	fresh();
+	REG[WUH_DWC3_GCTL / 4] = 0x30c12000u | 0x39u;          /* device mode; SCALEDOWN, DISSCRAMBLE and DSBLCLKGTNG set */
+	REG[WUH_DWC3_GUSB2PHYCFG / 4] = 0x00002440u;           /* SUSPHY set as found */
+	REG[WUH_DWC3_GUSB3PIPECTL / 4] = 0x010e0002u;
+	REG[WUH_DWC3_GHWPARAMS1 / 4] = 1u << 24;               /* clock gating offered */
+}
+
+static void t_profile_uboot(void)
+{
+	static const TR want[] = {
+		{'R',0xc120,0},
+		{'R',0xc110,0},{'W',0xc110,0x30c12839u},           /* CORESOFTRESET */
+		{'R',0xc2c0,0},{'W',0xc2c0,0x810e0002u},
+		{'R',0xc200,0},{'W',0xc200,0x80002440u},
+		{'R',0xc2c0,0},{'W',0xc2c0,0x010e0002u},
+		{'R',0xc200,0},{'W',0xc200,0x00002440u},
+		{'R',0xc110,0},{'W',0xc110,0x30c12039u},
+		{'R',0xc2c0,0},{'R',0xc200,0},{'R',0xc110,0},{'R',0xc120,0},
+		{'R',0xc144,0},
+		{'R',0xc110,0},{'W',0xc110,0x30c12000u},           /* SCALEDOWN, DISSCRAMBLE, DSBLCLKGTNG cleared */
+		{'R',0xc110,0},
+		{'R',0xc110,0},{'W',0xc110,0x30c11000u},           /* PRTCAPDIR = host */
+		{'R',0xc110,0},
+		{'R',0xc630,0},{'R',0xc100,0},{'R',0xc104,0},
+		{'R',0xc200,0},{'R',0xc2c0,0},                     /* SUSPHY as found: no write */
+		{'R',0,0},{'R',0x24,0},{'R',0x20,0},{'R',0x04,0},{'R',0x10,0},{'R',0x420,0},{'R',0x430,0},
+	};
+	WUH_CFG c = ok_cfg(); WUH_RESULT r;
+
+	printf("  profile UBOOT: order, bits, delays\n");
+	c.Profile = WUH_PROFILE_UBOOT;
+	uboot_regs();
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Ok == 1 && r.BadWrites == 0);
+	check_trace(want, sizeof want / sizeof want[0]);
+	print_trace("rung A (UBOOT)");
+	CHECK(NDELAY == 2 && DELAY_TOTAL == 200000);
+	CHECK(REG[WUH_DWC3_DCTL / 4] == 0x80000300u);          /* no DCTL.CSFTRST */
+	check_lines(&r);
+	/* no clock gating offered: DSBLCLKGTNG stays */
+	uboot_regs(); REG[WUH_DWC3_GHWPARAMS1 / 4] = 0;
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Ok == 1 && (REG[WUH_DWC3_GCTL / 4] & 0x39u) == 0x01u);
+}
+
+static void t_profile_linux(void)
+{
+	static const TR want[] = {
+		PRE, {'R',0xc120,0},
+		{'R',0xc144,0},{'R',0xc110,0},{'W',0xc110,0x00002400u},{'R',0xc110,0},   /* GCTL init as in rung A */
+		VND, {'R',0xcd38,0}, {'R',0xcd3c,0}, {'R',0xcd40,0}, MID, U3W, POST
+	};
+	WUH_CFG c = ok_cfg(); WUH_RESULT r;
+
+	printf("  profile LINUX: profile 0 + vendor block + both SUSPHY + ID check\n");
+	c.Profile = WUH_PROFILE_LINUX;
+	fresh();
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Ok == 1 && r.BadWrites == 0);
+	check_trace(want, sizeof want / sizeof want[0]);
+	print_trace("rung B (LINUX)");
+	/* the same GCTL bits as rung A, from a dirty GCTL */
+	uboot_regs();
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Ok == 1 && (REG[WUH_DWC3_GCTL / 4] & 0x39u) == 0);
+	CHECK(!has(&r, "mismatch") && !has(&r, "susphy"));
+	/* a vendor word that reads back wrong is said, and is not a stop */
+	uboot_regs(); FORCE_CLEAR[WUH_VND_CD38 / 4] = 0xffffffffu;
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Ok == 1 && has(&r, "dwc3 vendor mismatch cd38=00000000 cd3c=0fc00fc0 cd40="));
+	check_lines(&r);
+	/* a SUSPHY bit that does not stick is a stop */
+	uboot_regs(); FORCE_CLEAR[WUH_DWC3_GUSB2PHYCFG / 4] = WUH_SUSPHY_U2;
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Ok == 0 && has(&r, "dwc3 host FAIL susphy read-back u2="));
+	check_lines(&r);
+	uboot_regs(); FORCE_CLEAR[WUH_DWC3_GUSB3PIPECTL / 4] = WUH_SUSPHY_U3;
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Ok == 0 && has(&r, "susphy read-back"));
+}
+
+static void t_prologue(void)
+{
+	static const TR want[] = {
+		{'R',0xc200,0},{'W',0xc200,0x00002400u},{'R',0xc2c0,0},{'W',0xc2c0,0x010c0002u},
+		{'R',0xc110,0},{'W',0xc110,0x30c12000u},{'R',0xc200,0},{'R',0xc2c0,0},{'R',0xc110,0},
+	};
+	WUH_CFG c = ok_cfg();
+
+	printf("  prologue: SUSPHY cleared, PRTCAPDIR = device\n");
+	uboot_regs();
+	REG[WUH_DWC3_GCTL / 4] = 0x30c11000u;
+	CHECK(WuhPrologue(&c, &IO) == 1);
+	check_trace(want, sizeof want / sizeof want[0]);
+	print_trace("prologue");
+	uboot_regs(); STICKY[WUH_DWC3_GUSB2PHYCFG / 4] = WUH_SUSPHY_U2;
+	CHECK(WuhPrologue(&c, &IO) == 0);
+}
+
+static void t_profile_failures(void)
+{
+	WUH_CFG c = ok_cfg(); WUH_RESULT r;
+	int p;
+
+	printf("  profiles: wrong ID after reset, reset bits that stick, short window, unknown profile\n");
+	for (p = WUH_PROFILE_UBOOT; p <= WUH_PROFILE_LINUX; p++) {
+		c.Profile = p;
+		uboot_regs(); ID_AFTER = 0xffffffffu;
+		WuhRun(&c, &IO, &r);
+		CHECK(r.Ok == 0 && strstr(last(&r), "gsnpsid-after-reset=ffffffff") != 0);
+		CHECK((REG[WUH_DWC3_GCTL / 4] & WUH_GCTL_PRTCAPDIR_MASK) == 0x2000u);   /* never switched to host */
+	}
+	c.Profile = WUH_PROFILE_UBOOT;
+	uboot_regs(); STICKY[WUH_DWC3_GUSB2PHYCFG / 4] = WUH_PHYSOFTRST;
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Ok == 0 && strstr(last(&r), "devfault reset-bits") != 0);
+	uboot_regs(); STICKY[WUH_DWC3_GCTL / 4] = WUH_GCTL_CORESOFTRESET;
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Ok == 0 && strstr(last(&r), "devfault reset-bits") != 0);
+	uboot_regs(); STICKY[WUH_DWC3_GCTL / 4] = WUH_GCTL_DISSCRAMBLE;
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Ok == 0 && strstr(last(&r), "devfault gctl-init") != 0);
+	check_lines(&r);
+
+	c = ok_cfg(); c.Profile = WUH_PROFILE_LINUX; c.Dwc3Len = 0xcd00; fresh();
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Refused && NLOG == 0);
+	c.Profile = 3; c.Dwc3Len = WINDOW; fresh();
+	WuhRun(&c, &IO, &r);
+	CHECK(r.Refused && NLOG == 0 && strstr(last(&r), "bad-profile") != 0);
+}
+
+/* The guard, mutation style: each profile refuses the registers and bits of the others. */
+static void t_guard(void)
+{
+	WUH_CFG d = ok_cfg(), u = ok_cfg(), l = ok_cfg();
+
+	printf("  write guard per profile\n");
+	u.Profile = WUH_PROFILE_UBOOT; l.Profile = WUH_PROFILE_LINUX;
+	u.VendorCio = u.Usb3Susphy = 1;                        /* the opt-ins open nothing in UBOOT */
+	CHECK(!WuhWriteAllowed(&d, WUH_DWC3_GCTL, 0, WUH_GCTL_CORESOFTRESET));
+	CHECK(!WuhWriteAllowed(&l, WUH_DWC3_GCTL, 0, WUH_GCTL_CORESOFTRESET));
+	CHECK(WuhWriteAllowed(&u, WUH_DWC3_GCTL, 0, WUH_GCTL_CORESOFTRESET));
+	CHECK(!WuhWriteAllowed(&u, WUH_DWC3_GCTL, 0, 1u << 16));
+	CHECK(!WuhWriteAllowed(&d, WUH_DWC3_GUSB2PHYCFG, 0, WUH_PHYSOFTRST));
+	CHECK(!WuhWriteAllowed(&l, WUH_DWC3_GUSB2PHYCFG, 0, WUH_PHYSOFTRST));
+	CHECK(WuhWriteAllowed(&u, WUH_DWC3_GUSB2PHYCFG, 0, WUH_PHYSOFTRST));
+	CHECK(!WuhWriteAllowed(&u, WUH_DWC3_GUSB2PHYCFG, 0, WUH_SUSPHY_U2));
+	CHECK(!WuhWriteAllowed(&d, WUH_DWC3_GUSB3PIPECTL, 0, WUH_SUSPHY_U3));
+	CHECK(WuhWriteAllowed(&l, WUH_DWC3_GUSB3PIPECTL, 0, WUH_SUSPHY_U3));
+	CHECK(WuhWriteAllowed(&u, WUH_DWC3_GUSB3PIPECTL, 0, WUH_PHYSOFTRST));
+	CHECK(!WuhWriteAllowed(&u, WUH_DWC3_GUSB3PIPECTL, 0, WUH_SUSPHY_U3));
+	CHECK(!WuhWriteAllowed(&u, WUH_DWC3_DCTL, 0, WUH_DCTL_CSFTRST));
+	CHECK(!WuhWriteAllowed(&d, WUH_VND_CD38, 0, 0) && !WuhWriteAllowed(&u, WUH_VND_CD38, 0, 0) && WuhWriteAllowed(&l, WUH_VND_CD38, 0, 0));
+	CHECK(!WuhWriteAllowed(&l, WUH_VND_CD40, 0, 0xff000000u));
+	CHECK(!WuhWriteAllowed(&u, 0x20, 0, 1) && !WuhWriteAllowed(&l, 0x20, 0, 1) && !WuhWriteAllowed(&l, WUH_DWC3_GFLADJ, 0, 1));
+}
+
 int main(void)
 {
+	t_profile0_trace();
+	t_profile_uboot();
+	t_profile_linux();
+	t_prologue();
+	t_profile_failures();
+	t_guard();
 	t_success();
 	t_caplength40();
 	t_gsnpsid();

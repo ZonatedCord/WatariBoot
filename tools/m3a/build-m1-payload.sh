@@ -161,9 +161,14 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
             LAYER_G3=" -DWEL2_USB_G3_TEST=1"
             echo "  NOTE: --usbg3 test firmware (gate G3: DART bypass, xHCI Run/Stop, reads the stick, no write command); the chain layer is the G3 test build"
         fi
+        # watari-usb G3 ladder: a --usbg3-ladder build is a G3 firmware that runs several init sequences (controller 1 only).
+        if grep -qx 'usbg3_ladder=1' "$MANIFEST"; then
+            [ "$(mval usbg3)" = 1 ] && [ "$(mval usbg3_ladder)" = 1 ] || die "firmware manifest says usbg3_ladder=1 without usbg3=1: inconsistent ($MANIFEST)"
+            echo "  NOTE: ladder build (--usbg3-ladder: DWC3 init sequences A, B and, only with --usb-phy-host, C which writes the USB2 PHY; loader: --usb dma --gate G3 --usb-ctl 1)"
+        fi
         # watari-usb: mval takes the first line, so two different values of the USB fields are refused here. A --usbboot manifest must
         # say usbwrite=0 or usbwrite=1 exactly once: a write-test build with that line removed must not pass as a read-only one.
-        for k in usbboot usbwrite spikbd spikbd_g2 spikbd_win spikbd_inputs; do
+        for k in usbg3 usbg3_ladder usbboot usbwrite spikbd spikbd_g2 spikbd_win spikbd_inputs; do
             [ "$(sed -n "s/^$k=//p" "$MANIFEST" | sort -u | awk 'END { print NR }')" -le 1 ] || die "firmware manifest has conflicting $k= lines ($MANIFEST)"
         done
         if [ "$(mval usbboot)" = 1 ]; then

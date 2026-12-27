@@ -27,6 +27,11 @@
 #include <Protocol/NonDiscoverableDevice.h>
 #include <Protocol/UsbIo.h>
 #include <Protocol/WatariUsbG3.h>
+#ifdef WATARI_USB_LADDER
+#include <Protocol/DevicePath.h>
+#include <Library/DevicePathLib.h>
+#include <Library/TimerLib.h>
+#endif
 
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
@@ -49,8 +54,19 @@
 #include "WatariDartCore.h"
 #include "WatariUsbBotCore.h"
 #include "WatariXhciRingCore.h"
+#ifdef WATARI_USB_LADDER
+#include "WatariUsbLadderCore.h"
+#include "WatariUsbPhyCore.h"
+#endif
 
+#ifdef WATARI_USB_LADDER
+/* the budget and its reserved tail: WatariUsbLadderCore.h; the block is 57 lines, 1593 of 1600 pixels at scale 3 */
+#define LINES_MAX         WUL_LINES_MAX
+#define LINES_RESERVED    WUL_LINES_TAIL
+#else
 #define LINES_MAX         28u                      /* a clean run uses 24: room for failure lines */
+#define LINES_RESERVED    0u
+#endif
 #define LINE_SIZE         80u
 #define HOLD_SECONDS      60
 #define BLOCK_MAX_SCALE   3
@@ -67,9 +83,12 @@
 
 STATIC CHAR8          mLines[LINES_MAX][LINE_SIZE];
 STATIC UINTN          mNumLines;
+STATIC UINTN          mLineCap = LINES_MAX - LINES_RESERVED;
 STATIC UINT64         mDwc3Base;
 STATIC BOOLEAN        mCoherent;
+#ifndef WATARI_USB_LADDER
 STATIC BOOLEAN        mRegistered;                  /* an xHCI was registered */
+#endif
 STATIC EFI_HANDLE     mXhciHandle;
 
 STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL  *mGop;
@@ -103,7 +122,7 @@ Line (
 {
   VA_LIST  Args;
 
-  if (mNumLines == LINES_MAX) {
+  if (mNumLines >= mLineCap) {
     return;
   }
 
@@ -361,7 +380,12 @@ WaitForSticks (
     ScanUsb (&Count, &Hubs, Sticks, &NumSticks);
     Quiet = (Count == Last) ? Quiet + ENUM_STEP_MS : 0;
     Last  = Count;
+#ifdef WATARI_USB_LADDER
+    /* any device that is not a hub ends the wait once the count is stable: it need not be storage */
+    if ((((NumSticks != 0) || (Count > Hubs)) && (Quiet >= ENUM_SETTLE_MS)) || (Waited >= ENUM_WAIT_MS)) {
+#else
     if (((NumSticks != 0) && (Quiet >= ENUM_SETTLE_MS)) || (Waited >= ENUM_WAIT_MS)) {
+#endif
       break;
     }
 
@@ -588,6 +612,7 @@ Done:
   return TRUE;
 }
 
+#ifndef WATARI_USB_LADDER
 //
 // Leave the controller quiet: disconnect the whole stack (UsbBusDxe's children go first, XhciDxe's Stop halts and resets the
 // controller) and remove the xHCI handle's device protocol so that no later ConnectAll can start it again. The DART bypass stays set.
@@ -622,6 +647,8 @@ StopController (
     (!EFI_ERROR (Status) && ((Usbcmd & WUH_USBCMD_RS) == 0) && ((Usbsts & WUH_USBSTS_HCH) != 0)) ? "halted" : "NOT HALTED: POWER OFF"
     );
 }
+
+#endif
 
 //
 // What the stock XhciDxe gave the controller: the addresses (above 4 GB = DMA through the bypass) and the completion codes.
@@ -678,6 +705,10 @@ RingLines (
     );
 }
 
+#ifdef WATARI_USB_LADDER
+#include "WatariUsbLadderGlue.h"
+#endif
+
 STATIC
 VOID
 EFIAPI
@@ -686,9 +717,11 @@ RunG3 (
   )
 {
   STATIC BOOLEAN  Ran;
+#ifndef WATARI_USB_LADDER
   STICK           Sticks[MAX_CANDIDATES];
   UINTN           NumSticks, Count, Hubs;
   EFI_TPL         OldTpl;
+#endif
   UINTN           I;
   CHAR8           Footer[LINE_SIZE];
 
@@ -700,6 +733,9 @@ RunG3 (
   gBS->SetWatchdogTimer (0, 0, 0, NULL);       /* the wait, the three runs and the hold must not be cut short */
   ScreenInit ();
   Print (L"USB: G3 reading the stick (read only)\n");
+#ifdef WATARI_USB_LADDER
+  LadderRun ();
+#else
   if (mRegistered) {
     Paint ("USB: LOOKING FOR THE STICK");
     WaitForSticks (Sticks);
@@ -724,13 +760,37 @@ RunG3 (
     gBS->RestoreTPL (OldTpl);
     StopController ();
   }
+#endif
 
+#ifdef WATARI_USB_LADDER
+  mLineCap = LINES_MAX - 2;                    /* the reserved tail: DART post (2), "g3 done", the result */
+  if (mBring.Dwc3Base != 0) {
+    DartLines ("post");
+  }
+
+  mLineCap = LINES_MAX - 1;
+  Line ("USB: g3 done");
+  mLineCap = LINES_MAX;
+  Line ("%a", mResult);
+#else
   DartLines ("post");
   Line ("USB: g3 done");
+#endif
 
   for (I = 0; I < mNumLines; I++) {
     Print (L"%a\n", mLines[I]);
   }
+
+#ifdef WATARI_USB_LADDER
+  if (mNotHalted) {
+    //
+    // The controller may still write to memory: no BDS, no reset, no timer. Only a power off leaves this.
+    //
+    Paint ("NOT HALTED: POWER OFF");
+    gBS->RaiseTPL (TPL_HIGH_LEVEL);
+    CpuDeadLoop ();
+  }
+#endif
 
   for (I = 0; I < HOLD_SECONDS; I++) {
     AsciiSPrint (Footer, sizeof Footer, "USB: G3 DONE, HOLDING %d S", (INT32)(HOLD_SECONDS - I));
@@ -749,10 +809,24 @@ WatariUsbRoReadEntry (
   )
 {
   EFI_STATUS           Status;
+#ifndef WATARI_USB_LADDER
   WATARI_USB_NODE      Node;
+#endif
   EFI_HANDLE           Handle;
   EFI_GUID             G3Guid = WATARI_USB_G3_PROTOCOL_GUID;
 
+#ifdef WATARI_USB_LADDER
+  Status = WatariUsbGetNode (&mNode);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "USB: g3 nothing to do (node %r)\n", Status));
+    return EFI_SUCCESS;
+  }
+
+  if (EFI_ERROR (LadderEntry ())) {
+    return EFI_SUCCESS;
+  }
+
+#else
   Status = WatariUsbGetNode (&Node);
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "USB: g3 nothing to do (node %r)\n", Status));
@@ -772,6 +846,7 @@ WatariUsbRoReadEntry (
   mDwc3Base   = mBring.Dwc3Base;
   mRegistered = mBring.Registered;
   mXhciHandle = mBring.XhciHandle;
+#endif
 
   Handle = NULL;
   Status = gBS->InstallProtocolInterface (&Handle, &G3Guid, EFI_NATIVE_INTERFACE, &mG3Protocol);

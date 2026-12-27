@@ -570,7 +570,7 @@ static void stage2_init(void)
      * window read/write, the DART windows stay read-only. Off (default): this block does nothing and the tables are as before. */
     if (g_usb.mode != WEL2_USB_OFF) {
         unsigned ub = 0, ua = 0;
-        const struct wel2_usb_win *sel[WEL2_USB_NWIN];
+        const struct wel2_usb_win *sel[WEL2_USB_NWIN_MAX];
         unsigned nsel = usb_windows_select(&g_usb, sel);
         int urc;
 

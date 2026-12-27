@@ -281,6 +281,96 @@ static void t_g5_parse_and_windows(void)
 	}
 }
 
+#define LAD "wel2.usb=dma wel2.usb.gate=G3 wel2.usb.powered=0x7 wel2.usb.ctl=1"
+
+/* The ladder tokens: controller 1 only, gate G3 only, strict values; the two PHY windows only with wel2.usb.phy=host. */
+static void t_ladder(void)
+{
+	static const char *const bad[] = {
+		G3 " wel2.usb.rung=A",                                              /* ctl not given */
+		G3 " wel2.usb.ctl=0 wel2.usb.rung=all",
+		G3 " wel2.usb.phy=host",
+		G3 " wel2.usb.ctl=0 wel2.usb.phy=host",
+		"wel2.usb=dma wel2.usb.gate=G5 wel2.usb.powered=0x7 wel2.usb.ctl=1 wel2.usb.rung=A",
+		"wel2.usb=dma wel2.usb.gate=G5 wel2.usb.powered=0x7 wel2.usb.ctl=1 wel2.usb.phy=host",
+		"wel2.usb=host wel2.usb.gate=G2 wel2.usb.powered=0x7 wel2.usb.ctl=1 wel2.usb.phy=host",
+		"wel2.usb=probe wel2.usb.powered=0x7 wel2.usb.ctl=1 wel2.usb.rung=A",
+		"wel2.usb.rung=A", "wel2.usb.phy=host",
+		LAD " wel2.usb.rung=D", LAD " wel2.usb.rung=a", LAD " wel2.usb.rung=", LAD " wel2.usb.rung=AB",
+		LAD " wel2.usb.rung=A wel2.usb.rung=A", LAD " wel2.usb.phy=device", LAD " wel2.usb.phy=", LAD " wel2.usb.phy=host wel2.usb.phy=host",
+		LAD " wel2.usb.rung=C", LAD " wel2.usb.rung=A wel2.usb.phy=host", LAD " wel2.usb.rung=B wel2.usb.phy=host",
+	};
+	static const struct { const char *args; unsigned nwin; const char *rung; } ok[] = {
+		{ LAD, 3, NULL }, { LAD " wel2.usb.rung=all", 3, "all" }, { LAD " wel2.usb.rung=B", 3, "B" },
+		{ LAD " wel2.usb.rung=all wel2.usb.phy=host", 5, "all" }, { LAD " wel2.usb.rung=C wel2.usb.phy=host", 5, "C" },
+	};
+
+	for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+		parse_err(bad[i]);
+	for (unsigned i = 0; i < sizeof(ok) / sizeof(ok[0]); i++) {
+		struct wel2_usb_cfg c = parse_ok(ok[i].args);
+		const struct wel2_usb_win *sel[WEL2_USB_NWIN_MAX];
+		struct wel2_gfdt_in in;
+		static struct col col;
+		const struct pr *p;
+		struct wel2_pt pt;
+		uint32_t size = 0;
+
+		CHECK_EQ(usb_windows_select(&c, sel), ok[i].nwin);
+		m1_tables(&pt, POOL);
+		CHECK_EQ(usb_windows_map(&pt, &c, NULL, NULL), 0);
+		for (unsigned k = 0; k < WEL2_USB_NPHY; k++) {
+			const struct wel2_usb_win *w = usb_windows_phy_table(k);
+
+			if (ok[i].nwin == 5) {
+				CHECK_EQ(S2AP(leaf(&pt, w->base)), 3);
+				CHECK_EQ(MEMATTR(leaf(&pt, w->base)), 0);
+				CHECK(leaf(&pt, w->base + w->size) == ~0ULL);
+			} else {
+				CHECK(leaf(&pt, w->base) == ~0ULL);
+			}
+		}
+		base_input(&in);
+		CHECK_EQ(usb_windows_gfdt_fill(&in.usb, &c), 0);
+		CHECK_EQ(guest_fdt_build(BLOB, sizeof(BLOB), &in, &size), 0);
+		memset(&col, 0, sizeof(col));
+		CHECK_EQ(fdt_walk_props(BLOB, collect_cb, &col), 0);
+		p = find(&col, "watari-usb@502280000", "watari,rung");
+		CHECK(ok[i].rung ? p && !strcmp((const char *)p->val, ok[i].rung) : !p);
+		p = find(&col, "watari-usb@502280000", "watari,usb-phy");
+		CHECK(ok[i].nwin == 5 ? p && !strcmp((const char *)p->val, "host") : !p);
+		CHECK((p = find(&col, "watari-usb@502280000", "reg")) && p->len == 16 * ok[i].nwin);
+		if (ok[i].nwin == 5) {
+			CHECK((p = find(&col, "watari-usb@502280000", "reg-names")) && p->len == sizeof("dwc3\0dart0\0dart1\0usb2phy\0pipe"));
+			CHECK(p && !memcmp(p->val, "dwc3\0dart0\0dart1\0usb2phy\0pipe", p->len));
+			in.usb.phy = NULL;                                       /* five windows without the PHY mark: refused */
+			CHECK_EQ(guest_fdt_build(BLOB, sizeof(BLOB), &in, &size), -1);
+		}
+	}
+	/* configurations the parser never makes: the PHY windows' own condition refuses them */
+	{
+		struct wel2_usb_cfg good = parse_ok(LAD " wel2.usb.phy=host"), c;
+		const struct wel2_usb_win *sel[WEL2_USB_NWIN_MAX];
+		struct wel2_gfdt_in in;
+
+		CHECK_EQ(usb_windows_select(&good, sel), 5);
+		c = good; c.ctl = 0;                             /* controller 0 */
+		CHECK_EQ(usb_windows_select(&c, sel), 3);
+		base_input(&in);
+		CHECK_EQ(usb_windows_gfdt_fill(&in.usb, &c), 0);
+		CHECK(in.usb.phy == NULL);
+		c = good; c.gate_g5 = true;                      /* G5 on top of G3 */
+		CHECK(c.gate_g3);
+		CHECK_EQ(usb_windows_select(&c, sel), 3);
+		CHECK_EQ(usb_windows_gfdt_fill(&in.usb, &c), 0);
+		CHECK(in.usb.phy == NULL);
+	}
+
+	CHECK_EQ(usb_windows_phy_table(0)->base, 0x502a90000ULL);
+	CHECK_EQ(usb_windows_phy_table(1)->base, 0x502a84000ULL);
+	CHECK(usb_windows_phy_table(2) == NULL);
+}
+
 int main(void)
 {
 	RUN(t_g3_build_parse);
@@ -288,5 +378,6 @@ int main(void)
 	RUN(t_g3_fdt);
 	RUN(t_g3_clear_of_ans_sart);
 	RUN(t_g5_parse_and_windows);
+	RUN(t_ladder);
 	TESTS_DONE();
 }
