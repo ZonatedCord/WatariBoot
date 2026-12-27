@@ -15,6 +15,8 @@ import sys
 import tempfile
 import zlib
 
+os.environ.pop("WATARI_HOST_TOOLS", None)      # set on the board by env.sh; the fake bundles here have their own tools
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("watari_load", os.path.join(HERE, "watari-load.py"))
 wl = importlib.util.module_from_spec(spec)

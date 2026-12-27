@@ -14,6 +14,8 @@ import struct
 import sys
 import tempfile
 
+os.environ.pop("WATARI_HOST_TOOLS", None)      # set on the board by env.sh; the fake bundles here have their own tools
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 

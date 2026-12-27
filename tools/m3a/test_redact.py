@@ -20,6 +20,10 @@ def check(cond, msg):
         FAILED.append(msg)
 
 
+# On Linux the loader refuses this bundle (no native dump tools) before it opens the port: run it as on the Mac.
+AS_MAC = ["-c", "import platform, runpy, sys; platform.system = lambda: 'Darwin'; sys.argv = sys.argv[1:]; "
+                "runpy.run_path(sys.argv[0], run_name='__main__')"]
+
 with tempfile.TemporaryDirectory() as tmp:
     pkg = os.path.join(tmp, "m1n1")
     os.makedirs(pkg)
@@ -37,7 +41,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for script, args in scripts:
         for dev in NAMES:
             env = dict(os.environ, M1N1DEVICE=dev, PYTHONPATH=tmp, PYTHONDONTWRITEBYTECODE="1")
-            r = subprocess.run([sys.executable, os.path.join(HERE, script)] + args, capture_output=True, text=True, env=env,
+            r = subprocess.run([sys.executable] + (AS_MAC if script == "watari-load.py" else []) + [os.path.join(HERE, script)] + args, capture_output=True, text=True, env=env,
                                cwd=tmp, timeout=60)
             text = r.stdout + r.stderr
             check(r.returncode != 0 and "SECRETSN01" not in text and "<redacted>" in text and "could not open port" in text,
