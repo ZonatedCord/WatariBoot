@@ -24,9 +24,12 @@ for n in "$@"; do
     echo "$n: taking $d"
     NEED=$((NEED + $(du -sm "$DATA/$d/bundle" | cut -f1)))
 done
-S="$(mktemp -d /tmp/wbcopy.XXXXXX)"
-C=(-o ControlMaster=auto -o "ControlPath=$S/s" -o ControlPersist=10m)
-trap 'ssh "${C[@]}" -O exit "$BOARD" 2>/dev/null || true; rm -f "$S/s"; rmdir "$S" 2>/dev/null || true' EXIT
+if [ -n "${WATARI_SSH_SOCKET:-}" ]; then C=(-o "ControlPath=$WATARI_SSH_SOCKET" -o BatchMode=yes)       # a connection that is already open: left open
+else
+    S="$(mktemp -d /tmp/wbcopy.XXXXXX)"
+    C=(-o ControlMaster=auto -o "ControlPath=$S/s" -o ControlPersist=10m)
+    trap 'ssh "${C[@]}" -O exit "$BOARD" 2>/dev/null || true; rm -f "$S/s"; rmdir "$S" 2>/dev/null || true' EXIT
+fi
 FREE=$(ssh "${C[@]}" "$BOARD" 'mkdir -p ~/WatariBoot-host/repo ~/WatariBoot-host/work; df -Pm ~ | tail -1 | tr -s " " | cut -d" " -f4')
 echo "needed: $NEED MB, free on the board: $FREE MB"
 [ "$FREE" -gt "$NEED" ] || { echo "not enough room on the board: nothing copied" >&2; exit 1; }
