@@ -1345,6 +1345,139 @@ static void t_frozen_clock_still_ends(void)
 
 #define RUNT(t) do { int before = t_fail; t (); printf ("%s  %s\n", t_fail == before ? "ok  " : "FAIL", #t); } while (0)
 
+/* ---- the screen: the pinned block stays, the rest scrolls ---- */
+static char SCR[SPK_LINES][SPK_LINE_SIZE];
+static unsigned NSCR;
+static void screen(void)
+{
+    memset(SCR, 'Z', sizeof SCR);
+    NSCR = spk_screen(&RUN, SCR);
+    CHECK(NSCR <= SPK_LINES);
+    for (unsigned i = 0; i < NSCR; i++)
+        CHECK(memchr(SCR[i], 0, SPK_LINE_SIZE) != NULL);
+}
+/* the line is in the pinned block (the top SPK_PIN_LINES) */
+static bool pin(const char *sub)
+{
+    for (unsigned i = 0; i < NSCR && i < SPK_PIN_LINES; i++)
+        if (strstr(SCR[i], sub))
+            return true;
+    printf("      not pinned: %s\n", sub);
+    for (unsigned i = 0; i < NSCR; i++)
+        printf("      |%s\n", SCR[i]);
+    return false;
+}
+static bool shown(const char *sub)
+{
+    for (unsigned i = 0; i < NSCR; i++)
+        if (strstr(SCR[i], sub))
+            return true;
+    return false;
+}
+
+static void t_screen_success(void)
+{
+    static const uint8_t keys[][2] = { { 0, 0x04 }, { 0, 0x05 }, { 0, 0x06 }, { 0, 0x07 }, { 0, 0x08 }, { 0, 0x09 }, { 0, 0x29 } };
+    cap k = { .n = 0 };
+    spk_bus b;
+
+    typing_setup(&TY, keys, 7);
+    TY.f.mute = MUTE_IFACE_INFO;
+    b = T_bus(&TY);
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_session(&RUN, &b, 30000000) == WSH_OK);
+    CHECK(RUN.total > SPK_LINES);                      /* it did scroll */
+    screen();
+    CHECK(NSCR == SPK_LINES);
+    CHECK(pin("G2 writes=0 REFUSED=0") && pin("pinfunc -") && pin("ref=0 bus=0 ctrl-init=-"));
+    CHECK(pin("reset=ok boot=ok devinfo=ok kbddesc=ok"));
+    CHECK(pin("skipped: iface-info 0 iface-info 1 iface-info 2"));
+    CHECK(pin("echo=NORMAL reports=13 keys=7"));
+    CHECK(pin("xfers=0 no-xfer-flags=0 fifo-errors=0 flags=0x0") && pin("dropped=0 bad-crc=0"));
+    CHECK(pin("RESULT OK"));
+    CHECK(shown("SPIKBD: idle ok") && shown("SPIKBD: echo done") && shown("SPIKBD: typed abcdef"));
+    CHECK(shown("SPIKBD: rep ") && !shown("SPIKBD: reset ok"));       /* the old lines went, the sink had them */
+    CHECK(has(&k, "SPIKBD: reset ok") && has(&k, "SPIKBD: disc boot ok"));
+}
+
+static void t_screen_fallback(void)
+{
+    static fake f;
+    cap k = { .n = 0 };
+    wsh_err e;
+
+    fake_init(&f);
+    f.mute = MUTE_DEVINFO;
+    run_session(&f, &k, 1000000, &e);
+    CHECK(e == WSH_E_TIMEOUT);
+    screen();
+    CHECK(pin("reset=ok boot=ok devinfo=timeout kbddesc=-"));
+    CHECK(pin("skipped: none"));
+    CHECK(pin("echo=FALLBACK reads=") && pin(" data=0 badcrc=0 keys=0"));
+    CHECK(pin("RESULT FAIL: timeout device-info"));
+    CHECK(shown("FALLBACK end") && shown("idle ok"));
+}
+
+static void t_screen_failing(void)
+{
+    /* over the real libraries: pin words, clocks, ctrl-init, writes and transfer counters; then a wrong pin function */
+    static rf a, b, c;
+    wsh_io ia = rf_io(&a), ib = rf_io(&b), ic = rf_io(&c);
+    spk_hw h;
+    static spk_real real;
+    cap k = { .n = 0 };
+    char want[40];
+    uint32_t refused = 0;
+
+    memset(&a, 0, sizeof a); memset(&b, 0, sizeof b); memset(&c, 0, sizeof c);
+    c.reg[13] = 1;
+    hw_for(&h, &ia, &ib, &ic);
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_poll(&RUN, &real, &h, true, 1000000) == WSH_E_TIMEOUT);
+    screen();
+    snprintf(want, sizeof want, "G2 writes=%u REFUSED=0", (unsigned)spk_real_writes(&real, &refused));
+    CHECK(pin(want) && spk_real_writes(&real, &refused) > 0);
+    CHECK(pin("pinfunc 46=00000020 ok 47=00000020 ok 48=00000020 ok 49=00000020 ok"));
+    CHECK(pin("ref=120000000 bus=8000000 ctrl-init=ok"));
+    CHECK(pin("reset=ok boot=timeout devinfo=- kbddesc=-"));
+    CHECK(pin("echo=FALLBACK"));
+    snprintf(want, sizeof want, "xfers=%u no-xfer-flags=%u ", (unsigned)real.ctrl.n_xfer, (unsigned)real.ctrl.n_no_done);
+    CHECK(pin(want) && pin("dropped="));
+    CHECK(pin("RESULT FAIL: timeout boot"));
+
+    memset(&a, 0, sizeof a); memset(&b, 0, sizeof b);
+    hw_for(&h, &ia, &ib, &ic);
+    for (unsigned i = 46; i <= 49; i++)
+        b.reg[i] = 0;
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_poll(&RUN, &real, &h, true, 1000000) == WSH_E_UNSUPPORTED);
+    screen();
+    CHECK(pin("G2 writes=0 REFUSED=0"));
+    CHECK(pin("pinfunc 46=00000000 WRONG 47=00000000 WRONG 48=00000000 WRONG 49=00000000 WRONG"));
+    CHECK(pin("RESULT FAIL: WRONG pinfunc"));
+}
+
+/* G1b: nothing pinned, nothing scrolled, the screen is the lines said */
+static void t_screen_probe(void)
+{
+    static rf a, b, c;
+    wsh_io ia = rf_io(&a), ib = rf_io(&b), ic = rf_io(&c);
+    spk_hw h;
+    cap k = { .n = 0 };
+
+    for (int words = 0; words < 2; words++) {
+        memset(&a, 0, sizeof a); memset(&b, 0, sizeof b); memset(&c, 0, sizeof c);
+        hw_for(&h, &ia, &ib, &ic);
+        spk_run_init(&RUN, sink, &k);
+        k.n = 0;
+        CHECK(spk_probe(&RUN, &h, words != 0) == WSH_OK);
+        CHECK(RUN.total == RUN.nline && RUN.nline == k.n);
+        screen();
+        CHECK(NSCR == RUN.nline && !memcmp(SCR[0], k.l[0], strlen(k.l[0]) + 1));
+        CHECK(shown("probe pinfunc ok") && shown("probe done writes=0") && !shown("RESULT"));
+    }
+}
+
 int main(void)
 {
     RUNT(t_decoder);
@@ -1385,6 +1518,10 @@ int main(void)
     RUNT(t_long_blank_burst);
     RUNT(t_stuck_line_ends_at_its_limit);
     RUNT(t_frozen_clock_still_ends);
+    RUNT(t_screen_success);
+    RUNT(t_screen_fallback);
+    RUNT(t_screen_failing);
+    RUNT(t_screen_probe);
     printf("%d checks, %d failed\n", t_checks, t_fail);
     return t_fail ? 1 : 0;
 }

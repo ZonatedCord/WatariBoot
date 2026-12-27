@@ -48,6 +48,7 @@
 #define SPK_FB_LOG_MAX       6u           /* fallback: non-blank packets printed */
 #define SPK_FB_BYTES         16u          /* bytes of each */
 #define SPK_FB_REPORT_ID     1u           /* id, modifiers, reserved, 6 keys [, Fn] */
+#define SPK_PIN_LINES        10u          /* G2/G3 screen: the lines at the top that never scroll */
 
 /* The word list of the G1b probe (DESIGN-IN-THE-SMALL 5): the rows wsh_ctrl_peek accepts. */
 #define SPK_PROBE_WORDS 13u
@@ -102,6 +103,24 @@ typedef struct spk_real {
     spk_bus     bus;
 } spk_real;
 
+/* What the pinned block shows. A NULL status: the step was not reached. All strings are static. */
+typedef struct spk_sum {
+    bool             on;                 /* poll/session screen: pinned block, then the scrolling lines */
+    const spk_real  *real;               /* writes; NULL on a fake bus */
+    const wsh_ctrl  *ctrl;               /* transfer counters; NULL on a fake bus */
+    unsigned         n_func;
+    uint32_t         func_pin[WSH_PIN_FUNC_MAX], func_raw[WSH_PIN_FUNC_MAX];
+    bool             func_ok[WSH_PIN_FUNC_MAX];
+    uint32_t         ref_hz, bus_hz;
+    const char      *init, *reset, *boot, *devinfo, *kbd_desc;
+    const char      *echo;               /* "NORMAL" or "FALLBACK" */
+    uint32_t         fb_reads, fb_data, fb_badcrc;
+    const char      *fail_step;          /* the first failure */
+    const char      *fail_err;
+    bool             done;               /* the verdict is final */
+    wsh_err          err;
+} spk_sum;
+
 typedef struct spk_run {
     spk_sink    sink;
     void       *sink_ctx;
@@ -122,9 +141,14 @@ typedef struct spk_run {
     wsh_hid_kbd_layout kl;
     wsh_disc    disc;
     wsh_input   in;
+    spk_sum     sum;
 } spk_run;
 
 void spk_run_init(spk_run *r, spk_sink sink, void *sink_ctx);
+
+/* What the panel shows now, at most SPK_LINES lines; returns how many. Probe: the lines said. Poll: the pinned block, the last lines
+ * said and, while keys are read, the last report and the typed text. The sink still gets every line. */
+unsigned spk_screen(const spk_run *r, char out[SPK_LINES][SPK_LINE_SIZE]);
 
 /* One line "SPIKBD: <text>" to the table and the sink. text is plain. */
 void spk_say(spk_run *r, const char *text);

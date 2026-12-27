@@ -1,0 +1,18 @@
+Subject: [PATCH 15] hw/arm: wm1-spi: in silent-boot and silent-info the keyboard types on its own
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/hw/arm/watari_m1_spi.c
++++ b/hw/arm/watari_m1_spi.c
+@@ -683,6 +683,11 @@
+         return;
+     }
+     s->n_boot++;
++    if (d == D_SILENT_BOOT || d == D_SILENT_INFO) {
++        /* A host that gives up on a silent device only reads: type on our own, 2.5 s after power-on (HF-76, HF-77). A
++         * request for a descriptor still moves the typing to its usual 30 ms. */
++        timer_mod(s->type_timer, vnow() + 2480 * MS);
++    }
+     if (d == D_SILENT_BOOT) {
+         ev("boot packet withheld (silent-boot)");
+         return;

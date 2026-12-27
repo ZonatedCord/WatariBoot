@@ -658,6 +658,46 @@ static void test_optional(void)
     CHECK(step(&disc, WSH_EV_TIMEOUT, NULL, &a) == WSH_E_TIMEOUT && a.type == WSH_ACT_FAIL);
 }
 
+/* The first fragment of the awaited reply, again and again: it never completes the message. */
+static unsigned repeat_fragment(uint64_t tick, wsh_action *a)
+{
+    uint8_t pkt[WSH_PKT_SIZE], head[16] = { disc.exp[0], disc.exp[1], disc.exp[2] };
+    const char *row = a->step;
+    uint32_t iface = a->iface;
+    uint64_t t = 1000;
+    unsigned n;
+
+    raw(pkt, WSH_FLAG_WRITE, WSH_DEV_INFO, 0, 100, head, sizeof head);
+    for (n = 0; n < 2 * WSH_DISC_SKIP_MAX; n++) {
+        step_at(&disc, WSH_EV_PACKET_RX, pkt, t += tick, a);
+        if (a->type != WSH_ACT_WAIT_READY || a->step != row || a->iface != iface)
+            break;
+        step_at(&disc, WSH_EV_READY_SEEN, NULL, t, a);
+    }
+    return n;
+}
+
+static void test_fragment_bound(void)
+{
+    wsh_action a;
+    unsigned n;
+
+    run_to("device-info", 0, &a);                  /* mandatory: by time */
+    n = repeat_fragment(1000, &a);
+    CHECK(a.type == WSH_ACT_FAIL && a.err == WSH_E_TIMEOUT && strcmp(a.step, "device-info") == 0);
+    CHECK(n >= 990 && n <= 1010);
+
+    run_to("device-info", 0, &a);                  /* a clock that does not move: by count */
+    n = repeat_fragment(0, &a);
+    CHECK(a.type == WSH_ACT_FAIL && a.err == WSH_E_TIMEOUT && n == WSH_DISC_SKIP_MAX);
+
+    run_to("iface-info", 0, &a);                   /* optional: passed over */
+    n = repeat_fragment(1000, &a);
+    CHECK(a.type == WSH_ACT_SEND_PACKET && strcmp(a.step, "iface-info") == 0 && a.iface == 1);
+    CHECK(n >= 990 && n <= 1010);
+    CHECK(disc.res.n_lost == 1 && disc.res.lost[0].iface == 0 && disc.res.lost[0].err == WSH_E_TIMEOUT);
+}
+
 static void test_events(void)
 {
     wsh_action a;
@@ -756,6 +796,7 @@ int main(void)
     test_skips();
     test_time_bound();
     test_optional();
+    test_fragment_bound();
     test_timeout_phases();
     test_events();
     test_script_checks();

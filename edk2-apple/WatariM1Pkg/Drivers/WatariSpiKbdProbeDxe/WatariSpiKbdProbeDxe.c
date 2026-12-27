@@ -58,7 +58,7 @@
 #define HOLD_SECONDS      20
 #define TICKS_PER_SECOND  10
 #define BLOCK_MAX_SCALE   3
-#define SHOWN_LINES       (SPK_LINES + 2)
+#define SHOWN_LINES       SPK_LINES
 
 typedef struct {
   UINTN Base;
@@ -84,7 +84,7 @@ STATIC VOID   Wr (VOID *C, uint64_t Off, uint32_t V)  { MmioWrite32 (((WIN_CTX *
 STATIC uint64_t NowUs (VOID *C)  { return GetTimeInNanoSecond (GetPerformanceCounter ()) / 1000; }
 STATIC VOID   StallUs (VOID *C, uint32_t Us)  { gBS->Stall (Us); }
 
-/* Repaint the block from the run's lines (+ the typed and the report lines while echoing). */
+/* Repaint the block from the core's screen (spk_screen: what stays pinned and what scrolls). */
 STATIC
 VOID
 Repaint (
@@ -92,25 +92,12 @@ Repaint (
   )
 {
   UINTN  N;
-  UINTN  I;
-  UINTN  J;
 
   if ((mPixels == NULL) || (mGop == NULL)) {
     return;
   }
 
-  N = 0;
-  for (I = 0; I < mRun.nline; I++) {
-    CopyMem (mShown[N++], mRun.line[I], SPK_LINE_SIZE);
-  }
-
-  if (mRun.nreports != 0) {
-    for (J = 0; J < 2; J++) {
-      AsciiSPrint (mShown[N], SPK_LINE_SIZE, J == 0 ? "SPIKBD: rep %a" : "SPIKBD: typed %a", J == 0 ? mRun.rep : mRun.typed);
-      N++;
-    }
-  }
-
+  N = spk_screen (&mRun, mShown);
   WupBlockRender ((UINT32 *)mPixels, (unsigned)mWidth, (unsigned)mScale, mTitle, &mShown[0][0], SPK_LINE_SIZE, (unsigned)N, mFooter);
   mGop->Blt (mGop, mPixels, EfiBltBufferToVideo, 0, 0, 0, mHeight - mBlockH, mWidth, mBlockH, 0);
 }

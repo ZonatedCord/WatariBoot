@@ -350,8 +350,13 @@ static wsh_err packet(wsh_disc *d, const uint8_t *pkt, wsh_action *out)
     e = wsh_msg_feed(&d->msg, &h, data, &complete);
     if (e != WSH_OK)
         return row_fail(d, out, e);
-    if (!complete)
+    if (!complete) {
+        /* a device that repeats one fragment must not restart the message for ever */
+        if (row_waited(d) >= row_limit(d) || d->skips >= WSH_DISC_SKIP_MAX)
+            return row_fail(d, out, WSH_E_TIMEOUT);
+        d->skips++;
         return wait_ready(d, out);
+    }
     return reply(d, r, d->msg.buf, d->msg.total, out);
 }
 
