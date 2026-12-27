@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: MIT -->
 # G2 and G3 days: `wel2.spi=poll` on the M1 (enable-pin reset, discovery, key echo on the panel)
 
+**Run once on the M1 on 2026-12-27 with Marco's D-4 of that evening: discovery and key echo work; the final `RESULT` line was not filmed, so G3 still wants a repeat (`docs/sessions/2026-12-27-marco-01.md`). A new run needs a new yes.** Text below: as written before that run.
+
 Status: **prepared 2026-12-16, NEVER RUN ON HARDWARE, NOT APPROVED.** Gates **G2** and **G3** of `docs/design/watari-spi-kbd/` (TASKS section 1, K-18; TEST-STRATEGY section 5). Writing this approves nothing. **Running the G2 firmware on the M1 is Marco's scope decision, and it has not been taken** [verified: `ralph/PROGRESS-kbd.md` N-4 "Open"]: this firmware WRITES the enable pin and SPI3 registers using register rows nobody has measured. It also needs Marco's yes on the day, a backup confirmed that day, and G1 and G1b passed and graded. Facts are tagged **[verified: source]** or **[hypothesis]**. Repository text is English; talk to Marco in Italian.
 
 G3 (key echo) is the same firmware and the same jump as G2: the driver does reset, discovery and the echo in one session [verified: `edk2-apple/WatariM1Pkg/Drivers/WatariSpiKbdProbeDxe/WatariSpiKbdProbeCore.c`, `spk_session`]. G2 is passed by the reset and discovery lines, G3 by the key lines of the same run (and a repeat of it). They are two gates, one procedure.

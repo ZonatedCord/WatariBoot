@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # M3a: make the USB port see a device (the ladder, F-56)
 
-Status: **written 2026-12-27; bench only, nothing has run on the M1.** Design: `docs/adr/draft-usb-host-ladder.md`. Replaces steps 6 and 6b of `m3a-day7.md`. Host: the Arduino UNO Q (`m3a-host-unoq.md`).
+Status: **run on the M1 on 2026-12-27: `RESULT rung A (u-boot order) shows a device`** (F-56). Design: `docs/adr/draft-usb-host-ladder.md`. Replaces steps 6 and 6b of `m3a-day7.md`. Host: the Arduino UNO Q (`m3a-host-unoq.md`).
 
 **In one jump** the firmware tries up to three ways of starting the USB controller and stops at the first that sees a device: **A** as U-Boot, **B** as our G2 plus Linux extras, **C** as B after power-cycling the USB2 PHY in host mode. With a USB stick it then reads it, **without writing to it**.
 
