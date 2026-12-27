@@ -41,34 +41,14 @@ Step 6c of `m3a-day7.md` (`unoq-usb-probe.md`, the board as the M1's USB device)
 
 Nothing is downloaded or installed without Marco's backup confirmation and his yes (`CLAUDE.md`).
 
-## Folder
+## Folder, m1n1 and Python packages
+One script does it all, from the copied `tools/unoq` folder: `~/WatariBoot-host`, its `env.sh` (`board-env.sh`: paths, venv, and `logged <step> <command>` which logs output and exit code), the venv, m1n1 at the pinned commit with its hash checked, the four packages. No `sudo`.
 ```sh
-mkdir -p ~/WatariBoot-host/{work/photos,native}
-cat > ~/WatariBoot-host/env.sh <<'ENVEOF'
-# Sourced in every terminal that runs a command of this page or of the brief (bash).
-export HOSTDIR="$HOME/WatariBoot-host"
-export MONDAY_OUT="$HOSTDIR/work/monday-board"      # outside the bundles, so that removing a bundle keeps the logs
-export WATARI_HOST_TOOLS="$HOSTDIR/native/day7"
-export M1N1_DIR="$HOSTDIR/work/m1n1-main"
-export PYTHONPATH="$M1N1_DIR/proxyclient"
-export PYTHONUNBUFFERED=1                           # lines reach the screen and the log at once
-mkdir -p "$HOSTDIR/work/photos" "$MONDAY_OUT"
-if [ -f "$HOSTDIR/venv/bin/activate" ]; then . "$HOSTDIR/venv/bin/activate"; fi
-logged() {   # logged <step> <command...>: output, errors and exit code, on screen and in a timestamped file
-    local log="$HOSTDIR/work/photos/$(date +%Y%m%d-%H%M%S)-$1.txt"; shift
-    "$@" 2>&1 | tee "$log"
-    echo "exit=${PIPESTATUS[0]}" | tee -a "$log"
-}
-ENVEOF
-python3 -m venv ~/WatariBoot-host/venv
-source ~/WatariBoot-host/env.sh                     # python3 is now the venv's
+bash tools/unoq/setup-host.sh              # check only
+bash tools/unoq/setup-host.sh --install    # downloads about 2 MB of m1n1 source and the packages
+source ~/WatariBoot-host/env.sh            # python3 is now the venv's
 ```
-The four Python packages go into this venv. After they and m1n1 are there:
-```sh
-source ~/WatariBoot-host/env.sh
-python3 -c 'import serial, construct; from m1n1.proxy import UartInterface; from m1n1.proxyutils import ProxyUtils; print("proxyclient import OK")'
-```
-[hypothesis] m1n1's proxyclient imports on Linux without a cross compiler; this line tests it.
+It must end with `BOARD READY`. [hypothesis] m1n1's proxyclient imports on Linux without a cross compiler; this line tests it.
 
 ## Bundles: rebuild them first
 **The existing `day7-*` bundles hold the old tools.** Their `gfdt_dump` and `fdt_m1_dump` are Mach-O and their `monday.py` does not know Linux.

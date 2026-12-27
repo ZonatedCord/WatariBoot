@@ -23,7 +23,8 @@ def check(cond, msg):
 
 host = open(os.path.join(PROC, "m3a-host-unoq.md")).read()
 brief = open(os.path.join(PROC, "m3a-board-claude-brief.md")).read()
-env_sh = host.split("<<'ENVEOF'\n", 1)[1].split("\nENVEOF\n", 1)[0] + "\n"
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "unoq", "board-env.sh")) as f:
+    env_sh = f.read()
 
 with tempfile.TemporaryDirectory() as tmp:
     base = os.path.join(tmp, "WatariBoot-host")

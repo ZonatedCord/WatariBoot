@@ -15,7 +15,7 @@
 | S3 | **G1 read-only measurement day** | S1, S2, backup, Marco + Ciani | M0..M8 table complete (each value tagged `pre-shutdown` or `state-independent`), zero writes, ledger rows graded |
 | S3b | **G1b `wel2.usb=probe` on hardware** | S3, Marco's go | DART verdict and DWC3/xHCI facts after the hand-over, shown to Marco; no write |
 | S4 | Route decision (documents only) | S3 | ADR dma-route updated with the numbers: (a) confirmed or switch criterion fired |
-| S5 | **G2** register writes without DMA, EDK2 test build | S4, Marco's go | `PORTSC` connect seen, xHCI halted |
+| S5 | **G2** register writes without DMA, EDK2 test build | S4, Marco's go | host mode ready, xHCI halted (`PORTSC` connect is recorded, not required: ADR usb-host-ladder) |
 | S6 | **G3** DMA by bypass: keyboard, then read-only stick | S5, Marco's go | typed key, read checksums, read-direction coherency probe |
 | S7 | **G4** Windows with the SSDT | S6 | xHCI started, devices listed, Setup reacts |
 | S8 | Soak and cleanup | S7 | 20-30 minute run, docs and STATUS updated |
