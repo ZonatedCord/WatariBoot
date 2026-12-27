@@ -48,4 +48,4 @@ Requested by Marco on 2026-12-27.
 3. First keys on the M1 with polling.
 4. Interrupts, then sleep.
 
-Steps 1 and 2 change the keyboard firmware, so the three `day7b-spikbd-*` bundles must be rebuilt before those gates.
+Steps 1 and 2 change the keyboard firmware, so the three keyboard bundles were rebuilt as `day7c-spikbd-*`; do not use the older ones.

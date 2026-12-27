@@ -3,6 +3,8 @@
 
 Written 2026-12-27. **Nothing has yet run from this board against m1n1.** Talk to the owner (Marco) in Italian. Claims are **[verified: source]** or **[hypothesis]**.
 
+**On the evening of 2026-12-27 follow the order in `m3a-tonight.md`** (USB, then keyboard, no Windows).
+
 ## Your role
 The target M1 is Marco's own Mac, so no Claude runs on it. You run on the board that drives it through m1n1. **You do not see the M1 screen.** You know only what Marco tells you. He also takes photos and videos; the session on the Mac analyses them **afterwards**. Every screen result you record is **provisional** until then.
 

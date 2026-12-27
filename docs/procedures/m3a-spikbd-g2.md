@@ -21,7 +21,7 @@ G3 (key echo) is the same firmware and the same jump as G2: the driver does rese
 **Risks that stay open [hypothesis, RISKS R-6, R-7, R-14]:** a 16 KB stage-2 granule around `pinctrl_ap` exposes **every pin of that bank** to the guest in `poll`; a wrong pin offset (H-5) could drive another pin (a rail, a display line). The enable-pulse may reset more than the keyboard, and the device may need seconds or may not come back. The keyboard may need a vendor step that is not in our table. None of these can be excluded before the day; each is a reason to stop at the first strange sign.
 
 ## Changed 2026-12-27 (rows 1-6 of `re/m1-spikbd-compare.md`)
-Written and host-tested, **not run on the M1, not run on the QEMU bench**. **Use only the `day7c-spikbd-g2` bundle.**
+Written and host-tested, **not run on the M1**; the 50 bench cases pass (QEMU, 2026-12-27). **Use only the `day7c-spikbd-g2` bundle.**
 - **Before the first write** the firmware reads the SPI3 pin functions (pins 46-49). Any wrong one: `poll refused: SPI3 pin function WRONG; nothing written`, `poll done writes=0`. It never writes those pins; that needs Marco's decision.
 - A packet that is not the awaited one (blank, bad CRC, input report, late reply) is dropped; each step ends only after **1 s**.
 - Only the boot packet, device info and the keyboard descriptor are mandatory. A silent or bad interface-info step or trackpad descriptor is reported and passed over.

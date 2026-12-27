@@ -60,9 +60,9 @@ Built 2026-12-27 at commit `4761e18` in `$WATARI_DATA/day7b-<name>/bundle`, all 
 | `day7b-j293` | Windows step, soak, E, G1; with `winram/`, 670 MB | `fdb2d443c13535b7ba3e6864fee0f447c1121708c34591fa09d99749bacb53fa` | `99c3821400f3b8046702b8c0ede8c569c1f66b00bc5a6a62cd6bfeaaf82008f8` |
 | `day7b-usbprobe` | USB G1b | `a3fa9c30a947d54fe82de77b9c83ba2f37d41d117d70cee93d3be93bf0dd06ad` | `12eed5725f6606b8e1237a3f254981aeb7e59e8a3d6ffc190e70d6326d376235` |
 | `day7b-usbhost` | port reads (`usbport.py`) | `811cc1ab2a36882d43236eac187c8ff5880a544d2a064ae7f6d1764fcd18c355` | `a506a914eadee7bb4e7dcba98e0706a79f96d2e04871e5e7ac63bbc059a0a1ed` |
-| `day7c-spikbd-g1b` | keyboard pins | `HASH-PENDING` | `HASH-PENDING` |
-| `day7c-spikbd-g1b-words` | keyboard 13 words (D-3) | `HASH-PENDING` | `HASH-PENDING` |
-| `day7c-spikbd-g2` | keyboard, **writes** (D-4) | `HASH-PENDING` | `HASH-PENDING` |
+| `day7c-spikbd-g1b` | keyboard pins | `9cde24e643115f21ad7fd8f38f8c97791de88640fe4d9390dfd40bfb60cdbf48` | `c92803bac64fc974cae3f112ecd1cde3daa60f2670a9692fe49123321ef0c1c4` |
+| `day7c-spikbd-g1b-words` | keyboard 13 words (D-3) | `a0fef6ff900d0c5261f16615e6f10f5f90721ae8b74d6da711c61bd35bd4efea` | `816adf6420d24cc75aefcc12d1dfb8e9399496193c6b888d6b14a03f5088ce3c` |
+| `day7c-spikbd-g2` | keyboard, **writes** (D-4) | `51e9ad3f5f0f994717911d792121d9197e8e5d7e18b8a7e70c94f27dd0cdfa86` | `2de15da3c997400917d6dec6a9f3a2b51a24a14b1f08f5d33c2bb89854e6e3f1` |
 
 The three `day7c-spikbd-*` folders replace `day7b-spikbd-*` (kept, **do not use them**); their manifest commit must contain `3eb2271`. `copy-to-board.sh` takes `day7c-<name>` when it exists and says which folder it takes.
 
