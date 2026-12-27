@@ -14,7 +14,7 @@ Recommended: both, so that one jump tries everything. With only the first yes th
 ## Before
 - Backup of the M1 done today. M1 charged: its charger port is used by the stick.
 - USB **G1** (`ehw3.py`) on both controllers the same day: `CanSetBypass` on controller 1, and **controller 1 is not the proxy port**. Not clear: do not go on. **G1b** (`day7b-usbprobe`) passed.
-- A stick with a light and nothing important on it, directly or through a plain adapter, **no hub**. Plug it into the M1's second port **before power-on and do not touch it**: a replug proves nothing.
+- A stick with a light and nothing important on it, best directly or through a plain adapter. **With only a hub (Marco, 2026-12-27):** allowed: the stick alone in it, no charger, no HDMI, no mouse receiver; note the hub's light too. The hub is itself a device, so `CCS=yes` counts in full; a `CCS=no` keeps a small doubt on the hub (it works on this port under macOS without a charger). Plug it into the M1's second port **before power-on and do not touch it**: a replug proves nothing.
 - `usbport.py --ctl 1 --cd3217` with the stick in (step 5 of day 7), also Marco's yes: it says whether the port chip gives 5 V.
 
 ## Commands
