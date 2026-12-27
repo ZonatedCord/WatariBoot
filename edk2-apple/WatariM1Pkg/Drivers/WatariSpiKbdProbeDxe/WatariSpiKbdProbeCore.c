@@ -237,6 +237,68 @@ static wsh_err probe_pin(spk_run *r, const spk_win *w, uint32_t pin, const char 
     return WSH_OK;
 }
 
+/* The function select of the SPI3 pins, read only. WSH_OK only when every one is as the pin table says. */
+static wsh_err pin_funcs(spk_run *r, const spk_hw *hw, const char *head)
+{
+    const spk_win *w = 0;
+    const uint32_t dummy = 0;
+    wsh_err first = WSH_OK;
+    wsh_pinmap pm;
+    LN l;
+
+    for (unsigned k = 0; k < 2 && !w; k++) {
+        const spk_win *c = k ? &hw->rd : &hw->en;
+        const char *a = c->name, *b = wsh_pinmap_v1.func_ctl;
+
+        while (a && *a && *a == *b) {
+            a++;
+            b++;
+        }
+        if (a && *a == *b && c->io)
+            w = c;
+    }
+    if (!w) {
+        ln_init(&l);
+        ln_s(&l, head);
+        ln_s(&l, " WRONG: no window of ");
+        ln_s(&l, wsh_pinmap_v1.func_ctl);
+        emit(r, &l);
+        return WSH_E_NOTREADY;
+    }
+    pm = pin_map_for(w, &dummy, WSH_MODE_PROBE, false);
+    for (uint32_t i = 0; i < pm.n_func && i < WSH_PIN_FUNC_MAX; i++) {
+        uint32_t raw = 0;
+        bool ok = false;
+        wsh_err e = wsh_pin_func_read(w->io, &pm, i, &raw, &ok);
+
+        ln_init(&l);
+        ln_s(&l, head);
+        ln_c(&l, ' ');
+        ln_d(&l, pm.func_pins[i]);
+        ln_c(&l, ' ');
+        ln_x(&l, pm.base_off + pm.stride * pm.func_pins[i], 3);
+        ln_c(&l, '=');
+        ln_x(&l, raw, 8);
+        ln_s(&l, ok ? " ok" : " WRONG");
+        emit(r, &l);
+        if (e == WSH_OK && !ok)
+            e = WSH_E_UNSUPPORTED;
+        if (first == WSH_OK)
+            first = e;
+    }
+    ln_init(&l);
+    ln_s(&l, head);
+    if (first == WSH_OK) {
+        ln_s(&l, " ok");
+    } else {
+        ln_s(&l, " WRONG: want bits 6:5 = ");
+        ln_d(&l, pm.func_val);
+        ln_s(&l, ", SPI3 pins not as expected");
+    }
+    emit(r, &l);
+    return first;
+}
+
 wsh_err spk_probe(spk_run *r, const spk_hw *hw, bool words_all)
 {
     wsh_err first = WSH_OK, e;
@@ -261,6 +323,9 @@ wsh_err spk_probe(spk_run *r, const spk_hw *hw, bool words_all)
     if (e != WSH_OK && first == WSH_OK)
         first = e;
     e = probe_pin(r, &h.rd, h.ready_pin, "ready");
+    if (e != WSH_OK && first == WSH_OK)
+        first = e;
+    e = pin_funcs(r, &h, "probe pinfunc");
     if (e != WSH_OK && first == WSH_OK)
         first = e;
 
@@ -413,6 +478,13 @@ wsh_err spk_poll(spk_run *r, spk_real *real, const spk_hw *hw, bool g2, uint32_t
         spk_say(r, "poll refused: spi3 or the enable-pin window is not read/write in this mode; no access");
         return WSH_E_NOTREADY;
     }
+    /* before the first write: without its pins SPI3 cannot reach the keyboard, and writing them is not our decision */
+    e = pin_funcs(r, hw, "pinfunc");
+    if (e != WSH_OK) {
+        spk_say(r, "poll refused: SPI3 pin function WRONG; nothing written");
+        spk_say(r, "poll done writes=0");
+        return e;
+    }
     e = spk_real_open(real, hw, true);
     if (e != WSH_OK) {
         fail(r, "open", e);
@@ -433,6 +505,16 @@ wsh_err spk_poll(spk_run *r, spk_real *real, const spk_hw *hw, bool g2, uint32_t
     spk_say(r, "ctrl-init ok");
     e = spk_session(r, &real->bus, echo_us);
     spk_quiesce(r);
+    ln_init(&l);
+    ln_s(&l, "xfers=");
+    ln_d(&l, real->ctrl.n_xfer);
+    ln_s(&l, " no-xfer-flags=");
+    ln_d(&l, real->ctrl.n_no_done);
+    ln_s(&l, " fifo-errors=");
+    ln_d(&l, real->ctrl.n_fifo_err);
+    ln_s(&l, " flags=");
+    ln_x(&l, real->ctrl.fifo_flags, 1);
+    emit(r, &l);
     {
         uint32_t refused = 0, attempted = spk_real_writes(real, &refused);
 
@@ -578,16 +660,60 @@ static const char *kind_of(const wsh_hid_summary *s)
     return "other";
 }
 
-static wsh_err discover(spk_run *r, const spk_bus *b, bool *have_kbd)
+/* An idle packet: all zero or all ones (an all-ones bus). */
+static bool is_blank(const uint8_t *p)
+{
+    bool z = true, o = true;
+
+    for (unsigned i = 0; i < WSH_PKT_SIZE; i++) {
+        z = z && p[i] == 0x00;
+        o = o && p[i] == 0xff;
+    }
+    return z || o;
+}
+
+static void disc_ok(spk_run *r, const char *step)
+{
+    LN l;
+
+    /* a step that lost an interface is not reported as ok */
+    for (uint32_t i = 0; i < r->disc.res.n_lost && i < WSH_LOST_MAX; i++)
+        if (r->disc.res.lost[i].name == step)
+            return;
+    ln_init(&l);
+    ln_s(&l, "disc ");
+    ln_s(&l, step);
+    ln_s(&l, " ok");
+    emit(r, &l);
+}
+
+static void disc_dropped(spk_run *r)
+{
+    LN l;
+
+    if (!r->disc.res.dropped && !r->disc.res.bad_crc)
+        return;
+    ln_init(&l);
+    ln_s(&l, "disc dropped packets=");
+    ln_d(&l, r->disc.res.dropped);
+    ln_s(&l, " bad-crc=");
+    ln_d(&l, r->disc.res.bad_crc);
+    emit(r, &l);
+}
+
+/* *protocol: the failure is the device's answers or silence, not the controller or a pin (only then may the fallback read). */
+static wsh_err discover(spk_run *r, const spk_bus *b, bool *have_kbd, bool *protocol)
 {
     wsh_event ev;
     wsh_action act;
     uint8_t pkt[WSH_PKT_SIZE];
     uint8_t status[4];
     const char *last = 0;
+    uint32_t lost = 0;
     wsh_err e = wsh_disc_init(&r->disc, &wsh_wire_apple, &wsh_disc_script_m1);
 
     *have_kbd = false;
+    *protocol = false;
     if (e != WSH_OK) {
         fail(r, "disc-init", e);
         return e;
@@ -595,17 +721,27 @@ static wsh_err discover(spk_run *r, const spk_bus *b, bool *have_kbd)
     ev.type = WSH_EV_START;
     ev.pkt = 0;
     ev.status = 0;
+    ev.now_us = 0;
     for (unsigned it = 0; it < SPK_DISC_ITER_MAX; it++) {
+        ev.now_us = b->now_us(b->ctx);
         e = wsh_disc_step(&r->disc, &ev, &act);
+        for (; lost < r->disc.res.n_lost && lost < WSH_LOST_MAX; lost++) {
+            const wsh_disc_lost *x = &r->disc.res.lost[lost];
+            LN l;
+
+            ln_init(&l);
+            ln_s(&l, "disc ");
+            ln_s(&l, x->name);
+            ln_c(&l, ' ');
+            ln_d(&l, x->iface);
+            ln_s(&l, x->err == WSH_E_TIMEOUT ? " skipped: no answer" : " skipped: bad data ");
+            if (x->err != WSH_E_TIMEOUT)
+                ln_s(&l, wsh_err_str(x->err));
+            emit(r, &l);
+        }
         if (act.type != WSH_ACT_FAIL && act.step && act.step != last) {
-            if (last) {
-                LN l;
-                ln_init(&l);
-                ln_s(&l, "disc ");
-                ln_s(&l, last);
-                ln_s(&l, " ok");
-                emit(r, &l);
-            }
+            if (last)
+                disc_ok(r, last);
             last = act.step;
         }
         ev.pkt = 0;
@@ -623,6 +759,8 @@ static wsh_err discover(spk_run *r, const spk_bus *b, bool *have_kbd)
         case WSH_ACT_WAIT_READY: {
             bool seen = false;
 
+            if (act.pause_us)
+                b->stall_us(b->ctx, act.pause_us);
             e = wait_ready(b, act.timeout_us, &seen);
             if (e != WSH_OK) {
                 fail(r, act.step, e);
@@ -637,20 +775,17 @@ static wsh_err discover(spk_run *r, const spk_bus *b, bool *have_kbd)
                 fail(r, act.step, e);
                 return e;
             }
-            raw(r, "rx", act.step, pkt, WSH_PKT_SIZE);
+            if (!is_blank(pkt))                        /* blank re-reads must not use up the raw lines */
+                raw(r, "rx", act.step, pkt, WSH_PKT_SIZE);
             ev.type = WSH_EV_PACKET_RX;
             ev.pkt = pkt;
             break;
         case WSH_ACT_DONE: {
             LN l;
 
-            if (last) {
-                ln_init(&l);
-                ln_s(&l, "disc ");
-                ln_s(&l, last);
-                ln_s(&l, " ok");
-                emit(r, &l);
-            }
+            if (last)
+                disc_ok(r, last);
+            disc_dropped(r);
             for (uint32_t i = 0; i < act.result->n_iface && i < WSH_IFACE_MAX; i++) {
                 const wsh_disc_iface *f = &act.result->iface[i];
 
@@ -680,11 +815,14 @@ static wsh_err discover(spk_run *r, const spk_bus *b, bool *have_kbd)
             return WSH_OK;
         }
         case WSH_ACT_FAIL:
+            disc_dropped(r);
             fail(r, act.step ? act.step : "disc", act.err);
+            *protocol = act.err != WSH_E_PARAM;
             return act.err;
         }
     }
     spk_say(r, "disc FAIL loop bound");
+    *protocol = true;
     return WSH_E_PROTO;
 }
 
@@ -789,23 +927,41 @@ static void set_rep(spk_run *r, const uint8_t *rep, uint32_t len)
     r->rep[n] = 0;
 }
 
-/* An idle packet: all zero or all ones (an all-ones bus). */
-static bool is_blank(const uint8_t *p)
+/* One boot-style key array (ks[2..7]) with its modifier byte: print and type the new keys. True when Esc was among them. */
+static bool keys_in(spk_run *r, uint8_t prev[6], uint8_t mods, const uint8_t ks[8])
 {
-    bool z = true, o = true;
+    uint8_t nk[6];
+    bool shift = (mods & 0x22) != 0, esc = false;
+    unsigned n = spk_new_keys(prev, ks, 8, nk);
+    LN l;
 
-    for (unsigned i = 0; i < WSH_PKT_SIZE; i++) {
-        z = z && p[i] == 0x00;
-        o = o && p[i] == 0xff;
+    for (unsigned i = 0; i < n; i++) {
+        char c = spk_usage_char(nk[i], shift);
+
+        r->nkeys++;
+        if (nk[i] == SPK_USAGE_ESC)
+            esc = true;
+        if (c)
+            typed_add(r, c);
+        if (r->nkeylines++ < SPK_KEY_LINES_MAX) {
+            ln_init(&l);
+            ln_s(&l, "key ");
+            ln_x(&l, nk[i], 2);
+            if (c) {
+                ln_c(&l, ' ');
+                ln_c(&l, c);
+            }
+            emit(r, &l);
+        }
     }
-    return z || o;
+    return esc;
 }
 
 static wsh_err echo(spk_run *r, const spk_bus *b, uint32_t echo_us)
 {
     uint8_t pkt[WSH_PKT_SIZE];
     uint8_t prev[6] = { 0, 0, 0, 0, 0, 0 };
-    uint64_t t0 = b->now_us(b->ctx), tick = t0;
+    uint64_t t0 = b->now_us(b->ctx), tick = t0, bad_since = 0;
     unsigned errs = 0, bad = 0;
     bool esc = false;
     LN l;
@@ -849,6 +1005,7 @@ static wsh_err echo(spk_run *r, const spk_bus *b, uint32_t echo_us)
             return e;
         }
         if (!a) {
+            bad = 0;                                   /* the line came up: it is not stuck */
             b->stall_us(b->ctx, SPK_ECHO_IDLE_US);
             continue;
         }
@@ -861,7 +1018,10 @@ static wsh_err echo(spk_run *r, const spk_bus *b, uint32_t echo_us)
         if (e != WSH_OK || is_blank(pkt)) {
             if (e != WSH_OK && errs++ < 8)
                 fail(r, "input", e);
-            if (++bad >= SPK_ECHO_BAD_MAX) {          /* the ready line sticks low and the device says nothing usable */
+            if (!bad++)
+                bad_since = now;
+            /* the ready line sticks low and the device says nothing usable: judged by time, so a short burst passes */
+            if (now - bad_since >= SPK_ECHO_STUCK_US || bad >= SPK_ECHO_BAD_MAX) {
                 LN l2;
 
                 ln_init(&l2);
@@ -874,9 +1034,9 @@ static wsh_err echo(spk_run *r, const spk_bus *b, uint32_t echo_us)
             b->stall_us(b->ctx, SPK_ECHO_IDLE_US);   /* a bad packet while ready stays asserted must not spin */
             continue;
         }
+        bad = 0;
         if (!rep)
             continue;
-        bad = 0;
         r->nreports++;
         set_rep(r, rep, len);
         if (r->nreports <= 8) {
@@ -890,31 +1050,8 @@ static wsh_err echo(spk_run *r, const spk_bus *b, uint32_t echo_us)
         }
         uint8_t mods = 0, ks[8] = { 0 };
 
-        if (r->kbd_layout && spk_split_report(&r->kl, rep, len, &mods, ks + 2)) {   /* other reports: raw only */
-            uint8_t nk[6];
-            bool shift = (mods & 0x22) != 0;
-            unsigned n = spk_new_keys(prev, ks, 8, nk);
-
-            for (unsigned i = 0; i < n; i++) {
-                char c = spk_usage_char(nk[i], shift);
-
-                r->nkeys++;
-                if (nk[i] == SPK_USAGE_ESC)
-                    esc = true;
-                if (c)
-                    typed_add(r, c);
-                if (r->nkeylines++ < SPK_KEY_LINES_MAX) {
-                    ln_init(&l);
-                    ln_s(&l, "key ");
-                    ln_x(&l, nk[i], 2);
-                    if (c) {
-                        ln_c(&l, ' ');
-                        ln_c(&l, c);
-                    }
-                    emit(r, &l);
-                }
-            }
-        }
+        if (r->kbd_layout && spk_split_report(&r->kl, rep, len, &mods, ks + 2))     /* other reports: raw only */
+            esc |= keys_in(r, prev, mods, ks);
     }
     ln_init(&l);
     ln_s(&l, "echo done reports=");
@@ -925,20 +1062,119 @@ static wsh_err echo(spk_run *r, const spk_bus *b, uint32_t echo_us)
     return WSH_OK;
 }
 
+/*
+ * Discovery failed: read 256 bytes at a fixed pace, ready line or not, and send nothing [verified: re/m1-spikbd-compare.md row 4;
+ * that the keyboard reports with no command is hypothesis]. A key report is taken only as: CRC ok, flags 0x20, device 1, one
+ * packet, message type 0x10, report id 1, then modifiers, reserved, six keycodes and an optional Fn byte.
+ */
+static void fallback(spk_run *r, const spk_bus *b, uint32_t echo_us)
+{
+    uint8_t pkt[WSH_PKT_SIZE], prev[6] = { 0, 0, 0, 0, 0, 0 };
+    uint64_t t0 = b->now_us(b->ctx), tick = t0;
+    uint32_t passes = echo_us / SPK_FB_INTERVAL_US + 2;      /* the end for a clock that does not advance */
+    uint32_t reads = 0, data_n = 0, badcrc = 0, logged = 0;
+    bool esc = false;
+    LN l;
+
+    spk_say(r, "FALLBACK: discovery FAILED. No command is sent; reading raw reports.");
+    while (passes-- && !esc) {
+        uint64_t now = b->now_us(b->ctx);
+        const uint8_t *data = 0, *rep = 0;
+        uint32_t len = 0;
+        wsh_pkt_hdr h;
+        bool a = false;
+        wsh_err e;
+
+        if (now - t0 >= echo_us)
+            break;
+        if (r->tick && now - tick >= SPK_TICK_US) {
+            tick = now;
+            r->tick(r->tick_ctx);
+        }
+        e = b->ready(b->ctx, &a);
+        if (e != WSH_OK) {
+            fail(r, "fallback-ready", e);
+            break;
+        }
+        if (!reads) {
+            ln_init(&l);
+            ln_s(&l, "fallback ready active=");
+            ln_c(&l, a ? '1' : '0');
+            emit(r, &l);
+        }
+        e = read_packet(r, b, pkt);
+        if (e != WSH_OK) {
+            fail(r, "fallback-read", e);
+            break;
+        }
+        reads++;
+        if (!is_blank(pkt)) {
+            data_n++;
+            e = wsh_pkt_decode(&wsh_wire_apple, pkt, &h, &data);    /* the CRC is judged first */
+            if (e == WSH_E_CRC)
+                badcrc++;
+            if (logged < SPK_FB_LOG_MAX) {
+                logged++;
+                ln_init(&l);
+                ln_s(&l, "fb active=");
+                ln_c(&l, a ? '1' : '0');
+                ln_s(&l, e == WSH_E_CRC ? " crc=bad " : " crc=ok ");
+                for (uint32_t i = 0; i < SPK_FB_BYTES; i++) {
+                    ln_c(&l, ' ');
+                    ln_b(&l, pkt[i]);
+                }
+                emit(r, &l);
+            }
+            /* wsh_input_report checks flags, device, message length and CRC, and type */
+            if (e == WSH_OK && h.offset == 0 && h.remaining == 0 &&
+                wsh_input_report(&wsh_wire_apple, h.flags, h.device, data, h.length, &rep, &len) == WSH_OK &&
+                (len == 9 || len == 10) && rep[0] == SPK_FB_REPORT_ID) {
+                uint8_t ks[8] = { 0 };
+
+                for (unsigned i = 0; i < 6; i++)
+                    ks[2 + i] = rep[3 + i];
+                r->nreports++;
+                set_rep(r, rep, len);
+                esc = keys_in(r, prev, rep[1], ks);
+            }
+        }
+        b->stall_us(b->ctx, SPK_FB_INTERVAL_US);
+    }
+    ln_init(&l);
+    ln_s(&l, "FALLBACK end (discovery FAILED) reads=");
+    ln_d(&l, reads);
+    ln_s(&l, " data=");
+    ln_d(&l, data_n);
+    ln_s(&l, " badcrc=");
+    ln_d(&l, badcrc);
+    emit(r, &l);
+    ln_init(&l);
+    ln_s(&l, "FALLBACK reports=");
+    ln_d(&l, r->nreports);
+    ln_s(&l, " keys=");
+    ln_d(&l, r->nkeys);
+    emit(r, &l);
+}
+
 wsh_err spk_session(spk_run *r, const spk_bus *b, uint32_t echo_us)
 {
-    bool kbd = false;
+    bool kbd = false, protocol = false;
     wsh_err e;
 
     r->bus = b;
     r->idle = false;
     e = reset_pulse(r, b);
     if (e == WSH_OK)
-        e = discover(r, b, &kbd);
-    if (e == WSH_OK && kbd)
+        e = discover(r, b, &kbd, &protocol);
+    if (e == WSH_OK && !kbd) {
+        spk_say(r, "no keyboard interface: discovery FAILED");
+        e = WSH_E_UNSUPPORTED;
+        protocol = true;
+    }
+    if (e == WSH_OK)
         e = echo(r, b, echo_us);
-    else if (e == WSH_OK)
-        spk_say(r, "no keyboard interface: no echo");
+    else if (protocol)
+        fallback(r, b, echo_us);
     spk_quiesce(r);
     return e;
 }

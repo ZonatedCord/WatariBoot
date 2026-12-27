@@ -12,25 +12,25 @@
 #
 #   case              mode   model variant (wm1-var)        declared outcome
 #   s1-off            off    -                              no `SPI win` line in the layer log, model counters all 0 (no SPI3/pin write), no FATAL, no abort
-#   s2-probe          probe  -                              `SPIKBD: probe pin enable 195 pinctrl_ap level=` and `SPIKBD: probe done writes=0`; model writes 0 on the three blocks
+#   s2-probe          probe  -                              `SPIKBD`SPIKBD: probe pin enable 195 pinctrl_ap level=`, `SPIKBD: probe pinfunc ok` (QEMU patch 0014) and `SPIKBD: probe done writes=0`; model writes 0 on the three blocks
 #   s2-fw-mode        probe  - (the poll firmware)          the poll firmware reads the window mode from the layer's FDT and stays read only in probe mode: `probe done writes=0`, the model saw no SPI3/pin write (a refused write, S2's halt, cannot be provoked with this firmware)
 #   s2-nogate         poll   - (no wel2.spi.gate)           the layer refuses at boot (FATAL naming the gate), no SPIKBD line
 #   s4-stuck          poll   HF-66=stuck                    the FIFOs never move: a `timeout` line of the firmware (no hang, no echo), the model saw 0 completed transfers
 #   s4-depth8         poll   HF-65=depth8                   NOT CLAIMED (a driver that assumes 16 words may overflow): the run must end, tx_overflow is reported
 #   s5-normal         poll   -                              reset ok, `disc boot ok`, `desc kbd`, the key echo of the phrase, `idle ok`, `poll done writes=`; power_on >= 1, boot 1
 #   s5-silent-boot    poll   HF-76=silent-boot              `timeout boot`, no `disc boot ok`
-#   s5-silent-info    poll   HF-76=silent-info              a `timeout` line, no echo
-#   s5-silent-desc    poll   HF-76=silent-desc              a `timeout` line, no echo
+#   s5-silent-info    poll   HF-76=silent-info              a `timean optional step: `disc iface-info 0 skipped: no answer`, then as s5-normal (changed 2026-12-27, was a failure; not run yet)
+#   s5-silent-desc    poll   HF-76=silent-desc              a `time`timeout report-desc` (the keyboard descriptor is mandatory), then the FALLBACK; no echo at that line
 #   s5-silent-all     poll   HF-76=silent-all               a `timeout` line, no echo
 #   s5-unrelated      poll   HF-76=unrelated-first          same as s5-normal (unrelated packets are skipped)
 #   s5-mismatch       poll   HF-76=type-mismatch            `timeout device-info` (the reply with other type bytes is skipped), no echo, no hang
-#   s5-badcrc-boot    poll   HF-76=bad-crc-boot             `crc boot`, no echo
-#   s5-badcrc-once    poll   HF-76=bad-crc-once             DIAGNOSED: `crc device-info` (the first reply has a bad packet crc) OR the run passes after one retry; no hang
+#   s5-badcrc-boot    poll   HF-76=bad-crc-boot             `crc bothe bad packet is dropped: `disc dropped packets=.. bad-crc=..` and `timeout boot`, no echo
+#   s5-badcrc-once    poll   HF-76=bad-crc-once             DIAGNOSDIAGNOSED: `bad-crc=` and `timeout device-info` (the bad reply is dropped) OR the run passes; no hang
 #   s5-trunc          poll   HF-76=truncated-desc           the descriptor is refused: `desc report-desc` (no `desc kbd ... ok`), no echo, no hang
 #   s5-oversize       poll   HF-76=oversize-desc            the same (the 520-byte descriptor needs three packets)
 #   s5-early-rx       poll   HF-66=early-rxcomplete         same as s5-normal (RXCOMPLETE rises before the last word is in the RX FIFO, as the driver source says it can on the real part)
 #   s5-strict         poll   HF-69=strict                   same as s5-normal AND cs_viol_* = 0 (the firmware obeys the chip select times of the DTS)
-#   s6-xmodem         poll   HF-75=xmodem                   the firmware (built for the Linux crc16) fails closed: `crc boot`, no echo
+#   s6-xmodem         poll   HF-75=xmodem                   the firthe firmware (built for the Linux crc16) fails closed: `bad-crc=` and `timeout boot`, no echo
 #   s6-modbus         poll   HF-75=modbus                   the same
 #   s7-ready-high     poll   HF-73=active-high              NOT CLAIMED (the line idles low): the run must end without a hang
 #   s7-enable-pulse   poll   -                              the enable pin is held low at least 5 ms before the last rise (viol_enable=0). the firmware adds the timing margin (wsh_wait_min_us, 10 %), so a bench clock that runs fast no longer shortens the 5 ms pulse (it measured 4947 us before, FAIL); needs a firmware built after the margin
@@ -137,7 +137,7 @@ case "$CASE" in
     s4-depth8)      VAR="HF-65=depth8"; JUDGE=ends ;;
     s5-normal)      JUDGE=normal ;;
     s5-silent-boot) VAR="HF-76=silent-boot"; JUDGE=timeoutboot ;;
-    s5-silent-info) VAR="HF-76=silent-info"; JUDGE=timeout:device-info ;;
+    s5-silent-info) VAR="HF-76=silent-info"; JUDGE=skipinfo ;;
     s5-silent-desc) VAR="HF-76=silent-desc"; JUDGE=timeout:report-desc ;;
     s5-silent-all)  VAR="HF-76=silent-all"; JUDGE=timeout:device-info ;;
     s5-unrelated)   VAR="HF-76=unrelated-first"; JUDGE=normal ;;
@@ -334,6 +334,7 @@ echo_letters() { sed -n 's/^.*key 0x[0-9a-fA-F]* \(.\).*$/\1/p' "$LOG" | tr -d '
 normal_checks() {
     common; reached
     has "SPIKBD: reset ok" || verdict FAIL "no 'SPIKBD: reset ok' (see $LOG): $SUMMARY"
+    has "SPIKBD: pinfunc ok" || verdict FAIL "no 'pinfunc ok' (a QEMU without patch 0014 resets the SPI3 pins to 0)"
     has "disc boot ok" || verdict FAIL "no 'disc boot ok'"
     has "desc kbd" || verdict FAIL "no 'desc kbd' line"
     has "idle ok" || verdict FAIL "no 'idle ok'"
@@ -389,6 +390,7 @@ case "$JUDGE" in
     probe)
         common; reached
         hasre "SPIKBD: probe pin enable 195 pinctrl_ap level=" || verdict FAIL "no 'probe pin enable 195 pinctrl_ap level=' line"
+        has "SPIKBD: probe pinfunc ok" || verdict FAIL "no 'probe pinfunc ok' (a QEMU without patch 0014 resets the SPI3 pins to 0)"
         has "SPIKBD: probe done writes=0" || verdict FAIL "no 'SPIKBD: probe done writes=0' line"
         [ "$(spi writes)" = 0 ] && [ "$(pinap)" = 0 ] && [ "$(pinnub)" = 0 ] || verdict FAIL "a guest write reached the model in probe mode: $SUMMARY"
         verdict PASS "probe done, writes=0 on SPI3 and both pin controllers: $(grep -aE 'SPIKBD: probe pin enable' "$LOG" | head -1 | sed 's/^.*SPIKBD: //')" ;;
@@ -405,6 +407,11 @@ case "$JUDGE" in
         [ "$JUDGE" = echo ] && [ "$SHOT" = 1 ] && { [ -s "$RUN/screen-hold.png" ] || verdict FAIL "no screenshot (see $RUN/shot.log)"; }
         N=" (enable pulse violations viol_enable=$(spi viol_enable): judged only by s7-enable-pulse; all other contract and chip select violation counters 0; ready pin reads without INPUT_ENABLE: $(grep -a "^WM1-PINNUB " "$ERR" | tail -1 | sed -n "s/.*reads_without_input_enable=\([0-9]*\).*/\1/p"), report only)"
         verdict PASS "poll run complete, echo '$(echo_letters)'; $SUMMARY$N" ;;
+    skipinfo)
+        normal_checks
+        has "disc iface-info 0 skipped: no answer" || verdict FAIL "no 'disc iface-info 0 skipped: no answer' line"
+        has "FALLBACK" && verdict FAIL "the fallback ran although only optional steps were silent"
+        verdict PASS "silent interface info passed over, echo '$(echo_letters)'; $SUMMARY" ;;
     id1)
         normal_checks
         has "layout from the descriptor: report id 1, length 9" || verdict FAIL "no 'layout from the descriptor: report id 1, length 9' line (firmware lines: $(grep -a 'SPIKBD:' "$LOG" | sed -n 20,26p | tr '\n' '|'))"
@@ -487,9 +494,10 @@ case "$JUDGE" in
         verdict PASS "$(grep -aF 'timeout boot' "$LOG" | head -1 | sed 's/^.*SPIKBD: //')" ;;
     crcboot)
         common; reached
-        has "crc boot" || verdict FAIL "no 'crc boot' line (see $LOG); firmware lines: $(grep -a 'SPIKBD:' "$LOG" | head -3 | tr '\n' '|')"
+        hasre "SPIKBD: disc dropped packets=[0-9]* bad-crc=[1-9]" || verdict FAIL "no dropped bad-crc packet reported (see $LOG); firmware lines: $(grep -a 'SPIKBD:' "$LOG" | head -3 | tr '\n' '|')"
+        has "timeout boot" || verdict FAIL "no 'timeout boot' line (see $LOG)"
         [ -z "$(echo_letters)" ] || verdict FAIL "key echo '$(echo_letters)' although the crc failed"
-        verdict PASS "$(grep -aF 'crc boot' "$LOG" | head -1 | sed 's/^.*SPIKBD: //')" ;;
+        verdict PASS "$(grep -aF 'disc dropped' "$LOG" | head -1 | sed 's/^.*SPIKBD: //'), then timeout boot" ;;
     enablepulse)
         common; reached
         [ "$(spi viol_enable)" = 0 ] || verdict FAIL "FINDING: viol_enable=$(spi viol_enable): $(grep -a 'violation: enable low' "$ERR" | head -1 | sed 's/^WM1-SPIDEV //') (the firmware's low pulse of the power-on sequence, the writes at pinctrl_ap 0x30c are in qemu.err)"
@@ -517,9 +525,9 @@ case "$JUDGE" in
         verdict PASS "refused with a diagnostic: ${M#*SPIKBD: }" ;;
     diag)
         common; reached
-        if has "disc done ok" && [ -n "$(echo_letters)" ]; then verdict PASS "passed after a retry: key echo '$(echo_letters)' ($SUMMARY)"; fi
-        hasre "SPIKBD: crc device-info" || verdict FAIL "neither a pass nor 'crc device-info' (firmware lines: $(grep -a 'SPIKBD:' "$LOG" | tail -4 | tr '\n' '|'))"
-        verdict PASS "diagnosed, no retry in this firmware: $(grep -aF 'SPIKBD: crc device-info' "$LOG" | head -1 | sed 's/^.*SPIKBD: //') (requests=$(dev requests), bad packet crc seen by the host: the firmware stops at the first one)" ;;
+        if has "desc kbd" && [ -n "$(echo_letters)" ]; then verdict PASS "passed: key echo '$(echo_letters)' ($SUMMARY)"; fi
+        hasre "SPIKBD: disc dropped packets=[0-9]* bad-crc=[1-9]" && has "timeout device-info" || verdict FAIL "neither a pass nor a dropped bad crc with 'timeout device-info' (firmware lines: $(grep -a 'SPIKBD:' "$LOG" | tail -4 | tr '\n' '|'))"
+        verdict PASS "diagnosed, no retry in this firmware: the bad reply is dropped, timeout device-info (requests=$(dev requests))" ;;
     ends)
         common; reached
         verdict PASS "NOT CLAIMED: the run ended without a hang; firmware lines: $(grep -a 'SPIKBD:' "$LOG" | tail -3 | sed 's/^.*SPIKBD: //' | tr '\n' '|') ($SUMMARY; tx_overflow=$(spi tx_overflow))" ;;

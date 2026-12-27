@@ -9,6 +9,7 @@
 #include "wsh_common.h"
 
 #define WSH_PIN_SETTLE_MAX_US 1000u
+#define WSH_PIN_FUNC_MAX      4u   /* pins whose function select is checked, never written */
 
 enum wsh_trig {
     WSH_TRIG_LEVEL_HIGH = 0,
@@ -48,6 +49,10 @@ typedef struct wsh_pinmap {
     uint32_t irq_stat_base, irq_group_stride;
     uint32_t irq_group_shift, irq_group_mask; /* mask before the shift */
     uint32_t settle_us;                 /* the one wait before read-back */
+    /* Pins the boot chain must have given to a peripheral: (register >> func_shift) & func_mask == func_val. Read only. */
+    const char *func_ctl;               /* name of the controller window that holds them */
+    uint32_t n_func, func_pins[WSH_PIN_FUNC_MAX];
+    uint32_t func_shift, func_mask, func_val;
 } wsh_pinmap;
 
 extern const wsh_pinmap wsh_pinmap_v1;
@@ -65,6 +70,11 @@ extern const wsh_pinmap wsh_pinmap_v1;
  */
 wsh_err wsh_pin_out(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin, bool level);
 wsh_err wsh_pin_in(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin, bool *level);
+/*
+ * Function select of func_pins[i] (i < n_func): one read, never a write. Needs mode >= probe; does not use allowed_pins.
+ * *raw is the register as read, *ok the verdict. All ones: WSH_E_TIMEOUT with *ok false.
+ */
+wsh_err wsh_pin_func_read(const wsh_io *io, const wsh_pinmap *pm, uint32_t i, uint32_t *raw, bool *ok);
 wsh_err wsh_pin_irq_enable(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin, enum wsh_trig t);
 wsh_err wsh_pin_irq_mask(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin);
 /*

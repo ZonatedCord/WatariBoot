@@ -56,12 +56,15 @@ const wsh_wire wsh_wire_apple = {
  *      A0 80 00 00; the flags and device of that packet are not looked at (spihid_process_read)
  *   2. device info: request to packet device 0xD0, flag 0x40, message type bytes
  *      (0x20, 0x01, 0xD0), empty payload, rsplen 0; the reply has the same type bytes and
- *      carries the device count as LE16 at payload offset 4, at least 3, more is clamped to 3
- *      (spihid_process_device_info; the structure is 24 bytes, a shorter payload is ignored)
+ *      carries the device count as LE16 at payload offset 4 (spihid_process_device_info; the
+ *      structure is 24 bytes, a shorter payload is ignored). Linux's limit is 4 and it rejects fewer than 4; we accept 3 or more
+ *      and use at most 3 (management, keyboard, trackpad) [verified: re/m1-spikbd-compare.md]
  *   3. interface info for interfaces 0 .. count-1: (0x20, 0x02, <iface>), empty payload,
  *      rsplen 512 (SPIHID_DESC_MAX)
  *   4. HID report descriptor for interfaces 1 .. count-1 (interface 0 is management, it gets
  *      none): (0x20, 0x10, <iface>), empty payload, rsplen 512
+ * Mandatory: the boot packet, device info, the keyboard's descriptor (interface 1). The interface info rows and the other
+ * descriptors are OPTIONAL: Linux goes on without them [verified: re/m1-spikbd-compare.md row 3].
  * Replies to a write have packet flag 0x40; input reports have 0x20. The packet device of a
  * reply is NOT checked by the source for these types; the engine does not check it either.
  * Still [hypothesis]: that the real device keeps this order of replies without a different
@@ -75,12 +78,14 @@ static const wsh_disc_row m1_rows[] = {
       .take = WSH_TAKE_IFACE_COUNT, .take_off = 4, .take_len = 24, .take_min = 3,
       .iface_off = WSH_IFACE_NONE, .msg = { 0x20, 0x01, 0xD0 }, .rsplen = 0, .req_len = 0 },
     { .name = "iface-info", .opts = WSH_ROW_SEND | WSH_ROW_RECV | WSH_ROW_PER_IFACE
-                                    | WSH_ROW_IFACE_T2,
+                                    | WSH_ROW_IFACE_T2 | WSH_ROW_OPTIONAL,
+      .must_iface = WSH_IFACE_NONE,
       .dev = WSH_DEV_INFO, .tx_flag = WSH_FLAG_WRITE, .rx_flag = WSH_FLAG_WRITE,
       .iface_first = 0, .iface_off = WSH_IFACE_NONE,
       .msg = { 0x20, 0x02, 0x00 }, .rsplen = 512, .req_len = 0 },
     { .name = "report-desc", .opts = WSH_ROW_SEND | WSH_ROW_RECV | WSH_ROW_PER_IFACE
-                                     | WSH_ROW_IFACE_T2,
+                                     | WSH_ROW_IFACE_T2 | WSH_ROW_OPTIONAL,
+      .must_iface = 1,
       .dev = WSH_DEV_INFO, .tx_flag = WSH_FLAG_WRITE, .rx_flag = WSH_FLAG_WRITE,
       .take = WSH_TAKE_DESCRIPTOR,
       .iface_first = 1, .iface_off = WSH_IFACE_NONE,

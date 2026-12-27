@@ -2,7 +2,7 @@
 /* Portable glue of WatariSpiHid.sys. See wshdrv_glue.h. No WDK, no libc: it also builds in the kernel. */
 #include "wshdrv_glue.h"
 
-#define WSHDRV_DISC_ITER_MAX 4096u     /* a discovery script is far shorter; this only bounds a bug */
+#define WSHDRV_DISC_ITER_MAX 65536u    /* above the rows times their re-read backstop; this only bounds a bug */
 #define WSHDRV_WAIT_STEP_US  100u      /* ready-line poll step: below the busy-wait limit of the stall callback */
 
 /* ---- tiny string helpers (no libc in the kernel) ---- */
@@ -330,6 +330,7 @@ wsh_err wshdrv_discover(wshdrv_link *l, wsh_disc *d, const wsh_disc_script *s,
     ev.pkt = NULL;
     ev.status = NULL;
     for (uint32_t it = 0; it < WSHDRV_DISC_ITER_MAX; it++) {
+        ev.now_us = l->ops->now_us(l->ops->ctx);
         e = wsh_disc_step(d, &ev, &act);
         if (act.type == WSH_ACT_FAIL) {
             if (step)
@@ -356,6 +357,8 @@ wsh_err wshdrv_discover(wshdrv_link *l, wsh_disc *d, const wsh_disc_script *s,
             break;
         case WSH_ACT_WAIT_READY: {
             bool seen = false;
+            if (act.pause_us)
+                l->ops->stall_us(l->ops->ctx, act.pause_us);
             e = wshdrv_wait_ready(l, act.timeout_us, &seen);
             if (e != WSH_OK)
                 return e;

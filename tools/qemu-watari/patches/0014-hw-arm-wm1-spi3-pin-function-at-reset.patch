@@ -1,0 +1,20 @@
+Subject: [PATCH 14] hw/arm: wm1-spi: pins 46..49 of pinctrl_ap reset to function 1 (the SPI3 pins)
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/hw/arm/watari_m1_spi.c
++++ b/hw/arm/watari_m1_spi.c
+@@ -285,6 +285,13 @@
+     if (s->idle_high >= 0 && (unsigned)s->idle_high < s->npins) {
+         s->ext[s->idle_high] = 1;                  /* the ready line idles high when it is active low: the board's pull-up */
+     }
++    if (s->instance == 0) {
++        /* The boot chain leaves the SPI3 pins 46..49 of pinctrl_ap on function 1 (b6:5), as the Linux device tree asks; the
++         * firmware reads them before its first write. That the M1 is handed over so is a hypothesis. */
++        for (unsigned n = 46; n <= 49 && n < s->npins; n++) {
++            s->regs[n] = 1u << 5;
++        }
++    }
+     s->n_write = s->n_read_noinen = 0;
+     pin_update_irq(s);
+ }

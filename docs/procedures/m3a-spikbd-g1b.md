@@ -36,6 +36,17 @@ Even a pin level rests on an assumed pin register layout [hypothesis H-5]. The l
 5. No RAM post-mortem (`m1-dram-not-retained`): the screen and the photos are the evidence.
 6. No retry on the same day after a hang, halt or unexplained reset.
 
+## Changed 2026-12-27: pin function words (both runs)
+Written and host-tested, **not run on the M1**. **Rebuild the `day7b-spikbd-*` bundles before this gate**: older ones do not print these lines. Both runs now also read `pinctrl_ap` +0xb8, +0xbc, +0xc0, +0xc4 (SPI3 pins 46-49), after the two pin lines and before the words; still `writes=0`. These four reads are of documented GPIO registers [hypothesis: same layout as the two pin registers already read, H-5].
+
+| Line | Meaning and what to do |
+|---|---|
+| `SPIKBD: probe pinfunc 46 0x0b8=0x<value> ok` (and 47 0x0bc, 48 0x0c0, 49 0x0c4) | raw register and verdict; bits 6:5 must be 1 |
+| `SPIKBD: probe pinfunc ok` | the boot chain routed SPI3. Grade it and go on to G2 as planned |
+| `... WRONG` on a pin, then `SPIKBD: probe pinfunc WRONG: want bits 6:5 = 1, SPI3 pins not as expected` | **G2 would refuse.** Photo the four values and stop. Writing the pin function is a new write and needs Marco's decision first |
+| `... =0xffffffff WRONG` | the register did not answer: stop, same as above |
+| `SPIKBD: probe pinfunc WRONG: no window of pinctrl_ap` | the FDT node has no AP pin window: layer or role problem; stop |
+
 ## S1: power state again (runnable with the G1 files)
 On the host, run the "Host setup" block of the G1 procedure (again after every boot of the target; `cd` into the bundle folder of this day instead of `work/spikbd-g1`: the bundle carries `ehw4.py`, `ehw3.py` and `ehw2.py` together), then:
 ```sh

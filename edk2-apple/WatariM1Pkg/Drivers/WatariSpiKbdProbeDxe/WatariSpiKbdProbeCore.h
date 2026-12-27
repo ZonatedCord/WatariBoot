@@ -6,6 +6,9 @@
   Safety shape [verified: DESIGN-IN-THE-SMALL 1, 2.1, 2.2, 5]:
     - probe: every access goes through a guard whose write callback counts and REFUSES; only wsh_ctrl_peek words and the pin register of the
       two keyboard pins are read; the data port (pop_regs) is never read.
+    - probe and poll: the function select of the SPI3 pins (the pin table's func_pins) is read and judged; never written. A wrong
+      one stops poll before its first write.
+    - discovery that fails for a protocol or timeout reason falls back to a raw read that sends nothing; never a discovery pass.
     - poll: needs the tables marked usable. The shipped tables are usable=false (rows ASM); this core never changes that. The driver makes a
       local usable copy only in a build with -D WATARI_M1_SPIKBD_G2 ("deliberate, unmeasured rows, Marco's G2 scope decision").
   Panel strings follow DESIGN-IN-THE-SMALL 1: `SPIKBD: <string>`, `timeout <step>`, `proto <step>`, `<wsh_err_str> <step>`.
@@ -30,7 +33,7 @@
 #define SPK_ECHO_US_DEFAULT  60000000u    /* the key echo window: 60 s, or until Esc */
 #define SPK_READY_POLL_US    100u         /* ready-pin poll step while waiting */
 #define SPK_ECHO_IDLE_US     1000u        /* pause between ready checks in the echo loop */
-#define SPK_DISC_ITER_MAX    4096u        /* bound on discovery events */
+#define SPK_DISC_ITER_MAX    65536u       /* bound on discovery events (rows times their re-read backstop) */
 #define SPK_ECHO_ITER_MAX    2000000u     /* bound on echo loop passes, whatever the clock does */
 #define SPK_KEYS_MAX         6u           /* key array entries the echo follows (the boot report has 6) */
 #define SPK_RAW_PKT_MAX      16u          /* packets printed raw */
@@ -39,7 +42,12 @@
 #define SPK_XFER_TIMEOUT_US  200000u
 #define SPK_TICK_US          100000u      /* repaint rate of the screen block during the echo */
 #define SPK_USAGE_ESC        0x29u
-#define SPK_ECHO_BAD_MAX     64u          /* consecutive bad or empty packets while ready stays asserted: the echo ends with a failure */
+#define SPK_ECHO_STUCK_US    2000000u     /* only bad or empty packets this long with ready asserted: the echo ends with a failure */
+#define SPK_ECHO_BAD_MAX     4096u        /* the same by count, for a clock that does not advance */
+#define SPK_FB_INTERVAL_US   10000u       /* fallback: pause between reads */
+#define SPK_FB_LOG_MAX       6u           /* fallback: non-blank packets printed */
+#define SPK_FB_BYTES         16u          /* bytes of each */
+#define SPK_FB_REPORT_ID     1u           /* id, modifiers, reserved, 6 keys [, Fn] */
 
 /* The word list of the G1b probe (DESIGN-IN-THE-SMALL 5): the rows wsh_ctrl_peek accepts. */
 #define SPK_PROBE_WORDS 13u
@@ -127,7 +135,8 @@ wsh_err spk_probe(spk_run *r, const spk_hw *hw, bool words_all);
 /* G2/G3 over the real libraries. !g2: prints that the rows are unmeasured, touches NOTHING. g2: local usable tables, then spk_session. */
 wsh_err spk_poll(spk_run *r, spk_real *real, const spk_hw *hw, bool g2, uint32_t echo_us);
 
-/* The session over a bus: reset pulse, discovery, key echo (echo_us, or Esc), safe idle. Never loops forever. */
+/* The session over a bus: reset pulse, discovery, key echo (echo_us, or Esc), safe idle. Returns the discovery error even when the
+ * fallback read keys afterwards. Never loops forever. */
 wsh_err spk_session(spk_run *r, const spk_bus *bus, uint32_t echo_us);
 
 /* Chip select inactive on the bus of the last session; idempotent (a second call does nothing). Called at the end and at ExitBootServices. */

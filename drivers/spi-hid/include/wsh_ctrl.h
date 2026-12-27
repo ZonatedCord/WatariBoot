@@ -53,6 +53,11 @@ typedef struct wsh_ctrl {
     wsh_io            io;
     const wsh_regmap *rm;
     uint32_t          magic;
+    /* Measurements since init, never a failure by themselves. */
+    uint32_t          n_xfer;       /* transfers started */
+    uint32_t          n_no_done;    /* completed by byte counts without the XFER flags */
+    uint32_t          n_fifo_err;   /* transfers during which underrun or overflow was flagged */
+    uint32_t          fifo_flags;   /* every such flag bit seen */
 } wsh_ctrl;
 
 #define WSH_CTRL_SIZE ((uint32_t)sizeof(wsh_ctrl))
@@ -69,7 +74,8 @@ wsh_err wsh_ctrl_init(wsh_ctrl *c, const wsh_io *io, const wsh_regmap *rm,
 wsh_err wsh_ctrl_cs(wsh_ctrl *c, bool active);
 
 /*
- * Moves len bytes in both directions. tx null sends rm->tx_idle, rx null discards.
+ * Moves len bytes in both directions; it ends when all len bytes are received (so all were sent). The XFER flags and the FIFO
+ * error flags are only counted (wsh_ctrl above): a lost byte ends in the timeout. tx null sends rm->tx_idle, rx null discards.
  * On error the FIFOs are reset and chip select is not touched.
  */
 wsh_err wsh_ctrl_xfer(wsh_ctrl *c, const uint8_t *tx, uint8_t *rx, uint32_t len,

@@ -128,7 +128,7 @@ static void fuzz_disc(void)
         uint32_t roll = rnd(&s) % 100;
         if (roll < 3)
             ev = (enum wsh_ev_type)(rnd(&s) % 5);
-        wsh_event e = { .type = ev, .pkt = pkt };
+        wsh_event e = { .type = ev, .pkt = pkt, .now_us = (uint64_t)i * 20000 };
         wsh_err r = wsh_disc_step(&disc, &e, &a);
         CHECK(a.type <= WSH_ACT_FAIL && a.step && r == (a.type == WSH_ACT_FAIL ? a.err : WSH_OK));
         CHECK(disc.res.n_iface <= WSH_IFACE_MAX && a.iface < WSH_IFACE_MAX);
@@ -216,8 +216,8 @@ static void fuzz_disc_hostile(void)
         wsh_event st = { .type = WSH_EV_START };
         CHECK(wsh_disc_step(&disc, &st, &a) == WSH_OK);
         for (unsigned reads = 0; a.type != WSH_ACT_FAIL && a.type != WSH_ACT_DONE; reads++) {
-            CHECK(reads < 200);                      /* far above what one row may use */
-            wsh_event e = { .type = WSH_EV_PACKET_RX, .pkt = pkt };
+            CHECK(reads < 600);                      /* 1 s per row at 50 ms per event */
+            wsh_event e = { .type = WSH_EV_PACKET_RX, .pkt = pkt, .now_us = reads * 50000u };
             switch (a.type) {
             case WSH_ACT_SEND_PACKET: e.type = WSH_EV_SENT; break;
             case WSH_ACT_WAIT_READY:  e.type = WSH_EV_READY_SEEN; break;

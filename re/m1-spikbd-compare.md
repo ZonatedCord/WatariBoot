@@ -20,6 +20,16 @@ Power domain `ps_spi3`; 120 MHz clock, 8 MHz bus, CLKDIV 15; enable pin 195 acti
 
 Also: our comments say Linux's device limit is 3. It is 4, and fewer than 4 is rejected; our minimum of 3 is looser and harmless.
 
+## State, 2026-12-27
+| Row | State |
+|---|---|
+| 1 | read and judged by G1b and, before its first write, by G2: **written, host-tested, not run on the M1**. Writing the pins: not written, needs Marco's yes. The Windows driver does not check them yet |
+| 2 | **written, host-tested, not run on the M1** |
+| 3 | **written, host-tested, not run on the M1** |
+| 4 | EDK2 probe only: **written, host-tested, not run on the M1** |
+| 5 | **written, host-tested, not run on the M1** |
+| 6 | **written, host-tested, not run on the M1** |
+
 ## Not settled
 - **CLKDIV:** OpenBSD writes twice the value (30). Linux and U-Boot write 15, as we do. If OpenBSD's reading were right, our bus would run at 16 MHz. To check on the M1 by timing one transfer.
 - Whether the keyboard sends keys with no command at all: U-Boot's code relies on it; not seen by us.
