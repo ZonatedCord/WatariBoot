@@ -11,15 +11,17 @@ Uso (a fine sessione):  python3 -I tools/token-usage.py --autore marco
 """
 import argparse, collections, glob, hashlib, json, os, pathlib, sys, datetime
 
-# Prezzi in $ per milione di token (API Anthropic, listino al 2026-10-06; fonte: skill claude-api).
-# Scrittura in cache: 1,25x l'input per TTL 5 minuti, 2x per TTL 1 ora (regola generale Anthropic: ipotesi da verificare se cambia il listino).
+# USD per million tokens, Claude API list prices [verified: platform.claude.com/docs/en/about-claude/pricing, read 2026-12-27].
+# Cache writes: 1.25x input (5 minutes), 2x input (1 hour) [verified: same page].
+# Known gap: Haiku 5.5 costs 5x for a request whose prompt is over 100,000 tokens; the ledger has only totals, so the lower price is used.
 PRICES = {
+    "claude-opus-5-6":   {"in": 4.00, "out": 20.00, "cache_read": 0.20},
     "claude-opus-5-5":   {"in": 4.00, "out": 20.00, "cache_read": 0.20},
-    "claude-sonnet-5-5": {"in": 2.00, "out": 10.00, "cache_read": 0.20},
+    "claude-sonnet-5-6": {"in": 2.00, "out": 10.00, "cache_read": 0.10},
+    "claude-sonnet-5-5": {"in": 2.00, "out": 10.00, "cache_read": 0.10},
     "claude-haiku-5-5":  {"in": 0.10, "out": 0.50,  "cache_read": 0.01},
     "claude-fable-5-1":  {"in": 10.00, "out": 50.00, "cache_read": 0.25},
-    # Fable 5.2: in/out from Marco (2026-11-13); cache_read = 0.1x input [hypothesis].
-    "claude-fable-5-2":  {"in": 8.00, "out": 40.00, "cache_read": 0.80},
+    "claude-fable-5-2":  {"in": 8.00, "out": 40.00, "cache_read": 0.20},
 }
 PROJECT_MARKERS = ("WatariBoot", "ProvaImpossibile")
 FIELDS = ("input", "output", "cache_write_5m", "cache_write_1h", "cache_read")
