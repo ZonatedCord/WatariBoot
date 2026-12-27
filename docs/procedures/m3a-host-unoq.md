@@ -114,5 +114,13 @@ Stop at the first failure.
 
 **Every run on the M1 needs Marco's yes on that day.**
 
-## After the tests
-Bundles are removed from the board only after: the logs (`$MONDAY_OUT`, `$HOSTDIR/work/photos`, `<bundle>/out`) are copied to the Mac and checked there, Marco has seen the list of what will go, and he says yes. Deletion cannot be undone.
+## After the tests: save to a stick, then clean the board
+Space on the board is short, so Marco decided (2026-12-27) that everything is saved to a USB stick and then deleted from the board. A stick of **its own**, not the one used for the M1 tests; put it where the mouse receiver or the M1 cable was, and open it once on the desktop so that it is mounted.
+```sh
+python3 tools/unoq/save_and_clean.py list
+findmnt -t vfat,exfat,ext4                                   # find the stick's folder
+python3 tools/unoq/save_and_clean.py save <stick folder>     # must end with SAVED AND CHECKED
+```
+Then `save_and_clean.py delete <the .tar on the stick>`: it compares the archive with the folder again, shows what goes and wants the word `CANCELLA` typed by Marco. It removes only `~/WatariBoot-host`. **Deletion cannot be undone.** Photos and videos taken with the phone are not on the board and are not part of this.
+
+The archive can hold `prepared-fdt.dtb`, with the M1's serial number: keep the stick private. For the next test day, unpack it into `~/WatariBoot-host` and run `setup-host.sh --install` again.
