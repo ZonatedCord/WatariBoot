@@ -561,25 +561,25 @@
     "a2b99bd08dc7": {
       "models": {
         "claude-haiku-5-5": {
-          "cache_read": 25455002,
+          "cache_read": 32217705,
           "cache_write_1h": 0,
-          "cache_write_5m": 1310317,
-          "input": 380,
-          "output": 264964
+          "cache_write_5m": 1877733,
+          "input": 508,
+          "output": 344496
         },
         "claude-opus-5-6": {
-          "cache_read": 29330314,
-          "cache_write_1h": 745191,
+          "cache_read": 50582152,
+          "cache_write_1h": 1036586,
           "cache_write_5m": 0,
-          "input": 324,
-          "output": 139359
+          "input": 550,
+          "output": 209170
         },
         "claude-sonnet-5-6": {
-          "cache_read": 51027176,
+          "cache_read": 68539887,
           "cache_write_1h": 0,
-          "cache_write_5m": 2738164,
-          "input": 508,
-          "output": 478663
+          "cache_write_5m": 4082686,
+          "input": 680,
+          "output": 654654
         }
       }
     },
