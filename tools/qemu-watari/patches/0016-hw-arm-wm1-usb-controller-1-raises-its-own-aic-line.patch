@@ -1,0 +1,26 @@
+Subject: [PATCH 16] hw/arm: wm1-usb-ctl1: the xHCI raises AIC 857, not 777
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/hw/arm/virt.c	2026-12-28 17:17:39
++++ b/hw/arm/virt.c	2026-12-28 17:17:45
+@@ -1305,6 +1305,8 @@
+ /* HF-42, HF-48: USB controller 0 (dwc3_0) and its two DARTs; AIC 777 = xHCI, AIC 781 = both DARTs */
+ #define WM1_DWC3_BASE  0x382280000ULL
+ #define WM1_DWC3_IRQ   777
++/* HF-81: the xHCI line of dwc3_1, used with wm1-usb-ctl1=on */
++#define WM1_DWC3_IRQ_CTL1 857
+ #define WM1_DART0_BASE 0x382f00000ULL
+ #define WM1_DART1_BASE 0x382f80000ULL
+ #define WM1_DART_IRQ   781
+@@ -3226,7 +3228,9 @@
+     if (vms->wm1_usb_ctl1) {
+         wm1_create_phy_pages(vms);
+     }
+-    sysbus_connect_irq(SYS_BUS_DEVICE(dwc3), 0, qdev_get_gpio_in(vms->aic_dev, WM1_DWC3_IRQ));
++    WM1_FACT("HF-81");
++    sysbus_connect_irq(SYS_BUS_DEVICE(dwc3), 0,
++                       qdev_get_gpio_in(vms->aic_dev, vms->wm1_usb_ctl1 ? WM1_DWC3_IRQ_CTL1 : WM1_DWC3_IRQ));
+ }
+ 
+ /* SPI3, the two GPIO pin controllers and the fake SPI HID keyboard (HF-64 to HF-77). */
