@@ -57,11 +57,17 @@ with tempfile.TemporaryDirectory() as tmp:
     with contextlib.redirect_stdout(out):
         rc = wi.run([img, stick], out=out)
     check(rc == 0 and "DRY RUN" in out.getvalue(), "write-image.py dry run accepts it on the tagged file")
-    refused("an existing file is not overwritten", lambda: ms.build(img, img, 1024, tmp))
-    refused("output outside WATARI_DATA refused", lambda: ms.build(img, "/tmp/x-watari.img", 1024, tmp))
-    refused("/dev output refused", lambda: ms.build(img, "/dev/disk99", 1024, tmp))
-    refused("/dev source refused", lambda: ms.build("/dev/disk99", os.path.join(tmp, "o.img"), 1024, tmp))
-    refused("an image larger than the stick refused", lambda: ms.build(img, os.path.join(tmp, "o.img"), 8192, tmp))
+    refused("an existing file is not overwritten", lambda: ms.build(img, img, 1024, tmp, tmp))
+    refused("output outside WATARI_DATA refused", lambda: ms.build(img, "/tmp/x-watari.img", 1024, tmp, tmp))
+    refused("/dev output refused", lambda: ms.build(img, "/dev/disk99", 1024, tmp, tmp))
+    refused("/dev source refused", lambda: ms.build("/dev/disk99", os.path.join(tmp, "o.img"), 1024, tmp, tmp))
+    refused("an image larger than the stick refused", lambda: ms.build(img, os.path.join(tmp, "o.img"), 8192, tmp, tmp))
+
+with tempfile.TemporaryDirectory() as tmp:
+    refused("a driver package without its files is refused", lambda: ms.driver_files(tmp))
+    for n in ("WatariSpiHid.inf", "WatariSpiHid.sys", "WatariSpiHid.cat"):
+        open(os.path.join(tmp, n), "w").close()
+    check(sorted(ms.driver_files(tmp)) == ["WatariSpiHid.cat", "WatariSpiHid.inf", "WatariSpiHid.sys"], "the package files are listed")
 
 sha = "ab" * 32
 text = ms.checks_cmd(sha).decode("ascii")

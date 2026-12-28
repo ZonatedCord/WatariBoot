@@ -174,13 +174,15 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
         if [ "$(mval usbboot)" = 1 ]; then
             [ "$(grep -c '^usbwrite=' "$MANIFEST")" = 1 ] && grep -qx 'usbwrite=[01]' "$MANIFEST" || die "firmware manifest says usbboot=1 and must have exactly one usbwrite=0 or usbwrite=1 line ($MANIFEST): rebuild with tools/build-edk2-m1.sh --usbboot"
         fi
+        # The clock-input rule of every run in which Windows drives the keyboard (G4 and G5K): one place to change.
+        spikbd_inputs_ok() { [ "$(mval spikbd_inputs)" = measured ]; }
         # The combined USB + keyboard firmware (docs/adr/draft-usb-keyboard-combined-run.md, gate G5K): its own switch, both parts, measured
         # clocks, never a write test. usbboot=1 together with spikbd_win=1 exists only as this flavour.
         if [ "$(mval usbkbd)" = 1 ]; then
             [ "$(mval usbboot)" = 1 ] && [ "$(mval spikbd_win)" = 1 ] && [ "$(mval usbwrite)" = 0 ] && [ "$(mval spikbd)" = 0 ] && [ "$(mval spikbd_g2)" = 0 ] ||
                 die "firmware manifest says usbkbd=1 needs usbboot=1, spikbd_win=1, usbwrite=0, spikbd=0 and spikbd_g2=0 ($MANIFEST): inconsistent"
             [ "${WATARI_M1_USBKBD_OK:-0}" = 1 ] || die "firmware is a --usbboot-spikbd-win TEST build ($MANIFEST): USB disk and internal keyboard in one Windows run, gate G5K only; set WATARI_M1_USBKBD_OK=1 to bundle it on purpose"
-            [ "$(mval spikbd_inputs)" = measured ] || die "--usbboot-spikbd-win firmware with spikbd_inputs='$(mval spikbd_inputs)' ($MANIFEST): Windows would drive the controller with these clock rates; rebuild with WATARI_M1_SPIKBD_INPUTS_MEASURED=1"
+            spikbd_inputs_ok || die "--usbboot-spikbd-win firmware with spikbd_inputs='$(mval spikbd_inputs)' ($MANIFEST): Windows would drive the controller with these clock rates; rebuild with WATARI_M1_SPIKBD_INPUTS_MEASURED=1"
             LAYER_G3=" -DWEL2_USB_G3_TEST=1"
             if [ "$(mval usb_inputs)" != decided ]; then
                 echo "  NOTE: !!! USB SSDT _CID/_CCA are PLACEHOLDERS (manifest usb_inputs='$(mval usb_inputs)', usb_cid='$(mval usb_cid)', usb_cca='$(mval usb_cca)'): Q-3/Q-4 are not decided; a wrong _CCA corrupts DMA silently. Not for an install run. !!!"
@@ -223,7 +225,7 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
         if [ "$(mval spikbd_win)" = 1 ] && [ "$(mval usbkbd)" != 1 ]; then
             [ "${WATARI_M1_SPIKBD_WIN_OK:-0}" = 1 ] || die "firmware is a --spikbd-win TEST build ($MANIFEST): it shows the keyboard device to Windows, gate G4 only; set WATARI_M1_SPIKBD_WIN_OK=1 to bundle it on purpose"
             [ "$(mval spikbd)" != 1 ] && [ "$(mval spikbd_g2)" != 1 ] || die "firmware manifest says spikbd_win=1 together with spikbd/spikbd_g2=1 ($MANIFEST): inconsistent"
-            [ "$(mval spikbd_inputs)" = measured ] || die "--spikbd-win firmware with spikbd_inputs='$(mval spikbd_inputs)' ($MANIFEST): Windows would drive the controller with these clock rates; rebuild with the G1 A5 values and WATARI_M1_SPIKBD_INPUTS_MEASURED=1"
+            spikbd_inputs_ok || die "--spikbd-win firmware with spikbd_inputs='$(mval spikbd_inputs)' ($MANIFEST): Windows would drive the controller with these clock rates; rebuild with the G1 A5 values and WATARI_M1_SPIKBD_INPUTS_MEASURED=1"
             echo "  NOTE: --spikbd-win test firmware (gate G4: SSDT only, no probe driver; Windows' driver is the first to write; ref clock $(mval spikbd_refclk_hz) Hz, bus $(mval spikbd_bus_hz) Hz; loader: --spi poll --gate G4)"
         fi
         [ -z "$(mval build_tag)" ] || die "firmware has a build tag '$(mval build_tag)' ($MANIFEST)"

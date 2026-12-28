@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: MIT
 """Make the Windows Setup stick IMAGE FILE of the combined USB + keyboard run (docs/adr/draft-usb-keyboard-combined-run.md).
 
-  make-setup-stick.py --source $WATARI_DATA/setup-media-<tag>/winram-spihid.img --out $WATARI_DATA/usb-stick-<tag>/watari-setup.img
+  make-setup-stick.py --source $WATARI_DATA/setup-media-<tag>/winram-spihid.img --driver-pkg <dir with WatariSpiHid.inf, .sys, .cat>
+                      --out $WATARI_DATA/usb-stick-<tag>/watari-setup.img
+
+The driver package is taken from --driver-pkg, NOT from the source image (whose watari-drivers/WatariSpiHid is left out).
 
 Layout: GPT the disk guard approves (wtag.py): one basic-data FAT32 partition "WATARISETUP" with the files of the source image
 (tools/spi-kbd/make-setup-media.sh: boot.wim, the testsigning BCD, the answer file, the driver package), then the 1 MiB Watari tag.
@@ -43,6 +46,7 @@ SEED = 0x57415354                      # disk and partition GUIDs, and the check
 STICK_BYTES = 7860125696               # the target stick
 FAT_LABEL = "WATARISETUP"
 CHECK_DIR = "watari-check"
+DRIVER_DIR = "watari-drivers/WatariSpiHid"
 CHECK_MIB = 64
 FAT_FILE_MAX = 2 ** 32 - 1
 
@@ -196,7 +200,18 @@ def file_sha(path):
     return h.hexdigest()
 
 
-def build(source, out, size_mib, data_root):
+def driver_files(pkg):
+    """{name: path} of a driver package directory (flat; an .inf, a .sys and a .cat of WatariSpiHid)."""
+    if not os.path.isdir(pkg):
+        raise ValueError("no such driver package directory: " + pkg)
+    files = {n: os.path.join(pkg, n) for n in sorted(os.listdir(pkg)) if not n.startswith(".") and os.path.isfile(os.path.join(pkg, n))}
+    missing = [n for n in ("WatariSpiHid.inf", "WatariSpiHid.sys", "WatariSpiHid.cat") if n.lower() not in {f.lower() for f in files}]
+    if missing:
+        raise ValueError("the driver package %s lacks %s" % (pkg, ", ".join(missing)))
+    return files
+
+
+def build(source, out, size_mib, data_root, driver_pkg):
     for p in (source, out):
         if os.path.realpath(p).startswith("/dev/") or p.startswith("/dev/"):
             raise ValueError("refusing a /dev path: " + p)
@@ -210,6 +225,7 @@ def build(source, out, size_mib, data_root):
             raise ValueError("exists, not overwriting: " + p)
     if size_mib * MIB > STICK_BYTES:
         raise ValueError("the image would not fit the %d-byte stick" % STICK_BYTES)
+    drivers = driver_files(driver_pkg)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     data = check_bytes()
     sha = hashlib.sha256(data).hexdigest()
@@ -223,17 +239,20 @@ def build(source, out, size_mib, data_root):
             mount(src, src_mnt, True)
             mount(dst, dst_mnt, False)
             files = walk(src_mnt)
-            for need in ("sources/boot.wim", "efi/boot/bootaa64.efi", "autounattend.xml", "watari-drivers/load.cmd",
-                         "watari-drivers/WatariSpiHid/WatariSpiHid.inf"):
+            for need in ("sources/boot.wim", "efi/boot/bootaa64.efi", "autounattend.xml", "watari-drivers/load.cmd"):
                 if need.lower() not in {f.lower() for f in files}:
                     raise ValueError("the source image lacks " + need)
             big = [f for f, n in files.items() if n > FAT_FILE_MAX]
             if big:
                 raise ValueError("files over the FAT32 limit: " + ", ".join(big))
+            files = {f: n for f, n in files.items() if not f.lower().startswith(DRIVER_DIR.lower() + "/")}
             for rel in sorted(files):
                 os.makedirs(os.path.dirname(os.path.join(dst_mnt, rel)), exist_ok=True)
                 shutil.copyfile(os.path.join(src_mnt, rel), os.path.join(dst_mnt, rel))
             os.makedirs(os.path.join(dst_mnt, CHECK_DIR))
+            os.makedirs(os.path.join(dst_mnt, DRIVER_DIR), exist_ok=True)
+            for n, src_path in drivers.items():
+                shutil.copyfile(src_path, os.path.join(dst_mnt, DRIVER_DIR, n))
             for rel, content in ((CHECK_DIR + "/check.bin", data), ("watari-drivers/load.cmd", load_cmd()),
                                  ("watari-drivers/checks.cmd", checks_cmd(sha))):
                 with open(os.path.join(dst_mnt, rel), "wb") as f:
@@ -251,8 +270,13 @@ def build(source, out, size_mib, data_root):
             mount(dst, dst_mnt, True)
             listing = walk(dst_mnt)
             for rel in walk(src_mnt):
+                if rel.lower().startswith(DRIVER_DIR.lower() + "/"):
+                    continue
                 if rel != "watari-drivers/load.cmd" and file_sha(os.path.join(src_mnt, rel)) != file_sha(os.path.join(dst_mnt, rel)):
                     raise ValueError("copy differs from the source: " + rel)
+            for n, src_path in drivers.items():
+                if file_sha(src_path) != file_sha(os.path.join(dst_mnt, DRIVER_DIR, n)):
+                    raise ValueError("driver file differs: " + n)
             if file_sha(os.path.join(dst_mnt, CHECK_DIR, "check.bin")) != sha:
                 raise ValueError("check.bin differs")
     finally:
@@ -266,6 +290,8 @@ def build(source, out, size_mib, data_root):
     with open(out + ".manifest.txt", "x") as f:
         f.write("source=%s\nsource_sha256=%s\nsize=%d\nsha256=%s\ndisk_guid=%s\ncheck_file=%s/check.bin\ncheck_bytes=%d\ncheck_sha256=%s\n"
                 % (source, file_sha(source), size_mib * MIB, image_sha, guid, CHECK_DIR, len(data), sha))
+        for n, src_path in drivers.items():
+            f.write("driver_sha256=%s %s\n" % (file_sha(src_path), n))
         for rel in sorted(listing):
             f.write("%12d  %s\n" % (listing[rel], rel))
     return image_sha, sha
@@ -274,13 +300,14 @@ def build(source, out, size_mib, data_root):
 def main(argv):
     p = argparse.ArgumentParser(description="Make the Windows Setup stick image file of the combined USB + keyboard run.")
     p.add_argument("--source", required=True, help="setup image of make-setup-media.sh (only read)")
+    p.add_argument("--driver-pkg", required=True, help="driver package directory")
     p.add_argument("--out", required=True, help="new image file under WATARI_DATA")
     p.add_argument("--size-mib", type=int, default=1024)
     a = p.parse_args(argv)
     data_root = os.environ.get("WATARI_DATA")
     if not data_root:
         raise ValueError("WATARI_DATA is not set: source tools/env.sh")
-    image_sha, sha = build(a.source, a.out, a.size_mib, data_root)
+    image_sha, sha = build(a.source, a.out, a.size_mib, data_root, a.driver_pkg)
     print("wrote %s (%d MiB)\nsha256 %s\ncheck.bin sha256 %s" % (a.out, a.size_mib, image_sha, sha))
     return 0
 

@@ -387,8 +387,12 @@ SPI_LAYER_GATE = {"G4": "G2", "G5K": "G2"}
 # The one run with two hardware parts (docs/adr/draft-usb-keyboard-combined-run.md): `--usb dma --spi poll --gate G5K`, only with the
 # --usbboot-spikbd-win firmware. A LOADER gate: the layer gets gate G5 for USB and G2 for the keyboard, both of which it already knows.
 USBKBD_GATE = "G5K"
-USBKBD_FIELDS = (("usbkbd", "1"), ("usbboot", "1"), ("usbwrite", "0"), ("spikbd", "0"), ("spikbd_g2", "0"), ("spikbd_win", "1"),
-                 ("spikbd_inputs", "measured"))
+USBKBD_FIELDS = (("usbkbd", "1"), ("usbboot", "1"), ("usbwrite", "0"), ("spikbd", "0"), ("spikbd_g2", "0"), ("spikbd_win", "1"))
+
+
+def spikbd_inputs_ok(lines):
+    """The clock-input rule of every run in which Windows drives the keyboard (G4 and G5K): one place to change."""
+    return [l for l in lines if l.startswith("spikbd_inputs=")] == ["spikbd_inputs=measured"]
 
 
 def refuse_usbkbd(gate, name, data):
@@ -403,6 +407,8 @@ def refuse_usbkbd(gate, name, data):
         if [l for l in lines if l.startswith(key + "=")] != ["%s=%s" % (key, want)]:
             raise LoadError("--gate G5K is refused: the firmware manifest %s does not say %s=%s exactly once (not the "
                             "--usbboot-spikbd-win build with measured clocks)" % (name or "(absent)", key, want), 2)
+    if not spikbd_inputs_ok(lines):
+        raise LoadError("--gate G5K is refused: the firmware manifest %s does not say spikbd_inputs=measured (the clocks are placeholders)" % name, 2)
 
 
 
@@ -423,7 +429,7 @@ def refuse_spi_firmware(gate, name, data):
         if [l for l in lines if l.startswith("spikbd_win=")] != ["spikbd_win=1"] or "spikbd=1" in lines or "spikbd_g2=1" in lines:
             raise LoadError("--gate G4 is refused: %s is not the --spikbd-win firmware (it must say spikbd_win=1 once and neither "
                             "spikbd=1 nor spikbd_g2=1)" % name, 2)
-        if [l for l in lines if l.startswith("spikbd_inputs=")] != ["spikbd_inputs=measured"]:
+        if not spikbd_inputs_ok(lines):
             raise LoadError("--gate G4 is refused: %s does not say spikbd_inputs=measured (the clocks are placeholders)" % name, 2)
     elif "spikbd_win=1" in lines:
         raise LoadError("%s says spikbd_win=1: this firmware is for gate G4 only (--spi poll --gate G4)" % name, 2)
