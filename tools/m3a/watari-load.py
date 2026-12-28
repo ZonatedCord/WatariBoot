@@ -455,6 +455,11 @@ class DryTarget:
         self.adt = None                     # a dry run has no ADT: the power check uses the static PMGR table only
         self.ps_values = {}                 # addr -> value for ps_read; anything else reads as ACTIVE (0xff)
 
+    proxy_ctl = None                        # the USB controller the m1n1 proxy is on: None = cannot tell
+
+    def proxy_usb_ctl(self):
+        return self.proxy_ctl
+
     def ps_read(self, addr):
         self._log("ps_read", addr)
         return self.ps_values.get(addr, 0xff)
@@ -596,6 +601,16 @@ class M1n1Target:
     @property
     def adt(self):
         return getattr(self.u, "adt", None)
+
+    def proxy_usb_ctl(self):
+        """The USB controller (usb-drd index) that carries this proxy session, or None when it cannot tell. iodev_whoami() returns
+        the iodev of the running proxy, IODEV_USB0 (4) + the usb-drd index [verified: m1n1 f41fa7b proxyclient/m1n1/proxy.py
+        IODEV, src/proxy.c P_IODEV_WHOAMI, src/usb.c iodev_register_device; never run on the M1]."""
+        try:
+            iodev = int(self.p.iodev_whoami())
+        except Exception:                                      # an older client or target: the operator's --usb-ctl stands
+            return None
+        return iodev - 4 if iodev in (4, 5) else None
 
     def ps_read(self, addr):
         """One 32-bit READ of a PMGR power-state register (watari-usb power check), under m1n1's exception guard as ehw2.py does it;
@@ -1455,6 +1470,15 @@ def run(args, target, expect_digest=None):
         elif spi_gate == "G4":
             raise LoadError("--gate G4 needs --edk2 (the firmware's manifest is read from the bundle)", 2)
     if args.usb in ("probe", "host", "dma"):
+        if args.usb in ("host", "dma"):                # the DWC3 is reset and handed to the guest
+            if not args.usb_ctl_given:
+                raise LoadError("--usb %s needs --usb-ctl 0 or 1 given explicitly: the controller that does NOT carry the m1n1 "
+                                "proxy" % args.usb, 2)
+            proxy = target.proxy_usb_ctl()
+            if proxy == args.usb_ctl:
+                raise LoadError("--usb-ctl %d carries the m1n1 proxy of this session: handing it to the guest would cut the "
+                                "link. Use the other controller" % proxy, 2)
+            say("USB proxy port: %s" % ("controller %d" % proxy if proxy is not None else "cannot tell: check the G1 table and the cable"))
         say("== USB power check (read-only): controller %d, the blocks the layer would map ==" % args.usb_ctl)
         if target.dry_run:
             say("(dry run: no PMGR is read; every gate is reported ACTIVE, the mask is only an example)")
@@ -1805,7 +1829,7 @@ def parse_args(argv):
     ap.add_argument("--usb-dma-type", choices=("coherent", "noncoherent"), default=None,
                     help="with --usb dma: the DMA type the EDK2 test driver uses (default: the layer's, coherent)")
     ap.add_argument("--usb-ctl", type=int, choices=(0, 1), default=None,
-                    help="USB controller for --usb probe|host|dma (default 0; the G3 ladder firmware needs an explicit 1)")
+                    help="USB controller for --usb probe|host|dma (required for host and dma; probe defaults to 0; the G3 ladder needs 1)")
     ap.add_argument("--usb-rung", choices=("A", "B", "C", "all"), default=None,
                     help="G3 ladder firmware only: which init sequence runs (default all; C needs --usb-phy-host)")
     ap.add_argument("--usb-phy-host", action="store_true",
