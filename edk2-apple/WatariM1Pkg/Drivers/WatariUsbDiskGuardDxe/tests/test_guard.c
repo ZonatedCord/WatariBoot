@@ -485,6 +485,91 @@ static void t_init_args (const char *Dir)
   free (D.Data);
 }
 
+/* The --usb-hubs setting: hubs are passed over, and nothing else gets easier. Keys 100+ are hubs. */
+static void t_hubs (const char *Dir)
+{
+  RIG      R;
+  WDC_U64  K;
+
+#define HUBBED()                                                                          \
+  RigOpen (&R, Dir, "good.img");                                                          \
+  WgcGuardAllowHubs (&R.G);                                                               \
+  for (K = 101; K <= 104; K++) { WgcGuardInterface (&R.G, K, 0, WgcIfHub); }
+
+  /* off by default: the same census refuses */
+  RigOpen (&R, Dir, "good.img");
+  CHECK (R.G.AllowHubs == 0);
+  WgcGuardInterface (&R.G, 101, 0, WgcIfHub);
+  Report (&R, 1);
+  CHECK (WgcGuardDecide (&R.G, 1) == WgcRefused);
+  Free (&R);
+
+  /* four hub devices and the tagged disk */
+  HUBBED ();
+  CHECK (!WgcGuardHasCandidate (&R.G));
+  Report (&R, 1);
+  CHECK (WgcGuardHasCandidate (&R.G));
+  CHECK (WgcGuardDecide (&R.G, 1) == WgcApproved);
+  CHECK (TryWrite (&R, 100) == WgcWriteOk);
+  WgcGuardInterface (&R.G, 101, 0, WgcIfHub);             /* seen again: nothing new */
+  CHECK (R.G.State == WgcApproved);
+  WgcGuardInterface (&R.G, 2, 0, WgcIfMass);              /* a late stick */
+  CHECK (R.G.State == WgcRefused && R.G.Reason == WgcrLateDevice && TryWrite (&R, 101) == WgcWriteProtected);
+  Free (&R);
+
+  /* a late hub revokes too */
+  HUBBED ();
+  Report (&R, 1);
+  CHECK (WgcGuardDecide (&R.G, 1) == WgcApproved);
+  WgcGuardInterface (&R.G, 120, 0, WgcIfHub);
+  CHECK (R.G.State == WgcRefused && R.G.Reason == WgcrLateDevice);
+  Free (&R);
+
+  /* only hubs: no disk */
+  HUBBED ();
+  CHECK (WgcGuardDecide (&R.G, 1) == WgcRefused && R.G.Reason == WgcrNoDevice);
+  Free (&R);
+
+  /* a second stick, and a keyboard or mouse receiver, on the hub */
+  HUBBED ();
+  Report (&R, 1);
+  WgcGuardInterface (&R.G, 2, 0, WgcIfMass);
+  CHECK (WgcGuardDecide (&R.G, 1) == WgcRefused && R.G.Reason == WgcrTooManyDevices);
+  Free (&R);
+  HUBBED ();
+  Report (&R, 1);
+  WgcGuardInterface (&R.G, 2, 0, WgcIfOther);
+  CHECK (WgcGuardDecide (&R.G, 1) == WgcRefused && R.G.Reason == WgcrTooManyDevices);
+  Free (&R);
+
+  /* the other class alone, and a device that is a hub and something else */
+  HUBBED ();
+  WgcGuardInterface (&R.G, 2, 0, WgcIfOther);
+  CHECK (WgcGuardDecide (&R.G, 1) == WgcRefused && R.G.Reason == WgcrNotMassStorage);
+  Free (&R);
+  HUBBED ();
+  Report (&R, 1);
+  WgcGuardInterface (&R.G, 1, 1, WgcIfHub);
+  CHECK (WgcGuardDecide (&R.G, 1) == WgcRefused && R.G.Reason == WgcrHub);
+  Free (&R);
+
+  /* a hub that goes away after the approval revokes */
+  HUBBED ();
+  Report (&R, 1);
+  CHECK (WgcGuardDecide (&R.G, 1) == WgcApproved);
+  { WDC_U64 Keys[] = { 1, 101, 102, 103 }; WgcGuardPrune (&R.G, Keys, 4); }
+  CHECK (R.G.State == WgcRefused && R.G.Reason == WgcrDeviceRemoved);
+  Free (&R);
+
+  /* the table is still bounded */
+  RigOpen (&R, Dir, "good.img");
+  WgcGuardAllowHubs (&R.G);
+  for (K = 1; K <= WGC_MAX_HUBBED + 1; K++) { WgcGuardInterface (&R.G, K, 0, WgcIfHub); }
+  CHECK (R.G.State == WgcRefused && R.G.Reason == WgcrTooManyDevices);
+  Free (&R);
+#undef HUBBED
+}
+
 int main (int Argc, char **Argv)
 {
   const char  *Dir = Argc > 1 ? Argv[1] : "build/fx";
@@ -496,6 +581,7 @@ int main (int Argc, char **Argv)
   t_identity (Dir);
   t_block_size_and_path (Dir);
   t_init_args (Dir);
+  t_hubs (Dir);
   printf ("%d checks, %d failed\n", gChecks, gFail);
   return gFail ? 1 : 0;
 }

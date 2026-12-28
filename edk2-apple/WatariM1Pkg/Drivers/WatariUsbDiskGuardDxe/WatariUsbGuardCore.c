@@ -60,11 +60,34 @@ static void CopyIdent (WGC_IDENT *To, const WGC_IDENT *From)
   }
 }
 
+static int HubOnly (const WGC_DEV *D)
+{
+  return D->HubMask != 0 && D->MassMask == 0 && D->OtherMask == 0 && D->UnitCount == 0;
+}
+
 void WgcGuardInit (WGC_GUARD *G)
 {
   Clear (G, (WDC_U32)sizeof (*G));
   G->State  = WgcCollecting;
   G->Reason = WgcrNone;
+}
+
+void WgcGuardAllowHubs (WGC_GUARD *G)
+{
+  G->AllowHubs = 1;
+}
+
+int WgcGuardHasCandidate (const WGC_GUARD *G)
+{
+  WDC_U32  I;
+
+  for (I = 0; I < WGC_MAX_HUBBED; I++) {
+    if (G->Dev[I].Used && !HubOnly (&G->Dev[I])) {
+      return 1;
+    }
+  }
+
+  return 0;
 }
 
 static void Refuse (WGC_GUARD *G, WGC_REASON R)
@@ -86,7 +109,7 @@ static WGC_DEV *Find (WGC_GUARD *G, WDC_U64 Key)
 {
   WDC_U32  I;
 
-  for (I = 0; I < WGC_MAX_DEVICES; I++) {
+  for (I = 0; I < WGC_MAX_HUBBED; I++) {
     if (G->Dev[I].Used && G->Dev[I].Key == Key) {
       return &G->Dev[I];
     }
@@ -99,7 +122,7 @@ static WGC_DEV *Add (WGC_GUARD *G, WDC_U64 Key)
 {
   WDC_U32  I;
 
-  for (I = 0; I < WGC_MAX_DEVICES; I++) {
+  for (I = 0; I < (G->AllowHubs ? WGC_MAX_HUBBED : WGC_MAX_DEVICES); I++) {
     if (!G->Dev[I].Used) {
       Clear (&G->Dev[I], (WDC_U32)sizeof (G->Dev[I]));
       G->Dev[I].Used = 1;
@@ -262,7 +285,7 @@ void WgcGuardPrune (WGC_GUARD *G, const WDC_U64 *Keys, WDC_U32 N)
   WDC_U32  I, K;
   int      Present;
 
-  for (I = 0; I < WGC_MAX_DEVICES; I++) {
+  for (I = 0; I < WGC_MAX_HUBBED; I++) {
     if (!G->Dev[I].Used) {
       continue;
     }
@@ -309,8 +332,8 @@ WGC_STATE WgcGuardDecide (WGC_GUARD *G, int Settled)
     return WgcCollecting;
   }
 
-  for (I = 0; I < WGC_MAX_DEVICES; I++) {
-    if (G->Dev[I].Used) {
+  for (I = 0; I < WGC_MAX_HUBBED; I++) {
+    if (G->Dev[I].Used && !(G->AllowHubs && HubOnly (&G->Dev[I]))) {
       N++;
       D = &G->Dev[I];
     }

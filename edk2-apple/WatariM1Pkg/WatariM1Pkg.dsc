@@ -78,6 +78,7 @@
 !endif
   DEFINE WATARI_M1_USBWRITE      = FALSE
   DEFINE WATARI_M1_USBWRITE_MIB  = 1024
+  DEFINE WATARI_M1_USB_HUBS      = FALSE
   DEFINE WATARI_M1_USB_CID       = UNSET
   DEFINE WATARI_M1_USB_CCA       = UNSET
   DEFINE WATARI_M1_SPIKBD        = FALSE
@@ -685,7 +686,12 @@
     <BuildOptions>
       GCC:*_*_*_CC_FLAGS = -DWATARI_USB_ORDER_UBOOT=$(WATARI_M1_USB_ORDER_UBOOT)
   }
-  WatariM1Pkg/Drivers/WatariUsbDiskGuardDxe/WatariUsbDiskGuardDxe.inf
+  WatariM1Pkg/Drivers/WatariUsbDiskGuardDxe/WatariUsbDiskGuardDxe.inf {
+    <BuildOptions>
+!if $(WATARI_M1_USB_HUBS) == TRUE
+      GCC:*_*_*_CC_FLAGS = -DWATARI_USB_ALLOW_HUBS=1
+!endif
+  }
 !if $(WATARI_M1_USBWRITE) == TRUE
   # U-38 (gate G5a): the write test. Only with --usbwrite.
   WatariM1Pkg/Drivers/WatariUsbWriteTest/WatariUsbWriteTest.inf {

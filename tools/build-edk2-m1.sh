@@ -68,6 +68,9 @@
 #              (--bgr8, --model, the target aside). Needs the inputs of both (WATARI_M1_USB_CID, _CCA, WATARI_M1_SPIKBD_REFCLK_HZ, _BUS_HZ). Suffix
 #              "-usbkbd"; manifest usbkbd=1 with usbboot=1 and spikbd_win=1 (usbkbd=0 in EVERY other build); build-m1-payload.sh needs
 #              WATARI_M1_USBKBD_OK=1 and spikbd_inputs=measured (or g2-proven).
+#   --usb-hubs (only with --usbboot or --usbboot-spikbd-win), TEST BUILD ONLY, default OFF: the disk guard passes over devices that are only
+#              hubs, and waits longer for the bus (-D WATARI_M1_USB_HUBS=TRUE). Everything else stays as strict. Suffix "-hubs", manifest
+#              usb_hubs=1 (usb_hubs=0 in every other build); the loader's plan says so.
 #   --bgr8     -D WATARI_FB_REPORT_BGR8=TRUE (E11): the 10-bit panel is reported as 8-bit BGR GOP (untruthful,
 #              DESIGN 8.5 stage 2). Output name gets "-bgr8", separate WORKSPACE.
 #   --model m  override the acpigen model.
@@ -107,6 +110,7 @@ SPIKBD_G2=0
 SPIKBD_WORDS=0
 SPIKBD_WIN=0
 USBKBD=0
+USBHUBS=0
 MODEL=""
 TARGET="DEBUG"
 while [ $# -gt 0 ]; do
@@ -126,9 +130,10 @@ while [ $# -gt 0 ]; do
         --spikbd-words) SPIKBD=1; SPIKBD_WORDS=1 ;;
         --spikbd-win) SPIKBD_WIN=1 ;;
         --usbboot-spikbd-win) USBKBD=1 ;;
+        --usb-hubs) USBHUBS=1 ;;
         --model) MODEL="$2"; shift ;;
         DEBUG|RELEASE|NOOPT) TARGET="$1" ;;
-        *) echo "usage: $0 [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--usbg3|--usbg3-ladder|--usbboot [--usbwrite]|--usbboot-spikbd-win|--spikbd [--spikbd-g2] [--spikbd-words]|--spikbd-win] [--model <name>] [DEBUG|RELEASE]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--usbg3|--usbg3-ladder|--usbboot [--usbwrite]|--usbboot-spikbd-win|--spikbd [--spikbd-g2] [--spikbd-words]|--spikbd-win] [--usb-hubs] [--model <name>] [DEBUG|RELEASE]" >&2; exit 2 ;;
     esac
     shift
 done
@@ -147,6 +152,7 @@ if [ "$USBWRITE" = 1 ] && [ "$USBBOOT" != 1 ]; then echo "ERROR: --usbwrite need
 if [ "$SPIKBD_WIN" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ] || [ "$USBG3" = 1 ] || [ "$USBBOOT" = 1 ] || [ "$SPIKBD" = 1 ]; }; then echo "ERROR: --spikbd-win cannot be combined with another test firmware flag (one test firmware per gate)" >&2; exit 2; fi
 # --usbboot-spikbd-win is the two module sets; every refusal above has already run on the flags as typed.
 if [ "$USBKBD" = 1 ]; then USBBOOT=1; SPIKBD_WIN=1; fi
+if [ "$USBHUBS" = 1 ] && [ "$USBBOOT" != 1 ]; then echo "ERROR: --usb-hubs needs --usbboot or --usbboot-spikbd-win (it is a setting of the disk guard)" >&2; exit 2; fi
 # KBD: either keyboard flavour (same SSDT driver, same clock inputs).
 KBD=0
 if [ "$SPIKBD" = 1 ] || [ "$SPIKBD_WIN" = 1 ]; then KBD=1; fi
@@ -197,11 +203,12 @@ fi
 [ "$LADDER" = 1 ] && SUFFIX="${SUFFIX}-ladder"
 [ "$USBBOOT" = 1 ] && SUFFIX="${SUFFIX}-usbboot"
 [ "$USBWRITE" = 1 ] && SUFFIX="${SUFFIX}-usbwrite"
+[ "$USBHUBS" = 1 ] && SUFFIX="${SUFFIX}-hubs"
 [ "$SPIKBD" = 1 ] && SUFFIX="${SUFFIX}-spikbd"
 [ "$SPIKBD_G2" = 1 ] && SUFFIX="${SUFFIX}-g2"
 [ "$SPIKBD_WORDS" = 1 ] && SUFFIX="${SUFFIX}-words"
 [ "$SPIKBD_WIN" = 1 ] && SUFFIX="${SUFFIX}-spikbd-win"
-[ "$USBKBD" = 1 ] && SUFFIX="${SUFFIX/-usbboot-spikbd-win/-usbkbd}"
+[ "$USBKBD" = 1 ] && SUFFIX="${SUFFIX/-usbboot/-usbkbd}" && SUFFIX="${SUFFIX/-spikbd-win/}"
 case "$MODEL" in j293|j293-e4|j293-e1|qemu-virt|qemu-virt-bench) ;; *) echo "ERROR: --model must be j293, j293-e4, j293-e1, qemu-virt or qemu-virt-bench (got '$MODEL')" >&2; exit 2 ;; esac
 TAGSUF=""
 if [ -n "${WATARI_M1_BUILD_TAG:-}" ]; then
@@ -268,6 +275,7 @@ fi
 [ "$USBG3" = 1 ] && DEFS+=(-D WATARI_M1_USB=TRUE)
 [ "$LADDER" = 1 ] && DEFS+=(-D WATARI_M1_USB_LADDER=TRUE)
 [ "$USBBOOT" = 1 ] && DEFS+=(-D WATARI_M1_USBBOOT=TRUE -D WATARI_M1_USB_ORDER="$USB_ORDER" -D WATARI_M1_USB_CID="$WATARI_M1_USB_CID" -D WATARI_M1_USB_CCA="$WATARI_M1_USB_CCA")
+[ "$USBHUBS" = 1 ] && DEFS+=(-D WATARI_M1_USB_HUBS=TRUE)
 [ "$USBWRITE" = 1 ] && DEFS+=(-D WATARI_M1_USBWRITE=TRUE -D WATARI_M1_USBWRITE_MIB="$USBWRITE_MIB")
 [ "$KBD" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD=TRUE -D WATARI_M1_SPIKBD_REFCLK_HZ="$WATARI_M1_SPIKBD_REFCLK_HZ" -D WATARI_M1_SPIKBD_BUS_HZ="$WATARI_M1_SPIKBD_BUS_HZ")
 [ "$SPIKBD_WIN" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD_WIN=TRUE)
@@ -398,6 +406,7 @@ cp "$FD" "$DEST"
     echo "usbg3_ladder=$LADDER"
     echo "usbboot=$USBBOOT"
     echo "usbwrite=$USBWRITE"
+    echo "usb_hubs=$USBHUBS"
     echo "usbwrite_mib=$([ "$USBWRITE" = 1 ] && echo "$USBWRITE_MIB")"
     echo "usb_order=$([ "$USBBOOT" = 1 ] && echo "$USB_ORDER")"
     echo "usb_cid=$([ "$USBBOOT" = 1 ] && echo "$WATARI_M1_USB_CID")"

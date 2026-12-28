@@ -246,6 +246,16 @@ def usb_order_line(data):
     return "USB init order: " + text[vals[0]]
 
 
+def usb_hubs_line(data):
+    """The plan line for the disk guard's hub setting (manifest field usb_hubs=). Informative: the firmware decides."""
+    vals = [s.strip() for s in data.decode("utf-8", "replace").splitlines() if s.strip().startswith("usb_hubs=")]
+    if vals == ["usb_hubs=1"]:
+        return "USB hubs: ALLOWED by this test firmware (the disk guard passes over hubs; disk, tag and late-arrival rules unchanged)"
+    if vals in ([], ["usb_hubs=0"]):
+        return "USB hubs: refused (a disk behind a hub halts the guard)"
+    return "USB hubs: unknown (bad usb_hubs field in the manifest)"
+
+
 def manifest_claims_usbboot(data):
     """For gate G3, which must never run a --usbboot firmware: True if ANY line is exactly `usbboot=1`, conflicting fields included
     (fail closed). A manifest without the field (an old G3 bundle) is False."""
@@ -1458,6 +1468,7 @@ def run(args, target, expect_digest=None):
                 raise LoadError("--gate %s is refused: %s does not say usbboot=1 (a production or older firmware, or a manifest without "
                                 "the field, is not the guarded --usbboot build)" % (args.gate, g5_manifest), 2)
             say(usb_order_line(load(g5_manifest)))
+            say(usb_hubs_line(load(g5_manifest)))
         if ladder_rung:
             if USB_LADDER_MARKER not in load("wel2-chain.bin"):
                 raise LoadError("the G3 ladder firmware needs a G3 test layer that knows wel2.usb.rung: this bundle's wel2-chain.bin "

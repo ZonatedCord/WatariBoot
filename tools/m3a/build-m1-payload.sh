@@ -168,11 +168,15 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
         fi
         # watari-usb: mval takes the first line, so two different values of the USB fields are refused here. A --usbboot manifest must
         # say usbwrite=0 or usbwrite=1 exactly once: a write-test build with that line removed must not pass as a read-only one.
-        for k in usbg3 usbg3_ladder usbboot usbwrite usb_order spikbd spikbd_g2 spikbd_win spikbd_inputs usbkbd; do
+        for k in usbg3 usbg3_ladder usbboot usbwrite usb_order spikbd spikbd_g2 spikbd_win spikbd_inputs usbkbd usb_hubs; do
             [ "$(sed -n "s/^$k=//p" "$MANIFEST" | sort -u | awk 'END { print NR }')" -le 1 ] || die "firmware manifest has conflicting $k= lines ($MANIFEST)"
         done
         if [ "$(mval usbboot)" = 1 ]; then
             [ "$(grep -c '^usbwrite=' "$MANIFEST")" = 1 ] && grep -qx 'usbwrite=[01]' "$MANIFEST" || die "firmware manifest says usbboot=1 and must have exactly one usbwrite=0 or usbwrite=1 line ($MANIFEST): rebuild with tools/build-edk2-m1.sh --usbboot"
+        fi
+        if [ "$(mval usb_hubs)" = 1 ]; then
+            [ "$(mval usbboot)" = 1 ] || die "firmware manifest says usb_hubs=1 without usbboot=1 ($MANIFEST): inconsistent"
+            echo "  NOTE: hubs ALLOWED (usb_hubs=1): the disk guard of this TEST firmware passes over hubs; only the tagged disk may be behind them"
         fi
         # The clock-input rule of every run in which Windows drives the keyboard (G4 and G5K): one place to change.
         spikbd_inputs_ok() { [ "$(mval spikbd_inputs)" = measured ] || { [ "$(mval spikbd_inputs)" = g2-proven ] && [ "$(mval spikbd_refclk_hz)" = 120000000 ] && [ "$(mval spikbd_bus_hz)" = 8000000 ]; }; }

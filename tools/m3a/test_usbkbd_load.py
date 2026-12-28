@@ -195,6 +195,11 @@ with tempfile.TemporaryDirectory() as tmp:
         rc, out = run(EDK + BOTH, t, tmp)
         check(rc == 2 and sent_nothing(t), "G5K refused: g2-proven with %s=%s" % (key, value))
 
+    for value, text in (("1", "USB hubs: ALLOWED"), ("0", "USB hubs: refused"), (None, "USB hubs: refused"), ("2", "USB hubs: unknown")):
+        make_bundle(tmp, manifest(usb_hubs=value))
+        rc, out = run(EDK + BOTH, Fake(), tmp)
+        check(rc == 0 and text in out, "the plan says %s for usb_hubs=%s" % (text, value))
+
     make_bundle(tmp, manifest(), chain=b"PRODUCTION LAYER")
     t = Fake()
     rc, out = run(EDK + BOTH, t, tmp)

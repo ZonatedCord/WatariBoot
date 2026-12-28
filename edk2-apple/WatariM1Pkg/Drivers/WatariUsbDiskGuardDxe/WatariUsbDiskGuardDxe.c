@@ -6,7 +6,8 @@
   Census: every handle with EFI_USB_IO_PROTOCOL and a USB node in its device path is one interface; a device is the device path up to
   (not including) the interface number and any logical-unit node. A handle without a USB node is the root hub and is skipped
   [hypothesis: UsbBusDxe puts the root-hub UsbIo on the controller handle, whose path has no USB node; check on bench B (U-39)].
-  A hub interface (class 9), or any class but 8, refuses.
+  A hub interface (class 9), or any class but 8, refuses. Built with WATARI_USB_ALLOW_HUBS (tools/build-edk2-m1.sh --usb-hubs, default
+  off) a device that is only a hub is passed over; everything else is as strict.
 
   Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
   SPDX-License-Identifier: BSD-2-Clause-Patent
@@ -25,8 +26,15 @@
 #include <Library/UefiLib.h>
 #include "WatariUsbGuardCore.h"
 
+#ifdef WATARI_USB_ALLOW_HUBS
+/* TEST build: the disk may sit behind two hubs. Each hop (hub, then what hangs on it) restarts the window, and there is no decision
+   while only hubs are there, up to MAX_WAIT_MS. [hypothesis: the values; no M1 run yet] */
+#define SETTLE_MS         8000
+#define MAX_WAIT_MS       60000
+#else
 #define SETTLE_MS         5000   /* [hypothesis: 5 s or more, G5-ARCHITECTURE 4.1; the value comes from the bench] */
 #define MAX_WAIT_MS       30000  /* no stable bus within this: refuse */
+#endif
 #define STEP_MS           100
 #define SCAN_PERIOD_100NS 10000000ULL   /* 1 s */
 #define MAX_HANDLES       32
@@ -285,6 +293,9 @@ Decide (
     Tpl = gBS->RaiseTPL (TPL_CALLBACK);   // Scan and the counter are shared with the timer and ReportUnit
     Scan ();
     Done = (mSettleMs >= SETTLE_MS) || (mGuard.State != WgcCollecting);   // a latched refusal ends the wait
+#ifdef WATARI_USB_ALLOW_HUBS
+    Done = ((mSettleMs >= SETTLE_MS) && WgcGuardHasCandidate (&mGuard)) || (mGuard.State != WgcCollecting);
+#endif
     gBS->RestoreTPL (Tpl);
     if (Done) {
       break;
@@ -340,6 +351,11 @@ WatariUsbDiskGuardEntry (
   EFI_HANDLE  Handle = NULL;
 
   WgcGuardInit (&mGuard);
+#ifdef WATARI_USB_ALLOW_HUBS
+  WgcGuardAllowHubs (&mGuard);
+  Print (L"USB: hubs allowed by this TEST build (the disk guard passes over them)\n");
+  DEBUG ((DEBUG_ERROR, "USB: hubs allowed by this TEST build (the disk guard passes over them)\n"));
+#endif
   mService.Revision   = 1;
   mService.ReportUnit = ReportUnit;
   mService.IsApproved = IsApproved;
