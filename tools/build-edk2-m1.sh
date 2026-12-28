@@ -196,7 +196,7 @@ fi
 [ "$SPIKBD_G2" = 1 ] && SUFFIX="${SUFFIX}-g2"
 [ "$SPIKBD_WORDS" = 1 ] && SUFFIX="${SUFFIX}-words"
 [ "$SPIKBD_WIN" = 1 ] && SUFFIX="${SUFFIX}-spikbd-win"
-[ "$USBKBD" = 1 ] && SUFFIX="-usbkbd"$([ "$BGR8" = 1 ] && echo -bgr8)
+[ "$USBKBD" = 1 ] && SUFFIX="${SUFFIX/-usbboot-spikbd-win/-usbkbd}"
 case "$MODEL" in j293|j293-e4|j293-e1|qemu-virt|qemu-virt-bench) ;; *) echo "ERROR: --model must be j293, j293-e4, j293-e1, qemu-virt or qemu-virt-bench (got '$MODEL')" >&2; exit 2 ;; esac
 TAGSUF=""
 if [ -n "${WATARI_M1_BUILD_TAG:-}" ]; then

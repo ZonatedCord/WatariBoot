@@ -30,7 +30,7 @@ want "USB inputs only: refused" "WATARI_M1_SPIKBD_" WATARI_M1_USB_CID=PNP0D10 WA
 want "keyboard inputs only: refused" "WATARI_M1_USB_CID" WATARI_M1_SPIKBD_REFCLK_HZ=120000000 WATARI_M1_SPIKBD_BUS_HZ=8000000 -- --usbboot-spikbd-win
 line() { grep -qF -- "$1" "$B" && ok "$2" || bad "$2"; }
 line 'echo "usbkbd=$USBKBD"' "the manifest always writes usbkbd="
-line '[ "$USBKBD" = 1 ] && SUFFIX="-usbkbd"' "its own output suffix"
+line '[ "$USBKBD" = 1 ] && SUFFIX="${SUFFIX/-usbboot-spikbd-win/-usbkbd}"' "its own output suffix"
 
 D=MdeModulePkg/Core/Dxe/DxeMain
 L="$D
