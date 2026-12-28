@@ -78,6 +78,8 @@
 # Env WATARI_M1_BUILD_TAG=<tag> (letters, digits, - _): a private build area for parallel work: the EDK2 workspace becomes
 # $WATARI_LINK/build-m1<suffix>-<tag>, the log m1-build<suffix>-<tag>.log, the firmware copy WATARI_M1_EFI<suffix>-<tag>.fd and the
 # stand-in application WatariM1BenchBootTest-<tag>.efi (all under $WATARI_DATA/build-m1/). Without it nothing changes.
+# Env WATARI_M1_OUT_NAME=<name> (same letters): an UNTAGGED build (a bundle accepts it) kept apart from earlier ones: the firmware and its
+# manifest go to $WATARI_DATA/build-m1/<name>/ and the workspace is its own; an existing output there is never overwritten.
 #
 # Nothing is downloaded or installed. The EDK2 tree is the one on the data disk (WATARI_EDK2); the
 # only change to it is the idempotent HVF/GICv3 patch tools/edk2-hvf-gicv3.patch, as in the other
@@ -215,6 +217,12 @@ if [ -n "${WATARI_M1_BUILD_TAG:-}" ]; then
     case "$WATARI_M1_BUILD_TAG" in *[!A-Za-z0-9_-]*) echo "ERROR: WATARI_M1_BUILD_TAG may hold letters, digits, - and _ only" >&2; exit 2 ;; esac
     TAGSUF="-$WATARI_M1_BUILD_TAG"
 fi
+OUTSUF=""; OUTSUB=""
+if [ -n "${WATARI_M1_OUT_NAME:-}" ]; then
+    case "$WATARI_M1_OUT_NAME" in *[!A-Za-z0-9_-]*) echo "ERROR: WATARI_M1_OUT_NAME may hold letters, digits, - and _ only" >&2; exit 2 ;; esac
+    OUTSUF="-$WATARI_M1_OUT_NAME"; OUTSUB="/$WATARI_M1_OUT_NAME"
+    [ ! -e "$WATARI_DATA/build-m1$OUTSUB/WATARI_M1_EFI${SUFFIX}${TAGSUF}.fd" ] || { echo "ERROR: that output already exists under WATARI_M1_OUT_NAME=$WATARI_M1_OUT_NAME" >&2; exit 2; }
+fi
 mkdir -p "$WATARI_LOGS"
 
 # One build at a time from here on: every worktree shares $WATARI_EDK2 (Conf, BaseTools).
@@ -241,7 +249,7 @@ python3 -I "$HERE/check-dsdt-uids.py" "$DSDT_ASL" "$ACPIGEN_BIN" --model j293
 
 # Separate WORKSPACE (OUTPUT_DIRECTORY is Build/WatariM1-AArch64 in both configurations). The FDF
 # !include lines resolve from WORKSPACE only, so it holds links to every EDK2 package (but Build, Conf).
-export WORKSPACE="$WATARI_LINK/build-m1${SUFFIX}${TAGSUF}"
+export WORKSPACE="$WATARI_LINK/build-m1${SUFFIX}${TAGSUF}${OUTSUF}"
 mkdir -p "$WORKSPACE"
 for e in "$WATARI_EDK2"/*; do
     n="$(basename "$e")"
@@ -289,7 +297,7 @@ fi
 OUT="$WORKSPACE/Build/WatariM1-AArch64/${TARGET}_${WATARI_TOOLCHAIN}"
 rm -rf "$OUT/AARCH64/WatariM1Pkg"
 
-LOG="${BUILD_LOG:-$WATARI_LOGS/m1-build${SUFFIX}${TAGSUF}.log}"
+LOG="${BUILD_LOG:-$WATARI_LOGS/m1-build${SUFFIX}${TAGSUF}${OUTSUF}.log}"
 build -a AARCH64 -t "$WATARI_TOOLCHAIN" -b "$TARGET" \
       -p WatariM1Pkg/WatariM1Pkg.dsc -n "$(sysctl -n hw.ncpu)" "${DEFS[@]}" \
       2>&1 | tee "$LOG"
@@ -385,13 +393,13 @@ ISIZE="$(xxd -s 0x10 -l 8 -e -g 8 "$FD" | awk '{print $2}')"
 [ $((16#$ISIZE)) -eq "$FDSIZE" ] || { echo "ERROR: header image_size $((16#$ISIZE)) != FD size $FDSIZE" >&2; exit 1; }
 echo "OK: image header: magic ARM\\x64 at +0x38, image_size = FD size = $FDSIZE"
 
-mkdir -p "$WATARI_DATA/build-m1"
+mkdir -p "$WATARI_DATA/build-m1$OUTSUB"
 if [ "$RAMDISK" = 1 ]; then
     TESTAPP="$(find "$OUT/AARCH64/WatariM1Pkg/Application/WatariM1BenchBootTest" -name WatariM1BenchBootTest.efi | head -1)"
     [ -n "$TESTAPP" ] || { echo "ERROR: WatariM1BenchBootTest.efi was not built" >&2; exit 1; }
-    cp "$TESTAPP" "$WATARI_DATA/build-m1/WatariM1BenchBootTest${TAGSUF}.efi"
+    cp "$TESTAPP" "$WATARI_DATA/build-m1$OUTSUB/WatariM1BenchBootTest${TAGSUF}.efi"
 fi
-DEST="$WATARI_DATA/build-m1/WATARI_M1_EFI${SUFFIX}${TAGSUF}.fd"
+DEST="$WATARI_DATA/build-m1$OUTSUB/WATARI_M1_EFI${SUFFIX}${TAGSUF}.fd"
 cp "$FD" "$DEST"
 # Build manifest (T16e): the file name and the log carry no model line, so a sidecar records what this firmware is. The bundle script
 # (tools/m3a/build-m1-payload.sh) refuses a firmware without it, and a bench/tagged/non-j293 one, unless told otherwise.
