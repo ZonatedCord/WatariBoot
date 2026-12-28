@@ -191,6 +191,10 @@ FIRM="$T/ukg.fd" WATARI_M1_USBKBD_OK=1 run
 [ "$RC" = 0 ] && ok "combined firmware with g2-proven and the G2 clocks: bundled" || { bad "combined g2-proven bundle"; echo "$OUTTXT" | tail -3; }
 kf ukg4 69 'usbboot=1\nusbwrite=0\nspikbd=0\nspikbd_g2=0\nspikbd_win=1\nspikbd_inputs=g2-proven\nspikbd_refclk_hz=120000000\nspikbd_bus_hz=4000000\nusbkbd=1\n'
 FIRM="$T/ukg4.fd" WATARI_M1_USBKBD_OK=1 refuse "combined firmware with g2-proven and other clocks" "spikbd_inputs='g2-proven'"
+for f in spikbd_refclk_hz spikbd_bus_hz; do
+    kf "ukd$f" $([ $f = spikbd_refclk_hz ] && echo 70 || echo 71) "${KF}spikbd_refclk_hz=120000000\nspikbd_bus_hz=8000000\n$f=1\n"
+    FIRM="$T/ukd$f.fd" WATARI_M1_USBKBD_OK=1 refuse "conflicting $f lines" "conflicting $f"
+done
 kf uk2 62 'usbboot=1\nusbwrite=0\nspikbd_win=1\nspikbd_inputs=measured\n'
 FIRM="$T/uk2.fd" WATARI_M1_USBBOOT_OK=1 WATARI_M1_SPIKBD_WIN_OK=1 refuse "usbboot and spikbd_win without usbkbd" "without usbkbd=1"
 kf uk3 63 'usbboot=0\nspikbd_win=1\nspikbd_inputs=measured\nusbkbd=1\n'

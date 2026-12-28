@@ -58,3 +58,12 @@ The clocks we have (120 MHz from the macOS device registry, 8 MHz from the ADT n
 `re/m3a-spikbd-measurements.md`) are **not** the measurement `spikbd_inputs=measured` stands for. G4 also takes `spikbd_inputs=g2-proven`
 for exactly these two numbers, and G5K takes it through the same rule. Build the M1 firmware with
 `WATARI_M1_SPIKBD_INPUTS_G2_PROVEN=1`, never with `WATARI_M1_SPIKBD_INPUTS_MEASURED=1`.
+
+## Hubs (`--usb-hubs`, default off)
+The adapter used on the M1 has two hubs behind it. A test build may pass over devices that are only hubs; exactly one mass-storage device
+with one unit and a valid tag is still required, any other class refuses, and every arrival or removal after the decision revokes. It
+waits longer for the bus (settle 8 s, at most 60 s) and takes no decision while only hubs are there [hypothesis: the values].
+Manifest `usb_hubs=1`; the loader's plan says so. Bench: `tools/m1bench/run-usb-g5.sh all-hubs` and `g5-hub-off`.
+
+**Open:** a hub timer can destroy a handle while `WatariM1BootManagerLib` connects the boot source (between the handle list and its use).
+Handles without a device path are skipped, but the window is not closed. Theoretical so far; more relevant now that hubs are allowed.

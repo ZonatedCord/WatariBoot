@@ -286,6 +286,11 @@ Decide (
 
   /* Wait until the census has not changed for SETTLE_MS (the timer scan resets mSettleMs), or MAX_WAIT_MS passed: then the bus never
      settled and Decide(not settled) cannot approve; the second call below latches the refusal. */
+#ifdef WATARI_USB_ALLOW_HUBS
+  // Here and not at driver entry: the console does not exist yet there (Print asserts).
+  Print (L"USB: hubs allowed by this TEST build (the disk guard passes over them)\n");
+  DEBUG ((DEBUG_ERROR, "USB: hubs allowed by this TEST build (the disk guard passes over them)\n"));
+#endif
   Tpl = gBS->RaiseTPL (TPL_CALLBACK);
   mSettleMs = 0;
   gBS->RestoreTPL (Tpl);
@@ -353,8 +358,6 @@ WatariUsbDiskGuardEntry (
   WgcGuardInit (&mGuard);
 #ifdef WATARI_USB_ALLOW_HUBS
   WgcGuardAllowHubs (&mGuard);
-  Print (L"USB: hubs allowed by this TEST build (the disk guard passes over them)\n");
-  DEBUG ((DEBUG_ERROR, "USB: hubs allowed by this TEST build (the disk guard passes over them)\n"));
 #endif
   mService.Revision   = 1;
   mService.ReportUnit = ReportUnit;

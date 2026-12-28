@@ -77,6 +77,18 @@ with tempfile.TemporaryDirectory() as tmp:
         open(os.path.join(tmp, n), "w").close()
     check(sorted(ms.driver_files(tmp)) == ["WatariSpiHid.cat", "WatariSpiHid.inf", "WatariSpiHid.sys"], "the package files are listed")
 
+def unattend(body):
+    return ('<?xml version="1.0"?><unattend xmlns="urn:schemas-microsoft-com:unattend"><settings pass="windowsPE">'
+            '<component name="c">%s</component></settings></unattend>' % body).encode()
+
+
+ms.check_answer_file(unattend("<RunSynchronous/>"))
+check(True, "an answer file that only runs a command is accepted")
+for body in ("<DiskConfiguration/>", "<ImageInstall><OSImage/></ImageInstall>", "<a><WillWipeDisk>true</WillWipeDisk></a>",
+             "<diskconfiguration/>", '<x:DISKCONFIGURATION xmlns:x="urn:other"/>', "<willwipedisk>false</willwipedisk>"):
+    refused("answer file refused: " + body, lambda b=body: ms.check_answer_file(unattend(b)))
+refused("an answer file that is not XML is refused", lambda: ms.check_answer_file(b"<unattend"))
+
 sha = "ab" * 32
 text = ms.checks_cmd(sha).decode("ascii")
 words = [l.split() for l in text.split("\r\n")]
@@ -85,6 +97,8 @@ check(not [w for w in ("clean", "format", "create", "select", "assign", "delete"
            if any(w in l for l in words)], "no diskpart verb that could change a disk")
 check(all('%TEMP%' in l for l in text.split("\r\n") if l.startswith(">") or " >\"" in l), "files are written only under %TEMP%")
 check("\r\n" in text and b"checks.cmd" in ms.load_cmd() and b"drvload" in ms.load_cmd(), "load.cmd loads the driver, then opens the window")
+check(b"set WATARI_DRVLOAD=%errorlevel%" in ms.load_cmd() and "drvload exit %WATARI_DRVLOAD%" in text and
+      text.index("drvload exit %WATARI_DRVLOAD%") > text.index("WATARI KEYBOARD DEVICE"), "the check window repeats the drvload exit code")
 check(len(ms.check_bytes(1)) == ms.MIB and ms.check_bytes(1) == ms.check_bytes(1), "check.bin is deterministic")
 
 with tempfile.TemporaryDirectory() as tmp:

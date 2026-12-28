@@ -31,6 +31,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -117,6 +118,22 @@ def build_checker(workdir):
     return exe
 
 
+# Setup must never partition or install by itself from this stick.
+FORBIDDEN_UNATTEND = ("diskconfiguration", "imageinstall", "willwipedisk")
+
+
+def check_answer_file(data):
+    """Refuse an answer file that can partition, wipe or install: any element of these names, any namespace or letter case."""
+    try:
+        root = xml.etree.ElementTree.fromstring(data)
+    except xml.etree.ElementTree.ParseError as e:
+        raise ValueError("the answer file is not readable XML: %s" % e)
+    for el in root.iter():
+        name = el.tag.rsplit("}", 1)[-1] if isinstance(el.tag, str) else ""
+        if name.lower() in FORBIDDEN_UNATTEND:
+            raise ValueError("the answer file contains %s: Setup could partition or install by itself" % name)
+
+
 def load_cmd():
     """Run by the answer file of the source image (windowsPE pass): driver, then the check window."""
     return crlf([
@@ -125,7 +142,8 @@ def load_cmd():
         "title Watari keyboard driver",
         "echo WATARI: loading WatariSpiHid",
         'drvload "%~dp0WatariSpiHid\\WatariSpiHid.inf"',
-        "echo WATARI: drvload exit %errorlevel%",
+        "set WATARI_DRVLOAD=%errorlevel%",
+        "echo WATARI: drvload exit %WATARI_DRVLOAD%",
         "ping -n 5 127.0.0.1 >nul",
         'start "Watari: checks, then type here" cmd /k "%~dp0checks.cmd"',
     ])
@@ -145,6 +163,7 @@ def checks_cmd(sha):
         "echo expected " + sha,
         '"%~d0\\' + CHECK_DIR + '\\sha256chk.exe" "%~d0\\' + CHECK_DIR + '\\check.bin" ' + sha + " && set WRESULT=PASS",
         "echo ==== WATARI KEYBOARD DEVICE ====",
+        "echo WATARI: drvload exit %WATARI_DRVLOAD%",
         "pnputil /enum-devices /deviceid ACPI\\WBHI0001",
         "echo WATARI USB READ: %WRESULT% (check.bin on %~d0 against its SHA-256)",
         "echo WATARI type here",
@@ -266,6 +285,10 @@ def build(source, out, size_mib, data_root, driver_pkg):
             for need in ("sources/boot.wim", "efi/boot/bootaa64.efi", "autounattend.xml", "watari-drivers/load.cmd"):
                 if need.lower() not in {f.lower() for f in files}:
                     raise ValueError("the source image lacks " + need)
+            for rel in files:
+                if rel.lower() in ("autounattend.xml", "unattend.xml"):
+                    with open(os.path.join(src_mnt, rel), "rb") as f:
+                        check_answer_file(f.read())
             big = [f for f, n in files.items() if n > FAT_FILE_MAX]
             if big:
                 raise ValueError("files over the FAT32 limit: " + ", ".join(big))
