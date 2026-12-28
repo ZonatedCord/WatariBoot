@@ -1,11 +1,10 @@
 <!-- SPDX-License-Identifier: MIT -->
 # WatariSpiHid.sys (task K-13)
 
-**Builds; not yet run.** First build on 2026-12-21 in the N-6 EWDK build VM (EWDK 28000.3231, VS 18.8.3, WDK 10.0.28000.0): `msbuild exit code 0`,
-test-signed package `WatariSpiHid.sys` (52,320 bytes) + INF + catalog; Code Analysis (`/p:RunCodeAnalysis=true`) reports no C6/C26/C28 warning
-after one fix (`Acpi.c` C6101) [verified: screens `$WATARI_LOGS/screens/n7-build-ok.png`, `n7-ca5.png`]. The build log still has 24 C4083/C4005
-warnings from the user-mode `vcruntime.h`/`stdint.h` that the libraries pull in (header-only, not our code; C4005 is disabled in the project).
-Not done: installing it and Driver Verifier on the bench with the fake device (S10-S12, N-8); until then its runtime behaviour is [hypothesis].
+**Builds and loads; never run on the M1.** Built and test-signed in Windows PE on 2026-12-28 (`build-pe.cmd`, EWDK 28000, KMDF 1.33,
+`WatariSpiHid.sys` 59,296 bytes). Rehearsed in QEMU virt: `drvload` succeeds with testsigning on, and a stand-in device without
+resources ends in Code 10 (0xC0000182) [verified: run of 2026-12-28; `tools/spi-kbd/README.md`]. Code Analysis last ran on the
+2026-12-21 source; Driver Verifier never. Its behaviour against the keyboard is [hypothesis].
 
 ## What it is
 A KMDF **HID source driver on VHF** for the internal keyboard of the M1 MacBook, bound to our own ACPI `_HID` (`WBHI0001`, a development
@@ -26,7 +25,7 @@ logic is in `drivers/spi-hid` (not edited here), the rest of the logic that is n
    anything is mapped; incomplete properties or an unknown register-map name fail with `STATUS_DEVICE_CONFIGURATION_ERROR`; then map the three
    memory windows (spi3, pinctrl_ap, pinctrl_nub), build the pin maps and `wsh_io` structs. No register is touched.
 2. `D0Entry`: `wsh_ctrl_init` (chip select released, PIO mode, FIFOs reset), enable-pin pulse from the profile's power table, discovery
-   (`wsh_disc_step` driven by `wshdrv_discover`), pick the keyboard interface, `wsh_hid_desc_check` on its descriptor, `VhfCreate` + `VhfStart`,
+   (`wsh_disc_step` driven by `wshdrv_discover`), pick the keyboard interface, `wsh_hid_desc_check` on its descriptor, keep only its first top-level collection, `VhfCreate` + `VhfStart`,
    start the poll timer. Every failure names its step (`SPIKBD: discovery: timeout at <row>`), maps the library error to an NTSTATUS and fails D0 entry:
    no retry loop (Device Manager shows a problem code).
 3. Poll (mode `poll`): WDF periodic timer, 8 ms, at DISPATCH only enqueues a passive work item. The work item takes the bus wait lock,
@@ -37,20 +36,46 @@ logic is in `drivers/spi-hid` (not edited here), the rest of the logic that is n
 ## Safety
 - The driver never touches PMGR, DART or DMA; it has no code for them. Registers are written only through `wsh_io` by the libraries: the SPI
   controller and the two pin registers, only in `poll`, only inside the mapped windows (`IoRd32`/`IoWr32` refuse other offsets).
-- **The v1 register and pin tables are `usable = false`** (every row is a hypothesis until G1b/G2). The libraries therefore refuse every write
-  with `WSH_E_REGMAP`: on the current tree the driver loads, fails `D0Entry` with `STATUS_DEVICE_CONFIGURATION_ERROR`
-  (`SPIKBD: ctrl-init: regmap`) and writes nothing. That is the intended gate; it opens only with a library commit that cites a measurement.
+- **Guards before the first write:** only the measured pins are accepted (enable 195 on resource 1, ready 13 on resource 2,
+  `WSHDRV_E_PINS`); the function select of SPI3 pins 46 to 49 is read and must be 1. The v1 register table and the level rows of
+  the pin table are `usable`; the interrupt rows are not (`irq_usable = false`, `WSH_E_REGMAP`).
 - The mode is read from the ACPI `_DSD`. `irq` is G5 and refused (`STATUS_NOT_SUPPORTED`, `SPIKBD: refused: mode-irq`); `probe` is the read-only
   mode of the layer and is refused too (this driver writes); a missing, unknown or misspelled mode is refused (fail closed).
 
 ## `_DSD` properties the driver reads
 `wsh,mode` (string, required), `wsh,regmap` (string, required, `v1`), `wsh,enable-pin`, `wsh,ready-pin`, `wsh,ref-clk-hz` (integers, required),
-`wsh,layout`, `wsh,bus-hz` (default 8 MHz), `wsh,enable-res`, `wsh,ready-res` (optional; index of the memory resource that holds each pin, default 1 and 2,
-so a swap of the controllers (H-5) needs no rebuild). **`wsh,mode`, `wsh,ref-clk-hz`, `wsh,bus-hz`, `wsh,enable-res` and `wsh,ready-res` are
-not yet in the SSDT template of DESIGN-IN-THE-SMALL 2.7**: the SSDT generator task must add them (the FDT node already has the mode and, by the layer, the pins).
-The reference clock has no source yet [hypothesis H-2].
+`wsh,layout`, `wsh,bus-hz` (default 8 MHz), `wsh,enable-res`, `wsh,ready-res` (index of the memory resource that holds each pin; default 1 and 2,
+and no other value is accepted). The SSDT builder (`WatariSpiKbdSsdtCore.c`) emits all of them; `test_contract` feeds its bytes to the driver.
 
-## Build in the VM
+## Values the driver relies on
+G2 = the run on the j293 of 2026-12-27 (`docs/sessions/2026-12-27-marco-01.md`), same library code as this driver.
+
+| Value | Evidence | Confirmed on the M1 |
+|---|---|---|
+| SPI3 0x23510c000, length 0x4000 | device tree of the machine, macOS registry | yes (G2) |
+| pinctrl_ap 0x23c100000, pinctrl_nub 0x23d1f0000 | layer table | yes in effect (G2); length 0x4000 [hypothesis] |
+| v1 register offsets, control, config, shift and pin-config bits | transcribed from the Linux SPI driver | yes, G2 ran them |
+| FIFO error bits, transfer-done bits | same | [hypothesis]: only counted, never provoked |
+| Reference clock 120 MHz | macOS registry, clock id 379 | G2 worked with it; not measured |
+| Bus 8 MHz (divider 15) | ADT `ipd` 125 ns [meaning is hypothesis] | rate on the wire [hypothesis], 16 MHz if OpenBSD reads the divider right; settle: time one 256-byte transfer |
+| Enable: pin 195, pinctrl_ap, active high, pulse 5/5/50 ms | ADT, G1b | yes (G2 wrote it, the keyboard answered) |
+| Ready: pin 13, pinctrl_nub, active low | ADT, G1b | yes (G2; nub window read only) |
+| SPI3 pins 46 to 49, function 1, set by the boot chain | words read on the machine | yes (D8) |
+| Pin register = 4 x pin, output and input bit 0 | Linux pinctrl | yes (G2) |
+| Chip select 65/65/250 us, 200 us status delay, 256-byte packet, CRC-16/ARC | Linux HID SPI driver | yes in effect (G2) |
+| Interrupt group, AIC 330 | ADT, outside reports | [hypothesis]; settle at G5: unmask level-low on pin 13, watch AIC 330 |
+
+**Power.** The SPI3 power domains are active at hand-over (the loader checks) and neither the layer, EDK2 nor Windows PE has a
+PMGR driver that would turn them off [hypothesis for Windows PE: nothing was run there on the M1]. The keyboard enable pin is low
+at hand-over and the driver does the reset pulse itself.
+
+**Fixes of `re/m1-spikbd-compare.md`.** Rows 2, 3, 5 and 6 are in the shared library, so in this driver. Row 1: the driver reads
+the SPI3 pin functions before its first write and never writes one. Row 4 (raw fallback) is in the EDK2 probe only.
+
+## Build in Windows PE
+The way used now: no login, no msbuild. See `tools/spi-kbd/README.md` ("Driver package and testsigning BCD").
+
+## Build in the VM (msbuild)
 1. On the Mac: `drivers/windows/WatariSpiHid/stage.sh` (packs the driver, the libraries it builds from and `build.cmd` into `$WATARI_DATA/ewdk/watari-src.iso`).
 2. Start the build VM as in `BUILD-ENV.md` (EWDK ISO + this source ISO), log in, `LaunchBuildEnv.cmd` as administrator, then `<source drive>:\build.cmd`.
 3. `build.cmd` copies the tree to `C:\watari\spihid-src`, runs `msbuild WatariSpiHid.vcxproj /p:Configuration=Release /p:Platform=ARM64`, writes
