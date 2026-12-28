@@ -28,6 +28,7 @@
 
 [LibraryClasses]
   BaseLib
+  BaseMemoryLib
   DebugLib
   UefiBootServicesTableLib
   UefiDriverEntryPoint
@@ -38,6 +39,7 @@
 [Protocols]
   gEdkiiNonDiscoverableDeviceProtocolGuid       ## PRODUCES
   gFdtClientProtocolGuid                        ## CONSUMES
+  gEfiUsb2HcProtocolGuid                        ## CONSUMES
 
 [Depex]
   gFdtClientProtocolGuid

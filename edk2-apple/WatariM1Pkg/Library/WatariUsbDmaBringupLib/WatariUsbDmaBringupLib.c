@@ -227,6 +227,60 @@ WatariDmaPrepare (
   return EFI_SUCCESS;
 }
 
+STATIC
+VOID
+CoreSetup (
+  IN  CONST WATARI_USB_NODE  *Node,
+  IN  INT32                  Profile,
+  OUT WUH_CFG                *Cfg,
+  OUT WUH_IO                 *Io
+  )
+{
+  ZeroMem (Cfg, sizeof *Cfg);
+  Cfg->ModeIsHost = 1;                        /* dma includes everything host does */
+  Cfg->Powered    = Node->PoweredMask;
+  Cfg->HaveDwc3   = 1;
+  Cfg->HaveDart0  = 1;
+  Cfg->HaveDart1  = 1;
+  Cfg->Dwc3Base   = Node->Dwc3Base;
+  Cfg->Dwc3Len    = Node->Dwc3Len;
+  Cfg->Profile    = Profile;
+  Io->Read32      = CoreRd;
+  Io->Write32     = CoreWr;
+  Io->Delay       = CoreDelay;
+  Io->Ctx         = NULL;
+}
+
+STATIC
+VOID
+EmitAll (
+  IN CONST WUH_RESULT    *Result,
+  IN WATARI_DMA_LINE_FN  Emit
+  )
+{
+  UINTN  I;
+
+  for (I = 0; I < Result->NumLines; I++) {
+    Line (Emit, "%a", Result->Lines[I]);
+  }
+}
+
+VOID
+WatariDmaPowerPorts (
+  IN CONST WATARI_USB_NODE  *Node,
+  IN WATARI_DMA_LINE_FN     Emit
+  )
+{
+  WUH_CFG            Cfg;
+  WUH_IO             Io;
+  STATIC WUH_RESULT  Result;
+
+  CoreSetup (Node, WUH_PROFILE_DEFAULT, &Cfg, &Io);
+  ZeroMem (&Result, sizeof Result);
+  WuhPowerPorts (&Cfg, &Io, &Result);
+  EmitAll (&Result, Emit);
+}
+
 BOOLEAN
 WatariDmaHostInit (
   IN     CONST CHAR8            *Tag,
@@ -245,19 +299,7 @@ WatariDmaHostInit (
     return FALSE;
   }
 
-  ZeroMem (&Cfg, sizeof Cfg);
-  Cfg.ModeIsHost = 1;                        /* dma includes everything host does */
-  Cfg.Powered    = Node->PoweredMask;
-  Cfg.HaveDwc3   = 1;
-  Cfg.HaveDart0  = 1;
-  Cfg.HaveDart1  = 1;
-  Cfg.Dwc3Base   = Node->Dwc3Base;
-  Cfg.Dwc3Len    = Node->Dwc3Len;
-  Cfg.Profile    = Profile;
-  Io.Read32      = CoreRd;
-  Io.Write32     = CoreWr;
-  Io.Delay       = CoreDelay;
-  Io.Ctx         = NULL;
+  CoreSetup (Node, Profile, &Cfg, &Io);
   WuhRun (&Cfg, &Io, &Result);
   for (I = 0; I < Result.NumLines; I++) {
     DEBUG ((DEBUG_ERROR, "%a\n", Result.Lines[I]));
@@ -388,6 +430,22 @@ WatariDmaBringUp (
   Status = WatariDmaPrepare (Tag, Node, Emit, Out);
   if (EFI_ERROR (Status) || !Out->DartOk) {
     return Status;
+  }
+
+  if (Profile == WUH_PROFILE_UBOOT) {                /* G3 passes DEFAULT; the ladder has its own check and calls HostInit */
+    WUH_CFG            Cfg;
+    WUH_IO             Io;
+    STATIC WUH_RESULT  Result;
+    BOOLEAN            Allowed;
+
+    CoreSetup (Node, Profile, &Cfg, &Io);
+    ZeroMem (&Result, sizeof Result);
+    Allowed = WuhResetAllowed (&Cfg, &Io, &Result) != 0;
+    EmitAll (&Result, Emit);
+    if (!Allowed) {
+      Line (Emit, "USB: %a STOP (not halted): no reset, no xHCI registered", Tag);
+      return EFI_SUCCESS;
+    }
   }
 
   if (WatariDmaHostInit (Tag, Node, Profile, Emit, Out)) {
