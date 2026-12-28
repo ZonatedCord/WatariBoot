@@ -122,7 +122,12 @@ int main (void)
     wshdrv_props_init (&P);
     CHECK (Feed (buf, len, &P) == (layout ? 9u : 8u));
     CHECK (P.seen == (layout ? 0x1FFu : (0x1FFu & ~(unsigned)WSHDRV_P_LAYOUT)));   /* every property the driver reads */
-    CHECK (wshdrv_check_props (&P, &mode) == WSHDRV_OK && mode == WSH_MODE_POLL);
+    /* the builder passes any assignment through; the driver accepts only the one measured on the machine */
+    if (layout) {
+      CHECK (wshdrv_check_props (&P, &mode) == WSHDRV_OK && mode == WSH_MODE_POLL);
+    } else {
+      CHECK (wshdrv_check_props (&P, &mode) == WSHDRV_E_PINS);
+    }
     CHECK (P.enable_pin == 195 && P.ready_pin == 13 && P.ref_clk_hz == Clk.RefClkHz && P.bus_hz == Clk.BusHz);
     CHECK (P.enable_res == N.EnableRole && P.ready_res == N.ReadyRole);
     CHECK (!strcmp (P.regmap, "v1") && (!layout || P.layout == 0x2a));

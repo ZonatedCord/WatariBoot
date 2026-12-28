@@ -479,9 +479,10 @@ static void t_poll_without_g2_touches_nothing(void)
     CHECK(a.now == 0 && b.now == 0);
 }
 
-static void t_shipped_tables_stay_unusable(void)
+/* The library tables are usable since G2; the interrupt rows are not. The probe firmware keeps its own guard. */
+static void t_shipped_tables_and_firmware_guard(void)
 {
-    CHECK(!wsh_regmap_v1.usable && !wsh_pinmap_v1.usable);
+    CHECK(wsh_regmap_v1.usable && wsh_pinmap_v1.usable && !wsh_pinmap_v1.irq_usable);
     /* a real-library open without the G2 switch is refused by the library itself */
     static rf a, b, c;
     wsh_io ia = rf_io(&a), ib = rf_io(&b), ic = rf_io(&c);
@@ -1492,7 +1493,7 @@ int main(void)
     RUNT(t_probe_words);
     RUNT(t_probe_all_ones_and_absent);
     RUNT(t_poll_without_g2_touches_nothing);
-    RUNT(t_shipped_tables_stay_unusable);
+    RUNT(t_shipped_tables_and_firmware_guard);
     RUNT(t_poll_real_libs_no_ready);
     RUNT(t_full_discovery_and_typing);
     RUNT(t_typed_text);

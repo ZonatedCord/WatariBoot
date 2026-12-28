@@ -35,6 +35,7 @@ NTSTATUS WatariNtOfVerdict(wshdrv_verdict v)
     case WSHDRV_E_MODE_IRQ:    return STATUS_NOT_SUPPORTED;      // G5, not implemented
     case WSHDRV_E_REGMAP_NAME: return STATUS_DEVICE_CONFIGURATION_ERROR;
     case WSHDRV_E_NOKBD:       return STATUS_DEVICE_NOT_READY;
+    case WSHDRV_E_PINS:        return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
     return STATUS_DEVICE_CONFIGURATION_ERROR;
 }

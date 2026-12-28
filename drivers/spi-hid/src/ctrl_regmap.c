@@ -7,14 +7,18 @@
  * hardware facts; no code or text copied). The "apple_spi_..." names below are symbols of that
  * file; offsets and bits are its APPLE_SPI_* definitions.
  *
- * Every row is ASM: that driver shows what works for Linux, nothing has been measured
- * by us. A row becomes HW, and usable true, only by a commit citing our measurement.
+ * The rows come from that driver. On 2026-12-27 our G2 firmware ran them, through the same ctrl.c, on the j293 with a
+ * working keyboard: ctrl-init read CFG back, discovery and key reports arrived with no bad CRC
+ * [verified: docs/sessions/2026-12-27-marco-01.md; the 13 words read before the first write, re/m3a-spikbd-measurements.md].
+ * So the table is usable as a whole, for the sequence ctrl.c performs. Not shown by that run, hence still [hypothesis]
+ * and never a condition of success: the two FIFO error bits and the XFER-done bits (only counted), and the real bus rate
+ * that divider 15 gives. The "ASM" notes below name where each value was first read.
  */
 #include "wsh_ctrl.h"
 
 const wsh_regmap wsh_regmap_v1 = {
     .name = "v1",
-    .usable = false,
+    .usable = true,
     .window_len = 0x4000,       /* ASM: ARCHITECTURE.md section 4 [hypothesis] */
 
     /* offsets: APPLE_SPI_<name>, all ASM */

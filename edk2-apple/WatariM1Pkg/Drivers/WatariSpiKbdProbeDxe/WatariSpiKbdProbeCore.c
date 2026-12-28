@@ -618,7 +618,7 @@ wsh_err spk_real_open(spk_real *x, const spk_hw *hw, bool usable)
     x->hwg.rd.io = &x->guard[2].io;
     hw = x->hw = &x->hwg;
     x->rm = wsh_regmap_v1;
-    x->rm.usable = usable;             /* the only place a table is made usable, and only for a G2 build */
+    x->rm.usable = usable;             /* the copy follows the caller, not the shipped table: usable only for a G2 build */
     x->pm_en = pin_map_for(&hw->en, &hw->enable_pin, WSH_MODE_POLL, usable);
     x->pm_rd = pin_map_for(&hw->rd, &hw->ready_pin, WSH_MODE_POLL, usable);
     x->ready_active_low = true;        /* [hypothesis H-6: the ready line is level-low active] */

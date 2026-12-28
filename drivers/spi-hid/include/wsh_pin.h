@@ -32,7 +32,8 @@ typedef struct wsh_pinmap {
     const uint32_t *allowed_pins;
     uint32_t n_allowed;                 /* must be 1 */
     enum wsh_mode mode;                 /* in: >= probe; out: >= poll; irq_*: irq */
-    bool usable;                        /* false while the rows are ASM: writes refused */
+    bool usable;                        /* false while the level/output rows are ASM: writes refused */
+    bool irq_usable;                    /* false while the interrupt rows are ASM: irq_enable/mask/ack refused */
     uint32_t win_len;                   /* mapped length in bytes; no access past it */
 
     uint32_t base_off, stride;          /* per-pin register at base_off + stride * pin */
@@ -61,7 +62,7 @@ extern const wsh_pinmap wsh_pinmap_v1;
  * Every refusal happens before any access:
  *   WSH_E_PARAM    null argument or callback, pin not the allowed one, bad mode or trigger
  *   WSH_E_NOTREADY mode too low
- *   WSH_E_REGMAP   table not usable (writes), bad row, register outside the window
+ *   WSH_E_REGMAP   table not usable (writes), interrupt rows not usable (irq_*), bad row, register outside the window
  * wsh_pin_out and wsh_pin_irq_enable/mask read-modify-write the pin's own
  * register, wait once, read back:
  *   WSH_E_TIMEOUT  the read-back does not show what was written

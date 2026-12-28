@@ -18,7 +18,7 @@
 
 typedef struct wsh_regmap {
     const char *name;       /* "v1"; named by the FDT property watari,regmap */
-    bool        usable;     /* false while any row is ASM: writes refused */
+    bool        usable;     /* false while the table has not run on the machine: writes refused */
     uint32_t    window_len; /* every offset must be below this */
 
     /* Register offsets, relative to the window (H-1 names). */
@@ -45,7 +45,7 @@ typedef struct wsh_regmap {
     uint32_t pop_regs[2];   /* a read may consume a byte: never read by a probe (H-11) */
 } wsh_regmap;
 
-/* The first table: every row ASM, usable = false. */
+/* The first table, usable since the G2 run of 2026-12-27 (src/ctrl_regmap.c). */
 extern const wsh_regmap wsh_regmap_v1;
 
 /* Caller-owned storage. The members are private to the library. */

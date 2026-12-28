@@ -9,8 +9,8 @@
     - probe and poll: the function select of the SPI3 pins (the pin table's func_pins) is read and judged; never written. A wrong
       one stops poll before its first write.
     - discovery that fails for a protocol or timeout reason falls back to a raw read that sends nothing; never a discovery pass.
-    - poll: needs the tables marked usable. The shipped tables are usable=false (rows ASM); this core never changes that. The driver makes a
-      local usable copy only in a build with -D WATARI_M1_SPIKBD_G2 ("deliberate, unmeasured rows, Marco's G2 scope decision").
+    - poll: needs the tables marked usable. This core never takes that from the shipped tables: it works on local copies and sets usable
+      only in a build with -D WATARI_M1_SPIKBD_G2 ("deliberate, unmeasured rows, Marco's G2 scope decision").
   Panel strings follow DESIGN-IN-THE-SMALL 1: `SPIKBD: <string>`, `timeout <step>`, `proto <step>`, `<wsh_err_str> <step>`.
 
   Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>

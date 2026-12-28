@@ -23,7 +23,7 @@ Also: our comments say Linux's device limit is 3. It is 4, and fewer than 4 is r
 ## State, 2026-12-27
 | Row | State |
 |---|---|
-| 1 | read and judged by G1b and, before its first write, by G2: **written, host-tested, not run on the M1**. Writing the pins: not written, needs Marco's yes. The Windows driver does not check them yet |
+| 1 | read and judged by G1b and, before its first write, by G2: **written, host-tested, not run on the M1**. Writing the pins: not written, needs Marco's yes. The Windows driver reads them before its first write since 2026-12-28 (host-tested) |
 | 2 | **written, host-tested, not run on the M1** |
 | 3 | **written, host-tested, not run on the M1** |
 | 4 | EDK2 probe only: **written, host-tested, not run on the M1** |

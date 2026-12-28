@@ -2,7 +2,7 @@
 // WatariSpiHid.sys: memory resources, the wsh_io callbacks over MMIO, bring-up of the libraries. BUILD NOT VERIFIED.
 // Safety: no PMGR, no DART, no DMA. The only registers written are the ones the libraries write through wsh_io: the SPI
 // controller (spihid-ctrl) and the two pin registers (spihid-pin), and only in mode poll, and only when the tables are
-// marked usable (the v1 tables are not, until a measurement flips them: the libraries refuse with WSH_E_REGMAP).
+// marked usable (the v1 tables are, since the G2 run of 2026-12-27, except their interrupt rows).
 #include "WatariSpiHid.h"
 
 #define WSH_BUSY_STALL_MAX_US 1000u      // waits up to this are busy waits; longer ones sleep at passive level
@@ -164,8 +164,8 @@ NTSTATUS WatariPrepareLibraries(_In_ PDEVICE_CONTEXT Ctx)
     Ctx->IoEnable = (wsh_io){ en,           IoRd32, IoWr32, IoNow, IoStall };
     Ctx->IoReady  = (wsh_io){ rd,           IoRd32, IoWr32, IoNow, IoStall };
 
-    // One pin per window: the map names only the pin that lives there (wsh_pin.h). The v1 table stays "not usable" until a
-    // measurement says otherwise; the pin functions then refuse with WSH_E_REGMAP before any access.
+    // One pin per window: the map names only the pin that lives there (wsh_pin.h). wshdrv_check_props allowed only the pins
+    // the table was measured with.
     Ctx->EnablePins[0] = Ctx->Props.enable_pin;
     Ctx->ReadyPins[0]  = Ctx->Props.ready_pin;
     Ctx->PinEnable = wsh_pinmap_v1;
@@ -192,6 +192,13 @@ NTSTATUS WatariBringUp(_In_ PDEVICE_CONTEXT Ctx)
     wsh_err e;
     int kbd;
 
+    // Before the first write: the SPI3 pins must already be routed by the boot chain (read only, window pinctrl_ap, which
+    // wshdrv_check_props made the enable window). This driver never writes them.
+    e = wshdrv_check_pinfunc(&Ctx->IoEnable, &Ctx->PinEnable);
+    if (e != WSH_OK) {
+        WSH_LOG("pinfunc: %s\n", wsh_err_str(e));
+        return WatariNtOf(wshdrv_nt_of(e));
+    }
     e = wsh_ctrl_init(&Ctx->Ctrl, &Ctx->IoCtrl, Ctx->RegMap, Ctx->Props.ref_clk_hz, Ctx->Props.bus_hz, Ctx->Mode);
     if (e != WSH_OK) {
         WSH_LOG("ctrl-init: %s\n", wsh_err_str(e));
@@ -225,6 +232,18 @@ NTSTATUS WatariBringUp(_In_ PDEVICE_CONTEXT Ctx)
     if (e != WSH_OK) {
         WSH_LOG("desc: %s\n", wsh_err_str(e));
         return WatariNtOf(wshdrv_nt_of(e));
+    }
+    // The HID child is a plain keyboard: only the first top-level collection of the device's descriptor. A shorter prefix
+    // that no longer passes the check is not used.
+    {
+        uint32_t first = wshdrv_first_collection_len(Ctx->KbdDesc, Ctx->KbdDescLen);
+        wsh_hid_summary s;
+
+        if (first != 0 && first < Ctx->KbdDescLen && wsh_hid_desc_check(Ctx->KbdDesc, first, &s) == WSH_OK) {
+            WSH_LOG("desc: child gets the first collection, 0x%x of 0x%lx bytes\n", first, Ctx->KbdDescLen);
+            Ctx->KbdDescLen = first;
+            Ctx->KbdSummary = s;
+        }
     }
     // The layout is only needed to build the key-release report of D0 exit; a descriptor without a unique layout still works.
     Ctx->HaveLayout = (wsh_hid_kbd_layout_find(Ctx->KbdDesc, Ctx->KbdDescLen, &Ctx->KbdLayout) == WSH_OK);

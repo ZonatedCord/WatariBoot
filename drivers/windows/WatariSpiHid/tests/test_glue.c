@@ -150,7 +150,11 @@ static void test_props_and_mode(void)
     good_props(&p, "poll"); p.ready_res = 3;                         CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_PROPS);
     good_props(&p, "poll");
     CHECK(wshdrv_props_set(&p, "wsh,enable-res", NULL, 2) == 1 && wshdrv_props_set(&p, "wsh,ready-res", NULL, 1) == 1);
-    CHECK(wshdrv_check_props(&p, &m) == WSHDRV_OK);                  /* H-5 swap without a rebuild */
+    CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_PINS);              /* only the roles measured on the machine may be written */
+    good_props(&p, "poll"); p.enable_pin = 13; p.ready_pin = 195;    CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_PINS);
+    good_props(&p, "poll"); p.enable_pin = 196;                      CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_PINS);
+    good_props(&p, "poll"); p.ready_pin = 14;                        CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_PINS);
+    CHECK(strcmp(wshdrv_verdict_str(WSHDRV_E_PINS), "pins") == 0);
 
     CHECK(wshdrv_regmap_by_name("v1") == &wsh_regmap_v1 && wshdrv_regmap_by_name(NULL) == NULL);
     CHECK(strcmp(wshdrv_verdict_str(WSHDRV_E_MODE_IRQ), "mode-irq") == 0);
@@ -324,8 +328,53 @@ static void test_find_keyboard(void)
     CHECK(wshdrv_find_keyboard(&r) == 2);
 }
 
+/* A register file for the SPI3 pin function words: no write callback exists. */
+static uint32_t func_rd(void *c, uint64_t off) { return ((uint32_t *)c)[off / 4]; }
+
+static void test_pinfunc(void)
+{
+    static uint32_t reg[64];
+    wsh_io io = { reg, func_rd, NULL, NULL, NULL };
+    wsh_pinmap pm = wsh_pinmap_v1;
+
+    pm.win_len = sizeof reg;
+    pm.mode = WSH_MODE_POLL;
+    /* the words read on the j293 before the first write (re/m3a-spikbd-measurements.md) */
+    reg[46] = 0x00874220; reg[47] = 0x00874220; reg[48] = 0x008742a0; reg[49] = 0x00874221;
+    CHECK(wshdrv_check_pinfunc(&io, &pm) == WSH_OK);
+    reg[48] = 0x00874200;                                            /* GPIO function: SPI3 does not reach the keyboard */
+    CHECK(wshdrv_check_pinfunc(&io, &pm) == WSH_E_UNSUPPORTED);
+    reg[48] = 0xffffffffu;
+    CHECK(wshdrv_check_pinfunc(&io, &pm) == WSH_E_TIMEOUT);
+    pm.n_func = 0;
+    CHECK(wshdrv_check_pinfunc(&io, &pm) == WSH_E_REGMAP);           /* nothing to check is a refusal, never a pass */
+    CHECK(wshdrv_check_pinfunc(&io, NULL) == WSH_E_PARAM);
+}
+
+static void test_first_collection(void)
+{
+    static const uint8_t two[] = {
+        0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x85, 0x01, 0x75, 0x08, 0x95, 0x08, 0x81, 0x02, 0xc0,   /* keyboard */
+        0x05, 0x0c, 0x09, 0x01, 0xa1, 0x01, 0x85, 0x52, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02, 0xc0,   /* consumer */
+    };
+    static const uint8_t nested[] = { 0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0xa1, 0x00, 0xc0, 0xc0 };
+    static const uint8_t open_end[] = { 0x05, 0x01, 0x09, 0x06, 0xa1, 0x01 };
+    static const uint8_t cut[] = { 0x05, 0x01, 0x26, 0xff };
+    wsh_hid_summary s;
+
+    CHECK(wshdrv_first_collection_len(two, sizeof two) == 15);
+    CHECK(wsh_hid_desc_check(two, 15, &s) == WSH_OK && s.n_top == 1 && s.top[0].usage == WSH_HID_USAGE_KEYBOARD);
+    CHECK(wshdrv_first_collection_len(two, 15) == 15);
+    CHECK(wshdrv_first_collection_len(nested, sizeof nested) == sizeof nested);
+    CHECK(wshdrv_first_collection_len(open_end, sizeof open_end) == 0);
+    CHECK(wshdrv_first_collection_len(cut, sizeof cut) == 0);
+    CHECK(wshdrv_first_collection_len(NULL, 4) == 0);
+}
+
 int main(void)
 {
+    test_pinfunc();
+    test_first_collection();
     test_props_and_mode();
     test_error_map();
     test_reset_pulse();
