@@ -84,7 +84,8 @@ WatariDmaDartUnchanged (
   );
 
 /**
-  Run the whole bring-up. Tag is the module tag in the panel text ("g3", "g5"). Emit receives every panel line.
+  Run the whole bring-up. Tag is the module tag in the panel text ("g3", "g5"). Emit receives every panel line. Profile is the DWC3
+  init order (WUH_PROFILE_*): the G3 read driver passes WUH_PROFILE_DEFAULT, the --usbboot driver its build setting (issue 125).
   Returns EFI_SUCCESS when the sequence ran to its end (Out->Registered says whether an xHCI was registered; a refused step such as a
   locked DART is a STOP line and Registered = FALSE, still EFI_SUCCESS), EFI_UNSUPPORTED when Node is not a usable dma node (mode is not
   dma, or not all three windows powered/present): nothing touched. EFI_DEVICE_ERROR when a window cannot be mapped.
@@ -93,6 +94,7 @@ EFI_STATUS
 WatariDmaBringUp (
   IN  CONST CHAR8            *Tag,
   IN  CONST WATARI_USB_NODE  *Node,
+  IN  INT32                  Profile,
   IN  WATARI_DMA_LINE_FN     Emit,
   OUT WATARI_DMA_BRINGUP     *Out
   );

@@ -234,6 +234,18 @@ def manifest_usbboot(data):
     return vals == ["1"]
 
 
+def usb_order_line(data):
+    """The plan line for the DWC3 init order of a --usbboot firmware (manifest field usb_order=, issue 125). Informative only."""
+    vals = [s.strip()[len("usb_order="):] for s in data.decode("utf-8", "replace").splitlines() if s.strip().startswith("usb_order=")]
+    text = {"uboot": "u-boot (core and PHY soft reset as U-Boot does)",
+            "g2": "g2 (the order that saw no device on the M1, F-56)"}
+    if not vals:
+        return "USB init order: g2 (the manifest has no usb_order field: built before issue 125)"
+    if len(vals) != 1 or vals[0] not in text:
+        return "USB init order: unknown (bad usb_order field in the manifest)"
+    return "USB init order: " + text[vals[0]]
+
+
 def manifest_claims_usbboot(data):
     """For gate G3, which must never run a --usbboot firmware: True if ANY line is exactly `usbboot=1`, conflicting fields included
     (fail closed). A manifest without the field (an old G3 bundle) is False."""
@@ -1393,6 +1405,7 @@ def run(args, target, expect_digest=None):
             if not manifest_usbboot(load(g5_manifest)):
                 raise LoadError("--gate G5 is refused: %s does not say usbboot=1 (a production or older firmware, or a manifest without "
                                 "the field, is not the guarded --usbboot build)" % g5_manifest, 2)
+            say(usb_order_line(load(g5_manifest)))
         if ladder_rung:
             if USB_LADDER_MARKER not in load("wel2-chain.bin"):
                 raise LoadError("the G3 ladder firmware needs a G3 test layer that knows wel2.usb.rung: this bundle's wel2-chain.bin "

@@ -67,6 +67,15 @@
   DEFINE WATARI_M1_USB           = FALSE
   DEFINE WATARI_M1_USB_LADDER    = FALSE
   DEFINE WATARI_M1_USBBOOT       = FALSE
+  DEFINE WATARI_M1_USB_ORDER     = uboot
+  # -D WATARI_M1_USB_ORDER=uboot (default) | g2: DWC3 init order of WatariDartDxe (issue 125); tools/build-edk2-m1.sh records it in the manifest.
+!if $(WATARI_M1_USB_ORDER) == "uboot"
+  DEFINE WATARI_M1_USB_ORDER_UBOOT = 1
+!elseif $(WATARI_M1_USB_ORDER) == "g2"
+  DEFINE WATARI_M1_USB_ORDER_UBOOT = 0
+!else
+!error "WATARI_M1_USB_ORDER must be uboot or g2"
+!endif
   DEFINE WATARI_M1_USBWRITE      = FALSE
   DEFINE WATARI_M1_USBWRITE_MIB  = 1024
   DEFINE WATARI_M1_USB_CID       = UNSET
@@ -671,7 +680,11 @@
 !endif
 !if $(WATARI_M1_USBBOOT) == TRUE
   # G5-FR-7: DART bypass + DWC3 host init + xHCI registration (the G3 bring-up, shared lib); only with the layer's dma node.
-  WatariM1Pkg/Drivers/WatariDartDxe/WatariDartDxe.inf
+  # issue 125: the DWC3 init order (WATARI_M1_USB_ORDER, [Defines]).
+  WatariM1Pkg/Drivers/WatariDartDxe/WatariDartDxe.inf {
+    <BuildOptions>
+      GCC:*_*_*_CC_FLAGS = -DWATARI_USB_ORDER_UBOOT=$(WATARI_M1_USB_ORDER_UBOOT)
+  }
   WatariM1Pkg/Drivers/WatariUsbDiskGuardDxe/WatariUsbDiskGuardDxe.inf
 !if $(WATARI_M1_USBWRITE) == TRUE
   # U-38 (gate G5a): the write test. Only with --usbwrite.

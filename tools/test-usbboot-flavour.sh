@@ -152,6 +152,15 @@ for other in --usbprobe --usbhost --usbg3 --spikbd --bench --ramdisk; do
     [ "$rc" = 2 ] && echo "$out" | grep -q "usbboot cannot be combined" && ok "--usbboot with $other: refused (exit 2)" || { bad "--usbboot with $other (rc=$rc)"; echo "$out" | tail -2; }
 done
 grep -q '^    echo "usbboot=\$USBBOOT"$' "$B" && grep -q '^USBBOOT=0$' "$B" && grep -q -- '--usbboot) USBBOOT=1' "$B" && ok "build script: default USBBOOT=0, manifest always writes usbboot=\$USBBOOT" || bad "build script: manifest field"
+# issue 125: the DWC3 init order of the --usbboot bring-up is an explicit build setting, U-Boot unless asked otherwise, recorded in the manifest
+out="$(env WATARI_M1_USB_ORDER=linux WATARI_M1_USB_CID=PNP0D10 WATARI_M1_USB_CCA=0 "$B" --usbboot 2>&1)"; rc=$?
+[ "$rc" = 2 ] && echo "$out" | grep -q "WATARI_M1_USB_ORDER" && ok "NEGATIVE (issue 125): unknown USB init order: refused (exit 2)" || { bad "USB order linux (rc=$rc)"; echo "$out" | tail -2; }
+grep -q '^USB_ORDER="\${WATARI_M1_USB_ORDER:-uboot}"$' "$B" && ok "build script: the --usbboot order defaults to uboot" || bad "build script: order default"
+grep -q '^    echo "usb_order=\$(\[ "\$USBBOOT" = 1 \] && echo "\$USB_ORDER")"$' "$B" && ok "build script: manifest records usb_order (empty without --usbboot)" || bad "build script: usb_order field"
+grep -q 'WatariDmaBringUp ("g5", &Node, G5_PROFILE, ' "$REPO/edk2-apple/WatariM1Pkg/Drivers/WatariDartDxe/WatariDartDxe.c" &&
+    grep -q 'WatariDmaBringUp ("g3", &Node, WUH_PROFILE_DEFAULT, ' "$REPO/edk2-apple/WatariM1Pkg/Drivers/WatariUsbRoReadDxe/WatariUsbRoReadDxe.c" &&
+    ok "g5 bring-up takes the build's order, the g3 read driver keeps the default one" || bad "bring-up profile arguments"
+grep -q 'for k in .*usb_order' "$HERE/m3a/build-m1-payload.sh" && ok "bundle script refuses conflicting usb_order= lines" || bad "bundle script: usb_order"
 grep -q 'check-m1-usbboot.sh" "\$WORKSPACE/built-modules.txt" "\$USBBOOT"' "$B" && ok "build script runs the module-list check with the flag" || bad "build script lacks the check call"
 D="$REPO/edk2-apple/WatariM1Pkg/WatariM1Pkg"
 # the three modules appear in the dsc/fdf only inside a USBBOOT conditional
@@ -188,7 +197,8 @@ for p in sys.argv[1:]:
                 assert stack and "WATARI_M1_USB)" in stack[-1] and "WATARI_M1_USBBOOT" in stack[-1], (p, t, stack)
                 seen.add(m)
         if "WatariUsbRoReadDxe.inf" in t:
-            assert stack and "WATARI_M1_USB)" in stack[-1] and "USBBOOT" not in stack[-1], (p, t, stack)
+            # under WATARI_M1_USB, possibly inside the ladder's own !if / !else
+            assert any("WATARI_M1_USB)" in x for x in stack) and not any("USBBOOT" in x for x in stack), (p, t, stack)
             seen.add("ro")
     assert seen == {"NonDiscoverablePciDeviceDxe", "XhciDxe", "UsbBusDxe", "ro"}, (p, seen)
 PY

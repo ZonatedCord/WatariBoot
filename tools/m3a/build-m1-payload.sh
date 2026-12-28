@@ -168,7 +168,7 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
         fi
         # watari-usb: mval takes the first line, so two different values of the USB fields are refused here. A --usbboot manifest must
         # say usbwrite=0 or usbwrite=1 exactly once: a write-test build with that line removed must not pass as a read-only one.
-        for k in usbg3 usbg3_ladder usbboot usbwrite spikbd spikbd_g2 spikbd_win spikbd_inputs; do
+        for k in usbg3 usbg3_ladder usbboot usbwrite usb_order spikbd spikbd_g2 spikbd_win spikbd_inputs; do
             [ "$(sed -n "s/^$k=//p" "$MANIFEST" | sort -u | awk 'END { print NR }')" -le 1 ] || die "firmware manifest has conflicting $k= lines ($MANIFEST)"
         done
         if [ "$(mval usbboot)" = 1 ]; then

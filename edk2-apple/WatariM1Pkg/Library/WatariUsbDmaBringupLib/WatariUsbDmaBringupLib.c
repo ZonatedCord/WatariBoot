@@ -378,6 +378,7 @@ EFI_STATUS
 WatariDmaBringUp (
   IN  CONST CHAR8            *Tag,
   IN  CONST WATARI_USB_NODE  *Node,
+  IN  INT32                  Profile,
   IN  WATARI_DMA_LINE_FN     Emit,
   OUT WATARI_DMA_BRINGUP     *Out
   )
@@ -389,7 +390,7 @@ WatariDmaBringUp (
     return Status;
   }
 
-  if (WatariDmaHostInit (Tag, Node, WUH_PROFILE_DEFAULT, Emit, Out)) {
+  if (WatariDmaHostInit (Tag, Node, Profile, Emit, Out)) {
     WatariDmaRegister (Tag, Node, Emit, Out);
   }
 

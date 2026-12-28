@@ -377,6 +377,11 @@ def add_manifest(tmp, text):
 check(wl.manifest_usbboot(b"tag=x\nusbboot=1\n") and not wl.manifest_usbboot(b"tag=x\n") and not wl.manifest_usbboot(b"usbboot=0\n")
       and not wl.manifest_usbboot(b"usbboot=11\n") and not wl.manifest_usbboot(b"usbboot=1\nusbboot=0\n") and not wl.manifest_usbboot(b"# usbboot=1\n"),
       "manifest_usbboot: strictly one line usbboot=1")
+# issue 125: the plan output says which DWC3 init order the --usbboot firmware was built with
+check("u-boot" in wl.usb_order_line(b"usbboot=1\nusb_order=uboot\n") and " g2 " in wl.usb_order_line(b"usb_order=g2\n"),
+      "usb_order_line: uboot and g2")
+check("no usb_order" in wl.usb_order_line(b"usbboot=1\n") and "unknown" in wl.usb_order_line(b"usb_order=uboot\nusb_order=g2\n")
+      and "unknown" in wl.usb_order_line(b"usb_order=x\n"), "usb_order_line: old manifest, conflicting and bad values say so")
 with tempfile.TemporaryDirectory() as tmp:
     files = make_bundle(tmp, chain=b"CHAIN " + wl.USB_G3_MARKER)
     EDK = ["--rung", "D2", "--edk2", "WATARI_M1_EFI.fd", "--go", "--no-smp"]
@@ -395,12 +400,13 @@ with tempfile.TemporaryDirectory() as tmp:
         t = Fake()
         rc, out = run(EDK + G5, t, tmp)
         check(rc == 2 and "usbboot=1" in out and sent(t), "G5 refused: %s" % why)
-    add_manifest(tmp, "tag=u36\nusbboot=1\nusbwrite=0\n")
+    add_manifest(tmp, "tag=u36\nusbboot=1\nusbwrite=0\nusb_order=uboot\n")
     t = Fake()
     rc, out = run(EDK + G5, t, tmp)
     ba = [c for c in t.calls if c[0] == "kboot_set_chosen"]
     check(rc == 0 and len(ba) == 1 and "wel2.usb=dma wel2.usb.gate=G5 wel2.usb.ctl=0 wel2.usb.powered=0x7" in ba[0][2],
           "G5 + usbboot=1 manifest: exit 0, tokens: %r" % (ba[0][2] if ba else None))
+    check("USB init order: u-boot" in out, "G5 plan output names the DWC3 init order of the firmware")
     check(names(t).count("ps_read") == 3 and max(i for i, x in enumerate(names(t)) if x == "ps_read") < names(t).index("malloc"),
           "G5: power reads before the first write")
     t = Fake()

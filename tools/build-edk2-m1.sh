@@ -41,6 +41,8 @@
 #              any work. The script fills the template (tools/fill-usb-ssdt.py), runs tools/check-dsdt-usb.py --filled and iasl on it, and records usb_cid/usb_cca
 #              and usb_inputs=decided (only with WATARI_M1_USB_INPUTS_DECIDED=1, i.e. Q-3/Q-4 are Marco's decisions) or usb_inputs=placeholder
 #              in the manifest. No other flavour contains the module (the guard exists only here).
+#              DWC3 init order of the bring-up: WATARI_M1_USB_ORDER=uboot (default, issue 125) or g2 (the order that saw no device on the M1, F-56);
+#              manifest: usb_order=.
 #   --usbwrite watari-usb G5 U-38 (only with --usbboot), TEST BUILD ONLY: adds WatariUsbWriteTest (-D WATARI_M1_USBWRITE=TRUE). The firmware
 #              asks the disk guard, writes a seeded pattern inside the WATARI-SCRATCH partition ONLY, reads it back, prints SHA-256 and HALTS:
 #              it never boots an OS. A plain --usbboot firmware does not contain it (check-m1-usbboot.sh). Optional WATARI_M1_USBWRITE_MIB
@@ -137,7 +139,10 @@ if [ "$USBWRITE" = 1 ]; then
     case "$USBWRITE_MIB" in ''|*[!0-9]*|0*) echo "ERROR: WATARI_M1_USBWRITE_MIB must be a decimal number of MiB, 1..1024" >&2; exit 2 ;; esac
     [ "${#USBWRITE_MIB}" -le 4 ] && [ "$USBWRITE_MIB" -le 1024 ] || { echo "ERROR: WATARI_M1_USBWRITE_MIB must be a decimal number of MiB, 1..1024" >&2; exit 2; }
 fi
+# issue 125: DWC3 init order of the --usbboot bring-up (WatariDartDxe): U-Boot's (the one that saw devices on the M1, F-56), or the old G2 one.
+USB_ORDER="${WATARI_M1_USB_ORDER:-uboot}"
 if [ "$USBBOOT" = 1 ]; then
+    case "$USB_ORDER" in uboot|g2) ;; *) echo "ERROR: WATARI_M1_USB_ORDER must be uboot (default) or g2" >&2; exit 2 ;; esac
     # U-40: _CID and _CCA are required inputs, never defaulted (Q-3, Q-4 are Marco's decisions; a wrong _CCA corrupts silently, R-4).
     case "${WATARI_M1_USB_CID:-}" in PNP0D10|PNP0D15) ;; *) echo "ERROR: --usbboot needs WATARI_M1_USB_CID=PNP0D10 or PNP0D15 (Q-3), no default" >&2; exit 2 ;; esac
     case "${WATARI_M1_USB_CCA:-}" in 0|1) ;; *) echo "ERROR: --usbboot needs WATARI_M1_USB_CCA=0 or 1 (Q-4), no default" >&2; exit 2 ;; esac
@@ -233,7 +238,7 @@ fi
 [ "$SUSPHY" = 1 ] && DEFS+=(-D WATARI_M1_USBHOST_SUSPHY=TRUE)
 [ "$USBG3" = 1 ] && DEFS+=(-D WATARI_M1_USB=TRUE)
 [ "$LADDER" = 1 ] && DEFS+=(-D WATARI_M1_USB_LADDER=TRUE)
-[ "$USBBOOT" = 1 ] && DEFS+=(-D WATARI_M1_USBBOOT=TRUE -D WATARI_M1_USB_CID="$WATARI_M1_USB_CID" -D WATARI_M1_USB_CCA="$WATARI_M1_USB_CCA")
+[ "$USBBOOT" = 1 ] && DEFS+=(-D WATARI_M1_USBBOOT=TRUE -D WATARI_M1_USB_ORDER="$USB_ORDER" -D WATARI_M1_USB_CID="$WATARI_M1_USB_CID" -D WATARI_M1_USB_CCA="$WATARI_M1_USB_CCA")
 [ "$USBWRITE" = 1 ] && DEFS+=(-D WATARI_M1_USBWRITE=TRUE -D WATARI_M1_USBWRITE_MIB="$USBWRITE_MIB")
 [ "$KBD" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD=TRUE -D WATARI_M1_SPIKBD_REFCLK_HZ="$WATARI_M1_SPIKBD_REFCLK_HZ" -D WATARI_M1_SPIKBD_BUS_HZ="$WATARI_M1_SPIKBD_BUS_HZ")
 [ "$SPIKBD_WIN" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD_WIN=TRUE)
@@ -321,6 +326,15 @@ if [ "$USBG3" = 1 ]; then
     echo "OK: ladder code present=$HAS, as asked"
 fi
 
+# issue 125: the manifest's usb_order must match what was compiled.
+if [ "$USBBOOT" = 1 ]; then
+    DRV="$(find "$OUT/AARCH64/WatariM1Pkg/Drivers/WatariDartDxe" -name 'WatariDartDxe.efi' | head -1)"
+    [ -n "$DRV" ] || { echo "ERROR: WatariDartDxe.efi not found" >&2; exit 1; }
+    case "$USB_ORDER" in uboot) WANT="USB: g5 init order=u-boot" ;; *) WANT="USB: g5 init order=g2" ;; esac
+    grep -qa "$WANT" "$DRV" || { echo "ERROR: WatariDartDxe was not built with usb_order=$USB_ORDER" >&2; exit 1; }
+    echo "OK: USB init order $USB_ORDER, as asked"
+fi
+
 # --- check 1b: the compiled DSDT round trips through iasl -d to the same eight devices -----------
 AML="$(find "$OUT/AARCH64/WatariM1Pkg/AcpiTables" -name '*.aml' | head -1)"
 [ -n "$AML" ] || { echo "ERROR: no Dsdt.aml built" >&2; exit 1; }
@@ -356,6 +370,7 @@ cp "$FD" "$DEST"
     echo "usbboot=$USBBOOT"
     echo "usbwrite=$USBWRITE"
     echo "usbwrite_mib=$([ "$USBWRITE" = 1 ] && echo "$USBWRITE_MIB")"
+    echo "usb_order=$([ "$USBBOOT" = 1 ] && echo "$USB_ORDER")"
     echo "usb_cid=$([ "$USBBOOT" = 1 ] && echo "$WATARI_M1_USB_CID")"
     echo "usb_cca=$([ "$USBBOOT" = 1 ] && echo "$WATARI_M1_USB_CCA")"
     echo "usb_inputs=$([ "$USBBOOT" = 1 ] && { [ "${WATARI_M1_USB_INPUTS_DECIDED:-}" = 1 ] && echo decided || echo placeholder; })"
