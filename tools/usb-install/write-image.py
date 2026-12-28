@@ -54,6 +54,8 @@ APPLE_POLICY = "refuse"      # Q5-2 unanswered: default refuse, no flag override
 BLANK_WARNING = ("no partition table found; only the first and last MiB were checked; "
                  "any data further on may be recoverable and will be destroyed")
 
+DKIOCSYNCHRONIZECACHE = 0x20006416   # _IO('d', 22) [verified: macOS SDK sys/disk.h]
+
 DEV_RE = re.compile(r"^/dev/r?disk(\d+)$")
 
 
@@ -290,15 +292,22 @@ def _chunks(image_path, plan):
                     done += len(b)
 
 
+def flush_media(fd):
+    """Flush to the medium; errors propagate (the caller exits 1). A raw macOS disk (character device) answers
+    F_FULLFSYNC with ENOTTY [verified: real stick, 2026-12-28], so it gets the disk ioctl instead."""
+    if sys.platform == "darwin" and stat.S_ISCHR(os.fstat(fd).st_mode):
+        fcntl.ioctl(fd, DKIOCSYNCHRONIZECACHE)
+    elif hasattr(fcntl, "F_FULLFSYNC"):
+        fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+    else:
+        os.fsync(fd)
+
+
 def perform_write(image_path, plan, writer):
     for off, data in _chunks(image_path, plan):
         writer.write_at(off, data)
     writer.f.flush()
-    fd = writer.f.fileno()
-    if hasattr(fcntl, "F_FULLFSYNC"):
-        fcntl.fcntl(fd, fcntl.F_FULLFSYNC)       # errors propagate: the caller exits 1
-    else:
-        os.fsync(fd)
+    flush_media(writer.f.fileno())
 
 
 def _digest_plan(image_path, plan):
@@ -309,16 +318,21 @@ def _digest_plan(image_path, plan):
     return h.hexdigest()
 
 
-def verify_write(image_path, plan, read_path):
-    """Read the target back and compare, region by region, with what was meant to be written."""
+def reopen_for_read(f):
+    """A second, fresh reader on the already opened target. It shares the descriptor on purpose: the exclusive lock
+    makes a second open() of a raw disk fail with EBUSY [verified: scratch disk image, 2026-12-28]."""
+    return os.fdopen(os.dup(f.fileno()), "rb")
+
+
+def verify_write(image_path, plan, f):
+    """Read the open target `f` back and compare, region by region, with what was meant to be written."""
     want = _digest_plan(image_path, plan)
     h = hashlib.sha256()
-    with open_target(read_path, "rb") as f:
-        for off, data in _chunks(image_path, plan):
-            f.seek(off)
-            got = f.read(len(data))
-            h.update(struct.pack("<Q", off))
-            h.update(hashlib.sha256(got).digest())
+    for off, data in _chunks(image_path, plan):
+        f.seek(off)
+        got = f.read(len(data))
+        h.update(struct.pack("<Q", off))
+        h.update(hashlib.sha256(got).digest())
     return want == h.hexdigest()
 
 
@@ -392,14 +406,15 @@ def run(argv, input_fn=input, out=None):
             return EXIT_REFUSED
         with open_for_write(facts2) as f:
             perform_write(a.image, plan, GuardedWriter(f, allow_list(plan), facts2["size"]))
-        if not verify_write(a.image, plan, facts["read_path"]):
-            say("write-image: FAILED [verify] read-back hashes differ")
-            return EXIT_REFUSED
-        with open_target(facts["read_path"], "rb") as f:
-            verdict, reason = wtag.classify_fileobj(f, facts["size"])
-        if verdict != wtag.APPROVED:
-            say("write-image: FAILED [verify] target classifies as %s (%s)" % (verdict, reason))
-            return EXIT_REFUSED
+            # Verify before closing: closing the written disk lets macOS mount it and add its own files.
+            with reopen_for_read(f) as back:
+                if not verify_write(a.image, plan, back):
+                    say("write-image: FAILED [verify] read-back hashes differ")
+                    return EXIT_REFUSED
+                verdict, reason = wtag.classify_fileobj(back, facts["size"])
+            if verdict != wtag.APPROVED:
+                say("write-image: FAILED [verify] target classifies as %s (%s)" % (verdict, reason))
+                return EXIT_REFUSED
     except (Refused, OSError) as e:
         say("write-image: FAILED %s" % e)
         return EXIT_REFUSED

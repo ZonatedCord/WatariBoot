@@ -5,7 +5,10 @@ import hashlib
 import importlib.util
 import io
 import os
+import plistlib
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -284,11 +287,13 @@ class Accepted(Base):
         plan = wi.build_plan(self.img, 32 * MIB)
         with open(t, "r+b") as f:
             wi.perform_write(self.img, plan, wi.GuardedWriter(f, wi.allow_list(plan), 32 * MIB))
-        self.assertTrue(wi.verify_write(self.img, plan, t))
+        with open(t, "rb") as f:
+            self.assertTrue(wi.verify_write(self.img, plan, f))
         with open(t, "r+b") as f:
             f.seek(3 * MIB)
             f.write(b"\xff")
-        self.assertFalse(wi.verify_write(self.img, plan, t))
+        with open(t, "rb") as f:
+            self.assertFalse(wi.verify_write(self.img, plan, f))
 
     def test_allow_list_blocks_outside_writes(self):
         t = self.blank()
@@ -518,6 +523,44 @@ class FakeDiskutil(Base):
         self.go()
         for c in self.calls:
             self.assertIn(c[0], ("info", "list"))
+
+
+@unittest.skipUnless(sys.platform == "darwin", "needs hdiutil and a raw macOS disk")
+class RawScratchDevice(Base):
+    """The real write path on a raw character device: a scratch disk image, never a physical disk.
+    Regular files hid two faults on 2026-12-28: F_FULLFSYNC gives ENOTTY, a second open() gives EBUSY."""
+    def setUp(self):
+        super().setUp()
+        t = self.blank()
+        out = subprocess.check_output(["hdiutil", "attach", "-nomount", "-plist", "-imagekey",
+                                       "diskimage-class=CRawDiskImage", t])
+        self.ident = plistlib.loads(out)["system-entities"][0]["dev-entry"].split("/")[-1]
+        self.addCleanup(lambda: subprocess.run(["hdiutil", "detach", "-force", self.ident], check=True,
+                                               stdout=subprocess.DEVNULL))
+        raw = "/dev/r" + self.ident
+        old = wi.target_facts
+        wi.target_facts = lambda path: dict(kind="device", ident=self.ident, size=32 * MIB, model="Scratch",
+                                            read_path=raw, write_path=raw)
+        self.addCleanup(lambda: setattr(wi, "target_facts", old))
+
+    def go(self):
+        return self.run_tool([self.img, "/dev/" + self.ident, "--write"], typed="%d Scratch" % (32 * MIB))
+
+    def test_write_flush_and_read_back(self):
+        code, out = self.go()
+        self.assertEqual(code, 0, out)
+        self.assertIn("done: written, read back, hashes equal", out)
+
+    def test_corruption_after_the_write_is_caught(self):
+        old = wi.perform_write
+        def corrupt(image, plan, writer):
+            old(image, plan, writer)
+            os.pwrite(writer.f.fileno(), b"\xff" * 512, 3 * MIB)
+        wi.perform_write = corrupt
+        self.addCleanup(lambda: setattr(wi, "perform_write", old))
+        code, out = self.go()
+        self.assertEqual(code, 1, out)
+        self.assertIn("[verify]", out)
 
 
 if __name__ == "__main__":
