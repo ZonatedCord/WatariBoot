@@ -1105,7 +1105,7 @@ static void t_reset_guard(void)
 	fresh(); REG[0] = 0; USBSTS_READY = 0; memset(&r, 0, sizeof r);
 	REG[(0x20 + WUH_OP_USBCMD) / 4] = 0;
 	CHECK(WuhResetAllowed(&c, &IO, &r) == 1 && NWRITES == 0);
-	fresh(); REG[0] = 0; REG[WUH_DWC3_GCTL / 4] = 0x1000u; memset(&r, 0, sizeof r);
+	fresh(); REG[0] = 0; USBSTS_READY = 0; REG[WUH_DWC3_GCTL / 4] = 0x1000u; memset(&r, 0, sizeof r);
 	CHECK(WuhResetAllowed(&c, &IO, &r) == 0);                 /* the same words in host mode: refused */
 }
 
