@@ -30,6 +30,7 @@ What **can** be done today, with no device: sections 3 and 4 (build the scratch 
 **Since issue 125** (bench only, see `docs/adr/draft-usb-boot-init-order.md`):
 - The `--usbboot` firmware initialises the DWC3 in the U-Boot order (F-56). The loader's plan prints `USB init order: u-boot ...` and the firmware `USB: g5 init order=u-boot`; anything else is not this firmware. `WATARI_M1_USB_ORDER=g2` builds the old order, for a comparison only.
 - On Marco's M1 the m1n1 proxy was on controller 0 on 2026-12-27, so the disk goes on controller 1: `--usb-ctl 1`. Check it again with G1 on the day. The SSDT follows the controller (`ctl 1`, base 0x502280000, GSIV 889).
+- **Before Windows uses the stick**, record the coherency line with a patterned stick (known content written on a Mac, read back by the firmware and compared with it). The test build says `_CCA=1`, and neither Asahi's device tree nor the 2026-12-27 hashes prove coherent DMA (`docs/adr/draft-usb-boot-init-order.md`).
 
 ## 2. Rules for the whole day
 1. **Backup first (absolute, `CLAUDE.md`).** Time Machine finished today, confirmed by Marco in chat, before any step. Nothing is downloaded or installed on any Mac. Ask: *"Marco, conferma che il backup Time Machine di oggi e' completato e verificato. Senza il tuo si', non parte niente."*
