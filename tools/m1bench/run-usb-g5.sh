@@ -313,6 +313,14 @@ grep -qx 'qemu_rc=0' "$RUN/meta.txt" || verdict FAIL "QEMU status: $(grep '^qemu
 # issue 125: the DWC3 init order the firmware under test must say (G5_ORDER=g2 for a WATARI_M1_USB_ORDER=g2 build)
 approved_run() {
     need "USB: g5 init order=${G5_ORDER:-u-boot}"
+    # the model cannot tell the two orders apart in behaviour, only in the resets it counted: U-Boot = GCTL + PHY soft resets and no
+    # DCTL.CSFTRST; g2 = DCTL.CSFTRST only
+    if [ "${G5_ORDER:-u-boot}" = g2 ]; then
+        [ "$(counter core_resets)" -gt 0 ] && [ "$(counter gctl_resets)" = 0 ] || verdict FAIL "not the g2 resets: core=$(counter core_resets) gctl=$(counter gctl_resets)"
+    else
+        [ "$(counter core_resets)" = 0 ] && [ "$(counter gctl_resets)" -gt 0 ] && [ "$(counter phy_resets)" -gt 0 ] ||
+            verdict FAIL "not the u-boot resets: core=$(counter core_resets) gctl=$(counter gctl_resets) phy=$(counter phy_resets)"
+    fi
     need "USB: dart verdict="
     need "USB: bypass set, xhci registered Success"
     need "USB: disk approved"
