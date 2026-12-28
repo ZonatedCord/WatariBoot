@@ -30,7 +30,9 @@ static bool script_ok(const wsh_wire *w, const wsh_disc_script *s)
             || (r->iface_off != WSH_IFACE_NONE && (!per || r->iface_off >= r->req_len))
             || ((r->opts & WSH_ROW_IFACE_T2) && (!per || !send))
             || (per && (!have_count || r->iface_first >= WSH_IFACE_MAX))
-            || (!per && r->iface_first != 0))
+            || (!per && r->iface_first != 0)
+            /* later rows need the device count, and nothing works without the boot packet */
+            || ((r->opts & WSH_ROW_OPTIONAL) && (boot || r->take == WSH_TAKE_IFACE_COUNT)))
             return false;
         switch (r->take) {
         case WSH_TAKE_NONE:
@@ -110,12 +112,27 @@ static wsh_err reject(wsh_disc *d, wsh_action *out)
     return fail(d, out, WSH_E_PROTO);
 }
 
+static uint32_t row_limit(const wsh_disc *d)
+{
+    return d->s->rows[d->row].timeout_us ? d->s->rows[d->row].timeout_us : d->w->timing.cmd_timeout_us;
+}
+
+/* Time spent waiting in this row; a clock that goes back counts as none. */
+static uint64_t row_waited(const wsh_disc *d)
+{
+    return d->t_set && d->now > d->t_wait ? d->now - d->t_wait : 0;
+}
+
 static wsh_err wait_ready(wsh_disc *d, wsh_action *out)
 {
+    if (!d->t_set) {
+        d->t_set = true;
+        d->t_wait = d->now;
+    }
+    uint64_t waited = row_waited(d);
     d->phase = P_READY;
     act(d, out, WSH_ACT_WAIT_READY);
-    out->timeout_us = d->s->rows[d->row].timeout_us ? d->s->rows[d->row].timeout_us
-                                                    : d->w->timing.cmd_timeout_us;
+    out->timeout_us = waited < row_limit(d) ? (uint32_t)(row_limit(d) - waited) : 0;
     out->rx_len = d->w->pkt_size;
     return WSH_OK;
 }
@@ -128,6 +145,7 @@ static wsh_err enter_row(wsh_disc *d, wsh_action *out)
     if (e != WSH_OK)
         return fail(d, out, e);
     d->skips = 0;
+    d->t_set = false;
     d->match = false;
     if (!(r->opts & WSH_ROW_SEND))
         return wait_ready(d, out);
@@ -188,6 +206,23 @@ static wsh_err advance(wsh_disc *d, wsh_action *out)
     return WSH_OK;
 }
 
+/* The row got nothing usable: fatal for a mandatory step, recorded and passed over for an optional one. */
+static wsh_err row_fail(wsh_disc *d, wsh_action *out, wsh_err e)
+{
+    const wsh_disc_row *r = &d->s->rows[d->row];
+
+    if (!(r->opts & WSH_ROW_OPTIONAL) || ((r->opts & WSH_ROW_PER_IFACE) && d->iface == r->must_iface))
+        return fail(d, out, e);
+    if (d->res.n_lost < WSH_LOST_MAX) {
+        wsh_disc_lost *l = &d->res.lost[d->res.n_lost++];
+
+        l->name = r->name;
+        l->iface = d->iface;
+        l->err = e;
+    }
+    return advance(d, out);
+}
+
 /* Use the payload of the awaited reply as the row says. */
 static wsh_err take(wsh_disc *d, const wsh_disc_row *r, const wsh_msg_hdr *mh, const uint8_t *p)
 {
@@ -215,13 +250,22 @@ static wsh_err take(wsh_disc *d, const wsh_disc_row *r, const wsh_msg_hdr *mh, c
     return WSH_OK;
 }
 
-/* A valid packet that is not the awaited reply: ask for the next one, within the budget. */
+/* A packet that is not the awaited reply: ask for the next one, within the row's time limit. */
 static wsh_err skip(wsh_disc *d, wsh_action *out)
 {
-    if (d->skips >= WSH_DISC_SKIP_MAX)
-        return fail(d, out, WSH_E_PROTO);
+    if (row_waited(d) >= row_limit(d) || d->skips >= WSH_DISC_SKIP_MAX)
+        return row_fail(d, out, WSH_E_TIMEOUT);
     d->skips++;
-    return wait_ready(d, out);
+    d->res.dropped++;
+    wsh_err e = wait_ready(d, out);
+    out->pause_us = WSH_DISC_REREAD_US;
+    return e;
+}
+
+/* The type bytes a reply to this row's request carries: request type and interface. */
+static bool other_reply(const wsh_disc *d, const uint8_t *m)
+{
+    return d->match && (m[0] != d->exp[0] || m[1] != d->exp[1] || m[2] != d->exp[2]);
 }
 
 /*
@@ -237,32 +281,35 @@ static wsh_err reply(wsh_disc *d, const wsh_disc_row *r, const uint8_t *m, uint3
 
     if (total < (uint32_t)d->w->msg_hdr_size + d->w->msg_crc_size)
         return skip(d, out);                  /* a short packet is ignored [verified: S1] */
-    if (d->match && (m[0] != d->exp[0] || m[1] != d->exp[1] || m[2] != d->exp[2]))
-        return skip(d, out);
+    if (other_reply(d, m))
+        return skip(d, out);                  /* also a late reply to a request that already timed out */
     wsh_err e = wsh_msg_parse(d->w, m, total, &mh, &p);
     if (e != WSH_OK)
-        return fail(d, out, e);
+        return row_fail(d, out, e);
     if (mh.length == 0)
         return skip(d, out);
     e = take(d, r, &mh, p);
     if (e != WSH_OK)
-        return fail(d, out, e);
+        return row_fail(d, out, e);
     return advance(d, out);
 }
 
-/* The boot packet: a whole packet, CRC valid, length 4, data = boot word. The flags and the
- * device of it are not looked at [verified: S1 spihid_process_read]. */
+/* The boot packet: a whole packet, CRC valid, length 4, data = boot word. The flags and the device of it are not looked at
+ * [verified: S1 spihid_process_read]. Anything else (noise, blank, an old packet) is dropped and the wait goes on
+ * [verified: re/m1-spikbd-compare.md row 2]. */
 static wsh_err boot_packet(wsh_disc *d, const uint8_t *pkt, wsh_action *out)
 {
     const wsh_wire *w = d->w;
 
-    if (wsh_crc16_calc(&w->crc, pkt, w->crc_off) != wsh_get16(w, pkt + w->crc_off))
-        return fail(d, out, WSH_E_CRC);
+    if (wsh_crc16_calc(&w->crc, pkt, w->crc_off) != wsh_get16(w, pkt + w->crc_off)) {
+        d->res.bad_crc++;
+        return skip(d, out);
+    }
     if (wsh_get16(w, pkt + w->length_off) != sizeof w->boot)
-        return fail(d, out, WSH_E_PROTO);
+        return skip(d, out);
     for (unsigned i = 0; i < sizeof w->boot; i++)
         if (pkt[w->data_off + i] != w->boot[i])
-            return fail(d, out, WSH_E_PROTO);
+            return skip(d, out);
     return advance(d, out);
 }
 
@@ -277,8 +324,10 @@ static wsh_err packet(wsh_disc *d, const uint8_t *pkt, wsh_action *out)
     if (r->opts & WSH_ROW_BOOT)
         return boot_packet(d, pkt, out);
     e = wsh_pkt_decode(d->w, pkt, &h, &data);
-    if (e == WSH_E_CRC || e == WSH_E_PARAM)
+    if (e == WSH_E_PARAM)
         return fail(d, out, e);
+    if (e == WSH_E_CRC)
+        d->res.bad_crc++;                     /* dropped like any unusable packet; `h` is not written */
     if (e != WSH_OK || h.flags != d->w->flag[r->rx_flag])
         return skip(d, out);      /* a valid CRC with a header we cannot use, or an input report */
 
@@ -288,18 +337,26 @@ static wsh_err packet(wsh_disc *d, const uint8_t *pkt, wsh_action *out)
     if (h.offset == 0 && h.remaining == 0)
         return reply(d, r, data, h.length, out);
 
+    /* fragments of a late or unrelated reply: the first one names another request, the others have no start */
+    if (h.offset == 0 ? h.length >= 3 && other_reply(d, data) : !d->msg.active)
+        return skip(d, out);
     if (d->msg.active && h.device != d->msg.device)
         return skip(d, out);      /* a fragment of another device must not break ours */
     /* an oversize descriptor is a descriptor error, known from its first fragment */
     if (r->take == WSH_TAKE_DESCRIPTOR
         && (uint32_t)h.offset + h.length + h.remaining
            > (uint32_t)d->w->msg_hdr_size + WSH_DESC_MAX + d->w->msg_crc_size)
-        return fail(d, out, WSH_E_DESC);
+        return row_fail(d, out, WSH_E_DESC);
     e = wsh_msg_feed(&d->msg, &h, data, &complete);
     if (e != WSH_OK)
-        return fail(d, out, e);
-    if (!complete)
+        return row_fail(d, out, e);
+    if (!complete) {
+        /* a device that repeats one fragment must not restart the message for ever */
+        if (row_waited(d) >= row_limit(d) || d->skips >= WSH_DISC_SKIP_MAX)
+            return row_fail(d, out, WSH_E_TIMEOUT);
+        d->skips++;
         return wait_ready(d, out);
+    }
     return reply(d, r, d->msg.buf, d->msg.total, out);
 }
 
@@ -308,6 +365,7 @@ wsh_err wsh_disc_step(wsh_disc *d, const wsh_event *ev, wsh_action *out)
     if (!d || !d->s || !ev || !out || (ev->type == WSH_EV_PACKET_RX && !ev->pkt))
         return WSH_E_PARAM;
 
+    d->now = ev->now_us;
     switch (ev->type) {
     case WSH_EV_START:
         d->row = 0;
@@ -342,7 +400,7 @@ wsh_err wsh_disc_step(wsh_disc *d, const wsh_event *ev, wsh_action *out)
     case WSH_EV_TIMEOUT:
         if (d->phase != P_READY)
             break;
-        return fail(d, out, WSH_E_TIMEOUT);
+        return row_fail(d, out, WSH_E_TIMEOUT);
     }
     return reject(d, out);
 }

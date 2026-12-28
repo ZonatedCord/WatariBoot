@@ -1,0 +1,138 @@
+Subject: [PATCH] hw/arm: wm1-usb-ctl1 (USB devices at controller 1, logged PHY, pipehandler and vendor pages, HF-80)
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/hw/arm/virt.c
++++ b/hw/arm/virt.c
+@@ -3116,6 +3116,10 @@ static void wm1_usb_check(VirtMachineState *vms)
+ 
+ static void wm1_usb_check(VirtMachineState *vms)
+ {
++    if (vms->wm1_usb_ctl1 && !vms->wm1_usb) {
++        error_report("wm1-usb-ctl1=on needs wm1-usb=on");
++        exit(1);
++    }
+     if (vms->wm1_usb && !vms->m1_like) {
+         error_report("wm1-usb=on needs m1-like=on");
+         exit(1);
+@@ -3143,6 +3147,55 @@ static void wm1_create_soc(VirtMachineState *vms)
+ 
+     sysbus_realize_and_unref(SYS_BUS_DEVICE(wdt), &error_fatal);
+     sysbus_mmio_map(SYS_BUS_DEVICE(wdt), 0, WM1_WDT_BASE);
++}
++
++/* wm1-usb-ctl1=on (HF-80): the same devices at the dwc3_1 addresses, 0x180000000 above, plus the two PHY pages of atc-phy1. */
++#define WM1_USB_CTL1_OFFSET 0x180000000ULL
++#define WM1_PHY_PAGE        0x4000
++
++typedef struct WM1PhyPage {
++    MemoryRegion mr;
++    const char *name;
++    uint32_t reg[WM1_PHY_PAGE / 4];
++} WM1PhyPage;
++
++static uint64_t wm1_phy_read(void *opaque, hwaddr off, unsigned size)
++{
++    return ((WM1PhyPage *)opaque)->reg[off / 4];
++}
++
++static void wm1_phy_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
++{
++    WM1PhyPage *page = opaque;
++
++    page->reg[off / 4] = val;
++    fprintf(stderr, "WM1-USBPHY w %s %02x %08x\n", page->name, (unsigned)off, (uint32_t)val);
++}
++
++static const MemoryRegionOps wm1_phy_ops = {
++    .read = wm1_phy_read,
++    .write = wm1_phy_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++/* Plain storage with a write log: nothing here acts on the DWC3 model (HF-80). */
++static void wm1_create_phy_pages(VirtMachineState *vms)
++{
++    /* "vendor": the Apple vendor block above the DWC3 model's 0xcd00 window, which rung B writes (HF-48, HF-80). */
++    static const struct { const char *name; hwaddr base; uint64_t size; } page[3] = {
++        { "phy", 0x502a90000ULL, WM1_PHY_PAGE }, { "pipe", 0x502a84000ULL, WM1_PHY_PAGE },
++        { "vendor", WM1_DWC3_BASE + WM1_USB_CTL1_OFFSET + 0xcd00, 0x3200 },
++    };
++
++    WM1_FACT("HF-80");
++    for (int i = 0; i < 3; i++) {
++        WM1PhyPage *p = g_new0(WM1PhyPage, 1);
++
++        p->name = page[i].name;
++        memory_region_init_io(&p->mr, OBJECT(vms), &wm1_phy_ops, p, page[i].name, page[i].size);
++        memory_region_add_subregion(get_system_memory(), page[i].base, &p->mr);
++    }
+ }
+ 
+ /* The DARTs and the DWC3 of controller 0 (HF-35, HF-42, HF-48); the two DART lines are ORed onto AIC 781. */
+@@ -3152,6 +3205,7 @@ static void wm1_create_usb(VirtMachineState *vms)
+     DeviceState *or_gate = qdev_new(TYPE_OR_IRQ);
+     DeviceState *dart[2];
+     DeviceState *dwc3;
++    hwaddr offset = vms->wm1_usb_ctl1 ? WM1_USB_CTL1_OFFSET : 0;
+ 
+     WM1_FACT("HF-35");
+     qdev_prop_set_uint16(or_gate, "num-lines", 2);
+@@ -3161,14 +3215,17 @@ static void wm1_create_usb(VirtMachineState *vms)
+         dart[i] = qdev_new(TYPE_WM1_DART);
+         qdev_prop_set_uint32(dart[i], "instance", i);
+         sysbus_realize_and_unref(SYS_BUS_DEVICE(dart[i]), &error_fatal);
+-        sysbus_mmio_map(SYS_BUS_DEVICE(dart[i]), 0, dart_base[i]);
++        sysbus_mmio_map(SYS_BUS_DEVICE(dart[i]), 0, dart_base[i] + offset);
+         sysbus_connect_irq(SYS_BUS_DEVICE(dart[i]), 0, qdev_get_gpio_in(or_gate, i));
+     }
+     dwc3 = qdev_new(TYPE_WM1_DWC3);
+     object_property_set_link(OBJECT(dwc3), "dart0", OBJECT(dart[0]), &error_fatal);
+     object_property_set_link(OBJECT(dwc3), "dart1", OBJECT(dart[1]), &error_fatal);
+     sysbus_realize_and_unref(SYS_BUS_DEVICE(dwc3), &error_fatal);
+-    sysbus_mmio_map(SYS_BUS_DEVICE(dwc3), 0, WM1_DWC3_BASE);
++    sysbus_mmio_map(SYS_BUS_DEVICE(dwc3), 0, WM1_DWC3_BASE + offset);
++    if (vms->wm1_usb_ctl1) {
++        wm1_create_phy_pages(vms);
++    }
+     sysbus_connect_irq(SYS_BUS_DEVICE(dwc3), 0, qdev_get_gpio_in(vms->aic_dev, WM1_DWC3_IRQ));
+ }
+ 
+@@ -4088,6 +4145,16 @@ static void virt_set_wm1_trace(Object *obj, bool value
+ static void virt_set_wm1_trace(Object *obj, bool value, Error **errp)
+ {
+     VIRT_MACHINE(obj)->wm1_trace = value;
++}
++
++static bool virt_get_wm1_usb_ctl1(Object *obj, Error **errp)
++{
++    return VIRT_MACHINE(obj)->wm1_usb_ctl1;
++}
++
++static void virt_set_wm1_usb_ctl1(Object *obj, bool value, Error **errp)
++{
++    VIRT_MACHINE(obj)->wm1_usb_ctl1 = value;
+ }
+ 
+ static bool virt_get_wm1_usb(Object *obj, Error **errp)
+@@ -4817,6 +4884,9 @@ static void virt_machine_class_init(ObjectClass *oc, c
+                                           "Watari: ledger variants, HF-nn=name joined with '+'");
+     object_class_property_add_bool(oc, "wm1-trace", virt_get_wm1_trace, virt_set_wm1_trace);
+     object_class_property_set_description(oc, "wm1-trace", "Watari: print WM1-TRACE lines");
++    object_class_property_add_bool(oc, "wm1-usb-ctl1", virt_get_wm1_usb_ctl1, virt_set_wm1_usb_ctl1);
++    object_class_property_set_description(oc, "wm1-usb-ctl1",
++                                          "Watari: wm1-usb at the controller 1 addresses, with the PHY pages (HF-80)");
+     object_class_property_add_bool(oc, "wm1-usb", virt_get_wm1_usb, virt_set_wm1_usb);
+     object_class_property_set_description(oc, "wm1-usb", "Watari: the DARTs and the DWC3/xHCI of USB controller 0 (m1-like only)");
+     object_class_property_add_bool(oc, "wm1-spi", virt_get_wm1_spi, virt_set_wm1_spi);
+--- a/include/hw/arm/virt.h
++++ b/include/hw/arm/virt.h
+@@ -183,6 +183,7 @@ struct VirtMachineState {
+     char *wm1_var;          /* Watari: variant assignments "HF-17=gate-ignored+..." */
+     bool wm1_trace;         /* Watari: wm1-trace=on */
+     bool wm1_usb;           /* Watari: DARTs and DWC3 of USB controller 0 (wm1-usb=on) */
++    bool wm1_usb_ctl1;      /* Watari: the USB devices at controller 1, plus the PHY pages (wm1-usb-ctl1=on) */
+     bool wm1_spi;           /* Watari: SPI3, two pin controllers and the fake SPI keyboard (wm1-spi=on) */
+     bool wm1_spi_stress;    /* Watari: wm1-spi-stress=on, S8 line stress */
+     struct WM1FiqHub *wm1_hub;

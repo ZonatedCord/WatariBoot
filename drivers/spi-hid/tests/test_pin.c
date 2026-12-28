@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <assert.h>
 #include "wsh_pin.h"
 
 static int failures;
@@ -501,8 +502,38 @@ static void test_v1_layout(void)
     CHECK(fk.last_wr == 0x800u && fk.last_wval == 1u << 13);   /* group 0 after enable */
 }
 
+static uint32_t func_rd(void *ctx, uint64_t off)
+{
+    return ((uint32_t *)ctx)[off / 4];
+}
+
+/* The pin function words: read only, judged by the table. */
+static void test_func_read(void)
+{
+    static uint32_t reg[64];
+    wsh_pinmap pm = wsh_pinmap_v1;
+    uint32_t raw = 0;
+    bool ok = true;
+
+    assert(pm.n_func == 4 && pm.func_pins[0] == 46 && pm.func_pins[3] == 49 && pm.func_val == 1);
+    memset(reg, 0, sizeof reg);
+    reg[46] = 0x20; reg[47] = 0x76a23; reg[48] = 0x40; reg[49] = 0xffffffffu;
+    wsh_io io = { reg, func_rd, NULL, NULL, NULL };       /* no write callback exists: nothing can be written */
+    pm.win_len = sizeof reg;
+    assert(wsh_pin_func_read(&io, &pm, 0, &raw, &ok) == WSH_E_NOTREADY && !ok);
+    pm.mode = WSH_MODE_PROBE;
+    assert(wsh_pin_func_read(&io, &pm, 0, &raw, &ok) == WSH_OK && ok && raw == 0x20);
+    assert(wsh_pin_func_read(&io, &pm, 1, &raw, &ok) == WSH_OK && ok);
+    assert(wsh_pin_func_read(&io, &pm, 2, &raw, &ok) == WSH_OK && !ok);       /* function 2 */
+    assert(wsh_pin_func_read(&io, &pm, 3, &raw, &ok) == WSH_E_TIMEOUT && !ok && raw == 0xffffffffu);
+    assert(wsh_pin_func_read(&io, &pm, 4, &raw, &ok) == WSH_E_REGMAP);
+    pm.win_len = 46 * 4 + 3;
+    assert(wsh_pin_func_read(&io, &pm, 0, &raw, &ok) == WSH_E_REGMAP);
+}
+
 int main(void)
 {
+    test_func_read();
     test_foreign_pin();
     test_null();
     test_mode();

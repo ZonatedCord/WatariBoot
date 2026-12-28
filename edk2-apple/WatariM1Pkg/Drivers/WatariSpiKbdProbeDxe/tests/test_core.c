@@ -67,6 +67,7 @@ static const uint8_t PTR_DESC[] = {
 
 /* ---- fake device + fake bus ---- */
 #define QMAX 64
+enum { MUTE_DEVINFO = 1, MUTE_IFACE_INFO = 2, MUTE_KBD_DESC = 4, MUTE_PTR_DESC = 8 };
 typedef struct fake {
     uint64_t now;
     bool enable_level, was_low;
@@ -82,6 +83,10 @@ typedef struct fake {
     bool no_ready, all_ones, bad_crc_boot, stuck_clock, always_ready_junk;
     const uint8_t *kdesc; unsigned kdesc_len;
     unsigned xfers;
+    unsigned mute, blank_burst, pkts_sent;
+    bool stray_before_boot;
+    unsigned fail_xfer_at;               /* the Nth transfer fails in the controller */
+    bool ready_error;
     /* chip-select timing, checked with the fake's own clock [verified: Asahi t8103-j293.dts spi3: setup 65 us, hold 65 us, inactive 250 us;
      * the 200 us write-to-status delay is the wire profile's] */
     uint64_t cs_on_at, last_off_at, last_xfer_end, last_write_end;
@@ -108,6 +113,21 @@ static void boot(fake *f)
     mk_packet(p, 0x20, 0x00, w, 4);
     if (f->bad_crc_boot)
         p[10] ^= 0x01;                   /* data bit flipped after the CRC was set */
+    if (f->stray_before_boot) {          /* all zeros, all ones, a bad CRC, another packet: all before the boot packet */
+        uint8_t s[256];
+        static const uint8_t other[5] = { 0xA0, 0x80, 0, 0, 1 };
+
+        memset(s, 0, 256);
+        q_push(f, s);
+        memset(s, 0xff, 256);
+        q_push(f, s);
+        memcpy(s, p, 256);
+        s[9] ^= 0x10;
+        q_push(f, s);
+        mk_packet(s, 0x20, 0x00, other, 5);
+        for (int i = 0; i < 30; i++)
+            q_push(f, s);
+    }
     q_push(f, p);
 }
 
@@ -137,7 +157,9 @@ static wsh_err fb_ready(void *c, bool *a)
 {
     fake *f = c;
 
-    *a = f->all_ones || f->always_ready_junk || (!f->no_ready && f->qn > 0);
+    if (f->ready_error)
+        return WSH_E_TIMEOUT;
+    *a = f->all_ones || f->always_ready_junk || f->blank_burst || (!f->no_ready && f->qn > 0);
     return WSH_OK;
 }
 
@@ -178,6 +200,9 @@ static void device_rx(fake *f, const uint8_t *pkt)
     if (pkt[1] != 0xD0 || t0 != 0x20)
         return;
     memset(pl, 0, sizeof pl);
+    if ((t1 == 0x01 && (f->mute & MUTE_DEVINFO)) || (t1 == 0x02 && (f->mute & MUTE_IFACE_INFO)) ||
+        (t1 == 0x10 && (f->mute & (t2 == 1 ? MUTE_KBD_DESC : MUTE_PTR_DESC))))
+        return;
     if (t1 == 0x01) {                    /* device info: LE16 device count at payload offset 4 */
         pl[4] = 3;
         n = 24;
@@ -207,6 +232,10 @@ static wsh_err fb_xfer(void *c, const uint8_t *tx, uint8_t *rx, uint32_t len, ui
 
     (void)to;
     f->xfers++;
+    if (f->fail_xfer_at && f->xfers >= f->fail_xfer_at)
+        return WSH_E_TIMEOUT;
+    if (tx && len == 256)
+        f->pkts_sent++;
     if (!f->cs) {
         f->viol_no_cs++;
         return WSH_E_PROTO;
@@ -238,7 +267,10 @@ static wsh_err fb_xfer(void *c, const uint8_t *tx, uint8_t *rx, uint32_t len, ui
     } else if (rx && len == 256) {
         if (f->all_ones)
             memset(rx, 0xFF, 256);
-        else if (f->qn) {
+        else if (f->blank_burst) {
+            f->blank_burst--;
+            memset(rx, 0, 256);
+        } else if (f->qn) {
             memcpy(rx, f->q[0], 256);
             memmove(f->q[0], f->q[1], (QMAX - 1) * 256);
             f->qn--;
@@ -304,7 +336,8 @@ static void key_report(fake *f, uint8_t mod, uint8_t k0)
 
 /* ---- capture ---- */
 typedef struct { char l[200][SPK_LINE_SIZE]; unsigned n; } cap;
-static void sink(void *c, const char *line) { cap *k = c; if (k->n < 200) { strncpy(k->l[k->n], line, SPK_LINE_SIZE - 1); k->l[k->n][SPK_LINE_SIZE - 1] = 0; k->n++; } }
+static void (*on_line)(const char *line);
+static void sink(void *c, const char *line) { cap *k = c; if (on_line) on_line(line); if (k->n < 200) { strncpy(k->l[k->n], line, SPK_LINE_SIZE - 1); k->l[k->n][SPK_LINE_SIZE - 1] = 0; k->n++; } }
 static bool has(const cap *k, const char *sub) { for (unsigned i = 0; i < k->n; i++) if (strstr(k->l[i], sub)) return true; return false; }
 static int idx(const cap *k, const char *sub) { for (unsigned i = 0; i < k->n; i++) if (strstr(k->l[i], sub)) return (int)i; return -1; }
 static void dump(const cap *k) { for (unsigned i = 0; i < k->n; i++) printf("      %s\n", k->l[i]); }
@@ -326,6 +359,8 @@ static void hw_for(spk_hw *h, wsh_io *spi, wsh_io *en, wsh_io *rd)
     h->en.io = en;   h->en.len = 0x4000;  h->en.name = "pinctrl_ap"; h->en.rw = true;
     h->rd.io = rd;   h->rd.len = 0x4000;  h->rd.name = "pinctrl_nub"; h->rd.rw = false;
     h->enable_pin = 195; h->ready_pin = 13;
+    for (unsigned i = 46; i <= 49; i++)                  /* the boot chain gave the SPI3 pins to the controller */
+        ((rf *)en->ctx)->reg[i] = 0x20;
     h->ref_clk_hz = 120000000; h->bus_hz = 8000000;      /* test values, not hardware facts */
 }
 
@@ -349,6 +384,9 @@ static void t_probe_pins_only(void)
     CHECK(has(&k, "probe pin ready 13 pinctrl_nub level=0"));
     CHECK(has(&k, "probe pinreg enable 0x30c=0x00000001"));
     CHECK(has(&k, "probe words none"));
+    CHECK(has(&k, "SPIKBD: probe pinfunc 46 0x0b8=0x00000020 ok"));
+    CHECK(has(&k, "SPIKBD: probe pinfunc 49 0x0c4=0x00000020 ok"));
+    CHECK(has(&k, "SPIKBD: probe pinfunc ok"));
     CHECK(has(&k, "probe done writes=0"));
     CHECK(RUN.probe_writes == 0 && RUN.probe_refused == 0);
     CHECK(a.reads == 0 && a.writes == 0 && b.writes == 0 && c.writes == 0);   /* spi3 never touched in a pins-only run */
@@ -372,6 +410,7 @@ static void t_probe_words(void)
     for (unsigned i = 0; i < k.n; i++)
         words += strstr(k.l[i], "SPIKBD: probe 0x") == k.l[i] && strchr(k.l[i], '=') != NULL;
     CHECK(words == SPK_PROBE_WORDS);
+    CHECK(k.n <= SPK_LINES && has(&k, "probe pinfunc ok"));      /* the whole run fits on the screen block */
     CHECK(has(&k, "probe 0x00c=0x00000080"));
     CHECK(has(&k, "probe 0x10c=0x00001234"));
     CHECK(a.rx_reads == 0);                         /* the data port is never read (H-11) */
@@ -479,7 +518,10 @@ static void t_poll_real_libs_no_ready(void)
     CHECK(has(&k, "SPIKBD: ctrl-init ok"));
     CHECK(has(&k, "SPIKBD: reset ok"));
     CHECK(has(&k, "SPIKBD: timeout boot"));
-    CHECK(a.now < 3000000);                                   /* reset 60 ms + boot wait 1 s: bounded */
+    CHECK(has(&k, "SPIKBD: pinfunc ok") && idx(&k, "pinfunc ok") < idx(&k, "ctrl-init ok"));
+    CHECK(has(&k, "SPIKBD: xfers="));
+    /* the register file answers no transfer: the fallback read fails in the controller and ends */
+    CHECK(a.now < 3000000);                                   /* reset 60 ms + boot wait 1 s + one 200 ms transfer: bounded */
     CHECK(has(&k, "idle ok"));
     CHECK(b.reg[195] & 1);                                    /* the enable pin was left high (device running) */
 }
@@ -763,9 +805,10 @@ static void t_no_ready_times_out_in_bounded_time(void)
     run_session(&f, &k, 1000000, &e);
     CHECK(e == WSH_E_TIMEOUT);
     CHECK(has(&k, "SPIKBD: timeout boot"));
-    CHECK(f.now < 1100000 + 70000 + 1000);            /* reset 60 ms + the 1 s command timeout, one poll step of slack */
-    CHECK(f.now >= 1000000);
-    CHECK(RUN.idle && f.cs == false && f.xfers == 0); /* nothing was clocked */
+    CHECK(f.now < 1100000 + 1000000 + 70000);         /* reset 60 ms + the 1 s command timeout + the 1 s fallback */
+    CHECK(f.now >= 2000000);
+    CHECK(RUN.idle && f.cs == false && f.pkts_sent == 0 && f.xfers > 50);   /* reads only, ready or not */
+    CHECK(has(&k, "SPIKBD: fallback ready active=0") && has(&k, "FALLBACK end (discovery FAILED) reads="));
 }
 
 static void t_bad_crc(void)
@@ -777,8 +820,8 @@ static void t_bad_crc(void)
     fake_init(&f);
     f.bad_crc_boot = true;
     run_session(&f, &k, 1000000, &e);
-    CHECK(e == WSH_E_CRC);
-    CHECK(has(&k, "SPIKBD: crc boot"));
+    CHECK(e == WSH_E_TIMEOUT);                        /* dropped, then nothing else came */
+    CHECK(has(&k, "SPIKBD: timeout boot") && has(&k, "bad-crc=1"));
     CHECK(!has(&k, "SPIKBD: disc boot ok"));
     CHECK(RUN.idle);
 }
@@ -792,7 +835,7 @@ static void t_all_ones_bus(void)
     fake_init(&f);
     f.all_ones = true;
     run_session(&f, &k, 1000000, &e);
-    CHECK(e == WSH_E_CRC || e == WSH_E_FRAME || e == WSH_E_PROTO);
+    CHECK(e == WSH_E_TIMEOUT && has(&k, "SPIKBD: timeout boot"));
     CHECK(has(&k, "SPIKBD: ") && !has(&k, "desc kbd"));
     CHECK(f.now < 5000000 && RUN.idle);
 }
@@ -1010,8 +1053,8 @@ static void t_ready_stuck_low(void)
     spk_run_init(&RUN, sink, &k);
     e = spk_session(&RUN, &b, 600000000);
     CHECK(e == WSH_E_PROTO);
-    CHECK(has(&k, "SPIKBD: ready stuck low: 64 bad or empty packets in a row"));
-    CHECK(TY.f.now < 10000000);                        /* ended long before the 600 s window */
+    CHECK(has(&k, "SPIKBD: ready stuck low: "));
+    CHECK(TY.f.now > 2000000 && TY.f.now < 4000000);   /* by time (2 s), long before the 600 s window */
     CHECK(RUN.idle && TY.f.cs == false);
 }
 
@@ -1036,7 +1079,404 @@ static void t_line_table_scrolls(void)
     }
 }
 
+/* ---- the six bring-up rows (re/m1-spikbd-compare.md) ---- */
+static fake *HOOK_F;
+static const char *HOOK_AT;
+static void (*HOOK_DO)(fake *);
+static unsigned HOOK_PKTS;
+static void hook(const char *line)
+{
+    if (HOOK_AT && strstr(line, HOOK_AT)) {
+        HOOK_AT = NULL;
+        HOOK_PKTS = HOOK_F->pkts_sent;
+        HOOK_DO(HOOK_F);
+    }
+}
+
+static void press_ab(fake *f)                    /* "ab", then Esc */
+{
+    static const uint8_t u[] = { 0x04, 0x05, 0x29 };
+
+    for (unsigned i = 0; i < 3; i++) {
+        key_report(f, 0, u[i]);
+        key_report(f, 0, 0);
+    }
+}
+
+static wsh_err run_hooked(fake *f, cap *k, const char *at, void (*what)(fake *), uint32_t echo_us)
+{
+    spk_bus b = fake_bus(f);
+    wsh_err e;
+
+    HOOK_F = f;
+    HOOK_AT = at;
+    HOOK_DO = what;
+    on_line = hook;
+    spk_run_init(&RUN, sink, k);
+    e = spk_session(&RUN, &b, echo_us);
+    on_line = NULL;
+    return e;
+}
+
+static void t_stray_packets_before_boot(void)
+{
+    static fake f;
+    cap k = { .n = 0 };
+
+    fake_init(&f);
+    f.stray_before_boot = true;                  /* 33 strays, more than the old budget of 16 */
+    CHECK(run_hooked(&f, &k, "key echo:", press_ab, 2000000) == WSH_OK);
+    CHECK(has(&k, "SPIKBD: disc boot ok") && !strcmp(RUN.typed, "ab"));
+    CHECK(has(&k, "SPIKBD: disc dropped packets=33 bad-crc=2"));
+}
+
+static void t_boot_never_arrives(void)
+{
+    static fake f;
+    cap k = { .n = 0 };
+    wsh_err e;
+
+    fake_init(&f);
+    f.blank_burst = 1000000;                     /* blank packets for ever, never the boot packet */
+    run_session(&f, &k, 0, &e);
+    CHECK(e == WSH_E_TIMEOUT && has(&k, "SPIKBD: timeout boot"));
+    CHECK(f.now >= 1055000 && f.now < 1200000);  /* reset + one second, not more */
+    CHECK(f.pkts_sent == 0);
+}
+
+static void t_optional_steps_silent(void)
+{
+    static const unsigned mute[] = { MUTE_PTR_DESC, MUTE_IFACE_INFO, MUTE_PTR_DESC | MUTE_IFACE_INFO };
+
+    for (unsigned i = 0; i < 3; i++) {
+        static fake f;
+        cap k = { .n = 0 };
+
+        fake_init(&f);
+        f.mute = mute[i];
+        CHECK(run_hooked(&f, &k, "key echo:", press_ab, 2000000) == WSH_OK);
+        CHECK(!strcmp(RUN.typed, "ab") && !has(&k, "FALLBACK"));
+        CHECK(has(&k, "desc kbd"));
+        if (mute[i] & MUTE_PTR_DESC)
+            CHECK(has(&k, "SPIKBD: disc report-desc 2 skipped: no answer") && !has(&k, "disc report-desc ok") && !has(&k, "desc ptr"));
+        if (mute[i] & MUTE_IFACE_INFO)
+            CHECK(has(&k, "SPIKBD: disc iface-info 0 skipped: no answer") && has(&k, "disc iface-info 2 skipped") &&
+                  !has(&k, "disc iface-info ok"));
+    }
+}
+
+static void fb_packets(fake *f)
+{
+    uint8_t rep[16], m[64], p[256];
+    unsigned n;
+
+#define PUSH(flags, dev, id, len, key, spoil) do {                              \
+        memset(rep, 0, sizeof rep);                                             \
+        rep[0] = (id); rep[3] = (key);                                          \
+        n = mk_msg(m, 0x10, 0, 0, rep, (len));                                  \
+        mk_packet(p, (flags), (dev), m, n);                                     \
+        if (spoil) p[200] ^= 1;                                                 \
+        q_push(f, p); } while (0)
+    PUSH(0x20, 1, 1, 9, 0x1b, 1);                /* 'x' with a bad packet CRC */
+    PUSH(0x20, 2, 1, 9, 0x1b, 0);                /* trackpad */
+    PUSH(0x40, 1, 1, 9, 0x1b, 0);                /* a reply flag */
+    PUSH(0x20, 1, 2, 9, 0x1b, 0);                /* other report id */
+    PUSH(0x20, 1, 1, 8, 0x1b, 0);                /* short */
+    PUSH(0x20, 1, 1, 11, 0x1b, 0);               /* long */
+    memset(rep, 0, sizeof rep);                  /* message CRC wrong inside a good packet */
+    rep[0] = 1; rep[3] = 0x1b;
+    n = mk_msg(m, 0x10, 0, 0, rep, 9);
+    m[n - 1] ^= 1;
+    mk_packet(p, 0x20, 1, m, n);
+    q_push(f, p);
+    mk_packet(p, 0x20, 1, m, n);                 /* a length that runs past the data: header refused */
+    put16(p + 6, 0x400);
+    put16(p + 254, crc_arc(p, 254));
+    q_push(f, p);
+    PUSH(0x20, 1, 1, 9, 0x04, 0);                /* 'a', no Fn byte */
+    PUSH(0x20, 1, 1, 10, 0x05, 0);               /* 'b', with the Fn byte */
+    PUSH(0x20, 1, 1, 10, 0x29, 0);               /* Esc */
+    PUSH(0x20, 1, 1, 9, 0x06, 0);                /* after Esc: not read */
+#undef PUSH
+}
+
+static void t_fallback_reads_keys(void)
+{
+    static const unsigned mute[] = { MUTE_DEVINFO, MUTE_KBD_DESC };
+
+    for (unsigned i = 0; i < 2; i++) {
+        static fake f;
+        cap k = { .n = 0 };
+
+        fake_init(&f);
+        f.mute = mute[i];
+        CHECK(run_hooked(&f, &k, "FALLBACK: discovery FAILED", fb_packets, 5000000) == WSH_E_TIMEOUT);
+        CHECK(!strcmp(RUN.typed, "ab") && RUN.nkeys == 3 && RUN.nreports == 3);
+        CHECK(HOOK_PKTS == f.pkts_sent && f.pkts_sent >= 1);       /* nothing is sent by the fallback */
+        CHECK(has(&k, " crc=bad ") && has(&k, " crc=ok ") && has(&k, "fb active="));
+        CHECK(has(&k, "FALLBACK end (discovery FAILED)") && has(&k, "badcrc=1") && has(&k, "FALLBACK reports=3 keys=3"));
+        CHECK(!has(&k, "echo done") && RUN.idle && f.cs == false);
+    }
+    {   /* a descriptor without the keyboard usage is a failed discovery too */
+        static fake f;
+        cap k = { .n = 0 };
+
+        fake_init(&f);
+        f.kdesc = PTR_DESC;
+        f.kdesc_len = sizeof PTR_DESC;
+        CHECK(run_hooked(&f, &k, "FALLBACK: discovery FAILED", press_ab, 100000) == WSH_E_UNSUPPORTED);
+        CHECK(has(&k, "no keyboard interface: discovery FAILED"));
+    }
+}
+
+static void t_no_fallback_on_controller_failure(void)
+{
+    static fake f;
+    cap k = { .n = 0 };
+    wsh_err e;
+
+    for (unsigned at = 1; at <= 3; at++) {       /* the boot read, the first request, its status word */
+        fake_init(&f);
+        f.fail_xfer_at = at;
+        k.n = 0;
+        run_session(&f, &k, 1000000, &e);
+        CHECK(e == WSH_E_TIMEOUT && !has(&k, "FALLBACK") && f.xfers == at && RUN.idle);
+    }
+    fake_init(&f);
+    f.ready_error = true;                        /* the pin register does not read back */
+    k.n = 0;
+    run_session(&f, &k, 1000000, &e);
+    CHECK(e == WSH_E_TIMEOUT && !has(&k, "FALLBACK") && f.xfers == 0);
+}
+
+static void t_wrong_pin_function_writes_nothing(void)
+{
+    static rf a, b, c;
+    static spk_real real;
+    wsh_io ia = rf_io(&a), ib = rf_io(&b), ic = rf_io(&c);
+    spk_hw h;
+
+    for (unsigned pin = 46; pin <= 49; pin++) {
+        static const uint32_t bad[] = { 0, 0x40, 0x60, 0xffffffffu };
+
+        for (unsigned v = 0; v < 4; v++) {
+            cap k = { .n = 0 };
+
+            memset(&a, 0, sizeof a); memset(&b, 0, sizeof b); memset(&c, 0, sizeof c);
+            hw_for(&h, &ia, &ib, &ic);
+            b.reg[pin] = bad[v];
+            spk_run_init(&RUN, sink, &k);
+            CHECK(spk_poll(&RUN, &real, &h, true, 1000000) != WSH_OK);
+            CHECK(a.writes + b.writes + c.writes == 0 && a.reads == 0);
+            CHECK(has(&k, " WRONG") && has(&k, "poll refused: SPI3 pin function WRONG; nothing written"));
+            CHECK(has(&k, "poll done writes=0") && !has(&k, "ctrl-init") && !has(&k, "FALLBACK"));
+            spk_quiesce(&RUN);                   /* ExitBootServices: still nothing */
+            CHECK(a.writes + b.writes + c.writes == 0);
+            k.n = 0;
+            CHECK(spk_probe(&RUN, &h, false) != WSH_OK && has(&k, "probe pinfunc WRONG") && has(&k, "probe done writes=0"));
+        }
+    }
+    {   /* no pinctrl_ap window: refused, nothing written */
+        cap k = { .n = 0 };
+
+        memset(&a, 0, sizeof a); memset(&b, 0, sizeof b); memset(&c, 0, sizeof c);
+        hw_for(&h, &ia, &ib, &ic);
+        h.en.name = "pinctrl_nub";
+        spk_run_init(&RUN, sink, &k);
+        CHECK(spk_poll(&RUN, &real, &h, true, 1000000) != WSH_OK && a.writes + b.writes + c.writes == 0);
+        CHECK(has(&k, "no window of pinctrl_ap"));
+    }
+}
+
+static void burst_then_keys(fake *f)
+{
+    f->blank_burst = 500;                        /* far over the old 64, well under 2 s */
+    press_ab(f);
+}
+
+static void t_long_blank_burst(void)
+{
+    static fake f;
+    cap k = { .n = 0 };
+
+    fake_init(&f);
+    CHECK(run_hooked(&f, &k, "key echo:", burst_then_keys, 5000000) == WSH_OK);
+    CHECK(!strcmp(RUN.typed, "ab") && !has(&k, "ready stuck low"));
+}
+
+static void stick(fake *f) { f->always_ready_junk = true; }
+
+static void t_stuck_line_ends_at_its_limit(void)
+{
+    static fake f;
+    cap k = { .n = 0 };
+
+    fake_init(&f);                               /* the echo window is shorter than the stuck limit: the window ends it */
+    CHECK(run_hooked(&f, &k, "key echo:", stick, 500000) == WSH_OK);
+    CHECK(f.now < 1000000 && has(&k, "echo done"));
+    fake_init(&f);
+    k.n = 0;
+    CHECK(run_hooked(&f, &k, "key echo:", stick, 60000000) == WSH_E_PROTO);
+    CHECK(f.now > 2000000 && f.now < 2500000 && has(&k, "ready stuck low"));
+}
+
+static void freeze(fake *f) { f->stuck_clock = true; f->always_ready_junk = true; }
+
+static void t_frozen_clock_still_ends(void)
+{
+    static fake f;
+    cap k = { .n = 0 };
+
+    fake_init(&f);                               /* stuck line in the echo: ends by count */
+    CHECK(run_hooked(&f, &k, "key echo:", freeze, 600000000) == WSH_E_PROTO);
+    CHECK(has(&k, "ready stuck low: 4096"));
+    fake_init(&f);                               /* discovery over blank packets, then the fallback: both end */
+    f.stuck_clock = true;
+    f.always_ready_junk = true;
+    f.blank_burst = 100000000;
+    k.n = 0;
+    {
+        wsh_err e;
+
+        run_session(&f, &k, 100000, &e);
+        CHECK(e == WSH_E_TIMEOUT && has(&k, "FALLBACK end") && f.xfers < 4096 + 20);
+    }
+}
+
 #define RUNT(t) do { int before = t_fail; t (); printf ("%s  %s\n", t_fail == before ? "ok  " : "FAIL", #t); } while (0)
+
+/* ---- the screen: the pinned block stays, the rest scrolls ---- */
+static char SCR[SPK_LINES][SPK_LINE_SIZE];
+static unsigned NSCR;
+static void screen(void)
+{
+    memset(SCR, 'Z', sizeof SCR);
+    NSCR = spk_screen(&RUN, SCR);
+    CHECK(NSCR <= SPK_LINES);
+    for (unsigned i = 0; i < NSCR; i++)
+        CHECK(memchr(SCR[i], 0, SPK_LINE_SIZE) != NULL);
+}
+/* the line is in the pinned block (the top SPK_PIN_LINES) */
+static bool pin(const char *sub)
+{
+    for (unsigned i = 0; i < NSCR && i < SPK_PIN_LINES; i++)
+        if (strstr(SCR[i], sub))
+            return true;
+    printf("      not pinned: %s\n", sub);
+    for (unsigned i = 0; i < NSCR; i++)
+        printf("      |%s\n", SCR[i]);
+    return false;
+}
+static bool shown(const char *sub)
+{
+    for (unsigned i = 0; i < NSCR; i++)
+        if (strstr(SCR[i], sub))
+            return true;
+    return false;
+}
+
+static void t_screen_success(void)
+{
+    static const uint8_t keys[][2] = { { 0, 0x04 }, { 0, 0x05 }, { 0, 0x06 }, { 0, 0x07 }, { 0, 0x08 }, { 0, 0x09 }, { 0, 0x29 } };
+    cap k = { .n = 0 };
+    spk_bus b;
+
+    typing_setup(&TY, keys, 7);
+    TY.f.mute = MUTE_IFACE_INFO;
+    b = T_bus(&TY);
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_session(&RUN, &b, 30000000) == WSH_OK);
+    CHECK(RUN.total > SPK_LINES);                      /* it did scroll */
+    screen();
+    CHECK(NSCR == SPK_LINES);
+    CHECK(pin("G2 writes=0 REFUSED=0") && pin("pinfunc -") && pin("ref=0 bus=0 ctrl-init=-"));
+    CHECK(pin("reset=ok boot=ok devinfo=ok kbddesc=ok"));
+    CHECK(pin("skipped: iface-info 0 iface-info 1 iface-info 2"));
+    CHECK(pin("echo=NORMAL reports=13 keys=7"));
+    CHECK(pin("xfers=0 no-xfer-flags=0 fifo-errors=0 flags=0x0") && pin("dropped=0 bad-crc=0"));
+    CHECK(pin("RESULT OK"));
+    CHECK(shown("SPIKBD: idle ok") && shown("SPIKBD: echo done") && shown("SPIKBD: typed abcdef"));
+    CHECK(shown("SPIKBD: rep ") && !shown("SPIKBD: reset ok"));       /* the old lines went, the sink had them */
+    CHECK(has(&k, "SPIKBD: reset ok") && has(&k, "SPIKBD: disc boot ok"));
+}
+
+static void t_screen_fallback(void)
+{
+    static fake f;
+    cap k = { .n = 0 };
+    wsh_err e;
+
+    fake_init(&f);
+    f.mute = MUTE_DEVINFO;
+    run_session(&f, &k, 1000000, &e);
+    CHECK(e == WSH_E_TIMEOUT);
+    screen();
+    CHECK(pin("reset=ok boot=ok devinfo=timeout kbddesc=-"));
+    CHECK(pin("skipped: none"));
+    CHECK(pin("echo=FALLBACK reads=") && pin(" data=0 badcrc=0 keys=0"));
+    CHECK(pin("RESULT FAIL: timeout device-info"));
+    CHECK(shown("FALLBACK end") && shown("idle ok"));
+}
+
+static void t_screen_failing(void)
+{
+    /* over the real libraries: pin words, clocks, ctrl-init, writes and transfer counters; then a wrong pin function */
+    static rf a, b, c;
+    wsh_io ia = rf_io(&a), ib = rf_io(&b), ic = rf_io(&c);
+    spk_hw h;
+    static spk_real real;
+    cap k = { .n = 0 };
+    char want[40];
+    uint32_t refused = 0;
+
+    memset(&a, 0, sizeof a); memset(&b, 0, sizeof b); memset(&c, 0, sizeof c);
+    c.reg[13] = 1;
+    hw_for(&h, &ia, &ib, &ic);
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_poll(&RUN, &real, &h, true, 1000000) == WSH_E_TIMEOUT);
+    screen();
+    snprintf(want, sizeof want, "G2 writes=%u REFUSED=0", (unsigned)spk_real_writes(&real, &refused));
+    CHECK(pin(want) && spk_real_writes(&real, &refused) > 0);
+    CHECK(pin("pinfunc 46=00000020 ok 47=00000020 ok 48=00000020 ok 49=00000020 ok"));
+    CHECK(pin("ref=120000000 bus=8000000 ctrl-init=ok"));
+    CHECK(pin("reset=ok boot=timeout devinfo=- kbddesc=-"));
+    CHECK(pin("echo=FALLBACK"));
+    snprintf(want, sizeof want, "xfers=%u no-xfer-flags=%u ", (unsigned)real.ctrl.n_xfer, (unsigned)real.ctrl.n_no_done);
+    CHECK(pin(want) && pin("dropped="));
+    CHECK(pin("RESULT FAIL: timeout boot"));
+
+    memset(&a, 0, sizeof a); memset(&b, 0, sizeof b);
+    hw_for(&h, &ia, &ib, &ic);
+    for (unsigned i = 46; i <= 49; i++)
+        b.reg[i] = 0;
+    spk_run_init(&RUN, sink, &k);
+    CHECK(spk_poll(&RUN, &real, &h, true, 1000000) == WSH_E_UNSUPPORTED);
+    screen();
+    CHECK(pin("G2 writes=0 REFUSED=0"));
+    CHECK(pin("pinfunc 46=00000000 WRONG 47=00000000 WRONG 48=00000000 WRONG 49=00000000 WRONG"));
+    CHECK(pin("RESULT FAIL: WRONG pinfunc"));
+}
+
+/* G1b: nothing pinned, nothing scrolled, the screen is the lines said */
+static void t_screen_probe(void)
+{
+    static rf a, b, c;
+    wsh_io ia = rf_io(&a), ib = rf_io(&b), ic = rf_io(&c);
+    spk_hw h;
+    cap k = { .n = 0 };
+
+    for (int words = 0; words < 2; words++) {
+        memset(&a, 0, sizeof a); memset(&b, 0, sizeof b); memset(&c, 0, sizeof c);
+        hw_for(&h, &ia, &ib, &ic);
+        spk_run_init(&RUN, sink, &k);
+        k.n = 0;
+        CHECK(spk_probe(&RUN, &h, words != 0) == WSH_OK);
+        CHECK(RUN.total == RUN.nline && RUN.nline == k.n);
+        screen();
+        CHECK(NSCR == RUN.nline && !memcmp(SCR[0], k.l[0], strlen(k.l[0]) + 1));
+        CHECK(shown("probe pinfunc ok") && shown("probe done writes=0") && !shown("RESULT"));
+    }
+}
 
 int main(void)
 {
@@ -1069,6 +1509,19 @@ int main(void)
     RUNT(t_echo_bounds);
     RUNT(t_stuck_clock_session_terminates);
     RUNT(t_quiesce_idempotent);
+    RUNT(t_stray_packets_before_boot);
+    RUNT(t_boot_never_arrives);
+    RUNT(t_optional_steps_silent);
+    RUNT(t_fallback_reads_keys);
+    RUNT(t_no_fallback_on_controller_failure);
+    RUNT(t_wrong_pin_function_writes_nothing);
+    RUNT(t_long_blank_burst);
+    RUNT(t_stuck_line_ends_at_its_limit);
+    RUNT(t_frozen_clock_still_ends);
+    RUNT(t_screen_success);
+    RUNT(t_screen_fallback);
+    RUNT(t_screen_failing);
+    RUNT(t_screen_probe);
     printf("%d checks, %d failed\n", t_checks, t_fail);
     return t_fail ? 1 : 0;
 }

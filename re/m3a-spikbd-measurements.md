@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Internal keyboard and USB-C port: measurements on the j293
 
-Sources: **D6** = M1 day 6 (`docs/sessions/2026-12-22-marco-01.md`); **MAC** = the macOS device registry of the same Mac (`ioreg`, read only, 2026-12-22 afternoon, macOS 26.5.1, model `MacBookPro17,1`). Identifiers and the calibration property are left out on purpose.
+Sources: **D8** = M1 run of 2026-12-27, `day7c-spikbd-g1b-words`, read from Marco's photos; **D6** = M1 day 6 (`docs/sessions/2026-12-22-marco-01.md`); **MAC** = the macOS device registry of the same Mac (`ioreg`, read only, 2026-12-22 afternoon, macOS 26.5.1, model `MacBookPro17,1`). Identifiers and the calibration property are left out on purpose.
 
 ## Keyboard
 | Item | Value | Source |
@@ -16,9 +16,29 @@ Sources: **D6** = M1 day 6 (`docs/sessions/2026-12-22-marco-01.md`); **MAC** = t
 | Chip select | pin 49 of the AP controller | D6, MAC [verified: ADT property] |
 | Reset sequence property | names `function-spi_en`, then bytes `1e 00 00 01` | MAC [verified: bytes; hypothesis: a 30 ms wait] |
 
-The G2 test firmware uses 120 MHz and 8 MHz, so these values agree with it. The clock divider register itself has not been read (13-word run).
+The G2 test firmware uses 120 MHz and 8 MHz, so these values agree with it. The clock divider register reads 2 at hand-over (D8, below): it neither confirms nor denies 8 MHz.
 
 Our reset pulse holds enable low for 5 ms (`drivers/spi-hid/src/core_tables.c`). The `1e` above could be a 30 ms wait [hypothesis]. The 5 ms come from the Asahi driver, so no change is planned; if K-G2 gets no answer, this is the first timing to try on another day.
+
+## The 13 words and the pin functions (D8, reads only, `writes=0`)
+Names from Linux `drivers/spi/spi-apple.c` at `8488d50bbc52`. "Fits" means the value decodes to a sensible idle state under our table; a read cannot prove what a write does.
+
+| Offset | Value | Decoded | Fits |
+|---|---|---|---|
+| 0x000 CTRL | 0 | not running | yes |
+| 0x004 CFG | 0 | mode 0 (polled), 8-bit words | yes |
+| 0x00c PIN | 3 | chip select high (released), keep MOSI | yes |
+| 0x030 CLKDIV | 2 | value left by the firmware, not 15 | no information on 8 MHz |
+| 0x10c FIFOSTAT | 0x00100000 | RXEMPTY, both levels 0 | yes |
+| 0x130, 0x134, 0x138 | 0 | no interrupt enabled, no transfer flag | yes |
+| 0x13c IF_FIFO | 0x20 | TXTHRESH: TX FIFO is empty | yes |
+| 0x150 SHIFTCFG | 0x00080C07 | TX and RX on, 8 bits, CS override off | yes: already what our init sets |
+| 0x154 PINCFG | 0x207 | keep CLK, CS, MOSI; CS idles high | yes; our init clears bit 9 as Linux does |
+| 0x160, 0x168 | 0 | no delays | yes |
+
+Pins 46-49 (`0x0B8`-`0x0C4`): 0x00874220, 0x00874220, 0x008742A0, 0x00874221: bits 6:5 = 1 on all four, so SPI3 is already routed. Enable (195) level 0 and ready (13) level 1, same registers as D6.
+
+Clock: 120 MHz stays verified by the MAC row. The divider 15 is written by us; it is the value Linux computes for the same clocks. If the hardware halves again (OpenBSD writes 30), the bus runs at 4 MHz: slower, never faster than asked.
 
 ## USB-C port with the hub, in macOS
 The hub was connected with the external disk, a USB stick and a mouse receiver, and no charger.

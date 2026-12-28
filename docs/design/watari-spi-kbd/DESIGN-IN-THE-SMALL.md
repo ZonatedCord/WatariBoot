@@ -18,7 +18,7 @@
 | `WSH_E_PARAM` | caller bug (null, length 0, misaligned) | `badparam` |
 | `WSH_E_REGMAP` | register offset not in the active table, or table not marked usable | `regmap` |
 | `WSH_E_TIMEOUT` | controller or device did not complete in the allowed time | `timeout <step>` |
-| `WSH_E_FIFO` | underrun/overflow flag, or fill level inconsistent | `fifo` |
+| `WSH_E_FIFO` | fill level inconsistent (underrun/overflow flags are only counted) | `fifo` |
 | `WSH_E_CRC` | packet check failed | `crc` |
 | `WSH_E_FRAME` | length, flags, offset/remaining fields inconsistent | `frame` |
 | `WSH_E_PROTO` | a well-formed packet that the state does not accept | `proto <state>` |
@@ -69,7 +69,7 @@ wsh_err wsh_ctrl_peek(const wsh_io *io, const wsh_regmap *rm, uint32_t off,
 ```
 - `peek` (probe use): reads one word of the list in section 5. `WSH_E_PARAM` for a null or a mode above `irq`; `WSH_E_NOTREADY` in mode `off`; `WSH_E_REGMAP` for any other offset, for a `pop_regs` offset or `rx`, for a table that does not give the popping port, and, with `usable = false`, in any mode but `probe`.
 - Pre: `rm->usable` or mode < poll for reads only; `ref_clk_hz > 0`; `bus_hz > 0`; `len > 0`; buffers valid for `len`.
-- Post: `init` releases chip select first, then leaves the controller in PIO mode: the config word is written whole with the table's `cfg_value` and its mode field read back (mismatch -> `WSH_E_REGMAP`), FIFOs reset, both interrupt-enable words zero. In `v1` the mode field is 1 ("IRQ"), not 0: that is what the Linux driver writes for its polled transfers too, and no interrupt is enabled; 2 (DMA) is never written [verified: Linux `drivers/spi/spi-apple.c`, `apple_spi_init`, `apple_spi_wait`; hypothesis on our machine]. A transfer programs both word counts, ends only when the received bytes and the completion flags are both in, and writes the control word to zero. `xfer` returns after `len` bytes moved both ways or an error; on error the FIFOs are reset and chip select is **not** changed (the caller releases it).
+- Post: `init` releases chip select first, then leaves the controller in PIO mode: the config word is written whole with the table's `cfg_value` and its mode field read back (mismatch -> `WSH_E_REGMAP`), FIFOs reset, both interrupt-enable words zero. In `v1` the mode field is 1 ("IRQ"), not 0: that is what the Linux driver writes for its polled transfers too, and no interrupt is enabled; 2 (DMA) is never written [verified: Linux `drivers/spi/spi-apple.c`, `apple_spi_init`, `apple_spi_wait`; hypothesis on our machine]. A transfer programs both word counts, ends when all `len` bytes are received (so all were queued and shifted), and writes the control word to zero. The completion flags and the FIFO underrun/overflow flags do not decide: they are counted in `wsh_ctrl` (`n_no_done`, `n_fifo_err`); a lost byte ends in the timeout [hypothesis on our machine; 2026-12-27, `re/m1-spikbd-compare.md` row 5]. `xfer` returns after `len` bytes moved both ways or an error; on error the FIFOs are reset and chip select is **not** changed (the caller releases it).
 - Errors: `WSH_E_PARAM`, `WSH_E_REGMAP` (table not usable, divider out of range), `WSH_E_TIMEOUT`, `WSH_E_FIFO`, `WSH_E_NOTREADY`.
 - Decision recorded: the clock divider is computed from the **measured** reference clock (ADT clock gate / G1), rounded up so the bus never exceeds `bus_hz`; no literal frequency appears in code [hypothesis H-2 for the first value].
 - Example: `wsh_ctrl_cs(&c, true); wsh_ctrl_xfer(&c, tx, rx, 256, 200000); wsh_ctrl_cs(&c, false);`

@@ -340,7 +340,7 @@ static void t_host_maps_dwc3_rw_darts_ro(struct wel2_pt *pt, unsigned ctl)
 	CHECK(at != ~0ULL && S2AP(at) == 3 && MEMATTR(at) == 0xf);
 	/* the only RW window is the DWC3 */
 	{
-		const struct wel2_usb_win *sel[WEL2_USB_NWIN];
+		const struct wel2_usb_win *sel[WEL2_USB_NWIN_MAX];
 		unsigned n = usb_windows_select(&c, sel), rw = 0;
 
 		CHECK_EQ(n, 3);
@@ -357,7 +357,7 @@ static void t_host_maps(void)
 {
 	struct wel2_pt pt;
 	struct wel2_usb_cfg c = parse_ok("wel2.usb=probe wel2.usb.powered=0x7");
-	const struct wel2_usb_win *sel[WEL2_USB_NWIN];
+	const struct wel2_usb_win *sel[WEL2_USB_NWIN_MAX];
 	unsigned n;
 
 	t_host_maps_dwc3_rw_darts_ro(&pt, 0);
@@ -443,7 +443,7 @@ static void t_probe_ctl1_and_masks(void)
 		CHECK_EQ(pt.used, before);
 	}
 	{
-		const struct wel2_usb_win *sel[WEL2_USB_NWIN];
+		const struct wel2_usb_win *sel[WEL2_USB_NWIN_MAX];
 
 		CHECK_EQ(usb_windows_select(&c, sel), 0);
 	}
@@ -710,6 +710,18 @@ static void t_fdt_bad_usb_input(void)
 /* watari-usb U-1: THIS binary is the production build (no WEL2_USB_G3_TEST). dma must be impossible in it, by every route. */
 static void t_production_refuses_dma(void)
 {
+	/* the ladder tokens too: refused in this build, so the PHY and pipehandler windows cannot be mapped by any route */
+	parse_err("wel2.usb=probe wel2.usb.powered=0x7 wel2.usb.ctl=1 wel2.usb.phy=host");
+	parse_err("wel2.usb=probe wel2.usb.powered=0x7 wel2.usb.ctl=1 wel2.usb.rung=all");
+	{
+		struct wel2_usb_cfg f = parse_ok("wel2.usb=probe wel2.usb.powered=0x7 wel2.usb.ctl=1");
+		const struct wel2_usb_win *sel[WEL2_USB_NWIN_MAX];
+
+		f.mode = WEL2_USB_DMA;                                       /* forged past the parser */
+		f.gate_g3 = true;
+		f.phy_host = true;
+		CHECK_EQ(usb_windows_select(&f, sel), 3);
+	}
 	static const char *const lines[] = {
 		"wel2.usb=dma wel2.usb.gate=G3 wel2.usb.powered=0x7",
 		"wel2.usb.gate=G3 wel2.usb.powered=0x7 wel2.usb.ctl=1 wel2.usb=dma",

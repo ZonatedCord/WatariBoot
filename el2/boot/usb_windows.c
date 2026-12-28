@@ -42,6 +42,18 @@ static const struct wel2_usb_win g_win[2][WEL2_USB_NWIN] = {
 	},
 };
 
+/* Controller 1 only, the sizes rounded to the 16 KB granule [verified: t8103.dtsi as cited by docs/adr/draft-usb-host-ladder.md,
+ * rung C]. Block 0: they need the usb-drd power bit. */
+static const struct wel2_usb_win g_phy[WEL2_USB_NPHY] = {
+	{ "usb2phy", 0x502a90000ULL, 0x4000, 0 },
+	{ "pipe", 0x502a84000ULL, 0x4000, 0 },
+};
+
+const struct wel2_usb_win *usb_windows_phy_table(unsigned i)
+{
+	return i >= WEL2_USB_NPHY ? 0 : &g_phy[i];
+}
+
 const struct wel2_usb_win *usb_windows_table(unsigned ctl, unsigned i)
 {
 	return ctl > 1 || i >= WEL2_USB_NWIN ? 0 : &g_win[ctl][i];
@@ -113,6 +125,7 @@ const char *usb_windows_parse(const char *cmdline, struct wel2_usb_cfg *cfg)
 {
 	bool seen_mode = false, seen_ctl = false, seen_powered = false;
 	bool have_mode_val = false, seen_gate = false, seen_dmatype = false;
+	bool seen_rung = false, seen_phy = false;
 
 	cfg->mode = WEL2_USB_OFF;
 	cfg->ctl = 0;
@@ -122,6 +135,8 @@ const char *usb_windows_parse(const char *cmdline, struct wel2_usb_cfg *cfg)
 	cfg->gate_g3 = false;
 	cfg->gate_g5 = false;
 	cfg->noncoherent = false;
+	cfg->rung = 0;
+	cfg->phy_host = false;
 	if (!cmdline)
 		return 0;
 	for (const char *p = cmdline; *p;) {
@@ -205,10 +220,40 @@ const char *usb_windows_parse(const char *cmdline, struct wel2_usb_cfg *cfg)
 				cfg->noncoherent = true;
 			else if (!tok_eq(t + k, n - k, "coherent"))
 				return "wel2.usb.dmatype: bad value (coherent|noncoherent)";
+		} else if ((k = tok_key(t, n, "wel2.usb.rung="))) {
+			static const char *const rungs[] = { "A", "B", "C", "all" };
+
+			if (seen_rung)
+				return "wel2.usb.rung given twice";
+			seen_rung = true;
+			if (!G3_BUILD)
+				return "wel2.usb.rung refused: the G3 ladder is not implemented in this build";
+			for (unsigned i = 0; i < 4; i++)
+				if (tok_eq(t + k, n - k, rungs[i]))
+					cfg->rung = rungs[i];
+			if (!cfg->rung)
+				return "wel2.usb.rung: bad value (A|B|C|all)";
+		} else if ((k = tok_key(t, n, "wel2.usb.phy="))) {
+			if (seen_phy)
+				return "wel2.usb.phy given twice";
+			seen_phy = true;
+			if (!G3_BUILD)
+				return "wel2.usb.phy refused: the G3 ladder is not implemented in this build";
+			if (!tok_eq(t + k, n - k, "host"))
+				return "wel2.usb.phy: bad value (host)";
+			cfg->phy_host = true;
 		} else {
 			return "wel2.usb: unknown option";
 		}
 	}
+	if ((seen_rung || seen_phy) && (cfg->mode != WEL2_USB_DMA || !cfg->gate_g3 || cfg->gate_g5))
+		return "wel2.usb.rung / .phy refused: the ladder needs wel2.usb=dma with wel2.usb.gate=G3";
+	if ((seen_rung || seen_phy) && (!seen_ctl || cfg->ctl != 1))
+		return "wel2.usb.rung / .phy refused: the ladder is controller 1 only, give wel2.usb.ctl=1";
+	if (cfg->rung && cfg->rung[0] == 'C' && !cfg->phy_host)
+		return "wel2.usb.rung=C refused: it needs wel2.usb.phy=host";
+	if (cfg->phy_host && cfg->rung && (cfg->rung[0] == 'A' || cfg->rung[0] == 'B'))
+		return "wel2.usb.phy=host refused with rung A or B: they never touch the PHY";
 	if (seen_dmatype && cfg->mode != WEL2_USB_DMA)
 		return "wel2.usb.dmatype refused: it is accepted only together with wel2.usb=dma";
 	if (!have_mode_val) {
@@ -241,7 +286,18 @@ const char *usb_windows_parse(const char *cmdline, struct wel2_usb_cfg *cfg)
 
 /* ---- windows ------------------------------------------------------------------------------------------------------ */
 
-unsigned usb_windows_select(const struct wel2_usb_cfg *cfg, const struct wel2_usb_win *out[WEL2_USB_NWIN])
+/* The one place that says what a G3 or G5 configuration is (G5: same windows as G3, G5-ARCHITECTURE; gate token only differs). */
+static bool dma_allowed(const struct wel2_usb_cfg *cfg)
+{
+	return G3_BUILD && cfg->mode == WEL2_USB_DMA && (cfg->gate_g3 || cfg->gate_g5) && cfg->powered == WEL2_USB_POWERED_ALL;
+}
+
+static bool phy_allowed(const struct wel2_usb_cfg *cfg)
+{
+	return dma_allowed(cfg) && cfg->gate_g3 && !cfg->gate_g5 && cfg->ctl == 1 && cfg->phy_host;
+}
+
+unsigned usb_windows_select(const struct wel2_usb_cfg *cfg, const struct wel2_usb_win *out[WEL2_USB_NWIN_MAX])
 {
 	unsigned n = 0;
 
@@ -253,13 +309,10 @@ unsigned usb_windows_select(const struct wel2_usb_cfg *cfg, const struct wel2_us
 		if (cfg->powered & (1u << w->block))
 			out[n++] = w;
 	}
+	if (phy_allowed(cfg))
+		for (unsigned i = 0; i < WEL2_USB_NPHY; i++)
+			out[n++] = &g_phy[i];
 	return n;
-}
-
-/* The one place that says what a G3 or G5 configuration is (G5: same windows as G3, G5-ARCHITECTURE; gate token only differs). */
-static bool dma_allowed(const struct wel2_usb_cfg *cfg)
-{
-	return G3_BUILD && cfg->mode == WEL2_USB_DMA && (cfg->gate_g3 || cfg->gate_g5) && cfg->powered == WEL2_USB_POWERED_ALL;
 }
 
 bool usb_windows_is_rw(const struct wel2_usb_cfg *cfg, const struct wel2_usb_win *w)
@@ -269,7 +322,7 @@ bool usb_windows_is_rw(const struct wel2_usb_cfg *cfg, const struct wel2_usb_win
 
 int usb_windows_map(struct wel2_pt *pt, const struct wel2_usb_cfg *cfg, unsigned *used_before, unsigned *used_after)
 {
-	const struct wel2_usb_win *sel[WEL2_USB_NWIN];
+	const struct wel2_usb_win *sel[WEL2_USB_NWIN_MAX];
 	unsigned n;
 	int rc = 0;
 
@@ -301,7 +354,7 @@ int usb_windows_map(struct wel2_pt *pt, const struct wel2_usb_cfg *cfg, unsigned
 
 int usb_windows_gfdt_fill(struct wel2_gfdt_usb *out, const struct wel2_usb_cfg *cfg)
 {
-	const struct wel2_usb_win *sel[WEL2_USB_NWIN];
+	const struct wel2_usb_win *sel[WEL2_USB_NWIN_MAX];
 	unsigned n;
 
 	if (!out || !cfg)
@@ -322,5 +375,7 @@ int usb_windows_gfdt_fill(struct wel2_gfdt_usb *out, const struct wel2_usb_cfg *
 	out->ctl = cfg->ctl;
 	out->gsiv = WEL2_USB_GSIV;
 	out->powered = cfg->powered;
+	out->rung = cfg->rung;
+	out->phy = phy_allowed(cfg) ? "host" : 0;
 	return 0;
 }

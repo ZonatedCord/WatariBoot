@@ -80,6 +80,27 @@ wsh_err wsh_pin_in(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin, bool *l
     return WSH_OK;
 }
 
+wsh_err wsh_pin_func_read(const wsh_io *io, const wsh_pinmap *pm, uint32_t i, uint32_t *raw, bool *ok)
+{
+    if (!io || !io->rd32 || !pm || !raw || !ok || (unsigned)pm->mode > WSH_MODE_IRQ)
+        return WSH_E_PARAM;
+    *raw = 0;
+    *ok = false;
+    if (pm->mode < WSH_MODE_PROBE)
+        return WSH_E_NOTREADY;
+    if (pm->n_func == 0 || pm->n_func > WSH_PIN_FUNC_MAX || i >= pm->n_func || pm->func_shift > 31 || pm->func_mask == 0 ||
+        pm->stride == 0 || pm->stride % 4 || pm->base_off % 4)
+        return WSH_E_REGMAP;
+    uint64_t off = (uint64_t)pm->base_off + (uint64_t)pm->stride * pm->func_pins[i];
+    if (pm->win_len < 4 || off > pm->win_len - 4u)
+        return WSH_E_REGMAP;
+    *raw = io->rd32(io->ctx, off);
+    if (*raw == PIN_DEAD)
+        return WSH_E_TIMEOUT;
+    *ok = ((*raw >> pm->func_shift) & pm->func_mask) == pm->func_val;
+    return WSH_OK;
+}
+
 /* The mode field gets `code`; the `cfg_mask` bits get `cfg_val` in the same write. */
 static wsh_err irq_mode_write(const wsh_io *io, const wsh_pinmap *pm, uint64_t off, uint32_t code,
                               uint32_t cfg_mask, uint32_t cfg_val)

@@ -1,6 +1,7 @@
 /** @file
   Watari Boot, watari-usb G5-FR-7: WatariUsbDmaBringupLib. See Include/Library/WatariUsbDmaBringupLib.h.
-  Moved from WatariUsbRoReadDxe.c (G3) without a change of behaviour.
+  Moved from WatariUsbRoReadDxe.c (G3) without a change of behaviour; split into prepare / host init / register for the ladder
+  (docs/adr/draft-usb-host-ladder.md). WatariDmaBringUp is the three in a row.
 
   Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
   SPDX-License-Identifier: BSD-2-Clause-Patent
@@ -149,7 +150,7 @@ AllowUncachedRam (
 }
 
 EFI_STATUS
-WatariDmaBringUp (
+WatariDmaPrepare (
   IN  CONST CHAR8            *Tag,
   IN  CONST WATARI_USB_NODE  *Node,
   IN  WATARI_DMA_LINE_FN     Emit,
@@ -163,12 +164,7 @@ WatariDmaBringUp (
   UINT32               Size;
   WDA_SNAPSHOT         Snap[WDA_INSTANCES];
   WDA_VERDICT          Verdict;
-  WUH_CFG              Cfg;
-  WUH_IO               Io;
-  STATIC WUH_RESULT    Result;
-  EFI_HANDLE           Handle;
   UINTN                I;
-  int                  Rc;
 
   if ((Tag == NULL) || (Node == NULL) || (Emit == NULL) || (Out == NULL)) {
     return EFI_INVALID_PARAMETER;
@@ -227,6 +223,28 @@ WatariDmaBringUp (
     return EFI_SUCCESS;
   }
 
+  Out->DartOk = TRUE;
+  return EFI_SUCCESS;
+}
+
+BOOLEAN
+WatariDmaHostInit (
+  IN     CONST CHAR8            *Tag,
+  IN     CONST WATARI_USB_NODE  *Node,
+  IN     INT32                  Profile,
+  IN     WATARI_DMA_LINE_FN     Emit,
+  IN OUT WATARI_DMA_BRINGUP     *Out
+  )
+{
+  WUH_CFG            Cfg;
+  WUH_IO             Io;
+  STATIC WUH_RESULT  Result;
+  UINTN              I;
+
+  if (!Out->DartOk) {
+    return FALSE;
+  }
+
   ZeroMem (&Cfg, sizeof Cfg);
   Cfg.ModeIsHost = 1;                        /* dma includes everything host does */
   Cfg.Powered    = Node->PoweredMask;
@@ -235,6 +253,7 @@ WatariDmaBringUp (
   Cfg.HaveDart1  = 1;
   Cfg.Dwc3Base   = Node->Dwc3Base;
   Cfg.Dwc3Len    = Node->Dwc3Len;
+  Cfg.Profile    = Profile;
   Io.Read32      = CoreRd;
   Io.Write32     = CoreWr;
   Io.Delay       = CoreDelay;
@@ -247,18 +266,39 @@ WatariDmaBringUp (
   Line (Emit, "%a", (Result.NumLines != 0) ? Result.Lines[Result.NumLines - 1] : "USB: host init FAIL");
   if (!Result.Ok) {
     Line (Emit, "USB: %a STOP (host init): no DMA, no xHCI registered", Tag);
-    return EFI_SUCCESS;
+    return FALSE;
   }
 
   if ((Result.Hccparams1 & 1) == 0) {
     Line (Emit, "USB: %a STOP AC64=0 (no RAM below 4 GB on this machine): no DMA", Tag);
-    return EFI_SUCCESS;
+    return FALSE;
+  }
+
+  return TRUE;
+}
+
+BOOLEAN
+WatariDmaRegister (
+  IN     CONST CHAR8            *Tag,
+  IN     CONST WATARI_USB_NODE  *Node,
+  IN     WATARI_DMA_LINE_FN     Emit,
+  IN OUT WATARI_DMA_BRINGUP     *Out
+  )
+{
+  EFI_STATUS  Status;
+  EFI_HANDLE  Handle;
+  int         Rc;
+
+  Out->Registered = FALSE;
+  Out->XhciHandle = NULL;
+  if (!Out->DartOk) {
+    return FALSE;
   }
 
   Rc = WdaApplyBypass (&mDartIo, Out->DartBase, 1);
   if (Rc != WDA_OK) {
     Line (Emit, "USB: %a STOP dart bypass rc=%d: no xHCI registered", Tag, Rc);
-    return EFI_SUCCESS;
+    return FALSE;
   }
 
   if (!Out->Coherent) {
@@ -278,5 +318,80 @@ WatariDmaBringUp (
   Line (Emit, "USB: bypass set, xhci registered %r", Status);
   Out->Registered = !EFI_ERROR (Status);
   Out->XhciHandle = Handle;
+  return Out->Registered;
+}
+
+BOOLEAN
+WatariDmaDartError (
+  IN CONST WATARI_DMA_BRINGUP  *State
+  )
+{
+  WDA_SNAPSHOT  Snap;
+  UINTN         I;
+
+  for (I = 0; I < WDA_INSTANCES; I++) {
+    WdaProbe (&mDartIo, State->DartBase[I], &Snap);
+    if ((Snap.Error & WDA_ERROR_FLAG) != 0) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
+}
+
+//
+// Around something that must not disturb the DARTs (the ladder's PHY cycle): take their registers before, compare after.
+//
+STATIC WDA_SNAPSHOT  mRemembered[WDA_INSTANCES];
+
+VOID
+WatariDmaDartRemember (
+  IN CONST WATARI_DMA_BRINGUP  *State
+  )
+{
+  UINTN  I;
+
+  for (I = 0; I < WDA_INSTANCES; I++) {
+    WdaProbe (&mDartIo, State->DartBase[I], &mRemembered[I]);
+  }
+}
+
+BOOLEAN
+WatariDmaDartUnchanged (
+  IN CONST WATARI_DMA_BRINGUP  *State
+  )
+{
+  WDA_SNAPSHOT  Snap;
+  UINTN         I;
+
+  for (I = 0; I < WDA_INSTANCES; I++) {
+    WdaProbe (&mDartIo, State->DartBase[I], &Snap);
+    if (CompareMem (&Snap, &mRemembered[I], sizeof Snap) != 0) {
+      return FALSE;
+    }
+  }
+
+  return !WatariDmaDartError (State);
+}
+
+EFI_STATUS
+WatariDmaBringUp (
+  IN  CONST CHAR8            *Tag,
+  IN  CONST WATARI_USB_NODE  *Node,
+  IN  WATARI_DMA_LINE_FN     Emit,
+  OUT WATARI_DMA_BRINGUP     *Out
+  )
+{
+  EFI_STATUS  Status;
+
+  Status = WatariDmaPrepare (Tag, Node, Emit, Out);
+  if (EFI_ERROR (Status) || !Out->DartOk) {
+    return Status;
+  }
+
+  if (WatariDmaHostInit (Tag, Node, WUH_PROFILE_DEFAULT, Emit, Out)) {
+    WatariDmaRegister (Tag, Node, Emit, Out);
+  }
+
   return EFI_SUCCESS;
 }

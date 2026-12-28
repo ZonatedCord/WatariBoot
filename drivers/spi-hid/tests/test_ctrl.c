@@ -357,22 +357,23 @@ static void test_timeout(void)
 
 static void test_fifo_errors(void)
 {
-    wsh_ctrl c = ready();
+    wsh_ctrl c = ready();                      /* a flag with every byte delivered: counted, cleared, not fatal */
     m.fault_after = 10;
     m.fault_flags = FM_IF_OVER;
-    failed_xfer(&c, WSH_E_FIFO, 1000);
-    CHECK(m.nmosi < 64);
+    CHECK(wsh_ctrl_xfer(&c, NULL, NULL, 64, 1000) == WSH_OK);
+    CHECK(c.n_fifo_err == 1 && c.fifo_flags == FM_IF_OVER && !(m.reg[FM_FIF / 4] & FM_IF_OVER));
 
     c = ready();
     m.fault_after = 10;
     m.fault_flags = FM_IF_UNDER;
-    failed_xfer(&c, WSH_E_FIFO, 1000);
+    CHECK(wsh_ctrl_xfer(&c, NULL, NULL, 64, 1000) == WSH_OK);
+    CHECK(c.n_fifo_err == 1 && c.fifo_flags == FM_IF_UNDER);
 
-    /* a flag raised with the very last byte */
-    c = ready();
+    c = ready();                               /* a flag raised with the very last byte */
     m.fault_after = 64;
     m.fault_flags = FM_IF_OVER;
-    failed_xfer(&c, WSH_E_FIFO, 1000);
+    CHECK(wsh_ctrl_xfer(&c, NULL, NULL, 64, 1000) == WSH_OK && c.n_fifo_err == 1);
+    CHECK(wsh_ctrl_xfer(&c, NULL, NULL, 8, 1000) == WSH_OK && c.n_fifo_err == 1 && c.n_xfer == 2);
 
     c = ready();
     m.force_rx_level = 17;           /* above the depth */
@@ -473,7 +474,7 @@ static void test_stale_state(void)
     m.reg[FM_XIF / 4] = FM_XDONE_RX | FM_XDONE_TX;
     m.done_delay = 5;                          /* a stale flag would end it too early */
     CHECK(wsh_ctrl_xfer(&c, tx, rx, sizeof rx, 1000) == WSH_OK);
-    CHECK(m.done_flagged);
+    CHECK(c.n_fifo_err == 0);                  /* the stale error flag was flushed before the transfer */
     for (unsigned i = 0; i < sizeof rx; i++)
         CHECK(rx[i] == (uint8_t)(tx[i] ^ FM_XOR));
 }
@@ -483,15 +484,21 @@ static void test_completion(void)
     wsh_ctrl c = ready();
     m.done_delay = 20;
     CHECK(wsh_ctrl_xfer(&c, NULL, NULL, 32, 1000) == WSH_OK);
-    CHECK(m.done_flagged && m.reg[FM_CTRL / 4] == 0);
+    CHECK(m.reg[FM_CTRL / 4] == 0);
 
-    c = ready();
+    c = ready();                               /* the flags never latch: the byte counts end it, and it is counted */
     m.no_done = true;
-    failed_xfer(&c, WSH_E_TIMEOUT, 300);
+    CHECK(wsh_ctrl_xfer(&c, NULL, NULL, 256, 2000) == WSH_OK);
+    CHECK(c.n_xfer == 1 && c.n_no_done == 1 && m.reg[FM_CTRL / 4] == 0 && m.nmosi == 256);
 
-    c = ready();                               /* one of the two bits is not enough */
+    c = ready();                               /* one of the two bits missing: the same */
     table.if_xfer_done |= 0x40u;
-    CHECK(wsh_ctrl_xfer(&c, NULL, NULL, 8, 300) == WSH_E_TIMEOUT);
+    CHECK(wsh_ctrl_xfer(&c, NULL, NULL, 8, 300) == WSH_OK && c.n_no_done == 1);
+
+    c = ready();                               /* bytes that never arrive still time out, flags or not */
+    m.rate = 0;
+    m.reg[FM_XIF / 4] = 0;
+    failed_xfer(&c, WSH_E_TIMEOUT, 300);
 }
 
 static void test_usable_cleared_after_init(void)

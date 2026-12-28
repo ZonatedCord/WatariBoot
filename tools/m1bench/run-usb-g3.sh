@@ -21,6 +21,20 @@
 #     trunc32        HF-32=trunc32 (bypass drops address bits above 32): no block is reported as read
 #     refuse-dma     the PRODUCTION layer (make -C el2/boot chain) with the dma command line: FATAL at boot, rs_set=0
 #   all            every case above; exit 0 only if all PASS
+#
+#   G3 LADDER firmware (--usbg3-ladder, docs/adr/draft-usb-host-ladder.md), controller 1: needs a QEMU with the wm1-usb-ctl1 option
+#   (patch 0013; default binary /private/tmp/watari-qemu-ladder/build/qemu-system-aarch64), default firmware
+#   $WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-usbg3-ladder.fd, runs under $WATARI_DATA/run-g3-ladder:
+#     ladder-ok       stick on port 1: rung A wins, stick test as g3-ok
+#     ladder-hubs     the stick behind two hubs: rung A wins, both hubs and the stick enumerated
+#     ladder-kbd      a device that is not storage (usb-kbd, standing for a board as USB gadget): listed, no stick test, no 30 s wait
+#     ladder-none     no device, no PHY token: A and B run, C not allowed, "not fixed by these sequences", no PHY write
+#     ladder-none-phy no device, wel2.usb.phy=host: A, B, C run; the PHY writes are exactly the ADR's, in order
+#     ladder-b        wel2.usb.rung=B alone with the stick
+#     ladder-c        wel2.usb.rung=C alone with the stick (PHY cycle first)
+#     ladder-ctl0     the ladder firmware given controller 0: refuses, the controller never runs
+#   ladder          every ladder case
+#   The bench cannot make a device appear on B or C only: its modelled port connects whatever the init sequence did (host-tested).
 # Exit 0 = PASS, 1 = FAIL, 2 = setup, 77 = no patched QEMU. One QEMU at a time (lock directory). QEMU, FD and WATARI_DATA as in run-usb-g2.sh;
 # the default firmware is $WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-usbg3.fd (tools/build-edk2-m1.sh --bgr8 --usbg3). Nothing is downloaded.
 #
@@ -32,7 +46,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 
 if [ -z "${WM1_CLEAN:-}" ]; then
     PASS=(WM1_CLEAN=1 PATH="/opt/homebrew/bin:/opt/homebrew/opt/llvm/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-          QEMU="${QEMU:-/private/tmp/watari-qemu-g2/build/qemu-system-aarch64}"
+          QEMU="${QEMU:-}"
           WATARI_DATA="${WATARI_DATA:-/Volumes/Arthur Fonzarelli/WatariBoot-data}")
     [ -n "${WM1_RUNS:-}" ] && PASS+=(WM1_RUNS="$WM1_RUNS")
     [ -n "${FD:-}" ] && PASS+=(FD="$FD")
@@ -58,12 +72,26 @@ if [ "$CASE" = all ]; then
     exit $RC
 fi
 
+if [ "$CASE" = ladder ]; then
+    RC=0
+    for c in ladder-ok ladder-hubs ladder-kbd ladder-none ladder-none-phy ladder-b ladder-c ladder-ctl0; do
+        bash "$0" "$c" --timeout "$TMO" || RC=1
+    done
+    [ "$RC" = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
+    exit $RC
+fi
+
+case "$CASE" in
+    ladder-*) QEMU="${QEMU:-/private/tmp/watari-qemu-ladder/build/qemu-system-aarch64}" ;;
+    *) QEMU="${QEMU:-/private/tmp/watari-qemu-g2/build/qemu-system-aarch64}" ;;
+esac
 [ -x "$QEMU" ] || { echo "SKIP: no G2 QEMU build at $QEMU (see the header of this script)"; exit 77; }
 "$QEMU" -M virt,help 2>&1 | grep -q 'wm1-usb=' || { echo "SKIP: $QEMU has no wm1-usb option"; exit 77; }
 [ -d "$WATARI_DATA" ] || { echo "ERROR: $WATARI_DATA not found" >&2; exit 2; }
 
 DMAARGS="wel2.usb=dma wel2.usb.gate=G3 wel2.usb.ctl=0 wel2.usb.powered=0x7"
-HUBS=0; VAR=""; ARGS="$DMAARGS"; LAYER=chain-usbg3; SHOT=0; VERDICT_RE="Watari EL2: halted|USB: g3 done"
+HUBS=0; DEV=stick; UCTL=""; LADARGS="wel2.usb=dma wel2.usb.gate=G3 wel2.usb.ctl=1 wel2.usb.powered=0x7"
+VAR=""; ARGS="$DMAARGS"; LAYER=chain-usbg3; SHOT=0; VERDICT_RE="Watari EL2: halted|USB: g3 done|Synchronous Exception"
 case "$CASE" in
     g3-ok)          SHOT=1 ;;
     g3-hubs)        SHOT=1; HUBS=1 ;;
@@ -74,15 +102,26 @@ case "$CASE" in
     ac64-off)       VAR="HF-53=ac64-off" ;;
     trunc32)        VAR="HF-32=trunc32" ;;
     refuse-dma)     LAYER=chain; VERDICT_RE="Watari EL2: halted" ;;
+    ladder-ok)       SHOT=1; ARGS="$LADARGS wel2.usb.rung=all" ;;
+    ladder-hubs)     SHOT=1; HUBS=1; ARGS="$LADARGS wel2.usb.rung=all" ;;
+    ladder-kbd)      SHOT=1; DEV=kbd; ARGS="$LADARGS wel2.usb.rung=all" ;;
+    ladder-none)     SHOT=1; DEV=none; ARGS="$LADARGS wel2.usb.rung=all" ;;
+    ladder-none-phy) SHOT=1; DEV=none; ARGS="$LADARGS wel2.usb.rung=all wel2.usb.phy=host" ;;
+    ladder-b)        SHOT=1; ARGS="$LADARGS wel2.usb.rung=B" ;;
+    ladder-c)        SHOT=1; ARGS="$LADARGS wel2.usb.rung=C wel2.usb.phy=host" ;;
+    ladder-ctl0)     ARGS="$DMAARGS" ;;
     *) echo "unknown case $CASE" >&2; exit 2 ;;
 esac
+case "$CASE" in ladder-ctl0) ;; ladder-*) UCTL=",wm1-usb-ctl1=on" ;; esac
 FBARG="wel2.fb=layer"; FBDTB=(); MONOPT=(-monitor none); SOCK=""
 if [ "$SHOT" = 1 ]; then FBARG="wel2.fb=guest"; FBDTB=(--fb 1024x768); fi
-GUESTBIN="${FD:-$WATARI_DATA/build-m1/WATARI_M1_EFI-bgr8-usbg3.fd}"
+case "$CASE" in ladder-*) DEFFD=WATARI_M1_EFI-bgr8-usbg3-ladder.fd ;; *) DEFFD=WATARI_M1_EFI-bgr8-usbg3.fd ;; esac
+GUESTBIN="${FD:-$WATARI_DATA/build-m1/$DEFFD}"
 [ -f "$GUESTBIN" ] || { echo "ERROR: $GUESTBIN missing: tools/build-edk2-m1.sh --bgr8 --usbg3" >&2; exit 2; }
 
 pgrep qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time)" >&2; exit 2; }
-RUNS="${WM1_RUNS:-$WATARI_DATA/run-g3-u1}"
+case "$CASE" in ladder-*) DEFRUNS=run-g3-ladder ;; *) DEFRUNS=run-g3-u1 ;; esac
+RUNS="${WM1_RUNS:-$WATARI_DATA/$DEFRUNS}"
 LOCK="$WATARI_DATA/run/m1like.lock"
 mkdir -p "$WATARI_DATA/run"
 mkdir -p "$RUNS"
@@ -111,12 +150,14 @@ if [ "$HUBS" = 1 ]; then
 else
     USBDEV=(-device usb-storage,drive=stick,port=1)
 fi
+[ "$DEV" = kbd ] && USBDEV=(-device usb-kbd,port=1)
+[ "$DEV" = none ] && USBDEV=()
 # -global slots: the modelled controller would otherwise offer ONE device slot (HCSPARAMS1.MaxSlots = 1), enough for a stick alone, not
 # for hubs [verified: bench 2026-12-21, "Enable Slot Failed" behind a hub]. The M1's own MaxSlots is not known [hypothesis: enough].
-CMD=("$QEMU" -M "virt,virtualization=on,gic-version=3,m1-like=on,wm1-usb=on${VAR:+,wm1-var=$VAR},wm1-trace=on" -cpu watari-m1
+CMD=("$QEMU" -M "virt,virtualization=on,gic-version=3,m1-like=on,wm1-usb=on${UCTL}${VAR:+,wm1-var=$VAR},wm1-trace=on" -cpu watari-m1
      -accel "tcg,thread=single" -smp 1 -m 1G -nographic -no-reboot -nic none -dtb "$DTB" -kernel "$KERNEL"
      -append "wel2.guest=$(printf '0x%x' "$GUEST") wel2.cpuif=trap wel2.abi=fdt wel2.gfdt=build ${FBARG} ${ARGS}"
-     -drive "if=none,id=stick,file=$STICK,format=raw" "${USBDEV[@]}"
+     -drive "if=none,id=stick,file=$STICK,format=raw" ${USBDEV[@]+"${USBDEV[@]}"}
      -trace scsi_req_parsed -D "$RUN/scsi.log"
      -global sysbus-xhci.slots=64
      -device "loader,file=$GUESTBIN,addr=$(printf '0x%x' "$GUEST"),force-raw=on"
@@ -183,6 +224,7 @@ norun() {
 [ "$(shasum -a 256 "$STICK" | cut -d' ' -f1)" = "$(exp all)" ] || verdict FAIL "the stick image changed"
 [ -n "$(counter usbcmd_writes)" ] || verdict FAIL "no 'WM1-DWC3 xhci_reads=' counter line in qemu.err"
 has "unhandled guest data abort" && verdict FAIL "a guest abort (an access the layer refused)"
+has "Synchronous Exception" && verdict FAIL "the firmware crashed: $(grep -a 'GUEST EXC' "$LOG" | head -1)"
 # every SCSI command the stick received: only the five read ones (TEST UNIT READY 0, REQUEST SENSE 3, INQUIRY 18, READ CAPACITY 37, READ(10) 40)
 OPS="$(sed -n 's/.*scsi_req_parsed .* command \([0-9]*\) .*/\1/p' "$RUN/scsi.log" 2>/dev/null | sort -n | uniq | tr '\n' ' ')"
 for o in $OPS; do case "$o" in 0|3|18|37|40) ;; *) verdict FAIL "SCSI opcode $o (decimal) was sent to the stick" ;; esac; done
@@ -230,6 +272,60 @@ case "$CASE" in
         has "USB: b0=" && verdict FAIL "a block was reported read although the bus drops address bits"
         has "USB: g3 done" || verdict FAIL "the driver did not finish"
         verdict PASS "no block read: $(grep -a 'USB: stick' "$LOG" | head -1 | sed 's/^.*USB: //'), dma_fault=$(counter dma_fault)" ;;
+    ladder-*)
+        has "Watari EL2: FATAL" && verdict FAIL "FATAL: $(grep -aF FATAL "$LOG" | head -1)"
+        has "USB: g3 done" || verdict FAIL "the driver did not finish"
+        RES="$(grep -a 'USB: RESULT' "$LOG" | head -1 | sed 's/^.*USB: //')"
+        phyw() { grep -aE '^WM1-USBPHY w (phy|pipe) ' "$ERR" | awk '{ print $3 "+" $4 "=" $5 }' | tr '\n' ' '; }
+        if [ "$CASE" = ladder-ctl0 ]; then
+            has "USB: ladder REFUSED: controller is not 1" || verdict FAIL "no refusal line"
+            has "USB: RESULT no rung ran" || verdict FAIL "no result line: $RES"
+            norun
+            verdict PASS "controller 0 refused, usbcmd_writes=0 rs_set=0"
+        fi
+        has "NOT HALTED" && verdict FAIL "not halted: $(grep -a 'NOT HALTED' "$LOG" | head -1)"
+        has "FAIL" && verdict FAIL "a FAIL line: $(grep -aF FAIL "$LOG" | head -1)"
+        [ "$(counter rs_set)" -gt 0 ] || verdict FAIL "rs_set=$(counter rs_set): the controller never ran"
+        [ "$(counter dma_fault)" = 0 ] || verdict FAIL "dma_fault=$(counter dma_fault)"
+        WANTPHY="pipe+1c=00000000 pipe+1c=00000010 phy+00=00000004 phy+04=00000008 phy+04=0000000a phy+04=0000000b phy+04=0000000b phy+1c=60000000 phy+08=0000000f phy+04=00000003 phy+04=00000002 phy+04=00000000 phy+04=00000004 phy+1c=00000000 phy+00=00000002 phy+08=0000700f pipe+1c=00000000 pipe+1c=00000001 "
+        case "$CASE" in
+            ladder-none-phy|ladder-c) [ "$(phyw)" = "$WANTPHY" ] || verdict FAIL "PHY writes: $(phyw)" ;;
+            *) [ -z "$(phyw)" ] || verdict FAIL "PHY written without rung C: $(phyw)" ;;
+        esac
+        stickok() {
+            hasi "USB: b0=$(exp b0)" || verdict FAIL "block 0 SHA-256 differs"
+            for n in 1 2 3; do hasi "USB: h$n=$(exp region)" || verdict FAIL "run $n: region SHA-256 differs"; done
+        }
+        case "$CASE" in
+            ladder-ok|ladder-hubs)
+                has "USB: RESULT rung A (u-boot order) shows a device" || verdict FAIL "result: $RES"
+                hasre "USB: dev [0-9A-Fa-f]{4}:[0-9A-Fa-f]{4} speed=(fs|hs|ss) " || verdict FAIL "no device line with a speed: $(grep -a 'USB: dev' "$LOG" | head -1)"
+                has "USB: B regs" && verdict FAIL "rung B ran after a win"
+                [ "$CASE" = ladder-hubs ] && { hasre "USB: enum interfaces=3 hubs=2 storage=1 " || verdict FAIL "not behind two hubs"; }
+                stickok ;;
+            ladder-kbd)
+                has "USB: RESULT rung A (u-boot order) shows a device" || verdict FAIL "result: $RES"
+                hasre "USB: dev 0627:0001 speed=(fs|hs) " || verdict FAIL "the keyboard is not listed: $(grep -a 'USB: dev' "$LOG" | head -1)"
+                has "USB: no mass storage: no stick test" || verdict FAIL "no 'no stick test' line"
+                W=$(sed -n 's/.*USB: enum .* after \([0-9]*\) ms.*/\1/p' "$LOG" | head -1)
+                [ -n "$W" ] && [ "$W" -lt 20000 ] || verdict FAIL "waited ${W:-?} ms for storage" ;;
+            ladder-none)
+                has "USB: RESULT not fixed by these sequences: no CCS on A B" || verdict FAIL "result: $RES"
+                has "USB: rung C not allowed" || verdict FAIL "no 'rung C not allowed' line"
+                [ "$(grep -ac 'CCS=no in 10 s, halted' "$LOG")" -ge 2 ] || verdict FAIL "not two rungs watched and halted" ;;
+            ladder-none-phy)
+                has "USB: RESULT not fixed by these sequences: no CCS on A B C" || verdict FAIL "result: $RES"
+                has "USB: phy usbctl=" || verdict FAIL "the PHY words were not printed before the cycle" ;;
+            ladder-b)
+                has "USB: RESULT rung B alone shows a device" || verdict FAIL "result: $RES"
+                has "USB: A regs" && verdict FAIL "rung A ran"
+                stickok ;;
+            ladder-c)
+                has "USB: RESULT rung C alone shows a device" || verdict FAIL "result: $RES"
+                has "USB: B regs" && verdict FAIL "rung B ran"
+                stickok ;;
+        esac
+        verdict PASS "$RES; rs_set=$(counter rs_set) dma_ok=$(counter dma_ok) dma_fault=0, stick unchanged" ;;
     refuse-dma)
         has "Watari EL2: FATAL: " || verdict FAIL "no FATAL line"
         grep -aF "FATAL:" "$LOG" | grep -q "G3" || verdict FAIL "the FATAL line does not name G3"

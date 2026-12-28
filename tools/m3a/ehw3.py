@@ -740,7 +740,7 @@ def main(argv=None):
         bootstrap_port(iface, raw)
         adt = ProxyUtils(raw).adt
     except Exception as e:
-        print("ehw3: cannot open the m1n1 proxy: %s %s" % (type(e).__name__, e), file=sys.stderr)
+        print("ehw3: cannot open the m1n1 proxy: %s %s" % (type(e).__name__, e2.scrub(e)), file=sys.stderr)
         return 1
     code, rep, _ = run(ReadOnlyProxy(raw), adt, a.ctl, steps, GUARD.SKIP | GUARD.SILENT, GUARD.OFF, out, trail)
     if a.out and code in (0, 2):                        # no JSON after exit 3 (fault) or an exception: the text report is the record

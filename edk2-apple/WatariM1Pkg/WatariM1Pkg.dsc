@@ -65,6 +65,7 @@
   DEFINE WATARI_M1_USBHOST       = FALSE
   DEFINE WATARI_M1_USBHOST_SUSPHY = FALSE
   DEFINE WATARI_M1_USB           = FALSE
+  DEFINE WATARI_M1_USB_LADDER    = FALSE
   DEFINE WATARI_M1_USBBOOT       = FALSE
   DEFINE WATARI_M1_USBWRITE      = FALSE
   DEFINE WATARI_M1_USBWRITE_MIB  = 1024
@@ -658,7 +659,15 @@
   MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf
 !endif
 !if $(WATARI_M1_USB) == TRUE
+!if $(WATARI_M1_USB_LADDER) == TRUE
+  # G3 ladder test build (docs/adr/draft-usb-host-ladder.md): only with tools/build-edk2-m1.sh --usbg3-ladder.
+  WatariM1Pkg/Drivers/WatariUsbRoReadDxe/WatariUsbRoReadDxe.inf {
+    <BuildOptions>
+      GCC:*_*_*_CC_FLAGS = -DWATARI_USB_LADDER
+  }
+!else
   WatariM1Pkg/Drivers/WatariUsbRoReadDxe/WatariUsbRoReadDxe.inf
+!endif
 !endif
 !if $(WATARI_M1_USBBOOT) == TRUE
   # G5-FR-7: DART bypass + DWC3 host init + xHCI registration (the G3 bring-up, shared lib); only with the layer's dma node.

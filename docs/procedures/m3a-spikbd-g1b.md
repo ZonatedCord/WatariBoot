@@ -36,10 +36,25 @@ Even a pin level rests on an assumed pin register layout [hypothesis H-5]. The l
 5. No RAM post-mortem (`m1-dram-not-retained`): the screen and the photos are the evidence.
 6. No retry on the same day after a hang, halt or unexplained reset.
 
+## Changed 2026-12-27: pin function words (both runs)
+Written and host-tested, **not run on the M1**. **Use only the `day7c-spikbd-*` bundles**: older ones do not print these lines. Both runs now also read `pinctrl_ap` +0xb8, +0xbc, +0xc0, +0xc4 (SPI3 pins 46-49), after the two pin lines and before the words; still `writes=0`. These four reads are of documented GPIO registers [hypothesis: same layout as the two pin registers already read, H-5].
+
+| Line | Meaning and what to do |
+|---|---|
+| `SPIKBD: probe pinfunc 46 0x0b8=0x<value> ok` (and 47 0x0bc, 48 0x0c0, 49 0x0c4) | raw register and verdict; bits 6:5 must be 1 |
+| `SPIKBD: probe pinfunc ok` | the boot chain routed SPI3. Grade it and go on to G2 as planned |
+| `... WRONG` on a pin, then `SPIKBD: probe pinfunc WRONG: want bits 6:5 = 1, SPI3 pins not as expected` | **G2 would refuse.** Photo the four values and stop. Writing the pin function is a new write and needs Marco's decision first |
+| `... =0xffffffff WRONG` | the register did not answer: stop, same as above |
+| `SPIKBD: probe pinfunc WRONG: no window of pinctrl_ap` | the FDT node has no AP pin window: layer or role problem; stop |
+
+**G1b passes only if `SPIKBD: probe pinfunc ok` was seen on the M1.** Any `WRONG`: stop, **no G2**. Before the run: the bundle manifest's `commit=` contains `3eb2271` (on the Mac: `git merge-base --is-ancestor 3eb2271 <commit>` exits 0).
+
+The panel of G1b is unchanged: the lines in order, at most 24 (the 13-word run fills all 24), nothing scrolls away. The pinned block belongs to G2 (`m3a-spikbd-g2.md`).
+
 ## S1: power state again (runnable with the G1 files)
 On the host, run the "Host setup" block of the G1 procedure (again after every boot of the target; `cd` into the bundle folder of this day instead of `work/spikbd-g1`: the bundle carries `ehw4.py`, `ehw3.py` and `ehw2.py` together), then:
 ```sh
-cd "$HOSTDIR/work/day6b-spikbd-g1b"          # the same folder for every step of this day
+cd "$HOSTDIR/work/day7c-spikbd-g1b"          # the same folder for every step of this day
 PATH="$HOSTDIR/venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" PYTHONPATH="$HOSTDIR/work/m1n1-main/proxyclient" \
   python3 ehw4.py --step A1 2>&1 | tee "$HOSTDIR/work/photos/ehw4-g1b-pmgr-$(date +%H%M%S).txt"
 echo "exit=${pipestatus[1]}"
@@ -47,10 +62,10 @@ echo "exit=${pipestatus[1]}"
 Go on only with `exit=0` and `powered mask ... | 0xf`. Anything else: stop; powering a domain is Q-4's gate, not this day's.
 
 ## S2 and S3: preview and run
-Bundle folder on the host: `$HOSTDIR/work/day6b-spikbd-g1b` for the **first run (pin levels only)**, `$HOSTDIR/work/day6b-spikbd-g1b-words` for the **later run (13 words)**; the inside of each is a `bundle/` folder copied as described in `m3a-day6-keyboard.md`. Firmware inside: `WATARI_M1_EFI.fd`. Never run the later run from the first run's folder or the other way round: the word list is compiled into the firmware.
+Bundle folder on the host: `$HOSTDIR/work/day7c-spikbd-g1b` for the **first run (pin levels only)**, `$HOSTDIR/work/day7c-spikbd-g1b-words` for the **later run (13 words)**; the inside of each is a `bundle/` folder copied as described in `m3a-day6-keyboard.md`. Firmware inside: `WATARI_M1_EFI.fd`. Never run the later run from the first run's folder or the other way round: the word list is compiled into the firmware.
 
 ```sh
-cd "$HOSTDIR/work/day6b-spikbd-g1b"
+cd "$HOSTDIR/work/day7c-spikbd-g1b"
 shasum -a 256 -c SHA256SUMS
 # S2a: no device. Prints every proxy call and the boot arguments; the PMGR gates are all reported ACTIVE in a dry run.
 python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --spi probe --gate G1b --dry-run --args wel2.hold=1 | grep -E 'boot arguments|SPI power'

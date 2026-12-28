@@ -251,12 +251,12 @@ static void expect_skip(const uint8_t *pkt, const char *name)
 }
 
 /* Send a whole descriptor message for iface 2 as fragments; returns the last status. */
-static wsh_err feed_desc(const uint8_t *desc, uint16_t len, wsh_action *a)
+static wsh_err feed_desc(unsigned iface, const uint8_t *desc, uint16_t len, wsh_action *a)
 {
     uint8_t msg[1024], pkt[WSH_PKT_SIZE];
     uint32_t total, off = 0;
     wsh_err e = WSH_OK;
-    wsh_msg_hdr h = { .type0 = 0x20, .type1 = 0x10, .type2 = 2, .length = len };
+    wsh_msg_hdr h = { .type0 = 0x20, .type1 = 0x10, .type2 = (uint8_t)iface, .length = len };
 
     CHECK(wsh_msg_build(&wsh_wire_apple, &h, desc, msg, sizeof msg, &total) == WSH_OK);
     for (int guard = 0; guard < 8; guard++) {
@@ -265,7 +265,7 @@ static wsh_err feed_desc(const uint8_t *desc, uint16_t len, wsh_action *a)
             msg + off, (uint16_t)n);
         e = step(&disc, WSH_EV_PACKET_RX, pkt, a);
         off += n;
-        if (e != WSH_OK || off == total)
+        if (e != WSH_OK || off == total || a->type == WSH_ACT_DONE)   /* an optional row was given up */
             break;
         CHECK(a->type == WSH_ACT_WAIT_READY);
         CHECK(step(&disc, WSH_EV_READY_SEEN, NULL, a) == WSH_OK);
@@ -285,23 +285,31 @@ static void test_descriptors(void)
     d[n++] = 0x14; d[n++] = 0xC0;
 
     run_to("report-desc", 2, &a);               /* exactly at the cap */
-    CHECK(feed_desc(d, (uint16_t)n, &a) == WSH_OK && a.type == WSH_ACT_DONE);
+    CHECK(feed_desc(2, d, (uint16_t)n, &a) == WSH_OK && a.type == WSH_ACT_DONE);
     CHECK(a.result->n_iface == 3 && a.result->iface[2].desc_len == WSH_DESC_MAX);
-    CHECK(a.result->iface[0].desc_len == 0);
+    CHECK(a.result->iface[0].desc_len == 0 && a.result->n_lost == 0);
 
     d[n - 1] = 0x14; d[n++] = 0xC0;             /* one byte over */
-    run_to("report-desc", 2, &a);
-    CHECK(feed_desc(d, (uint16_t)n, &a) == WSH_E_DESC && a.type == WSH_ACT_FAIL);
+    /* the keyboard's descriptor is mandatory: over, far over (first fragment) and truncated are errors */
+    run_to("report-desc", 1, &a);
+    CHECK(feed_desc(1, d, (uint16_t)n, &a) == WSH_E_DESC && a.type == WSH_ACT_FAIL);
+    run_to("report-desc", 1, &a);
+    CHECK(feed_desc(1, d, sizeof d, &a) == WSH_E_DESC && a.type == WSH_ACT_FAIL);
+    run_to("report-desc", 1, &a);               /* collection left open */
+    CHECK(feed_desc(1, d, 100, &a) == WSH_E_DESC && a.type == WSH_ACT_FAIL);
 
-    run_to("report-desc", 2, &a);               /* far over: refused on the first fragment */
-    CHECK(feed_desc(d, sizeof d, &a) == WSH_E_DESC && a.type == WSH_ACT_FAIL);
-
-    run_to("report-desc", 2, &a);               /* truncated: collection left open */
-    CHECK(feed_desc(d, 100, &a) == WSH_E_DESC && a.type == WSH_ACT_FAIL);
+    /* the same three on the other interface: recorded, the script goes on */
+    static const struct { uint16_t len; bool over; } other[] = { { 0, true }, { sizeof d, false }, { 100, false } };
+    for (unsigned i = 0; i < 3; i++) {
+        run_to("report-desc", 2, &a);
+        CHECK(feed_desc(2, d, other[i].over ? (uint16_t)n : other[i].len, &a) == WSH_OK && a.type == WSH_ACT_DONE);
+        CHECK(a.result->n_lost == 1 && a.result->lost[0].iface == 2 && a.result->lost[0].err == WSH_E_DESC);
+        CHECK(a.result->iface[2].desc_len == 0 && a.result->iface[1].desc_len != 0);
+    }
 
     /* an empty payload is "nothing to process" in the source: skipped, not a descriptor */
     run_to("report-desc", 2, &a);
-    CHECK(feed_desc(d, 0, &a) == WSH_OK && a.type == WSH_ACT_WAIT_READY);
+    CHECK(feed_desc(2, d, 0, &a) == WSH_OK && a.type == WSH_ACT_WAIT_READY);
 }
 
 static void test_requests(void)
@@ -363,28 +371,25 @@ static void test_failures(void)
     wsh_action a;
     wsh_msg_hdr mh = { .type0 = 0x20, .type1 = 0x01, .type2 = 0xD0, .length = 24 };
 
-    /* ---- the boot packet ---- */
-    run_to("boot", 0, &a);                      /* a bare 4-byte word, no packet: CRC fails */
-    memset(pkt, 0, sizeof pkt);
-    memcpy(pkt, wsh_wire_apple.boot, 4);
-    expect_fail(pkt, WSH_E_CRC, "boot");
-    run_to("boot", 0, &a);                      /* one flipped bit */
+    /* ---- the boot packet: everything else is dropped, the row goes on and the boot packet is still taken ---- */
+    run_to("boot", 0, &a);
+    memset(pkt, 0, sizeof pkt);                 expect_skip(pkt, "boot");   /* all zeros */
+    memset(pkt, 0xff, sizeof pkt);              expect_skip(pkt, "boot");   /* all ones */
+    memcpy(pkt, wsh_wire_apple.boot, 4);        expect_skip(pkt, "boot");   /* a bare 4-byte word: CRC fails */
     boot_pkt(pkt);
-    pkt[8] ^= 1;
-    expect_fail(pkt, WSH_E_CRC, "boot");
-    run_to("boot", 0, &a);                      /* right CRC, other word */
+    pkt[8] ^= 1;                                expect_skip(pkt, "boot");   /* one flipped bit */
     raw(pkt, WSH_FLAG_READ, WSH_DEV_MGMT, 0, 0, (const uint8_t[]){ 0xA0, 0x81, 0, 0 }, 4);
-    expect_fail(pkt, WSH_E_PROTO, "boot");
-    run_to("boot", 0, &a);                      /* length 5, not 4 */
+    expect_skip(pkt, "boot");                                               /* right CRC, other word */
     raw(pkt, WSH_FLAG_READ, WSH_DEV_MGMT, 0, 0, (const uint8_t[]){ 0xA0, 0x80, 0, 0, 0 }, 5);
-    expect_fail(pkt, WSH_E_PROTO, "boot");
-    run_to("boot", 0, &a);                      /* length 3 */
+    expect_skip(pkt, "boot");                                               /* length 5 */
     raw(pkt, WSH_FLAG_READ, WSH_DEV_MGMT, 0, 0, wsh_wire_apple.boot, 3);
-    expect_fail(pkt, WSH_E_PROTO, "boot");
-    run_to("boot", 0, &a);                      /* a message instead of the boot word */
+    expect_skip(pkt, "boot");                                               /* length 3 */
     devinfo(body, 3);
     mk(pkt, WSH_FLAG_WRITE, WSH_DEV_INFO, 0x01, 0xD0, body, 24);
-    expect_fail(pkt, WSH_E_PROTO, "boot");
+    expect_skip(pkt, "boot");                                               /* a message */
+    boot_pkt(pkt);
+    CHECK(step(&disc, WSH_EV_PACKET_RX, pkt, &a) == WSH_OK && a.type == WSH_ACT_SEND_PACKET);
+    CHECK(disc.res.dropped == 8 && disc.res.bad_crc == 3);
     run_to("boot", 0, &a);                      /* the source does not look at the boot flags */
     raw(pkt, WSH_FLAG_WRITE, WSH_DEV_INFO, 0, 0, wsh_wire_apple.boot, 4);
     CHECK(step(&disc, WSH_EV_PACKET_RX, pkt, &a) == WSH_OK && a.type == WSH_ACT_SEND_PACKET);
@@ -393,7 +398,9 @@ static void test_failures(void)
     run_to("device-info", 0, &a);               /* one flipped bit: the packet CRC */
     mk(pkt, WSH_FLAG_WRITE, WSH_DEV_INFO, 0x01, 0xD0, body, 24);
     pkt[20] ^= 1;
-    expect_fail(pkt, WSH_E_CRC, "device-info");
+    expect_skip(pkt, "device-info");            /* dropped, the wait goes on */
+    pkt[20] ^= 1;
+    CHECK(step(&disc, WSH_EV_PACKET_RX, pkt, &a) == WSH_OK && a.type == WSH_ACT_SEND_PACKET);
 
     run_to("device-info", 0, &a);               /* a flipped bit in the message, packet sealed */
     CHECK(wsh_msg_build(&wsh_wire_apple, &mh, body, m, sizeof m, &total) == WSH_OK);
@@ -433,22 +440,23 @@ static void test_failures(void)
     }
 
     /* ---- fragments ---- */
+    static const uint8_t head[16] = { 0x20, 0x01, 0xD0 };
     run_to("device-info", 0, &a);               /* a second fragment that skips ahead */
-    raw(pkt, WSH_FLAG_WRITE, WSH_DEV_INFO, 0, 284, body, 16);
+    raw(pkt, WSH_FLAG_WRITE, WSH_DEV_INFO, 0, 284, head, 16);
     CHECK(step(&disc, WSH_EV_PACKET_RX, pkt, &a) == WSH_OK && a.type == WSH_ACT_WAIT_READY);
     CHECK(step(&disc, WSH_EV_READY_SEEN, NULL, &a) == WSH_OK);
     raw(pkt, WSH_FLAG_WRITE, WSH_DEV_INFO, 32, 252, body, 16);
     expect_fail(pkt, WSH_E_PROTO, "device-info");
 
     run_to("device-info", 0, &a);               /* a second fragment that changes the total */
-    raw(pkt, WSH_FLAG_WRITE, WSH_DEV_INFO, 0, 284, body, 16);
+    raw(pkt, WSH_FLAG_WRITE, WSH_DEV_INFO, 0, 284, head, 16);
     CHECK(step(&disc, WSH_EV_PACKET_RX, pkt, &a) == WSH_OK && a.type == WSH_ACT_WAIT_READY);
     CHECK(step(&disc, WSH_EV_READY_SEEN, NULL, &a) == WSH_OK);
     raw(pkt, WSH_FLAG_WRITE, WSH_DEV_INFO, 16, 285, body, 16);
     expect_fail(pkt, WSH_E_PROTO, "device-info");
 }
 
-/* Valid packets that are not the awaited reply are skipped, bounded by WSH_DISC_SKIP_MAX. */
+/* Packets that are not the awaited reply are dropped; with a clock that stays put, at most WSH_DISC_SKIP_MAX of them. */
 static void test_skips(void)
 {
     uint8_t pkt[WSH_PKT_SIZE], body[24];
@@ -487,7 +495,7 @@ static void test_skips(void)
     input_report(pkt);
     for (unsigned i = 0; i < WSH_DISC_SKIP_MAX; i++)
         expect_skip(pkt, "device-info");
-    expect_fail(pkt, WSH_E_PROTO, "device-info");
+    expect_fail(pkt, WSH_E_TIMEOUT, "device-info");
 
     /* the budget is per row: the next row may skip again */
     run_to("device-info", 0, &a);
@@ -540,7 +548,7 @@ static void test_timeout_phases(void)
     run_to("report-desc", 2, &a);
     {
         uint8_t desc[] = { 0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0xC0 };
-        CHECK(feed_desc(desc, sizeof desc, &a) == WSH_OK && a.type == WSH_ACT_DONE);
+        CHECK(feed_desc(2, desc, sizeof desc, &a) == WSH_OK && a.type == WSH_ACT_DONE);
     }
     memcpy(&before, &disc.res, sizeof before);
     CHECK(step(&disc, WSH_EV_TIMEOUT, NULL, &a) == WSH_E_PROTO);
@@ -563,6 +571,131 @@ static void test_timeout_phases(void)
     CHECK(b.type == WSH_ACT_READ_PACKET);       /* the machine is reading, not waiting */
     CHECK(wsh_disc_step(&d2, &(wsh_event){ .type = WSH_EV_TIMEOUT }, &b) == WSH_E_PROTO);
     CHECK(b.type == WSH_ACT_FAIL && b.err == WSH_E_PROTO);
+}
+
+static wsh_err step_at(wsh_disc *d, enum wsh_ev_type type, const uint8_t *pkt, uint64_t now, wsh_action *a)
+{
+    wsh_event ev = { .type = type, .pkt = pkt, .now_us = now };
+    return wsh_disc_step(d, &ev, a);
+}
+
+/* The row's limit is one total by the clock, however many packets arrive; re-reads are spaced. */
+static void test_time_bound(void)
+{
+    uint8_t pkt[WSH_PKT_SIZE] = { 0 };
+    wsh_action a;
+    uint64_t t = 1000;
+
+    CHECK(wsh_disc_init(&disc, &wsh_wire_apple, &wsh_disc_script_m1) == WSH_OK);
+    CHECK(step_at(&disc, WSH_EV_START, NULL, t, &a) == WSH_OK);
+    CHECK(a.timeout_us == 1000000 && a.pause_us == 0);
+    for (unsigned i = 0; i < 999; i++) {       /* 999 blank packets, 1 ms apart: far over the old 16 */
+        CHECK(step_at(&disc, WSH_EV_READY_SEEN, NULL, t, &a) == WSH_OK);
+        CHECK(step_at(&disc, WSH_EV_PACKET_RX, pkt, t += 1000, &a) == WSH_OK);
+        CHECK(a.type == WSH_ACT_WAIT_READY && a.pause_us == WSH_DISC_REREAD_US);
+        CHECK(a.timeout_us == 1000000 - (i + 1) * 1000);
+    }
+    CHECK(step_at(&disc, WSH_EV_READY_SEEN, NULL, t, &a) == WSH_OK);
+    CHECK(step_at(&disc, WSH_EV_PACKET_RX, pkt, t += 1000, &a) == WSH_E_TIMEOUT);   /* 1 s from the start of the row */
+    CHECK(a.type == WSH_ACT_FAIL && strcmp(a.step, "boot") == 0);
+
+    /* the boot packet at the last moment is still taken, and the next row has its own full second */
+    CHECK(step_at(&disc, WSH_EV_START, NULL, 5000, &a) == WSH_OK);
+    CHECK(step_at(&disc, WSH_EV_READY_SEEN, NULL, 5000, &a) == WSH_OK);
+    boot_pkt(pkt);
+    CHECK(step_at(&disc, WSH_EV_PACKET_RX, pkt, 2000000, &a) == WSH_OK && a.type == WSH_ACT_SEND_PACKET);
+    CHECK(step_at(&disc, WSH_EV_SENT, NULL, 2000100, &a) == WSH_OK && a.timeout_us == 1000000);
+}
+
+/* Optional steps: silence, a bad message and a late reply lose that step only. */
+static void test_optional(void)
+{
+    static const uint8_t desc[] = { 0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0xC0 };
+    uint8_t pkt[WSH_PKT_SIZE], late[WSH_PKT_SIZE], one[1] = { 1 }, m[64];
+    wsh_msg_hdr h = { .type0 = 0x20, .type1 = 0x02, .type2 = 1, .length = 1 };
+    uint32_t total;
+    wsh_action a;
+
+    run_to("iface-info", 0, &a);
+    CHECK(step(&disc, WSH_EV_PACKET_RX, (const uint8_t[WSH_PKT_SIZE]){ 0 }, &a) == WSH_OK);
+    CHECK(step(&disc, WSH_EV_TIMEOUT, NULL, &a) == WSH_OK);                    /* iface 0 silent */
+    CHECK(a.type == WSH_ACT_SEND_PACKET && strcmp(a.step, "iface-info") == 0 && a.iface == 1);
+    CHECK(step(&disc, WSH_EV_SENT, NULL, &a) == WSH_OK);
+    CHECK(step(&disc, WSH_EV_READY_SEEN, NULL, &a) == WSH_OK);
+    mk(late, WSH_FLAG_WRITE, WSH_DEV_INFO, 0x02, 0, one, 1);                   /* the late answer for iface 0 */
+    expect_skip(late, "iface-info");
+    CHECK(disc.iface == 1);
+    CHECK(wsh_msg_build(&wsh_wire_apple, &h, one, m, sizeof m, &total) == WSH_OK);
+    m[8] ^= 1;                                                                 /* iface 1: message CRC bad */
+    raw(pkt, WSH_FLAG_WRITE, WSH_DEV_INFO, 0, 0, m, (uint16_t)total);
+    CHECK(step(&disc, WSH_EV_PACKET_RX, pkt, &a) == WSH_OK && a.type == WSH_ACT_SEND_PACKET && a.iface == 2);
+    CHECK(step(&disc, WSH_EV_SENT, NULL, &a) == WSH_OK);
+    CHECK(step(&disc, WSH_EV_TIMEOUT, NULL, &a) == WSH_OK);                    /* iface 2 silent */
+    CHECK(a.type == WSH_ACT_SEND_PACKET && strcmp(a.step, "report-desc") == 0 && a.iface == 1);
+    CHECK(step(&disc, WSH_EV_SENT, NULL, &a) == WSH_OK);
+    CHECK(step(&disc, WSH_EV_READY_SEEN, NULL, &a) == WSH_OK);
+    /* both fragments of a late reply: the first names another request, the second has no start */
+    {
+        static const uint8_t head[16] = { 0x20, 0x02, 0x00 };
+        raw(pkt, WSH_FLAG_WRITE, WSH_DEV_INFO, 0, 100, head, 16);
+        expect_skip(pkt, "report-desc");
+        raw(pkt, WSH_FLAG_WRITE, WSH_DEV_INFO, 16, 0, head, 16);
+        expect_skip(pkt, "report-desc");
+    }
+    CHECK(feed_desc(1, desc, sizeof desc, &a) == WSH_OK && a.type == WSH_ACT_SEND_PACKET && a.iface == 2);
+    CHECK(step(&disc, WSH_EV_SENT, NULL, &a) == WSH_OK);
+    CHECK(step(&disc, WSH_EV_TIMEOUT, NULL, &a) == WSH_OK && a.type == WSH_ACT_DONE);   /* silent trackpad */
+    CHECK(a.result->n_lost == 4 && a.result->iface[1].desc_len == sizeof desc && a.result->iface[2].desc_len == 0);
+    CHECK(a.result->lost[1].err == WSH_E_CRC && a.result->lost[3].iface == 2);
+    CHECK(strcmp(a.result->lost[3].name, "report-desc") == 0);
+
+    /* mandatory: silent keyboard descriptor and silent device info */
+    run_to("report-desc", 1, &a);
+    CHECK(step(&disc, WSH_EV_PACKET_RX, (const uint8_t[WSH_PKT_SIZE]){ 0 }, &a) == WSH_OK);
+    CHECK(step(&disc, WSH_EV_TIMEOUT, NULL, &a) == WSH_E_TIMEOUT && a.type == WSH_ACT_FAIL);
+    run_to("device-info", 0, &a);
+    CHECK(step(&disc, WSH_EV_PACKET_RX, (const uint8_t[WSH_PKT_SIZE]){ 0 }, &a) == WSH_OK);
+    CHECK(step(&disc, WSH_EV_TIMEOUT, NULL, &a) == WSH_E_TIMEOUT && a.type == WSH_ACT_FAIL);
+}
+
+/* The first fragment of the awaited reply, again and again: it never completes the message. */
+static unsigned repeat_fragment(uint64_t tick, wsh_action *a)
+{
+    uint8_t pkt[WSH_PKT_SIZE], head[16] = { disc.exp[0], disc.exp[1], disc.exp[2] };
+    const char *row = a->step;
+    uint32_t iface = a->iface;
+    uint64_t t = 1000;
+    unsigned n;
+
+    raw(pkt, WSH_FLAG_WRITE, WSH_DEV_INFO, 0, 100, head, sizeof head);
+    for (n = 0; n < 2 * WSH_DISC_SKIP_MAX; n++) {
+        step_at(&disc, WSH_EV_PACKET_RX, pkt, t += tick, a);
+        if (a->type != WSH_ACT_WAIT_READY || a->step != row || a->iface != iface)
+            break;
+        step_at(&disc, WSH_EV_READY_SEEN, NULL, t, a);
+    }
+    return n;
+}
+
+static void test_fragment_bound(void)
+{
+    wsh_action a;
+    unsigned n;
+
+    run_to("device-info", 0, &a);                  /* mandatory: by time */
+    n = repeat_fragment(1000, &a);
+    CHECK(a.type == WSH_ACT_FAIL && a.err == WSH_E_TIMEOUT && strcmp(a.step, "device-info") == 0);
+    CHECK(n >= 990 && n <= 1010);
+
+    run_to("device-info", 0, &a);                  /* a clock that does not move: by count */
+    n = repeat_fragment(0, &a);
+    CHECK(a.type == WSH_ACT_FAIL && a.err == WSH_E_TIMEOUT && n == WSH_DISC_SKIP_MAX);
+
+    run_to("iface-info", 0, &a);                   /* optional: passed over */
+    n = repeat_fragment(1000, &a);
+    CHECK(a.type == WSH_ACT_SEND_PACKET && strcmp(a.step, "iface-info") == 0 && a.iface == 1);
+    CHECK(n >= 990 && n <= 1010);
+    CHECK(disc.res.n_lost == 1 && disc.res.lost[0].iface == 0 && disc.res.lost[0].err == WSH_E_TIMEOUT);
 }
 
 static void test_events(void)
@@ -620,6 +753,8 @@ static void test_script_checks(void)
     CHECK(init_with(r, n) == WSH_E_PARAM);
     RESET(); r[3].iface_first = WSH_IFACE_MAX; CHECK(init_with(r, n) == WSH_E_PARAM);
     RESET(); r[1].opts |= WSH_ROW_IFACE_T2;   CHECK(init_with(r, n) == WSH_E_PARAM); /* not per-iface */
+    RESET(); r[0].opts |= WSH_ROW_OPTIONAL;   CHECK(init_with(r, n) == WSH_E_PARAM); /* the boot packet */
+    RESET(); r[1].opts |= WSH_ROW_OPTIONAL;   CHECK(init_with(r, n) == WSH_E_PARAM); /* the device count */
     w.msg_hdr_size = WSH_MSG_HDR_MAX + 1;
     CHECK(wsh_disc_init(&disc, &w, &wsh_disc_script_m1) == WSH_E_PARAM);
     w = wsh_wire_apple; w.crc_off = 400;
@@ -659,6 +794,9 @@ int main(void)
     test_requests();
     test_failures();
     test_skips();
+    test_time_bound();
+    test_optional();
+    test_fragment_bound();
     test_timeout_phases();
     test_events();
     test_script_checks();

@@ -28,6 +28,8 @@
 #              With `wel2.usb=dma` (which only a G3 layer test build accepts) it sets the DART bypass, registers the xHCI (XhciDxe RUNS it) and reads
 #              a stick, read only: no UsbMassStorageDxe, no write opcode. In any other mode it touches nothing. Not together with the other test flags.
 #              Output name gets "-usbg3", separate WORKSPACE. A build WITHOUT the flag must contain none of the four (check 2).
+#   --usbg3-ladder   implies --usbg3: the same driver runs the ladder of docs/adr/draft-usb-host-ladder.md after ConnectAll
+#              (controller 1 only). Output name gets "-usbg3-ladder"; manifest key usbg3_ladder=1.
 #   --usbboot  watari-usb G5 U-33, TEST BUILD ONLY: -D WATARI_M1_USBBOOT=TRUE adds WatariUsbDiskGuardDxe, WatariUsbMassStorageDxe (the guarded project copy of the
 #              mass-storage driver) and the library class WatariDiskClassifyLib. The stock UsbMassStorageDxe is in NO flavour (check 2 refuses it everywhere), and a build
 #              WITHOUT the flag must contain none of the three (tools/check-m1-usbboot.sh). U-33b: it also carries the EDK2 USB stack of G3 (NonDiscoverablePciDeviceDxe,
@@ -89,6 +91,7 @@ USBPROBE=0
 USBHOST=0
 SUSPHY=0
 USBG3=0
+LADDER=0
 USBBOOT=0
 USBWRITE=0
 SPIKBD=0
@@ -106,6 +109,7 @@ while [ $# -gt 0 ]; do
         --usbhost) USBHOST=1 ;;
         --usbhost-susphy-trial) SUSPHY=1 ;;
         --usbg3) USBG3=1 ;;
+        --usbg3-ladder) USBG3=1; LADDER=1 ;;
         --usbboot) USBBOOT=1 ;;
         --usbwrite) USBWRITE=1 ;;
         --spikbd) SPIKBD=1 ;;
@@ -114,7 +118,7 @@ while [ $# -gt 0 ]; do
         --spikbd-win) SPIKBD_WIN=1 ;;
         --model) MODEL="$2"; shift ;;
         DEBUG|RELEASE|NOOPT) TARGET="$1" ;;
-        *) echo "usage: $0 [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--usbg3|--usbboot [--usbwrite]|--spikbd [--spikbd-g2] [--spikbd-words]|--spikbd-win] [--model <name>] [DEBUG|RELEASE]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--usbg3|--usbg3-ladder|--usbboot [--usbwrite]|--spikbd [--spikbd-g2] [--spikbd-words]|--spikbd-win] [--model <name>] [DEBUG|RELEASE]" >&2; exit 2 ;;
     esac
     shift
 done
@@ -162,6 +166,7 @@ fi
 [ "$USBHOST" = 1 ] && SUFFIX="${SUFFIX}-usbhost"
 [ "$SUSPHY" = 1 ] && SUFFIX="${SUFFIX}-susphy"
 [ "$USBG3" = 1 ] && SUFFIX="${SUFFIX}-usbg3"
+[ "$LADDER" = 1 ] && SUFFIX="${SUFFIX}-ladder"
 [ "$USBBOOT" = 1 ] && SUFFIX="${SUFFIX}-usbboot"
 [ "$USBWRITE" = 1 ] && SUFFIX="${SUFFIX}-usbwrite"
 [ "$SPIKBD" = 1 ] && SUFFIX="${SUFFIX}-spikbd"
@@ -227,6 +232,7 @@ fi
 [ "$USBHOST" = 1 ] && DEFS+=(-D WATARI_M1_USBHOST=TRUE)
 [ "$SUSPHY" = 1 ] && DEFS+=(-D WATARI_M1_USBHOST_SUSPHY=TRUE)
 [ "$USBG3" = 1 ] && DEFS+=(-D WATARI_M1_USB=TRUE)
+[ "$LADDER" = 1 ] && DEFS+=(-D WATARI_M1_USB_LADDER=TRUE)
 [ "$USBBOOT" = 1 ] && DEFS+=(-D WATARI_M1_USBBOOT=TRUE -D WATARI_M1_USB_CID="$WATARI_M1_USB_CID" -D WATARI_M1_USB_CCA="$WATARI_M1_USB_CCA")
 [ "$USBWRITE" = 1 ] && DEFS+=(-D WATARI_M1_USBWRITE=TRUE -D WATARI_M1_USBWRITE_MIB="$USBWRITE_MIB")
 [ "$KBD" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD=TRUE -D WATARI_M1_SPIKBD_REFCLK_HZ="$WATARI_M1_SPIKBD_REFCLK_HZ" -D WATARI_M1_SPIKBD_BUS_HZ="$WATARI_M1_SPIKBD_BUS_HZ")
@@ -306,6 +312,15 @@ if [ "$USBHOST" = 1 ]; then
     echo "OK: SUSPHY trial code present=$HAS, as asked"
 fi
 
+# watari-usb ladder: the manifest flag must match what was compiled (the result line is in the driver only with the define).
+if [ "$USBG3" = 1 ]; then
+    DRV="$(find "$OUT/AARCH64/WatariM1Pkg/Drivers/WatariUsbRoReadDxe" -name 'WatariUsbRoReadDxe.efi' | head -1)"
+    [ -n "$DRV" ] || { echo "ERROR: WatariUsbRoReadDxe.efi not found" >&2; exit 1; }
+    HAS=0; grep -qa "USB: RESULT" "$DRV" && HAS=1
+    [ "$HAS" = "$LADDER" ] || { echo "ERROR: ladder code present=$HAS but --usbg3-ladder=$LADDER" >&2; exit 1; }
+    echo "OK: ladder code present=$HAS, as asked"
+fi
+
 # --- check 1b: the compiled DSDT round trips through iasl -d to the same eight devices -----------
 AML="$(find "$OUT/AARCH64/WatariM1Pkg/AcpiTables" -name '*.aml' | head -1)"
 [ -n "$AML" ] || { echo "ERROR: no Dsdt.aml built" >&2; exit 1; }
@@ -337,6 +352,7 @@ cp "$FD" "$DEST"
     echo "usbhost=$USBHOST"
     echo "usbhost_susphy_trial=$SUSPHY"
     echo "usbg3=$USBG3"
+    echo "usbg3_ladder=$LADDER"
     echo "usbboot=$USBBOOT"
     echo "usbwrite=$USBWRITE"
     echo "usbwrite_mib=$([ "$USBWRITE" = 1 ] && echo "$USBWRITE_MIB")"

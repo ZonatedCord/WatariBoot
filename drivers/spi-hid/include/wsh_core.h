@@ -15,7 +15,7 @@
 #include "wsh_hid.h"
 
 #define WSH_PKT_SIZE    256u  /* buffer capacity; wsh_wire.pkt_size may be smaller */
-#define WSH_IFACE_MAX   3u    /* [verified: S1 SPIHID_MAX_DEVICES = 3] */
+#define WSH_IFACE_MAX   3u    /* ours: management, keyboard, trackpad. Linux allows 4 [verified: re/m1-spikbd-compare.md] */
 #define WSH_MSG_HDR_MAX 16u   /* capacity; the real size is wsh_wire.msg_hdr_size */
 #define WSH_MSG_TRL_MAX 2u    /* capacity of the message CRC; real size wsh_wire.msg_crc_size */
 #define WSH_PWR_STEPS   4u    /* capacity of the power-on GPIO sequence */
@@ -221,10 +221,14 @@ wsh_err wsh_input_feed(wsh_input *in, const wsh_wire *w, const uint8_t pkt[WSH_P
 #define WSH_ROW_PER_IFACE 0x04u   /* run the row once per interface */
 #define WSH_ROW_BOOT      0x08u   /* the read is the boot packet (length 4, the boot word), RECV only */
 #define WSH_ROW_IFACE_T2  0x10u   /* the interface number goes into the request's type2 byte */
+#define WSH_ROW_OPTIONAL  0x20u   /* no answer or a bad answer is recorded and the script goes on (see must_iface) */
 #define WSH_IFACE_NONE    0xffu   /* iface_off: the request carries no interface number */
-/* Valid packets that are not the awaited reply (input reports, status messages, replies to
- * something else) a row skips before it gives up. A design bound, not a wire fact. */
-#define WSH_DISC_SKIP_MAX 16u
+/* A row waits at most its time limit, whatever arrives. Packets that are not the awaited reply (bad CRC, blank, input reports,
+ * late replies) are dropped; re-reads are spaced by WSH_DISC_REREAD_US. SKIP_MAX is only the backstop for a clock that does
+ * not advance. Design values, not wire facts. */
+#define WSH_DISC_SKIP_MAX  4096u
+#define WSH_DISC_REREAD_US 1000u
+#define WSH_LOST_MAX       8u     /* optional steps recorded as lost */
 
 enum wsh_take { WSH_TAKE_NONE = 0, WSH_TAKE_IFACE_COUNT, WSH_TAKE_DESCRIPTOR };
 
@@ -243,7 +247,8 @@ typedef struct wsh_disc_row {
     uint16_t    rsplen;          /* header rsplen of the request message */
     uint8_t     req_len;         /* payload bytes of the request message */
     uint8_t     req[WSH_REQ_MAX];
-    uint32_t    timeout_us;      /* 0 = the profile's command timeout */
+    uint32_t    timeout_us;      /* limit of the whole row (per interface); 0 = the profile's command timeout */
+    uint8_t     must_iface;      /* OPTIONAL and PER_IFACE: still mandatory for this interface; WSH_IFACE_NONE none */
 } wsh_disc_row;
 
 typedef struct wsh_disc_script {
@@ -260,9 +265,19 @@ typedef struct wsh_disc_iface {
     uint8_t         desc[WSH_DESC_MAX];
 } wsh_disc_iface;
 
+typedef struct wsh_disc_lost {   /* an optional step that gave nothing usable */
+    const char *name;            /* row name */
+    uint32_t    iface;
+    wsh_err     err;
+} wsh_disc_lost;
+
 typedef struct wsh_disc_result {
     uint32_t       n_iface;
     uint32_t       status_bad;  /* writes whose status word was not status_ok (a warning only) */
+    uint32_t       bad_crc;     /* packets dropped for their CRC */
+    uint32_t       dropped;     /* every packet dropped while waiting, the bad CRC ones included */
+    uint32_t       n_lost;
+    wsh_disc_lost  lost[WSH_LOST_MAX];
     wsh_disc_iface iface[WSH_IFACE_MAX];
 } wsh_disc_result;
 
@@ -278,6 +293,7 @@ typedef struct wsh_event {
     enum wsh_ev_type type;
     const uint8_t   *pkt;     /* PACKET_RX: action.rx_len bytes at least */
     const uint8_t   *status;  /* SENT: the 4 status bytes clocked in after the write, or NULL */
+    uint64_t         now_us;  /* every event: the caller's clock; a clock that stays put leaves only WSH_DISC_SKIP_MAX */
 } wsh_event;
 
 enum wsh_act_type {
@@ -293,7 +309,8 @@ typedef struct wsh_action {
     wsh_err                err;
     const char            *step;       /* row name, or "idle"/"done" */
     uint32_t               iface;
-    uint32_t               timeout_us; /* WAIT_READY */
+    uint32_t               timeout_us; /* WAIT_READY: what is left of the row's limit */
+    uint32_t               pause_us;   /* WAIT_READY: stall this long first (a re-read after a dropped packet) */
     uint32_t               status_len; /* SEND_PACKET: status bytes clocked in after the write */
     uint32_t               rx_len;     /* READ_PACKET: bytes to clock in (a whole packet) */
     const wsh_disc_result *result;     /* DONE */
@@ -309,7 +326,9 @@ typedef struct wsh_disc {
     uint8_t                id;           /* message counter of the next request */
     uint8_t                exp[3];       /* type bytes the awaited reply must carry */
     bool                   match;        /* exp is valid (the row sent a request) */
-    uint32_t               skips;        /* packets skipped in this row, at most WSH_DISC_SKIP_MAX */
+    uint32_t               skips;        /* packets dropped in this row, at most WSH_DISC_SKIP_MAX */
+    uint64_t               now, t_wait;  /* time of the last event; start of this row's wait */
+    bool                   t_set;
     wsh_disc_result        res;
     uint8_t                buf[WSH_MSG_MAX];
 } wsh_disc;

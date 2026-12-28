@@ -115,6 +115,7 @@ wsh_err wsh_ctrl_init(wsh_ctrl *c, const wsh_io *io, const wsh_regmap *rm,
     c->io.now_us = io->now_us;
     c->io.stall_us = io->stall_us;
     c->rm = rm;
+    c->n_xfer = c->n_no_done = c->n_fifo_err = c->fifo_flags = 0;
 
     cs_write(c, false);         /* released before the pins are reconfigured */
     wr(c, rm->shift_cfg, (rd(c, rm->shift_cfg) & ~rm->shift_clear) | rm->shift_set);
@@ -144,17 +145,30 @@ wsh_err wsh_ctrl_cs(wsh_ctrl *c, bool active)
     return e;
 }
 
+/* Record and clear the FIFO error flags; true when one was up. */
+static bool fifo_note(wsh_ctrl *c)
+{
+    const wsh_regmap *rm = c->rm;
+    uint32_t f = rd(c, rm->fifo_if) & (rm->if_rx_underrun | rm->if_tx_overflow);
+
+    if (f) {
+        c->fifo_flags |= f;
+        wr(c, rm->fifo_if, f);
+    }
+    return f != 0;
+}
+
 /*
  * The loop ends: each pass either moves at least one byte (at most 2 * len passes)
  * or stalls 1 us (at most timeout_us passes, even if now_us does not move).
+ * Done = len bytes received (got <= sent, so all were queued and shifted). The XFER
+ * flags are not waited for [hypothesis: they may not latch with the interrupts masked].
  */
-static wsh_err pump(const wsh_ctrl *c, const uint8_t *tx, uint8_t *rx, uint32_t len,
-                    uint32_t timeout_us)
+static wsh_err pump(wsh_ctrl *c, const uint8_t *tx, uint8_t *rx, uint32_t len,
+                    uint32_t timeout_us, bool *fifo_err)
 {
     const wsh_regmap *rm = c->rm;
     const uint32_t depth = rm->fifo_depth;
-    const uint32_t errors = rm->if_rx_underrun | rm->if_tx_overflow;
-    const uint32_t done = rm->if_xfer_done;
     const uint64_t start = c->io.now_us(c->io.ctx);
     uint32_t sent = 0, got = 0, stalls = 0;
 
@@ -166,8 +180,7 @@ static wsh_err pump(const wsh_ctrl *c, const uint8_t *tx, uint8_t *rx, uint32_t 
     wr(c, rm->ctrl, rm->ctrl_run);
 
     for (;;) {
-        if (rd(c, rm->fifo_if) & errors)
-            return WSH_E_FIFO;
+        *fifo_err |= fifo_note(c);
 
         uint32_t st = rd(c, rm->fifo_stat);
         uint32_t tx_level = (st >> rm->stat_tx_shift) & rm->stat_tx_mask;
@@ -182,7 +195,7 @@ static wsh_err pump(const wsh_ctrl *c, const uint8_t *tx, uint8_t *rx, uint32_t 
                 rx[got] = b;
             got++;
         }
-        if (got == len && (rd(c, rm->xfer_if) & done) == done)
+        if (got == len)
             break;
 
         /* never more in flight than the RX FIFO can hold */
@@ -202,13 +215,17 @@ static wsh_err pump(const wsh_ctrl *c, const uint8_t *tx, uint8_t *rx, uint32_t 
             stalls++;
         }
     }
-    return (rd(c, rm->fifo_if) & errors) ? WSH_E_FIFO : WSH_OK;
+    if ((rd(c, rm->xfer_if) & rm->if_xfer_done) != rm->if_xfer_done)
+        c->n_no_done++;
+    *fifo_err |= fifo_note(c);
+    return WSH_OK;
 }
 
 wsh_err wsh_ctrl_xfer(wsh_ctrl *c, const uint8_t *tx, uint8_t *rx, uint32_t len,
                       uint32_t timeout_us)
 {
     wsh_err e = check_ready(c);
+    bool fifo_err = false;
 
     if (e != WSH_OK)
         return e;
@@ -218,7 +235,10 @@ wsh_err wsh_ctrl_xfer(wsh_ctrl *c, const uint8_t *tx, uint8_t *rx, uint32_t len,
     flush(c);
     wr(c, c->rm->rx_cnt, len);
     wr(c, c->rm->tx_cnt, len);
-    e = pump(c, tx, rx, len, timeout_us);
+    c->n_xfer++;
+    e = pump(c, tx, rx, len, timeout_us, &fifo_err);
+    if (fifo_err)
+        c->n_fifo_err++;
     if (e != WSH_OK)
         flush(c);
     wr(c, c->rm->ctrl, 0);

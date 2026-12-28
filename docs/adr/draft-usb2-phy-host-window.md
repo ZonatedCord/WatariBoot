@@ -87,3 +87,16 @@ Day-7 inputs: `CCS` over the whole hold (G2 with repeated reads), the stick ligh
 - Window (A): `wel2.usb=off` tables byte-equal; without the token a PHY write halts with the dump; with it, only the one granule is added.
 - Model: a PHY page with SIG preset, and a variant where the modelled device connects only with bits 14:12 = 7; the existing G2 cases still pass.
 - Limit: QEMU has no PHY. It tests our guards, never whether the write works.
+
+## Addendum 2026-12-27: Linux sources read again, line by line
+Still a draft: nothing here approves a write. Source: AsahiLinux/linux at commit `8488d50bbc52ada419f972adb8625a20d0d096a5`, read as hardware facts only.
+
+- **The host field is confirmed.** `USB2PHY_SIG_HOST` is `7 << 12`; host mode sets it, device mode clears it [verified: `drivers/phy/apple/atc.c:514`, `2006-2012`]. m1n1's 0x01c1000f has it at 0. We have not read this register on our M1 yet: `usbport.py` does on day 7.
+- **What stays off is the DWC3, not the PHY.** The driver's comment says the PHY must be set to host while it is still powered off and before the DWC3 uses it; otherwise the mode sometimes applies only at the next bring-up and the device does not work [verified: `drivers/usb/dwc3/dwc3-apple.c:227-233`]. The code does it in another order: on a plug event the mux call powers the PHY on, then the role switch sets the host field, and only after that is the DWC3 taken out of reset [verified: `drivers/usb/typec/tipd/core.c:795`, `798`; `atc.c:1868`, `2008`; `dwc3-apple.c:235-246`]. Common to both: the PHY has been power-cycled, and the host field is set **while the DWC3 is held in reset**. We do neither. That fits our symptom but does not prove the cause.
+- **Linux never looks at `CCS` on a halted controller:** the root hub is registered and polled after Run/Stop = 1 [verified: call order in `drivers/usb/core/hcd.c`, `drivers/usb/host/xhci.c`, same commit]. Our G2 reads it with Run/Stop = 0, and the plan allows G3, which sets Run/Stop, only after `CCS=1`. **If the M1 reports `CCS` only while running, that gate can never open.**
+- **A second suspect: the eUSB2 repeater.** The same file says the D+/D- lines go through a stateful repeater, which the USB PD chip resets whenever the CC lines connect or disconnect; the PHY then needs a reset to be back in step [verified: `dwc3-apple.c:46-49`; whether it applies to the t8103 port here is a hypothesis].
+
+**Consequences**
+1. Option C (one SIG write on a powered PHY) can give a false negative: with it, `CCS=0` proves nothing. `CCS=1` would still be a clear answer.
+2. The sequence to build satisfies both the comment and the code: hold the DWC3 in reset, PHY off, set the host field, PHY on, release the DWC3, core reset, host mode, then run the controller. It is more than one write and is excluded above, so it needs its own ADR, bench case and Marco's yes.
+3. Day 7 keeps its order: power first, then reads, G2, SUSPHY trial.

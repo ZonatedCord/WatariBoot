@@ -24,6 +24,7 @@ import argparse
 import datetime
 import glob
 import hashlib
+import importlib.util
 import os
 import platform
 import re
@@ -947,6 +948,12 @@ def macho_slices(path):
 def check_host_tools(bundle, arch=None, macos=None):
     """(ok, detail) of the preflight line: the host architecture, and every shipped binary must have that slice and a
     minimum macOS the host meets. Absent files are left to the "bundle files" line."""
+    if platform.system() == "Linux":
+        paths, bad = linux_tools(bundle)
+        head = "%s, Linux" % (arch or platform.machine())
+        if bad:
+            return False, "%s: %s" % (head, "; ".join(bad))
+        return True, "%s: %s" % (head, ", ".join("%s %s sha256 %s" % (t, p, sha256_file(p)) for t, p in paths.items()))
     arch = arch or platform.machine()
     macos = platform.mac_ver()[0] if macos is None else macos
     m = re.match(r"(\d+)(?:\.(\d+))?", macos)
@@ -967,6 +974,65 @@ def check_host_tools(bundle, arch=None, macos=None):
     if bad:
         return False, "%s: %s: rebuild the bundle with tools/m3a/build-m1-payload.sh" % (head, "; ".join(bad))
     return True, "%s: %s" % (head, ", ".join(good) or "no host binaries in this folder")
+
+
+def loader_module():
+    """watari-load.py of this folder (the bundle's own, listed in SHA256SUMS): the Linux dump tool rules live there."""
+    spec = importlib.util.spec_from_file_location("watari_load", os.path.join(HERE, "watari-load.py"))
+    wl = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wl)
+    return wl
+
+
+def linux_tools(bundle):
+    """({tool: path of a usable native one}, [problems]) on a Linux host, with the loader's own rules."""
+    wl = loader_module()
+    paths, bad = {}, []
+    tools_dir = os.environ.get("WATARI_HOST_TOOLS")
+    why = wl.host_tools_problem(bundle, tools_dir) if tools_dir else None
+    if why:
+        return paths, ["WATARI_HOST_TOOLS refused: %s; %s" % (why, wl.build_hint(bundle))]
+    for tool in HOST_TOOLS:
+        p = os.path.join(tools_dir or bundle, tool)
+        why = wl.native_tool_problem(p, require_elf=True) if os.path.isfile(p) else "is missing"
+        if why is None and not os.access(p, os.X_OK):
+            why = "is not executable"
+        if why:
+            bad.append("%s %s" % (p, why))
+        else:
+            paths[tool] = p
+    if bad:
+        bad.append(wl.build_hint(bundle))
+    return paths, bad
+
+
+def serial_ports():
+    """The candidate m1n1 ports. Listed only: M1N1DEVICE is always set by the user."""
+    if platform.system() != "Linux":
+        return sorted(glob.glob("/dev/cu.usbmodem*"))
+    byid = sorted(glob.glob("/dev/serial/by-id/*"))
+    seen = {os.path.realpath(p) for p in byid}
+    return byid + [p for p in sorted(glob.glob("/dev/ttyACM*")) if os.path.realpath(p) not in seen]
+
+
+def port_hint(ports):
+    """Linux host: what to do with the listed ports."""
+    if not ports:
+        return ("no /dev/ttyACM* yet (a target running macOS shows up on USB without a serial port: it must be in m1n1 "
+                "proxy mode)")
+    return ("%s. M1N1DEVICE is never chosen for you: m1n1 is expected to show two ACM ports and the proxy to be the first "
+            "interface, the name ending in -if00, as the *1 name on macOS [hypothesis]; export M1N1DEVICE=/dev/serial/by-id/<that one>" %
+            ", ".join(ports))
+
+
+def disk_floor(bundle):
+    """Free bytes preflight asks for on the bundle's disk. macOS: 2 GiB. A Linux host has little disk, so there it is what
+    is still to be written: 512 MiB for logs and reports, plus, for every Windows image with a sidecar but not yet copied,
+    the largest image the loader accepts (RD_MAX in watari-load.py)."""
+    if platform.system() != "Linux":
+        return 2048 * MIB
+    missing = [sc for sc in glob.glob(os.path.join(bundle, "winram", "*.img.sha256")) if not os.path.isfile(sc[:-len(".sha256")])]
+    return (512 + 896 * len(missing)) * MIB
 
 
 def host_env():
@@ -1078,13 +1144,15 @@ def cmd_preflight(a, bundle, outdir):
             add(got == want, "winram image equals its sidecar", "%s %d bytes, sha256 %s" % (os.path.basename(img), size, got[:16]))
     ok, detail = check_host_tools(bundle)
     add(ok, "host architecture", detail)
+    linux = platform.system() == "Linux"
+    tool_paths = linux_tools(bundle)[0] if linux else {t: os.path.join(bundle, t) for t in HOST_TOOLS}
     # tools run (Gatekeeper kills them with -9 when they arrived by AirDrop)
     for tool, extra in (("fdt_m1_dump", ["j293-minimal.dtb"]), ("gfdt_dump", ["j293-minimal.dtb", "--layer", "0x800000000", "--entry", "0x840000000", "--image-size", "0x300000"])):
-        p = os.path.join(bundle, tool)
-        if os.path.exists(p):
+        p = tool_paths.get(tool)
+        if p and os.path.exists(p):
             try:
                 pr = subprocess.run([p] + extra, cwd=bundle, capture_output=True, text=True, timeout=30)
-                add(pr.returncode == 0, "%s runs" % tool, "exit %d%s" % (pr.returncode, " (killed: Gatekeeper? day 3 section 2.2: xattr -d com.apple.quarantine on this file only, with Ciani's OK)" if pr.returncode == -9 else ""))
+                add(pr.returncode == 0, "%s runs" % tool, "exit %d%s" % (pr.returncode, " (killed: Gatekeeper? day 3 section 2.2: xattr -d com.apple.quarantine on this file only, with Ciani's OK)" if pr.returncode == -9 and not linux else ""))
             except Exception as e:                  # wrong architecture: OSError "Bad CPU type"
                 add(False, "%s runs" % tool, "%s: %s" % (type(e).__name__, e))
     host, py, env = host_env()
@@ -1104,10 +1172,13 @@ def cmd_preflight(a, bundle, outdir):
     except Exception as e:
         add(False, "loader --help", str(e))
     du = shutil.disk_usage(bundle)
-    add(du.free > 2 * 1024 * MIB, "free disk space", "%.1f GiB free (day 4 needs >= 2 GiB plus video)" % (du.free / 1024 / MIB))
+    floor = disk_floor(bundle)
+    need_text = "needs > %d MiB for what is still to be written" % (floor // MIB) if linux else "day 4 needs >= 2 GiB plus video"
+    add(du.free > floor, "free disk space", "%.1f GiB free (%s)" % (du.free / 1024 / MIB, need_text))
     dev = os.environ.get("M1N1DEVICE")
-    usb = sorted(glob.glob("/dev/cu.usbmodem*"))
-    add(None, "USB device", "%s; M1N1DEVICE=%s%s" % (usb or "no /dev/cu.usbmodem* yet", dev or "unset",
+    usb = serial_ports()
+    seen = port_hint(usb) if linux else usb or "no /dev/cu.usbmodem* yet"
+    add(None, "USB device", "%s; M1N1DEVICE=%s%s" % (seen, dev or "unset",
                                                   "" if dev and os.path.exists(dev) else " (expected until the target is in m1n1 proxy mode and plugged in: day 3 section 4)"))
     add(None, "proxy probe", "the loader has no harmless probe; the first contact is rung D0 (RAM-only writes) or W1a (RAM only)")
     overall = "FAIL" if any(s == "FAIL" for s, _, _ in res) else "PASS"
@@ -1199,7 +1270,10 @@ def cmd_rung(a, bundle, outdir):
         return EX_PRECOND
     dev = os.environ.get("M1N1DEVICE")
     if not dry and (not dev or not os.path.exists(dev)):
-        say("M1N1DEVICE missing or not a device (%s): redo section 4 step 4 (ls /dev/cu.usbmodem*, export M1N1DEVICE=...)." % dev)
+        if platform.system() == "Linux":
+            say("M1N1DEVICE missing or not a device (%s): %s." % (dev, port_hint(serial_ports())))
+        else:
+            say("M1N1DEVICE missing or not a device (%s): redo section 4 step 4 (ls /dev/cu.usbmodem*, export M1N1DEVICE=...)." % dev)
         return EX_PRECOND
     # announce
     say("=" * 100)

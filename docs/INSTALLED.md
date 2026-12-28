@@ -53,6 +53,13 @@ rm -rf "/Volumes/Arthur Fonzarelli/WatariBoot-data"
 ```
 To compare: `comm -13 <(sort brew-prima.txt) <(brew list --formula | sort)` must return empty.
 
+## On the Arduino UNO Q (the board, not the Mac)
+The M1 host of `docs/procedures/m3a-host-unoq.md`. Installed 2026-12-27 [verified: board]:
+- With `apt`: `gcc`, `libc6-dev`, `make`, `python3-venv`, and their dependencies.
+- Claude Code 2.1.358 under `~/.local`, with a `PATH` line added to `~/.bashrc`.
+
+Removal (`tools/uninstall-watari.sh` does not cover the board): remove the four packages with `apt` and then the dependencies it reports as no longer needed, checking the proposed list first; delete the Claude Code files under `~/.local`; take the added `PATH` line out of `~/.bashrc`.
+
 ## Night of 2026-10-14 (N3/N4)
 - Repo: `edk2-apple/WatariQemuPkg/`, `tools/build-edk2-watari.sh`, `tools/acpigen/src/{fadt,dbg2,qemu_virt_model}.c`.
 - External disk: `WatariBoot-data/vm/QEMU_EFI-watari.fd`, `/tmp/watari-data/build-watari/` (separate EDK2 workspace), `win11.qcow2` (~14 GB, Windows 11 installed). Removal: delete these paths.
@@ -90,6 +97,7 @@ Time Machine backup confirmed by Marco on 2026-11-02, who authorized exactly the
 | Work image `work.sparseimage` (12 GB sparse APFS image, attached at `/private/tmp/watari-qemu`; QEMU's configure refuses paths with spaces); it holds the source trees and the build (about 2-3 GB when built) | - | grows with use | `$WATARI_DATA/qemu-watari/work.sparseimage` | `hdiutil detach /private/tmp/watari-qemu` (done by `tools/uninstall-watari.sh --yes`), then the data folder |
 | Second work image `work-g2.sparseimage` (G2-5a, 2026-12-14; 12 GB sparse APFS image attached at `/private/tmp/watari-qemu-g2`; same layout as the first; holds the series 0001-0011 build so the build in use is not overwritten). Built by `WATARI_QEMU_IMG=... WATARI_QEMU_WORK=/private/tmp/watari-qemu-g2 tools/qemu-watari/build.sh`; binary `/private/tmp/watari-qemu-g2/build/qemu-system-aarch64`. No download (same tarball, same ninja) | - | grows with use (about 3 GB built) | `$WATARI_DATA/qemu-watari/work-g2.sparseimage` | `hdiutil detach /private/tmp/watari-qemu-g2` (done by `tools/uninstall-watari.sh --yes`), then delete the image file or the data folder |
 | Third work image `work-n5.sparseimage` (N-5, 2026-12-16; 12 GB sparse APFS image attached at `/private/tmp/watari-qemu-n5`; it holds the series 0001-0012 build (SPI3, pin controllers, fake SPI keyboard) so the G2 build stays usable). **The image file moved on 2026-12-16 to the data disk, `$WATARI_DATA/qemu-watari/work-n5.sparseimage`**; the file it was copied from, `/private/tmp/work-n5.sparseimage` (internal disk, a copy of the 4 GB G2 image onto the data disk had run at about 2 MB/s and was abandoned; this one was built from the tarball in about 4 minutes), may still exist there as a second copy, so **both locations are listed for removal**. Attach it with `hdiutil attach "$WATARI_DATA/qemu-watari/work-n5.sparseimage" -mountpoint /private/tmp/watari-qemu-n5 -nobrowse`. Built by `WATARI_QEMU_IMG=<image> WATARI_QEMU_WORK=/private/tmp/watari-qemu-n5 tools/qemu-watari/build.sh`; binary `/private/tmp/watari-qemu-n5/build/qemu-system-aarch64`. No download (same tarball, same ninja) | - | about 3 GB each | `$WATARI_DATA/qemu-watari/work-n5.sparseimage` and `/private/tmp/work-n5.sparseimage` | `hdiutil detach /private/tmp/watari-qemu-n5` (done by `tools/uninstall-watari.sh --yes`), then delete both image files (the one on the data disk goes with the data folder) |
+| Fourth work image `work-ladder.sparseimage` (G3 ladder, 2026-12-27; 12 GB sparse APFS image attached at `/private/tmp/watari-qemu-ladder`; same layout as the first; holds the series 0001-0013 build). Built by `WATARI_QEMU_IMG="$WATARI_DATA/qemu-watari/work-ladder.sparseimage" WATARI_QEMU_WORK=/private/tmp/watari-qemu-ladder tools/qemu-watari/build.sh`; binary `/private/tmp/watari-qemu-ladder/build/qemu-system-aarch64`. No download (same tarball, same ninja) | - | about 3 GB | `$WATARI_DATA/qemu-watari/work-ladder.sparseimage` | `hdiutil detach /private/tmp/watari-qemu-ladder` (done by `tools/uninstall-watari.sh --yes`), then delete the image file or the data folder |
 
 `build/pyvenv` and `pyshim/` (a 2-line tomli shim) also live in the image, created by `build.sh` (T9, no download); removed with the image.
 

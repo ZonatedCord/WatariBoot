@@ -47,12 +47,14 @@ Exit codes: 0 ok / handed over, 1 error, 2 usage or bundle problem, 3 L0/D0: pre
 import argparse
 import hashlib
 import os
+import platform
 import re
 import shutil
 import struct
 import subprocess
 import sys
 import time
+import traceback
 import zlib
 import importlib.util
 
@@ -218,6 +220,9 @@ USB_G3_MARKER = b"WEL2-USB-G3-TEST-BUILD"
 # build has the same marker [verified: source: ralph/kbd-night-u35g5, el2/boot/usb_windows.c usb_windows_g3_marker]. So the loader
 # looks for USB_G3_MARKER for G5 too.
 USB_DMA_GATES = ("G3", "G5")
+# The G3 ladder (docs/adr/draft-usb-host-ladder.md): the test layer must know wel2.usb.rung/.phy. This refusal text is only in a G3
+# test build that does (el2/boot/usb_windows.c).
+USB_LADDER_MARKER = b"wel2.usb.rung=C refused: it needs wel2.usb.phy=host"
 REPEAT_MAX = 5                # --repeat N: 1..5 pushes of the same payload (G5b-2 needs two or three; a soak is not a loader loop)
 
 
@@ -287,8 +292,37 @@ def refuse_g3_usbboot(name, data):
         raise LoadError("--gate G3 is refused: %s says usbboot=1 (the --usbboot firmware runs only under --gate G5)" % name, 2)
 
 
+def check_ladder(args, name, data):
+    """The G3 ladder options against the firmware manifest (data: the verified bytes, or None). Returns the rung to send ("A", "B",
+    "C", "all") for a ladder firmware, else None. A ladder firmware (usbg3_ladder=1) runs only on controller 1 given explicitly with
+    --usb-ctl 1; --usb-rung / --usb-phy-host exist only for it; the PHY writes need their own confirmation."""
+    lines = data.decode("utf-8", "replace").splitlines() if data is not None else []
+    vals = [l.strip()[len("usbg3_ladder="):] for l in lines if l.strip().startswith("usbg3_ladder=")]
+    asked = [o for o, given in (("--usb-rung", args.usb_rung), ("--usb-phy-host", args.usb_phy_host),
+                                ("--confirm-usb-phy-write", args.confirm_usb_phy_write)) if given]
+    if "1" not in vals:
+        if asked:
+            raise LoadError("%s: only for the G3 ladder firmware (--usb dma --gate G3, manifest usbg3_ladder=1)" % " ".join(asked), 2)
+        return None
+    if not (args.usb == "dma" and args.gate == "G3"):
+        raise LoadError("%s says usbg3_ladder=1: the ladder firmware runs only with --usb dma --gate G3" % name, 2)
+    if vals != ["1"] or [l.strip() for l in lines if l.strip().startswith("usbg3=")] != ["usbg3=1"]:
+        raise LoadError("%s: usbg3_ladder=1 needs exactly one usbg3_ladder= line and exactly one usbg3=1 line" % name, 2)
+    if not args.usb_ctl_given or args.usb_ctl != 1:
+        raise LoadError("the G3 ladder firmware needs --usb-ctl 1 given explicitly (controller 1 only)", 2)
+    rung = args.usb_rung or "all"
+    if args.usb_phy_host != args.confirm_usb_phy_write:
+        raise LoadError("--usb-phy-host and --confirm-usb-phy-write go together: rung C WRITES the USB2 PHY and pipehandler of "
+                        "controller 1", 2)
+    if rung == "C" and not args.usb_phy_host:
+        raise LoadError("--usb-rung C needs --usb-phy-host --confirm-usb-phy-write", 2)
+    if args.usb_phy_host and rung not in ("C", "all"):
+        raise LoadError("--usb-phy-host with --usb-rung %s is refused: that rung never touches the PHY" % rung, 2)
+    return rung
+
+
 def usb_tokens(usb):
-    """usb = (ctl, powered mask from the ADT power check[, mode, gate[, dma type]]) -> the wel2.usb* tokens. Mode defaults to probe
+    """usb = (ctl, powered mask from the ADT power check[, mode, gate[, dma type[, ladder rung[, phy host]]]]) -> the wel2.usb* tokens. Mode defaults to probe
     (G1b); host carries the G2 gate token, dma (test build only) the G3 one."""
     out = ["wel2.usb=%s" % (usb[2] if len(usb) > 2 else "probe")]
     if len(usb) > 3 and usb[3]:
@@ -297,6 +331,10 @@ def usb_tokens(usb):
     out.append("wel2.usb.powered=0x%x" % usb[1])
     if len(usb) > 4 and usb[4]:
         out.append("wel2.usb.dmatype=%s" % usb[4])
+    if len(usb) > 5 and usb[5]:
+        out.append("wel2.usb.rung=%s" % usb[5])
+    if len(usb) > 6 and usb[6]:
+        out.append("wel2.usb.phy=host")
     return out
 
 
@@ -614,7 +652,9 @@ def connect(m1n1_dir, device=None):
     if device:
         os.environ["M1N1DEVICE"] = device
     if "M1N1DEVICE" not in os.environ:
-        raise LoadError("no device: set M1N1DEVICE=/dev/cu.usbmodem...1 (the proxy port) or pass --device")
+        example = ("/dev/serial/by-id/...-if00 (the proxy port [hypothesis]; docs/procedures/m3a-host-unoq.md)" if is_linux()
+                   else "/dev/cu.usbmodem...1 (the proxy port)")
+        raise LoadError("no device: set M1N1DEVICE=%s or pass --device" % example)
     from m1n1.proxy import UartInterface, M1N1Proxy, UartError
     csum_src, feature = (), None
     try:
@@ -740,8 +780,11 @@ def load_ramdisk(args):
 def prevalidate(args):
     """Everything about the ramdisk options that needs no device, done BEFORE the proxy is opened: opening it already sends
     requests (bootstrap_port: NOP, set_baud; ProxyUtils: reads, heapblock_set_limit), so the SHA-256 check must come first."""
+    if args.host_tools and not is_linux():
+        raise LoadError("--host-tools is only for a Linux host; here use the bundle's tools, --fdt-dump or --gfdt-dump", 2)
     if not 1 <= args.ramdisk_slice <= 64:
         raise LoadError("--ramdisk-slice must be 1..64 MiB", 2)
+    check_dump_tools(args)
     if args.ramdisk_test is not None:
         if not 1 <= args.ramdisk_test <= RD_MAX // MIB - 4:
             raise LoadError("--ramdisk-test %d: between 1 and %d MiB" % (args.ramdisk_test, RD_MAX // MIB - 4), 2)
@@ -754,14 +797,25 @@ def prevalidate(args):
     if mf:
         refuse_spi_firmware(args.gate, mf, verify_bundle(args.bundle, [mf])[mf])
     mf = g3_manifest_name(args, os.path.basename(args.edk2) if args.edk2 else None)
+    data = verify_bundle(args.bundle, [mf])[mf] if mf else None
     if mf:
-        refuse_g3_usbboot(mf, verify_bundle(args.bundle, [mf])[mf])
-    mf = usbwrite_manifest_name(args, os.path.basename(args.edk2) if args.edk2 else None)
-    refuse_usbwrite(args, mf, verify_bundle(args.bundle, [mf])[mf] if mf else None)
+        refuse_g3_usbboot(mf, data)
+    mf = usbwrite_manifest_name(args, os.path.basename(args.edk2) if args.edk2 else None)     # read in EVERY mode
+    data = verify_bundle(args.bundle, [mf])[mf] if mf else None
+    check_ladder(args, mf, data)
+    refuse_usbwrite(args, mf, data)
     if args.ramdisk:
         if not (args.edk2 and args.rung in EDK2_RUNGS):
             raise LoadError("--ramdisk goes with --edk2 on rung D0 (preview) or D2 (jump): the layer needs wel2.abi=fdt for it", 2)
         args._rd = load_ramdisk(args)
+
+
+def check_dump_tools(args):
+    """Linux host: refuse missing or foreign dump tools BEFORE the proxy is opened, not after the target was prepared."""
+    if is_linux() and args.ramdisk_test is None:
+        ensure_dump_tool(args.bundle, args.fdt_dump, host_tools=args.host_tools)
+        if args.edk2:
+            ensure_dump_tool(args.bundle, args.gfdt_dump, "gfdt_dump", args.host_tools)
 
 
 def build_trailer(image, crc=None, sha=None):
@@ -888,8 +942,20 @@ def run_ramdisk_test(args, target):
 # The run
 # ----------------------------------------------------------------------------------------------------------------------
 
+# The serial device name carries the target's serial number: nothing this script prints may hold it.
+DEVICE_RE = re.compile(r"/dev/(cu\.|tty\.|serial/by-id/|serial/by-path/)[^\s'\"]+")
+
+
+def scrub(s):
+    return DEVICE_RE.sub(r"/dev/\1<redacted>", str(s))
+
+
+def redacted_hook(etype, value, tb):
+    sys.stderr.write(scrub("".join(traceback.format_exception(etype, value, tb))))
+
+
 def say(*a):
-    print(*a, flush=True)
+    print(*[scrub(x) for x in a], flush=True)
 
 
 def find_fdt_addr(console, manual):
@@ -967,9 +1033,103 @@ def run_dump(dump_tool, blob_path):
     return r.stdout
 
 
-def ensure_dump_tool(bundle, given, name="fdt_m1_dump"):
+# --- Linux host (docs/procedures/m3a-host-unoq.md). The bundle's prebuilt dump tools are Mach-O: the Linux ones are built
+# from the bundle's own fdt-dump-src into a directory OUTSIDE the bundle, so that SHA256SUMS keeps its meaning. ----------
+ELF_MACHINES = {"aarch64": 183, "x86_64": 62}                     # e_machine [verified: ELF specification, EM_*]
+MACHO_MAGICS = (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce", b"\xca\xfe\xba\xbe")
+TOOL_STAMP = "SOURCES.sha256"                                     # written by fdt-dump-src/build.sh <dir>
+
+
+def is_linux():
+    return platform.system() == "Linux"
+
+
+def native_tool_problem(path, require_elf=False):
+    """Linux only: why the file at `path` cannot be a dump tool of this host, or None. Without require_elf a file that is
+    neither ELF nor Mach-O (a script) is left to the kernel to run or refuse."""
+    try:
+        with open(path, "rb") as f:
+            h = f.read(20)
+    except OSError as e:
+        return "cannot be read (%s)" % e.strerror
+    if h[:4] in MACHO_MAGICS:
+        return "is a Mach-O (macOS) binary, which cannot run on Linux"
+    if h[:4] != b"\x7fELF":
+        return "is not an ELF binary" if require_elf else None
+    machine = platform.machine()
+    if len(h) < 20 or h[4] != 2 or h[5] != 1 or struct.unpack_from("<H", h, 18)[0] != ELF_MACHINES.get(machine):
+        return "is an ELF binary for another architecture (this host is %s, 64-bit little endian)" % machine
+    return None
+
+
+def build_hint(bundle):
+    return ("build the native tools from this bundle's own sources, outside the bundle: sh %s <dir>, then "
+            "export WATARI_HOST_TOOLS=<dir> (or --host-tools <dir>); see docs/procedures/m3a-host-unoq.md" %
+            os.path.join(bundle, "fdt-dump-src", "build.sh"))
+
+
+def host_tools_problem(bundle, tools_dir):
+    """Why a native tool directory is refused, or None: absolute, outside the bundle, and built from exactly the sources
+    that the bundle's SHA256SUMS lists, and still the binaries it built (the record that build.sh leaves next to the tools)."""
+    if not os.path.isabs(tools_dir):
+        return "%s is not an absolute path" % tools_dir
+    real, root = os.path.realpath(tools_dir), os.path.realpath(bundle)
+    if os.path.commonpath([real, root]) == root:
+        return "%s is inside the bundle" % tools_dir
+    want, got = {}, {}
+    try:
+        for path, prefix, out in ((os.path.join(bundle, "SHA256SUMS"), "fdt-dump-src/", want),
+                                  (os.path.join(tools_dir, TOOL_STAMP), "", got)):
+            with open(path) as f:
+                for line in f:
+                    m = re.match(r"^([0-9a-f]{64})\s+\*?(.+)$", line.rstrip("\n"))
+                    if m and m.group(2).startswith(prefix):
+                        out[m.group(2)[len(prefix):]] = m.group(1)
+    except OSError as e:
+        return "cannot read %s (%s)" % (e.filename, e.strerror)
+    built = {n: got.pop(n, None) for n in ("fdt_m1_dump", "gfdt_dump")}
+    if not want or want != got:                                   # an empty record proves nothing
+        return "%s of %s does not match the fdt-dump-src files of this bundle's SHA256SUMS" % (TOOL_STAMP, tools_dir)
+    for name, digest in built.items():
+        try:
+            with open(os.path.join(tools_dir, name), "rb") as f:
+                have = sha256(f.read())
+        except OSError:
+            have = None
+        if digest is None or have != digest:
+            return "%s of %s does not match the built %s (rebuild with build.sh)" % (TOOL_STAMP, tools_dir, name)
+    return None
+
+
+def linux_dump_tool(bundle, given, name, host_tools):
+    """The Linux form of ensure_dump_tool: nothing is ever built here, and a bad tool never falls back to another one."""
+    tools_dir = None
+    if given:
+        tool = given
+    else:
+        tools_dir = host_tools or os.environ.get("WATARI_HOST_TOOLS")
+        if tools_dir:
+            why = host_tools_problem(bundle, tools_dir)
+            if why:
+                raise LoadError("native tool directory refused: %s; %s" % (why, build_hint(bundle)))
+        tool = os.path.join(tools_dir or bundle, name)
+    why = native_tool_problem(tool, require_elf=tools_dir is not None) if os.path.isfile(tool) else "is missing"
+    if why is None and not os.access(tool, os.X_OK):
+        why = "is not executable"
+    if why:
+        raise LoadError("no usable %s: %s %s; %s" % (name, tool, why, build_hint(bundle)))
+    with open(tool, "rb") as f:
+        say("host tool %s: %s sha256 %s" % (name, tool, sha256(f.read())))
+    return tool
+
+
+def ensure_dump_tool(bundle, given, name="fdt_m1_dump", host_tools=None):
     """Prefer the prebuilt (universal) tool of the bundle (covered by SHA256SUMS). Never run `cc` blind: on a Mac
     without the Command Line Tools /usr/bin/cc can open the installer (an install on a zero-footprint host)."""
+    if is_linux():
+        return linux_dump_tool(bundle, given, name, host_tools)
+    if host_tools:
+        raise LoadError("--host-tools is only for a Linux host; here use the bundle's tools, --fdt-dump or --gfdt-dump", 2)
     for tool in (given, os.path.join(bundle, name)):
         if not tool:
             continue
@@ -980,12 +1140,15 @@ def ensure_dump_tool(bundle, given, name="fdt_m1_dump"):
         if tool == given:
             raise LoadError("--fdt-dump %s is not usable" % given)
     build = os.path.join(bundle, "fdt-dump-src", "build.sh")
-    if os.path.isfile(build) and subprocess.run(["xcode-select", "-p"], capture_output=True).returncode == 0:
-        say("building %s with the installed Command Line Tools (output stays in the bundle folder) ..." % name)
-        subprocess.run(["sh", build], check=True)
-        built = os.path.join(bundle, "fdt-dump-src", name)
-        if os.access(built, os.X_OK):
-            return built
+    try:
+        if os.path.isfile(build) and subprocess.run(["xcode-select", "-p"], capture_output=True).returncode == 0:
+            say("building %s with the installed Command Line Tools (output stays in the bundle folder) ..." % name)
+            subprocess.run(["sh", build], check=True)
+            built = os.path.join(bundle, "fdt-dump-src", name)
+            if os.access(built, os.X_OK):
+                return built
+    except (OSError, subprocess.CalledProcessError) as e:       # no xcode-select, or cc failed: refuse, no traceback
+        say("could not build %s: %s: %s" % (name, type(e).__name__, e))
     raise LoadError("no usable %s (prebuilt one missing or not runnable, Command Line Tools not installed): "
                     "the prepared FDT is saved; check it on Marco's Mac with the same tool" % name)
 
@@ -1208,6 +1371,9 @@ def run(args, target, expect_digest=None):
 
     refuse_usbwrite(args, w_manifest, load(w_manifest) if w_manifest else None)   # U-38: before anything is sent
 
+    # the manifest of every mode (w_manifest): a ladder firmware is refused everywhere but --usb dma --gate G3
+    ladder_rung = check_ladder(args, w_manifest, load(w_manifest) if w_manifest else None)
+
     # --- 1b. watari-usb G1b: wel2.usb=probe. The argument guards run before any proxy call; the power check is a READ of the PMGR
     # power-state registers (nothing is written) and also precedes the first write of the run.
     usb = None
@@ -1227,6 +1393,12 @@ def run(args, target, expect_digest=None):
             if not manifest_usbboot(load(g5_manifest)):
                 raise LoadError("--gate G5 is refused: %s does not say usbboot=1 (a production or older firmware, or a manifest without "
                                 "the field, is not the guarded --usbboot build)" % g5_manifest, 2)
+        if ladder_rung:
+            if USB_LADDER_MARKER not in load("wel2-chain.bin"):
+                raise LoadError("the G3 ladder firmware needs a G3 test layer that knows wel2.usb.rung: this bundle's wel2-chain.bin "
+                                "is older: rebuild the bundle", 2)
+            say("LADDER BUILD: %s says usbg3_ladder=1: rung %s on controller 1, PHY writes %s" %
+                (w_manifest, ladder_rung, "ALLOWED (rung C)" if args.usb_phy_host else "not allowed"))
         if args.ramdisk:
             raise LoadError("--usb dma with --ramdisk is refused: with DART bypass the controller reaches all RAM, the RAM disk "
                             "included (one hardware experiment per run)", 2)
@@ -1275,7 +1447,9 @@ def run(args, target, expect_digest=None):
             say("(dry run: no PMGR is read; every gate is reported ACTIVE, the mask is only an example)")
         try:
             usb = (args.usb_ctl, usb_power.require_all(target, args.usb_ctl, say), args.usb,
-                   args.gate if args.usb in ("host", "dma") else None, args.usb_dma_type)
+                   args.gate if args.usb in ("host", "dma") else None, args.usb_dma_type, ladder_rung, args.usb_phy_host)
+            if args.usb_phy_host:
+                usb_power.require_phy(target, say)
         except usb_power.PowerError as e:
             raise LoadError(str(e), 2)
         say("USB power check: PASS, wel2.usb.powered=0x%x" % usb[1])
@@ -1459,7 +1633,7 @@ def run(args, target, expect_digest=None):
             if isinstance(target, DryTarget):
                 say("(dry run: the 'prepared' FDT is the unmodified DTB; on hardware m1n1 adds memory, cpus, framebuffer)")
             try:
-                dump_text = run_dump(ensure_dump_tool(bundle, args.fdt_dump), path)
+                dump_text = run_dump(ensure_dump_tool(bundle, args.fdt_dump, host_tools=args.host_tools), path)
             except OSError as e:
                 say("fdt_m1_dump could not be run (%s: %s): NOT jumping." % (type(e).__name__, e))
                 return 1
@@ -1499,7 +1673,7 @@ def run(args, target, expect_digest=None):
             if edk2_name:
                 gaddr = l0_blocks["edk2"] if preview else edk2_addr
                 laddr = l0_blocks["layer"] if preview else layer_addr
-                gtool = ensure_dump_tool(bundle, args.gfdt_dump, "gfdt_dump")
+                gtool = ensure_dump_tool(bundle, args.gfdt_dump, "gfdt_dump", args.host_tools)
                 rdopt = (rd_addr, rd.range_size) if rd is not None else None
                 if rdopt and not tool_has_option(gtool, "--ramdisk"):
                     say("NOTE: this gfdt_dump has no --ramdisk option (T21a adds it): the carve of the ramdisk out of /memory is "
@@ -1569,6 +1743,8 @@ def parse_args(argv):
     ap.add_argument("--fdt-addr", type=lambda s: int(s, 0), help="address of the prepared FDT if the console line is not captured")
     ap.add_argument("--fdt-dump", help="path of the fdt_m1_dump binary (default: built from the bundle's sources)")
     ap.add_argument("--gfdt-dump", help="path of the gfdt_dump binary (default: the bundle's)")
+    ap.add_argument("--host-tools", metavar="DIR", help="Linux host only: directory outside the bundle with the native dump tools built by "
+                    "fdt-dump-src/build.sh DIR (default: env WATARI_HOST_TOOLS)")
     ap.add_argument("--edk2", help="EDK2 image, a file of the bundle (WATARI_M1_EFI.fd), for rungs D0 (preview) and D2 (jump); "
                     "loaded into its own 32 MB block, passes wel2.guest=<entry> wel2.abi=fdt wel2.gfdt=build wel2.fb=<--fb>")
     ap.add_argument("--ramdisk", metavar="IMAGE", help="Windows RAM-disk image (winram.img, with its .sha256 sidecar next to it; a path, "
@@ -1615,11 +1791,20 @@ def parse_args(argv):
                     "with DART bypass (all RAM reachable by DMA). wel2.usb* in --args is refused: use this flag")
     ap.add_argument("--usb-dma-type", choices=("coherent", "noncoherent"), default=None,
                     help="with --usb dma: the DMA type the EDK2 test driver uses (default: the layer's, coherent)")
-    ap.add_argument("--usb-ctl", type=int, choices=(0, 1), default=0, help="USB controller for --usb probe|host (default 0)")
+    ap.add_argument("--usb-ctl", type=int, choices=(0, 1), default=None,
+                    help="USB controller for --usb probe|host|dma (default 0; the G3 ladder firmware needs an explicit 1)")
+    ap.add_argument("--usb-rung", choices=("A", "B", "C", "all"), default=None,
+                    help="G3 ladder firmware only: which init sequence runs (default all; C needs --usb-phy-host)")
+    ap.add_argument("--usb-phy-host", action="store_true",
+                    help="G3 ladder firmware only: allow rung C, which WRITES the USB2 PHY and pipehandler of controller 1 (the layer "
+                    "then maps their windows); needs --confirm-usb-phy-write and the atc-phy1 power gates ACTIVE. Default off")
+    ap.add_argument("--confirm-usb-phy-write", action="store_true", help="the explicit confirmation --usb-phy-host requires")
     ap.add_argument("--boot-timeout", type=float, default=40.0, help="seconds to wait for kboot_boot's reply (default 40, as linux.py)")
     ap.add_argument("--dry-run", action="store_true", help="no device: print every proxy call (the 'prepared' FDT is the DTB itself)")
     ap.add_argument("--go", action="store_true", help="required for rungs L1-L5 on a real device (they jump)")
     a = ap.parse_args(argv)
+    a.usb_ctl_given = a.usb_ctl is not None
+    a.usb_ctl = a.usb_ctl or 0
     if a.rung is None and a.ramdisk_test is None:
         ap.error("--rung is required (except with --ramdisk-test)")
     if a.pmlog_size is None:
@@ -1692,4 +1877,5 @@ def main(argv=None, target=None, target_factory=None):
 
 
 if __name__ == "__main__":
+    sys.excepthook = redacted_hook
     sys.exit(main())

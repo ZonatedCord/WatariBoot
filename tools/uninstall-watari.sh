@@ -77,6 +77,18 @@ for N5IMG in "$WATARI_DATA/qemu-watari/work-n5.sparseimage" /private/tmp/work-n5
         fi
     fi
 done
+# Fourth work image (G3 ladder, series 0001-0013): mounted at /private/tmp/watari-qemu-ladder, the image file is in $WATARI_DATA/qemu-watari/.
+QW4=/private/tmp/watari-qemu-ladder
+if [[ "$(mount)" == *" on $QW4 "* ]]; then
+    echo "QEMU ladder work image mounted at $QW4 ($(du -sh "$QW4" 2>/dev/null | cut -f1))"
+    if [ "$DO" = 1 ]; then
+        hdiutil detach "$QW4" && echo "QEMU ladder work image detached."
+    else
+        echo "  (dry-run) hdiutil detach $QW4"
+    fi
+else
+    echo "QEMU ladder work image: not mounted."
+fi
 # N-6 Windows driver build VM (docs/design/watari-spi-kbd/BUILD-ENV.md): EWDK ISO, source ISOs, the VM overlay
 # with its own efi/vars copies (the in-guest test certificate lives only inside the overlay). The base
 # win11.qcow2 is NOT touched here (it is the bench disk). All of it is also inside the data folder removed below.

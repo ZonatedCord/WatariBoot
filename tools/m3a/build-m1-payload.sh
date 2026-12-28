@@ -161,9 +161,14 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
             LAYER_G3=" -DWEL2_USB_G3_TEST=1"
             echo "  NOTE: --usbg3 test firmware (gate G3: DART bypass, xHCI Run/Stop, reads the stick, no write command); the chain layer is the G3 test build"
         fi
+        # watari-usb G3 ladder: a --usbg3-ladder build is a G3 firmware that runs several init sequences (controller 1 only).
+        if grep -qx 'usbg3_ladder=1' "$MANIFEST"; then
+            [ "$(mval usbg3)" = 1 ] && [ "$(mval usbg3_ladder)" = 1 ] || die "firmware manifest says usbg3_ladder=1 without usbg3=1: inconsistent ($MANIFEST)"
+            echo "  NOTE: ladder build (--usbg3-ladder: DWC3 init sequences A, B and, only with --usb-phy-host, C which writes the USB2 PHY; loader: --usb dma --gate G3 --usb-ctl 1)"
+        fi
         # watari-usb: mval takes the first line, so two different values of the USB fields are refused here. A --usbboot manifest must
         # say usbwrite=0 or usbwrite=1 exactly once: a write-test build with that line removed must not pass as a read-only one.
-        for k in usbboot usbwrite spikbd spikbd_g2 spikbd_win spikbd_inputs; do
+        for k in usbg3 usbg3_ladder usbboot usbwrite spikbd spikbd_g2 spikbd_win spikbd_inputs; do
             [ "$(sed -n "s/^$k=//p" "$MANIFEST" | sort -u | awk 'END { print NR }')" -le 1 ] || die "firmware manifest has conflicting $k= lines ($MANIFEST)"
         done
         if [ "$(mval usbboot)" = 1 ]; then
@@ -335,12 +340,22 @@ cp "$REPO"/el2/include/*.h "$SRC/"
 cat > "$SRC/build.sh" <<'EOF'
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# Builds fdt_m1_dump and gfdt_dump with the host's own cc (Command Line Tools are enough). Output: ./fdt_m1_dump ./gfdt_dump
+# Builds fdt_m1_dump and gfdt_dump with the host's own cc (macOS: Command Line Tools are enough; Linux: a C compiler and
+# the libc headers). Usage: build.sh [DIR]. Without DIR the output stays in this folder. With DIR (a Linux host: outside
+# the bundle) the tools go there, with SOURCES.sha256, the record of the sources they were built from.
 set -e
+out=
+if [ "$#" -gt 0 ]; then mkdir -p "$1"; out="$(cd "$1" && pwd)"; fi
 cd "$(dirname "$0")"
-cc -std=c11 -O1 -I. fdt_m1_dump.c fdt_m1.c fdt.c fb.c ram_map.c -o fdt_m1_dump
-cc -std=c11 -O1 -I. gfdt_dump.c fdt_m1.c fdt.c fb.c ram_map.c fdt_build.c maps.c pt.c -o gfdt_dump
-echo "built $(pwd)/fdt_m1_dump and $(pwd)/gfdt_dump"
+command -v cc >/dev/null 2>&1 || { echo "ERROR: no C compiler (cc) on this host: the dump tools were not built" >&2; exit 1; }
+[ -z "$out" ] || rm -f "$out/SOURCES.sha256"
+dest="${out:-$(pwd)}"
+cc -std=c11 -O1 -I. fdt_m1_dump.c fdt_m1.c fdt.c fb.c ram_map.c -o "$dest/fdt_m1_dump"
+cc -std=c11 -O1 -I. gfdt_dump.c fdt_m1.c fdt.c fb.c ram_map.c fdt_build.c maps.c pt.c -o "$dest/gfdt_dump"
+if [ -n "$out" ]; then
+    { sha256sum *.c *.h build.sh && (cd "$out" && sha256sum fdt_m1_dump gfdt_dump); } > "$out/SOURCES.sha256"
+fi
+echo "built $dest/fdt_m1_dump and $dest/gfdt_dump"
 EOF
 chmod +x "$SRC/build.sh"
 DUMP_SRCS="fdt_m1_dump.c fdt_m1.c fdt.c fb.c ram_map.c"

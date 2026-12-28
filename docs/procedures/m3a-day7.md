@@ -3,14 +3,16 @@
 
 Written 2026-12-22 after day 6 (`docs/sessions/2026-12-22-marco-01.md`). **Status: plan. Nothing here is approved for hardware**; each jump needs Marco's explicit go.
 
-**Goal (Marco, 2026-12-22):** get past Setup's driver page, and have the internal keyboard almost working. On this day that means: find out why the USB controller sees no device (F-56), read the first keys in our own firmware (needs D-3 and D-4), and close the 20-minute soak. USB G3 (DMA) waits until a port shows `CCS=1`.
+**Goal (Marco, 2026-12-22):** get past Setup's driver page, and have the internal keyboard almost working. On this day that means: find out why the USB controller sees no device (F-56), read the first keys in our own firmware (needs D-3 and D-4), and close the 20-minute soak. USB G3 (DMA) was to wait until a port shows `CCS=1`; see the note below.
+
+> **Changed on 2026-12-27.** The host is the Arduino UNO Q (`m3a-host-unoq.md`), steps 6 and 6b are replaced by the USB ladder (`m3a-usb-ladder.md`), and `CCS=1` is no longer required before the controller runs (`docs/adr/draft-usb-host-ladder.md`). The bundle hashes below are of the **old** tools: use the table in `m3a-host-unoq.md`.
 
 ## Decisions for Marco
 | # | Question | Recommendation |
 |---|---|---|
 | D-1 | May we read the USB-C power controller (CD3217) over I2C from m1n1? It is a bus transaction: it writes the I2C controller and the register address. `docs/design/watari-usb/PRD.md` and `tools/m3a/README.md` forbade it until the ADR | **Decided yes 2026-12-22: ADR and tool** (`docs/adr/draft-usb-port-reads.md`, `tools/m3a/usbport.py`); running it needs a yes that day, before every run |
 | D-2 | Q-2: may the layer open the USB2 PHY window to the G2 test driver, with writes? | Decide after the reads of part B step 5; ADR drafted: `docs/adr/draft-usb2-phy-host-window.md` (recommends not opening the window yet) |
-| D-3 | Keyboard: run the 13-word read (`day7-spikbd-g1b-words`)? | Yes. It writes nothing and gives the clock divider |
+| D-3 | Keyboard: run the 13-word read (`day7c-spikbd-g1b-words`)? | Yes. It writes nothing and gives the clock divider |
 | D-4 | Keyboard G2 (first writes to SPI3 and the enable pin)? | **Marco's decision, not taken.** Possible on day 7 as the last step, only if the 13 words match `re/m3a-spikbd-measurements.md` and every precondition of `m3a-spikbd-g2.md` holds. Main risk: a wrong pin offset drives another pin (R-6) |
 
 ## Part A: before the day, no M1 needed
@@ -38,9 +40,11 @@ Connect the data disk first: bundles and two test suites need it.
    | `day7-usbprobe` | USB G1b | `a3fa9c30a947d54fe82de77b9c83ba2f37d41d117d70cee93d3be93bf0dd06ad` | `2279074d113d63e7328b142347d0a6514c07a3bc040d38fc1349d3b50bb15e6b` |
    | `day7-usbhost` | USB G2, repeated port reads | `811cc1ab2a36882d43236eac187c8ff5880a544d2a064ae7f6d1764fcd18c355` | `51c056b5f3afa9ff527c7303dcee5716f36da180f746bc35e3eccbd9c138b9c0` |
    | `day7-usbhost-susphy` | USB SUSPHY trial (step 6b), **one extra write** | `b6bf254e24608437857abd62a3220916697f500f48372e40d64680a9e85f9135` | `12cc032f3d7fcef165b394f531c58645ccd81df0dcd106cd4cc69a7d261ae33e` |
-   | `day7-spikbd-g1b` | keyboard G1b, pin levels | `8208956801fa4476a1c4cb8ee17bc2c665ff29a3c4df6d177e03bfe7e4233a98` | `11443ade5ead9f9731fbe60954f5d41fd82d1a7007844a65f4de308f0fe77661` |
-   | `day7-spikbd-g1b-words` | keyboard G1b, 13 words (D-3) | `159ddbab8341e57a9f1a7afc1bacb9c3d60a4b385a953c11b68c2c6d997c4b88` | `82c59b1d85e4b09ee055beed72a9bf4dc0d8be30a4c71045435ee3517b8a7950` |
-   | `day7-spikbd-g2` | keyboard G2/G3, **writes** (D-4) | `70dcabc0a9cd62ab3c1a674c5b80168c08c27c547f162641e0d9dee4dfc58073` | `1fbc174162d23e0e68156bb0be04c03c14756b3d3f70d7ccdb2e1857a0570536` |
+   | `day7c-spikbd-g1b` | keyboard G1b, pin levels | `m3a-host-unoq.md` | `m3a-host-unoq.md` |
+   | `day7c-spikbd-g1b-words` | keyboard G1b, 13 words (D-3) | `m3a-host-unoq.md` | `m3a-host-unoq.md` |
+   | `day7c-spikbd-g2` | keyboard G2/G3, **writes** (D-4) | `m3a-host-unoq.md` | `m3a-host-unoq.md` |
+
+   The three keyboard rows were rebuilt as `day7c-*` (their commit must contain `3eb2271`, their hashes are in `m3a-host-unoq.md`); the `day7-spikbd-*` and `day7b-spikbd-*` builds are kept and must not be used.
 
 **Ready for the day when:** items 1, 2, 3, 4, 6 and 7 are done and reviewed, preflight passes on the host Mac, and a backup of the M1 is confirmed.
 
@@ -80,8 +84,9 @@ Connect the data disk first: bundles and two test suites need it.
 6. **G2 on controller 1** with the stick plugged before power-on, directly or through a plain adapter, no hub. Video from the jump to the end of the hold; write down whether the light is on **during the hold**. PASS: `dwc3 host ok`, `HCH=1`, the `hcsparams1` line, at least one `portN usb2|usb3|usb? first=` line. Photograph also the `ports read ... longest not sampled` line.
 6b. **SUSPHY trial (optional).** Only after the plain G2 of step 6, only if it ended with `CCS=0` on every port **and** there was 5 V (the light on during the hold), and only with **Marco's yes** in chat that day. Fresh power cycle, same port and device. Firmware: a `tools/build-edk2-m1.sh --bgr8 --usbhost --usbhost-susphy-trial` build (manifest `usbhost_susphy_trial=1`), bundled with `WATARI_M1_USBHOST_OK=1 WATARI_M1_USBHOST_SUSPHY_OK=1`; never a fallback; bundle `day7-usbhost-susphy`. Why: our G2 sets `GUSB2PHYCFG.SUSPHY` with the controller halted, U-Boot does not [hypothesis: a suspended USB2 PHY with Run/Stop = 0 may never report a connect] (`docs/adr/draft-usb2-phy-host-window.md`, recommendation 1). One jump gives both answers: 10 s of the hold exactly as the plain build, then **one** extra write clearing only bit 6 (none if any port already had CCS), then 16 s of reads (hold 26 s). Film the whole hold. Photograph the two `susphy trial:` lines and the port lines. `ccs@<ms>` against `cleared at <ms>` tells in which phase a device appeared. Abort: `READ-BACK MISMATCH` or `reads all-ones`: photograph, power off, no retry. **The QEMU model has no SUSPHY behaviour: the bench (`run-usb-g2.sh susphy-trial` and `susphy-ccs`) proves only our sequence.**
 
-7. **Keyboard 13-word read**, if D-3 is yes: bundle `day7-spikbd-g1b-words`. Compare with `re/m3a-spikbd-measurements.md`.
-8. **Keyboard G2 and key echo**, only if D-4 is yes in chat that day and step 7 matches: bundle `day7-spikbd-g2`, procedure and abort rules in `m3a-spikbd-g2.md`. Last step of the day.
+6c. **Instrumented device (optional).** After the stick run of step 6, the same G2 with an Arduino UNO Q in place of the stick: `unoq-usb-probe.md` (Marco's yes for each jump).
+7. **Keyboard 13-word read**, if D-3 is yes: bundle `day7c-spikbd-g1b-words`. It passes only with `probe pinfunc ok` seen on the M1 (a `WRONG`: stop, **no G2**). Compare with `re/m3a-spikbd-measurements.md`.
+8. **Keyboard G2 and key echo**, only if D-4 is yes in chat that day and step 7 matches: bundle `day7c-spikbd-g2`, procedure and abort rules in `m3a-spikbd-g2.md`. Last step of the day.
 
 ## How to read the USB result
 | Light / 5 V | G2 port | Meaning and next step |

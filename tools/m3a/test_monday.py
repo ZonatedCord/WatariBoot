@@ -612,6 +612,8 @@ def toolbundle(data):
     return d
 
 
+real_system = mo.platform.system
+mo.platform.system = lambda: "Darwin"               # the Mach-O checks are the macOS ones, also when the tests run on Linux
 fat = toolbundle(universal(macho("x86_64", (10, 13), 0x24), macho("arm64", (11, 0))))
 for arch in ("x86_64", "arm64"):
     ok, det = mo.check_host_tools(fat, arch, "15.1")
@@ -630,6 +632,109 @@ try:
 finally:
     mo.platform.machine = real
 check(code == 1 and "FAIL host architecture: x86_64" in txt and "no x86_64 slice" in txt, "preflight prints the host architecture and fails on it")
+mo.platform.system = real_system
+
+print("== Linux host (Arduino UNO Q) ==")
+
+
+def elf(machine=183):
+    return b"\x7fELF" + bytes([2, 1, 1]) + bytes(9) + struct.pack("<HH", 3, machine) + bytes(44)
+
+
+SRC_SUM = "a" * 64 + "  "
+
+
+def native_dir(data, bundle, sources=SRC_SUM + "fdt.c\n"):
+    d = toolbundle(data)
+    for t in ("gfdt_dump", "fdt_m1_dump"):
+        os.chmod(os.path.join(d, t), 0o755)
+    import hashlib
+    open(os.path.join(d, "SOURCES.sha256"), "w").write(sources + "".join(
+        "%s  %s\n" % (hashlib.sha256(data).hexdigest(), t) for t in ("fdt_m1_dump", "gfdt_dump")))
+    return d
+
+
+lin = toolbundle(universal(macho("arm64", (11, 0))))
+open(os.path.join(lin, "SHA256SUMS"), "w").write(SRC_SUM + "fdt-dump-src/fdt.c\n")
+saved_env = {k: os.environ.pop(k, None) for k in ("WATARI_HOST_TOOLS", "M1N1DEVICE")}
+real = mo.platform.system, mo.platform.machine
+mo.platform.system, mo.platform.machine = lambda: "Linux", lambda: "aarch64"
+try:
+    ok, det = mo.check_host_tools(lin)
+    check(not ok and "Mach-O" in det and "WATARI_HOST_TOOLS" in det and "build.sh" in det, "Linux without native tools FAILs and says how to build them: %s" % det)
+    code, txt = mon(lin, out, "preflight", "--quick", "--no-record")
+    check(code == 1 and "FAIL host architecture" in txt and "Mach-O" in txt and "Gatekeeper" not in txt and "Traceback" not in txt and "cu.usbmodem" not in txt,
+          "Linux preflight refuses a Mac-only bundle cleanly")
+    os.environ["WATARI_HOST_TOOLS"] = native_dir(elf(), lin)
+    ok, det = mo.check_host_tools(lin)
+    import hashlib as _h3
+    check(ok and "aarch64" in det and _h3.sha256(elf()).hexdigest() in det, "Linux with native tools passes and records their SHA-256: %s" % det)
+    os.environ["WATARI_HOST_TOOLS"] = native_dir(elf(62), lin)
+    ok, det = mo.check_host_tools(lin)
+    check(not ok and "aarch64" in det, "Linux: tools of another architecture FAIL: %s" % det)
+    os.environ["WATARI_HOST_TOOLS"] = native_dir(universal(macho("arm64", (11, 0))), lin)
+    ok, det = mo.check_host_tools(lin)
+    check(not ok and "Mach-O" in det, "Linux: Mach-O tools in WATARI_HOST_TOOLS FAIL: %s" % det)
+    os.environ["WATARI_HOST_TOOLS"] = native_dir(b"#!/bin/sh\n", lin)
+    ok, det = mo.check_host_tools(lin)
+    check(not ok and "not an ELF" in det, "Linux: scripts in WATARI_HOST_TOOLS FAIL: %s" % det)
+    os.environ["WATARI_HOST_TOOLS"] = native_dir(elf(), lin, "b" * 64 + "  fdt.c\n")
+    ok, det = mo.check_host_tools(lin)
+    check(not ok and "SOURCES.sha256" in det, "Linux preflight refuses tools built from other sources: %s" % det)
+
+    nd = native_dir(elf(), lin)
+    os.environ["WATARI_HOST_TOOLS"] = nd
+    ran, real_run_ = [], mo.subprocess.run
+
+    def spy(cmd, **kw):
+        ran.append(cmd[0])
+        return mo.subprocess.CompletedProcess(cmd, 0, "", "")
+
+    real_du = mo.shutil.disk_usage
+    mo.subprocess.run = spy
+    mo.shutil.disk_usage = lambda p: type("du", (), {"free": 0})()
+    try:
+        code, txt = mon(lin, out, "preflight", "--quick", "--no-record")
+    finally:
+        mo.subprocess.run, mo.shutil.disk_usage = real_run_, real_du
+    dumps = [p for p in ran if os.path.basename(p) in ("fdt_m1_dump", "gfdt_dump")]
+    check(sorted(dumps) == sorted(os.path.join(nd, t) for t in ("fdt_m1_dump", "gfdt_dump")), "Linux preflight runs the native tools, not the bundle's: %s" % dumps)
+    check(code == 1 and "FAIL free disk space" in txt, "a full disk FAILs preflight")
+    del os.environ["WATARI_HOST_TOOLS"]
+
+    MIB_ = 1024 * 1024
+    check(mo.disk_floor(lin) == 512 * MIB_, "Linux: a bundle already copied whole needs 512 MiB free")
+    os.makedirs(os.path.join(lin, "winram"))
+    open(os.path.join(lin, "winram", "w.img.sha256"), "w").write("0" * 64)
+    check(mo.disk_floor(lin) == (512 + 896) * MIB_ and 896 * MIB_ == mo.loader_module().RD_MAX, "Linux: with the Windows image still to copy its size is added")
+    open(os.path.join(lin, "winram", "w.img"), "w").close()
+    check(mo.disk_floor(lin) == 512 * MIB_, "Linux: the image is there")
+
+    byid = ["/dev/serial/by-id/usb-X_m1n1_S-if00", "/dev/serial/by-id/usb-X_m1n1_S-if02"]
+    links = {byid[0]: "/dev/ttyACM0", byid[1]: "/dev/ttyACM1"}
+    real_glob, real_rp = mo.glob.glob, mo.os.path.realpath
+    found = []
+    mo.glob.glob = lambda pat: list({"/dev/serial/by-id/*": found, "/dev/ttyACM*": [links[p] for p in found], "/dev/cu.usbmodem*": ["/dev/cu.usbmodemX1"]}.get(pat, []))
+    mo.os.path.realpath = lambda p: links.get(p, p)
+    try:
+        check(mo.serial_ports() == [] and "no /dev/ttyACM" in mo.port_hint([]) and "cu.usbmodem" not in mo.port_hint([]), "Linux: no port found")
+        found[:] = byid
+        check(mo.serial_ports() == byid, "Linux: by-id names are listed, their ttyACM targets not twice: %s" % mo.serial_ports())
+        hint = mo.port_hint(mo.serial_ports())
+        check("-if00" in hint and "[hypothesis]" in hint and "never chosen" in hint and "M1N1DEVICE" not in os.environ, "Linux: two ports, the hint does not pick: %s" % hint)
+        code, txt = mon(lin, out, "preflight", "--quick", "--no-record")
+        check(byid[0] in txt and byid[1] in txt, "Linux preflight lists both ports")
+        mo.platform.system = lambda: "Darwin"
+        check(mo.serial_ports() == ["/dev/cu.usbmodemX1"], "macOS: the cu.usbmodem list is unchanged")
+        check(mo.disk_floor(lin) == 2048 * MIB_, "macOS: the 2 GiB floor is unchanged")
+    finally:
+        mo.glob.glob, mo.os.path.realpath = real_glob, real_rp
+finally:
+    mo.platform.system, mo.platform.machine = real
+    for k, v in saved_env.items():
+        os.environ.pop(k, None)
+        if v is not None:
+            os.environ[k] = v
 
 bld = open(os.path.join(HERE, "build-m1-payload.sh")).read()
 check("-arch arm64 -arch x86_64" in bld and bld.count('check_universal "$OUT/') == 2, "build-m1-payload.sh builds both host tools universal and checks them")

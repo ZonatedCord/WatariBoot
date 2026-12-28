@@ -50,4 +50,12 @@ const wsh_pinmap wsh_pinmap_v1 = {
     .irq_group_shift = 16,    /* ASM: REG_GPIOx_GRP, b18:16; apple_gpio_irq_ack */
     .irq_group_mask = 0x7,    /* ASM: REG_GPIOx_GRP */
     .settle_us = 10,          /* ASM: our choice */
+    /* SPI3 pins: function 1 in the Linux device tree (spi3 pinmux, pins 46..49 of pinctrl_ap) [verified: re/m1-spikbd-compare.md
+     * row 1]; that our boot chain leaves them so is [hypothesis]. Field: REG_GPIOx_PERIPH, b6:5 [ASM]. Never written. */
+    .func_ctl = "pinctrl_ap",
+    .n_func = 4,
+    .func_pins = { 46, 47, 48, 49 },
+    .func_shift = 5,
+    .func_mask = 3,
+    .func_val = 1,
 };
