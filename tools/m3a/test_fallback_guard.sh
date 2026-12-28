@@ -175,6 +175,30 @@ mkfd "$T/ub0.fd" 15; mkman "$T/ub0.fd" j293 0 0 1 "" "" 0 $C; echo "usbboot=0" >
 FIRM="$T/ub0.fd" run
 [ "$RC" = 0 ] && grep -qx "usbboot=0" "$OUT/bundle/WATARI_M1_EFI.fd.build.txt" && ! grep -qa "WEL2-USB-G3-TEST-BUILD" "$OUT/bundle/wel2-chain.bin" && ok "usbboot=0 firmware: bundled without any switch, manifest keeps usbboot=0, production layer" || { bad "usbboot=0 bundle"; echo "$OUTTXT" | tail -3; }
 
+# 3e. the combined USB + keyboard firmware (usbkbd=1, docs/adr/draft-usb-keyboard-combined-run.md): its own switch only, measured
+# clocks, both parts in the manifest, never a fallback; the two single switches do not bundle it, and usbboot+spikbd_win without it is refused.
+kf() { mkfd "$T/$1.fd" "$2"; mkman "$T/$1.fd" j293 0 0 1 "" "" 0 $C; printf "$3" >> "$T/$1.fd.build.txt"; }
+KF='usbboot=1\nusbwrite=0\nspikbd=0\nspikbd_g2=0\nspikbd_win=1\nspikbd_inputs=measured\nusbkbd=1\n'
+kf uk 60 "$KF"
+FIRM="$T/uk.fd" refuse "combined firmware without its switch" "set WATARI_M1_USBKBD_OK=1"
+FIRM="$T/uk.fd" WATARI_M1_USBBOOT_OK=1 WATARI_M1_SPIKBD_WIN_OK=1 refuse "combined firmware with only the two single switches" "set WATARI_M1_USBKBD_OK=1"
+FIRM="$T/uk.fd" WATARI_M1_USBKBD_OK=1 run
+[ "$RC" = 0 ] && echo "$OUTTXT" | grep -q "NOTE: --usbboot-spikbd-win test firmware" && grep -qx "usbkbd=1" "$OUT/bundle/WATARI_M1_EFI.fd.build.txt" && grep -qa "WEL2-USB-G3-TEST-BUILD" "$OUT/bundle/wel2-chain.bin" && ok "combined firmware with WATARI_M1_USBKBD_OK=1: bundled, G3 test layer, manifest usbkbd=1" || { bad "combined bundle"; echo "$OUTTXT" | tail -3; }
+kf ukp 61 'usbboot=1\nusbwrite=0\nspikbd=0\nspikbd_g2=0\nspikbd_win=1\nspikbd_inputs=placeholder\nusbkbd=1\n'
+FIRM="$T/ukp.fd" WATARI_M1_USBKBD_OK=1 refuse "combined firmware with placeholder clocks" "spikbd_inputs='placeholder'"
+kf uk2 62 'usbboot=1\nusbwrite=0\nspikbd_win=1\nspikbd_inputs=measured\n'
+FIRM="$T/uk2.fd" WATARI_M1_USBBOOT_OK=1 WATARI_M1_SPIKBD_WIN_OK=1 refuse "usbboot and spikbd_win without usbkbd" "without usbkbd=1"
+kf uk3 63 'usbboot=0\nspikbd_win=1\nspikbd_inputs=measured\nusbkbd=1\n'
+FIRM="$T/uk3.fd" WATARI_M1_USBKBD_OK=1 refuse "usbkbd without usbboot" "usbkbd=1 needs"
+kf uk4 64 'usbboot=1\nusbwrite=0\nspikbd_inputs=measured\nusbkbd=1\n'
+FIRM="$T/uk4.fd" WATARI_M1_USBKBD_OK=1 refuse "usbkbd without spikbd_win" "usbkbd=1 needs"
+kf uk5 65 'usbboot=1\nusbwrite=1\nspikbd=0\nspikbd_g2=0\nspikbd_win=1\nspikbd_inputs=measured\nusbkbd=1\n'
+FIRM="$T/uk5.fd" WATARI_M1_USBKBD_OK=1 WATARI_M1_USBWRITE_OK=1 refuse "usbkbd with usbwrite" "usbkbd=1 needs"
+kf uk6 66 "${KF}usbkbd=0\n"
+FIRM="$T/uk6.fd" WATARI_M1_USBKBD_OK=1 refuse "conflicting usbkbd lines" "conflicting"
+mkfd "$T/fbuk.fd" 67; mkman "$T/fbuk.fd" j293-e4 0 0 1 e4 "" 0 $C; echo "usbkbd=1" >> "$T/fbuk.fd.build.txt"
+refuse "a combined build as a fallback" "test build cannot be a fallback" --fallback-efi "e4=$T/fbuk.fd"
+
 # 4. the accepting run: both fallbacks declared; a full bundle
 run --fallback-efi "e4=$T/e4.fd" --fallback-efi "e1=$T/e1.fd"
 B="$OUT/bundle"

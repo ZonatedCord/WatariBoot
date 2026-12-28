@@ -3,7 +3,7 @@
 # Build of edk2-apple/WatariM1Pkg/WatariM1Pkg.dsc: the EDK2 firmware for the Apple M1 (j293) at EL1
 # on top of Watari EL2 (docs/design/watari-edk2-m1/, PLAN E1-E4).
 #
-# Usage: tools/build-edk2-m1.sh [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost [--usbhost-susphy-trial]|--usbboot [--usbwrite]|--spikbd|--spikbd-win] [--model <acpigen model>] [DEBUG|RELEASE]
+# Usage: tools/build-edk2-m1.sh [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost [--usbhost-susphy-trial]|--usbboot [--usbwrite]|--usbboot-spikbd-win|--spikbd|--spikbd-win] [--model <acpigen model>] [DEBUG|RELEASE]
 #   (default)  production configuration: no UART of any kind, ACPI tables of acpigen model j293.
 #              Output: $WATARI_DATA/build-m1/WATARI_M1_EFI.fd
 #   --bench    QEMU bench configuration (-D WATARI_M1_BENCH_PL011=TRUE): serial and debug through
@@ -62,6 +62,11 @@
 #              WatariSpiKbdProbeDxe: our firmware does not touch the keyboard hardware, Windows' driver is the first to. Same two clock inputs as --spikbd.
 #              Not together with any other test flag. Output name gets "-spikbd-win", separate WORKSPACE. Manifest spikbd_win=1 (spikbd=0);
 #              tools/m3a/build-m1-payload.sh needs WATARI_M1_SPIKBD_WIN_OK=1 and spikbd_inputs=measured.
+#   --usbboot-spikbd-win  TEST BUILD ONLY, gate G5K (docs/adr/draft-usb-keyboard-combined-run.md): the --usbboot and the --spikbd-win module sets in
+#              one firmware (disk guard, guarded mass storage, both SSDTs; no keyboard probe driver). The one combination; alone on the command line
+#              (--bgr8, --model, the target aside). Needs the inputs of both (WATARI_M1_USB_CID, _CCA, WATARI_M1_SPIKBD_REFCLK_HZ, _BUS_HZ). Suffix
+#              "-usbkbd"; manifest usbkbd=1 with usbboot=1 and spikbd_win=1 (usbkbd=0 in EVERY other build); build-m1-payload.sh needs
+#              WATARI_M1_USBKBD_OK=1 and spikbd_inputs=measured.
 #   --bgr8     -D WATARI_FB_REPORT_BGR8=TRUE (E11): the 10-bit panel is reported as 8-bit BGR GOP (untruthful,
 #              DESIGN 8.5 stage 2). Output name gets "-bgr8", separate WORKSPACE.
 #   --model m  override the acpigen model.
@@ -100,6 +105,7 @@ SPIKBD=0
 SPIKBD_G2=0
 SPIKBD_WORDS=0
 SPIKBD_WIN=0
+USBKBD=0
 MODEL=""
 TARGET="DEBUG"
 while [ $# -gt 0 ]; do
@@ -118,12 +124,19 @@ while [ $# -gt 0 ]; do
         --spikbd-g2) SPIKBD=1; SPIKBD_G2=1 ;;
         --spikbd-words) SPIKBD=1; SPIKBD_WORDS=1 ;;
         --spikbd-win) SPIKBD_WIN=1 ;;
+        --usbboot-spikbd-win) USBKBD=1 ;;
         --model) MODEL="$2"; shift ;;
         DEBUG|RELEASE|NOOPT) TARGET="$1" ;;
-        *) echo "usage: $0 [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--usbg3|--usbg3-ladder|--usbboot [--usbwrite]|--spikbd [--spikbd-g2] [--spikbd-words]|--spikbd-win] [--model <name>] [DEBUG|RELEASE]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--bench] [--bgr8] [--ramdisk] [--usbprobe|--usbhost|--usbg3|--usbg3-ladder|--usbboot [--usbwrite]|--usbboot-spikbd-win|--spikbd [--spikbd-g2] [--spikbd-words]|--spikbd-win] [--model <name>] [DEBUG|RELEASE]" >&2; exit 2 ;;
     esac
     shift
 done
+# The one combination of two test flavours: it refuses every test flag (the two it stands for included) before the checks below see it.
+if [ "$USBKBD" = 1 ]; then
+    for v in "$USBPROBE" "$USBHOST" "$SUSPHY" "$USBG3" "$USBBOOT" "$USBWRITE" "$SPIKBD" "$SPIKBD_WIN" "$BENCH" "$RAMDISK"; do
+        [ "$v" = 0 ] || { echo "ERROR: --usbboot-spikbd-win cannot be combined with another test flag, --bench or --ramdisk" >&2; exit 2; }
+    done
+fi
 if [ "$SUSPHY" = 1 ] && [ "$USBHOST" != 1 ]; then echo "ERROR: --usbhost-susphy-trial needs --usbhost" >&2; exit 2; fi
 if [ "$USBPROBE" = 1 ] && [ "$USBHOST" = 1 ]; then echo "ERROR: --usbprobe and --usbhost are mutually exclusive (one test firmware per gate)" >&2; exit 2; fi
 if [ "$USBG3" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ] || [ "$SPIKBD" = 1 ]; }; then echo "ERROR: --usbg3 cannot be combined with another test firmware flag (one test firmware per gate)" >&2; exit 2; fi
@@ -131,6 +144,8 @@ if [ "$SPIKBD" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ]; }; then ech
 if [ "$USBBOOT" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ] || [ "$USBG3" = 1 ] || [ "$SPIKBD" = 1 ] || [ "$BENCH" = 1 ] || [ "$RAMDISK" = 1 ]; }; then echo "ERROR: --usbboot cannot be combined with another test flag, --bench or --ramdisk (one test firmware per gate)" >&2; exit 2; fi
 if [ "$USBWRITE" = 1 ] && [ "$USBBOOT" != 1 ]; then echo "ERROR: --usbwrite needs --usbboot (the write test runs only behind the disk guard)" >&2; exit 2; fi
 if [ "$SPIKBD_WIN" = 1 ] && { [ "$USBPROBE" = 1 ] || [ "$USBHOST" = 1 ] || [ "$USBG3" = 1 ] || [ "$USBBOOT" = 1 ] || [ "$SPIKBD" = 1 ]; }; then echo "ERROR: --spikbd-win cannot be combined with another test firmware flag (one test firmware per gate)" >&2; exit 2; fi
+# --usbboot-spikbd-win is the two module sets; every refusal above has already run on the flags as typed.
+if [ "$USBKBD" = 1 ]; then USBBOOT=1; SPIKBD_WIN=1; fi
 # KBD: either keyboard flavour (same SSDT driver, same clock inputs).
 KBD=0
 if [ "$SPIKBD" = 1 ] || [ "$SPIKBD_WIN" = 1 ]; then KBD=1; fi
@@ -181,6 +196,7 @@ fi
 [ "$SPIKBD_G2" = 1 ] && SUFFIX="${SUFFIX}-g2"
 [ "$SPIKBD_WORDS" = 1 ] && SUFFIX="${SUFFIX}-words"
 [ "$SPIKBD_WIN" = 1 ] && SUFFIX="${SUFFIX}-spikbd-win"
+[ "$USBKBD" = 1 ] && SUFFIX="-usbkbd"$([ "$BGR8" = 1 ] && echo -bgr8)
 case "$MODEL" in j293|j293-e4|j293-e1|qemu-virt|qemu-virt-bench) ;; *) echo "ERROR: --model must be j293, j293-e4, j293-e1, qemu-virt or qemu-virt-bench (got '$MODEL')" >&2; exit 2 ;; esac
 TAGSUF=""
 if [ -n "${WATARI_M1_BUILD_TAG:-}" ]; then
@@ -381,6 +397,7 @@ cp "$FD" "$DEST"
     echo "spikbd_g2=$SPIKBD_G2"
     echo "spikbd_words=$SPIKBD_WORDS"
     echo "spikbd_win=$SPIKBD_WIN"
+    echo "usbkbd=$USBKBD"
     echo "spikbd_refclk_hz=$([ "$KBD" = 1 ] && echo "$WATARI_M1_SPIKBD_REFCLK_HZ")"
     echo "spikbd_bus_hz=$([ "$KBD" = 1 ] && echo "$WATARI_M1_SPIKBD_BUS_HZ")"
     echo "spikbd_inputs=$([ "$KBD" = 1 ] && { [ "${WATARI_M1_SPIKBD_INPUTS_MEASURED:-}" = 1 ] && echo measured || echo placeholder; })"
