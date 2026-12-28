@@ -22,3 +22,27 @@ Host-side tools for the USB install path (design: `docs/design/watari-usb/G5-ARC
 - First boot: account and autologon of `tools/autounattend` (test credentials, bench), `watari-boot.cmd` at each logon: read-only `chkdsk`. Only an image built with `--bench-flow` (marker `C:\watari\bench-flow.txt`, `bench_flow=1` in the manifest) restarts after the first desktop and shuts down after the second.
 - **Warning:** the image built on 2026-12-22 (SHA-256 `f35f4fa6...`) predates that gate and restarts and shuts down unconditionally. Do not write it to any real disk; use `win11-usb-v2.img` (SHA-256 `27ccf5f5...`, `bench_flow=0`, booted only as far as first-boot setup).
 - Tests: `python3 -I tools/usb-install/test_make_image.py`
+
+## Setup stick of the combined USB + keyboard run (gate G5K)
+`make-setup-stick.py` makes an image FILE (1 GiB by default) from a setup image of `tools/spi-kbd/make-setup-media.sh` and a driver
+package: GPT the disk guard approves, one FAT32 partition, the Watari tag, `watari-check/check.bin` and a check window in Windows PE (disk
+and volume list, SHA-256 of `check.bin` against the expected value, keyboard device report). The image holds Microsoft files and stays
+under `$WATARI_DATA`. Decision and risks: `docs/adr/draft-usb-keyboard-combined-run.md`.
+
+    source tools/env.sh
+    python3 -I tools/usb-install/make-setup-stick.py --source "$WATARI_DATA/setup-media-<tag>/winram-spihid.img" \
+        --driver-pkg <driver package dir> --out "$WATARI_DATA/usb-stick-<tag>/watari-setup.img"
+    python3 -I tools/usb-install/test_make_setup_stick.py
+
+Writing it to the stick is a separate, manual step on the real device (`write-image.py`, dry run first). The stick then goes on the Mac's
+port through a passive adapter: the disk guard refuses a hub.
+
+Build, bundle and load (the loader accepts nothing else for this firmware):
+
+    WATARI_M1_USB_CID=PNP0D10 WATARI_M1_USB_CCA=1 WATARI_M1_SPIKBD_REFCLK_HZ=120000000 WATARI_M1_SPIKBD_BUS_HZ=8000000 \
+        tools/build-edk2-m1.sh --bgr8 --usbboot-spikbd-win
+    WATARI_M1_USBKBD_OK=1 WATARI_M1_EFI=<the .fd> tools/m3a/build-m1-payload.sh <new directory>
+    python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb dma --gate G5K --spi poll --usb-ctl 1 \
+        --cpuif trap-notc --smp --go --args wel2.hold=1
+
+The bundle step needs the clock rule of gate G4 to pass (see the ADR, "Clock inputs").
