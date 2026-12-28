@@ -70,7 +70,10 @@ class Fake(wl.DryTarget):
         super().__init__(echo=False)
 
 
-def run(argv, target, tmp):
+def run(argv, target, tmp, ctl="1"):
+    # the loader requires --usb-ctl whenever the guest gets the controller: without it every refusal below would pass for that reason
+    if ctl is not None and "--usb" in argv and argv[argv.index("--usb") + 1] in ("host", "dma") and "--usb-ctl" not in argv:
+        argv = argv + ["--usb-ctl", ctl]
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         rc = wl.main(["--bundle", tmp, "--out", os.path.join(tmp, "out"), "--fdt-dump", os.path.join(tmp, "fdt_m1_dump"),
@@ -113,6 +116,14 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, out = run(["--rung", "D0", "--edk2", "WATARI_M1_EFI.fd", "--fb", "band"] + BOTH, t, tmp)
     check(rc == 0 and not ({c[0] for c in t.calls} & {"kboot_set_chosen", "kboot_boot"}), "D0 preview: checks only, no jump")
 
+    t = Fake()
+    rc, out = run(EDK + BOTH, t, tmp, ctl=None)
+    check(rc == 2 and "--usb-ctl" in out and sent_nothing(t), "refused: G5K without --usb-ctl")
+    t = Fake()
+    t.proxy_ctl = 1
+    rc, out = run(EDK + BOTH, t, tmp)
+    check(rc == 2 and "proxy" in out and sent_nothing(t), "refused: G5K on the controller of the m1n1 proxy")
+
     for argv, why in (
             (["--usb", "dma", "--gate", "G5K"], "G5K without --spi"),
             (["--spi", "poll", "--gate", "G5K"], "G5K without --usb"),
@@ -139,7 +150,7 @@ with tempfile.TemporaryDirectory() as tmp:
             ([], "the combined firmware with no gate at all")):
         t = Fake()
         rc, out = run(EDK + argv, t, tmp)
-        check(rc == 2 and sent_nothing(t), "refused: %s" % why)
+        check(rc == 2 and "--usb-ctl" not in out and sent_nothing(t), "refused: %s" % why)
 
     t = Fake()
     rc, out = run(EDK + BOTH + ["--args", "wel2.canary=1 " + "x" * 120], t, tmp)
@@ -197,14 +208,14 @@ with tempfile.TemporaryDirectory() as tmp:
     # the check before the device is opened says the same
     for text, why in ((manifest(spikbd_inputs="placeholder"), "placeholder clocks"), (manifest(usbkbd="0"), "usbkbd=0")):
         make_bundle(tmp, text)
-        a = wl.parse_args(["--bundle", tmp] + EDK + BOTH)
+        a = wl.parse_args(["--bundle", tmp] + EDK + BOTH + ["--usb-ctl", "1"])
         try:
             wl.prevalidate(a)
             check(False, "prevalidate refuses %s" % why)
         except wl.LoadError as e:
             check(e.code == 2, "prevalidate refuses %s before the device is opened" % why)
     make_bundle(tmp, manifest())
-    wl.prevalidate(wl.parse_args(["--bundle", tmp] + EDK + BOTH))
+    wl.prevalidate(wl.parse_args(["--bundle", tmp] + EDK + BOTH + ["--usb-ctl", "1"]))
     check(True, "prevalidate accepts the combined firmware under G5K")
 
 print("\n%s" % ("ALL PASSED" if not FAILED else "%d FAILED" % len(FAILED)))
