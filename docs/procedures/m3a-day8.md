@@ -34,14 +34,10 @@ Status: **prepared 2026-12-28, nothing run on the M1.** Claims are tagged **[ver
 | `m3a-usbladder-final-1228/bundle` | `d421b66a4f6e19c595ea3d8627d683193b60ec235db04d8e33a2463723af26cc` |
 | `m3a-g5k-final-1228/bundle` | `42460cfd9e4205027d937ef4c529c80cdf72db51ec86fffa52a66a91e1e6f4fe` |
 
-`tools/unoq/copy-to-board.sh` does **not** find these folders: it only takes `day7b-*` and `day7c-*` [verified: the script]. Copy by hand, on the Mac, in the repository, data disk plugged in. `mkdir` fails if the folder already exists, so nothing is overwritten.
+On the Mac, in the repository, with the data disk plugged in. The script copies the repository and both bundles, never overwrites a bundle and checks every hash:
 ```sh
 source tools/env.sh
-B=<user>@<board>
-for n in m3a-usbladder-final-1228 m3a-g5k-final-1228; do
-  COPYFILE_DISABLE=1 tar -c --no-xattrs --exclude ./out -C "$WATARI_DATA/$n/bundle" . |
-    ssh $B "mkdir -p ~/WatariBoot-host/work && mkdir ~/WatariBoot-host/work/$n && tar -x -C ~/WatariBoot-host/work/$n"
-done
+tools/unoq/copy-to-board.sh <user>@<board> m3a-usbladder-final-1228 m3a-g5k-final-1228
 ```
 On the board (`~/WatariBoot-host/env.sh` must exist; if not, `m3a-host-unoq.md` "Folder, m1n1 and Python packages" comes first):
 ```sh
