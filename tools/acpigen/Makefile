@@ -15,7 +15,7 @@ $(BUILD)/acpigen: $(LIBSRC) src/main.c include/acpigen.h src/internal.h
 INTR_INC := -I../../el2/include
 INTR_SRC := ../../el2/vgic/intr_map.c
 
-$(BUILD)/test_gsiv: tests/test_gsiv.c $(LIBSRC) tests/test.h include/acpigen.h src/internal.h $(INTR_SRC) ../../el2/include/wel2_intr_map.h
+$(BUILD)/test_gsiv: tests/test_gsiv.c $(LIBSRC) tests/test.h include/acpigen.h src/internal.h $(INTR_SRC) ../../el2/include/wel2_intr_map.h ../../el2/include/wel2_usb.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(INTR_INC) $(LIBSRC) $(INTR_SRC) $< -o $@
 

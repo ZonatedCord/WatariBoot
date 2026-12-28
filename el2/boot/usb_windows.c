@@ -373,7 +373,7 @@ int usb_windows_gfdt_fill(struct wel2_gfdt_usb *out, const struct wel2_usb_cfg *
 	if (cfg->mode == WEL2_USB_DMA)
 		out->dma_type = cfg->noncoherent ? "noncoherent" : "coherent";
 	out->ctl = cfg->ctl;
-	out->gsiv = WEL2_USB_GSIV;
+	out->gsiv = WEL2_USB_GSIV_OF(cfg->ctl);
 	out->powered = cfg->powered;
 	out->rung = cfg->rung;
 	out->phy = phy_allowed(cfg) ? "host" : 0;
