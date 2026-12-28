@@ -71,7 +71,7 @@ static wsh_pinmap map(void)
     memset(&fk, 0, sizeof fk);
     io = (wsh_io){ &fk, f_rd, f_wr, f_now, f_stall };
     wsh_pinmap pm = {
-        .allowed_pins = en_pins, .n_allowed = 1, .mode = WSH_MODE_IRQ, .usable = true,
+        .allowed_pins = en_pins, .n_allowed = 1, .mode = WSH_MODE_IRQ, .usable = true, .irq_usable = true,
         .win_len = NREGS * 4, .base_off = 0, .stride = 4, .out_bit = 1, .in_bit = 2,
         .irq_mode_shift = 8, .irq_mode_mask = 0x7, .irq_off_code = 0,
         .irq_cfg_mask = 0x00073000, .irq_cfg_val = 0x1000,
@@ -190,6 +190,18 @@ static void test_usable(void)
     CHECK(untouched());
     CHECK(wsh_pin_in(&io, &rm, RDY_PIN, &lvl) == WSH_OK);  /* G1b reads are how rows get measured */
     CHECK(fk.n_rd == 1 && fk.n_wr == 0);
+}
+
+/* The interrupt rows have their own guard: measured level/output rows do not open them. */
+static void test_irq_usable(void)
+{
+    wsh_pinmap rm = rmap();
+    rm.irq_usable = false;
+    CHECK(wsh_pin_irq_enable(&io, &rm, RDY_PIN, WSH_TRIG_LEVEL_LOW) == WSH_E_REGMAP);
+    CHECK(wsh_pin_irq_mask(&io, &rm, RDY_PIN) == WSH_E_REGMAP);
+    CHECK(wsh_pin_irq_ack(&io, &rm, RDY_PIN) == WSH_E_REGMAP);
+    CHECK(untouched());
+    CHECK(wsh_pin_out(&io, &rm, RDY_PIN, true) == WSH_OK);
 }
 
 static void test_out_rmw(void)
@@ -458,22 +470,24 @@ static void test_v1_table(void)
     (void)map();
     wsh_pinmap pm = wsh_pinmap_v1;
     all_refuse(&pm, EN_PIN, WSH_E_PARAM);  /* template names no pin */
-    CHECK(!wsh_pinmap_v1.usable);
+    CHECK(wsh_pinmap_v1.usable && !wsh_pinmap_v1.irq_usable);
     CHECK(wsh_pinmap_v1.mode == WSH_MODE_OFF);
 
-    /* As a G1b caller would use it: reads work, writes stay refused. */
+    /* As a caller would use it: a copy with usable cleared reads and refuses writes; the interrupt rows are refused anyway. */
     pm.allowed_pins = rdy_pins;
     pm.n_allowed = 1;
     pm.win_len = NREGS * 4;
     pm.mode = WSH_MODE_IRQ;
     bool lvl;
+    CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_E_REGMAP && untouched());
+    pm.usable = false;
     CHECK(wsh_pin_out(&io, &pm, RDY_PIN, true) == WSH_E_REGMAP);
     CHECK(wsh_pin_irq_mask(&io, &pm, RDY_PIN) == WSH_E_REGMAP);
     CHECK(untouched());
     CHECK(wsh_pin_in(&io, &pm, RDY_PIN, &lvl) == WSH_OK);
 }
 
-/* The v1 rows as register values. `usable` is forced here, on the fake only. */
+/* The v1 rows as register values. `irq_usable` is forced here, on the fake only. */
 static void test_v1_layout(void)
 {
     (void)map();
@@ -482,7 +496,7 @@ static void test_v1_layout(void)
     pm.n_allowed = 1;
     pm.win_len = NREGS * 4;
     pm.mode = WSH_MODE_IRQ;
-    pm.usable = true;
+    pm.irq_usable = true;
     const uint32_t other = 0x00a58f80u;    /* pull, input enable, drive, group 5, lock */
     fk.reg[RDY_PIN] = other | 0x6e;        /* mode 7, peripheral 3 */
     CHECK(wsh_pin_out(&io, &pm, RDY_PIN, true) == WSH_OK);
@@ -538,6 +552,7 @@ int main(void)
     test_null();
     test_mode();
     test_usable();
+    test_irq_usable();
     test_out_rmw();
     test_out_cfg();
     test_readback();

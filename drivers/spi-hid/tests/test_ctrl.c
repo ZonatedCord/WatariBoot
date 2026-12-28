@@ -37,9 +37,6 @@ static void test_not_usable_writes_nothing(void)
     wsh_ctrl c;
     for (int mode = WSH_MODE_OFF; mode <= WSH_MODE_IRQ; mode++) {
         fm_reset(&m);
-        CHECK(init(&c, &wsh_regmap_v1, REF, BUS, (enum wsh_mode)mode) == WSH_E_REGMAP);
-        CHECK(m.nlog == 0 && m.nreads == 0);
-
         wsh_regmap t = fm_table();
         t.usable = false;
         CHECK(init(&c, &t, REF, BUS, (enum wsh_mode)mode) == WSH_E_REGMAP);
@@ -51,11 +48,11 @@ static void test_not_usable_writes_nothing(void)
     }
 }
 
-/* v1 as transcribed from spi-apple.c: every row ASM, so the table stays unusable. */
+/* v1 as transcribed from spi-apple.c, usable since it ran on the machine (G2, 2026-12-27). */
 static void test_v1_rows(void)
 {
     const wsh_regmap *r = &wsh_regmap_v1;
-    CHECK(!r->usable);
+    CHECK(r->usable);
     CHECK(strcmp(r->name, "v1") == 0);
     CHECK(r->ctrl == 0x000 && r->cfg == 0x004 && r->pin == 0x00c);
     CHECK(r->tx == 0x010 && r->rx == 0x020 && r->clkdiv == 0x030);
@@ -75,9 +72,8 @@ static void test_v1_rows(void)
     CHECK(r->fifo_depth == 16 && r->clkdiv_min == 1 && r->clkdiv_max == 0x7ff);
     CHECK(r->pop_regs[0] == r->rx && r->pop_regs[1] == WSH_REG_UNKNOWN);
 
-    /* complete enough to drive the engine once a commit sets usable */
+    /* complete enough to drive the engine */
     wsh_regmap t = *r;
-    t.usable = true;
     wsh_ctrl c;
     fm_reset(&m);
     wsh_io io = fm_io(&m);
@@ -446,7 +442,7 @@ static void test_peek(void)
         CHECK(wsh_ctrl_peek(&io, &wsh_regmap_v1, words[i], WSH_MODE_PROBE, &v) == WSH_OK);
     for (unsigned i = 0; i < sizeof never / sizeof never[0]; i++)
         CHECK(wsh_ctrl_peek(&io, &wsh_regmap_v1, never[i], WSH_MODE_PROBE, &v) == WSH_E_REGMAP);
-    CHECK(wsh_ctrl_peek(&io, &wsh_regmap_v1, 0x000, WSH_MODE_POLL, &v) == WSH_E_REGMAP);
+    CHECK(wsh_ctrl_peek(&io, &wsh_regmap_v1, 0x000, WSH_MODE_POLL, &v) == WSH_OK);
     CHECK(m.nlog == 0);
 
     t = fm_table();

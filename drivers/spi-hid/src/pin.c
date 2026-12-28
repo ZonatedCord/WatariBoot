@@ -24,6 +24,8 @@ static wsh_err pin_reg(const wsh_io *io, const wsh_pinmap *pm, uint32_t pin,
         return WSH_E_NOTREADY;
     if (need > WSH_MODE_PROBE && (!pm->usable || pm->settle_us > WSH_PIN_SETTLE_MAX_US))
         return WSH_E_REGMAP;
+    if (need == WSH_MODE_IRQ && !pm->irq_usable)
+        return WSH_E_REGMAP;
     if (pm->stride == 0 || pm->stride % 4 || pm->base_off % 4)
         return WSH_E_REGMAP;
 

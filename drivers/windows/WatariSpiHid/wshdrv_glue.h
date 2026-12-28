@@ -61,7 +61,8 @@ typedef enum wshdrv_verdict {
     WSHDRV_E_MODE_PROBE,   /* probe is read-only; this driver drives the device -> STATUS_NOT_SUPPORTED */
     WSHDRV_E_MODE_IRQ,     /* irq is G5, not implemented -> STATUS_NOT_SUPPORTED */
     WSHDRV_E_REGMAP_NAME,  /* unknown register map name -> STATUS_DEVICE_CONFIGURATION_ERROR */
-    WSHDRV_E_NOKBD         /* discovery ok but no keyboard interface -> STATUS_DEVICE_NOT_READY */
+    WSHDRV_E_NOKBD,        /* discovery ok but no keyboard interface -> STATUS_DEVICE_NOT_READY */
+    WSHDRV_E_PINS          /* pin or pin-controller role other than the measured ones -> STATUS_DEVICE_CONFIGURATION_ERROR */
 } wshdrv_verdict;
 
 const char *wshdrv_verdict_str(wshdrv_verdict v);  /* panel string, printed as "SPIKBD: <string>" */
@@ -74,6 +75,25 @@ enum wsh_mode wshdrv_mode_parse(const char *s, bool *known);
  * G5 (later). Called before any resource is mapped. Missing mode property -> WSHDRV_E_PROPS.
  */
 wshdrv_verdict wshdrv_check_props(const wshdrv_props *p, enum wsh_mode *mode_out);
+
+/*
+ * The pins the v1 tables were measured with on the j293 (G2, 2026-12-27): enable on pin 195 of pinctrl_ap (memory
+ * resource 1), ready on pin 13 of pinctrl_nub (resource 2). The tables are usable for these only; check_props refuses others.
+ */
+#define WSHDRV_PIN_ENABLE 195u
+#define WSHDRV_PIN_READY  13u
+
+/*
+ * The function select of the SPI3 pins, read only, in the window that holds them (pinctrl_ap). WSH_OK only when every
+ * one is as the pin table says; WSH_E_UNSUPPORTED when one is not. Call before the first register write.
+ */
+wsh_err wshdrv_check_pinfunc(const wsh_io *io, const wsh_pinmap *pm);
+
+/*
+ * Length of `desc` up to and including the End Collection of its first top-level collection, 0 when there is none. The
+ * HID child gets only the keyboard collection: further collections (consumer, vendor) are not wanted for the first test.
+ */
+uint32_t wshdrv_first_collection_len(const uint8_t *desc, uint32_t len);
 
 /* The regmap table by the name of `wsh,regmap`; NULL for an unknown name. */
 const wsh_regmap *wshdrv_regmap_by_name(const char *name);

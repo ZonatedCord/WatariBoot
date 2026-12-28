@@ -90,6 +90,7 @@ const char *wshdrv_verdict_str(wshdrv_verdict v)
     case WSHDRV_E_MODE_IRQ:    return "mode-irq";
     case WSHDRV_E_REGMAP_NAME: return "regmap-name";
     case WSHDRV_E_NOKBD:       return "no-keyboard";
+    case WSHDRV_E_PINS:        return "pins";
     }
     return "unknown";
 }
@@ -139,11 +140,65 @@ wshdrv_verdict wshdrv_check_props(const wshdrv_props *p, enum wsh_mode *mode_out
     if (p->enable_res == 0 || p->ready_res == 0 || p->enable_res > 2 || p->ready_res > 2 ||
         p->enable_res == p->ready_res)
         return WSHDRV_E_PROPS;                 /* resource 0 is the SPI controller */
+    if (p->enable_pin != WSHDRV_PIN_ENABLE || p->ready_pin != WSHDRV_PIN_READY ||
+        p->enable_res != WSHDRV_RES_ENABLE_DEFAULT || p->ready_res != WSHDRV_RES_READY_DEFAULT)
+        return WSHDRV_E_PINS;
     if (wshdrv_regmap_by_name(p->regmap) == NULL)
         return WSHDRV_E_REGMAP_NAME;
     if (mode_out)
         *mode_out = m;
     return WSHDRV_OK;
+}
+
+wsh_err wshdrv_check_pinfunc(const wsh_io *io, const wsh_pinmap *pm)
+{
+    if (io == NULL || pm == NULL)
+        return WSH_E_PARAM;
+    if (pm->n_func == 0 || pm->n_func > WSH_PIN_FUNC_MAX)
+        return WSH_E_REGMAP;
+    for (uint32_t i = 0; i < pm->n_func; i++) {
+        uint32_t raw = 0;
+        bool ok = false;
+        wsh_err e = wsh_pin_func_read(io, pm, i, &raw, &ok);
+
+        if (e != WSH_OK)
+            return e;
+        if (!ok)
+            return WSH_E_UNSUPPORTED;
+    }
+    return WSH_OK;
+}
+
+uint32_t wshdrv_first_collection_len(const uint8_t *desc, uint32_t len)
+{
+    uint32_t at = 0, depth = 0;
+
+    if (desc == NULL)
+        return 0;
+    while (at < len) {                                  /* HID 1.11 6.2.2: every pass consumes at least the prefix */
+        uint8_t prefix = desc[at++];
+        uint32_t n = prefix & 3u;
+
+        if (prefix == 0xfeu) {                          /* long item: size byte, tag byte, data */
+            if (len - at < 2u)
+                return 0;
+            n = 2u + desc[at];
+        } else if (n == 3u) {
+            n = 4u;
+        }
+        if (len - at < n)
+            return 0;
+        at += n;
+        if ((prefix & 0xfcu) == 0xa0u) {                /* Collection */
+            depth++;
+        } else if ((prefix & 0xfcu) == 0xc0u) {         /* End Collection */
+            if (depth == 0)
+                return 0;
+            if (--depth == 0)
+                return at;
+        }
+    }
+    return 0;
 }
 
 wshdrv_nt wshdrv_nt_of(wsh_err e)
