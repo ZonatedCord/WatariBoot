@@ -173,4 +173,40 @@ wsh_err wshdrv_poll_step(wshdrv_link *l, wsh_input *in, bool *got, const uint8_t
 wsh_err wshdrv_frame_report(const wsh_hid_summary *s, const uint8_t *rep, uint32_t len,
                             uint8_t *out, uint32_t cap, uint32_t *out_len, uint8_t *report_id);
 
+/*
+ * The poll tick: the burst of poll steps, what goes to the HID host, and what happens when something is lost.
+ * Keyboard reports carry the whole key state [verified: HID 1.11, array items], so:
+ *  - after anything that may have lost a report (bus or packet error, report dropped, submit refused) an all-keys-released
+ *    report is sent for every Report ID given to the host so far, and retried every tick until the host takes it;
+ *  - until then no key report is passed on; the first one read afterwards is passed, and resynchronises the state.
+ * A dead controller: after WSHDRV_FAIL_FREE consecutive errors ticks are skipped (1, 2, 4 .. WSHDRV_SKIP_MAX), and after
+ * WSHDRV_FAIL_MAX the tick gives up (`dead`); the driver then marks the device failed. A good packet clears the count.
+ */
+#define WSHDRV_XFER_TIMEOUT_US 20000u  /* one 256-byte transfer (about 0.3 ms at 8 MHz); bounds the busy wait of a dead controller */
+#define WSHDRV_POLL_BURST      4u      /* packets taken in one tick */
+#define WSHDRV_FAIL_FREE       3u
+#define WSHDRV_SKIP_MAX        128u
+#define WSHDRV_FAIL_MAX        32u
+#define WSHDRV_REL_IDS         4u
+
+typedef wsh_err (*wshdrv_submit_fn)(void *ctx, uint8_t *buf, uint32_t len, uint8_t report_id);
+
+typedef struct wshdrv_poll {
+    struct { uint32_t len; uint8_t id; bool due; } sent[WSHDRV_REL_IDS];  /* len 0: slot free */
+    uint32_t fails, skip;
+    bool     dead;
+    wsh_err  last_error;
+    uint32_t submitted, submit_failed, dropped, discarded;
+    uint8_t  release[WSH_MSG_MAX];
+} wshdrv_poll;
+
+void wshdrv_poll_init(wshdrv_poll *p);
+
+/* One tick. `frame` is the caller's buffer for one report. false once the tick has given up. */
+bool wshdrv_poll_tick(wshdrv_poll *p, wshdrv_link *l, wsh_input *in, const wsh_hid_summary *s,
+                      uint8_t *frame, uint32_t cap, wshdrv_submit_fn submit, void *ctx);
+
+/* All keys released now (D0 exit). */
+void wshdrv_poll_release(wshdrv_poll *p, wshdrv_submit_fn submit, void *ctx);
+
 #endif
