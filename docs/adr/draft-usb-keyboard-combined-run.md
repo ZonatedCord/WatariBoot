@@ -42,8 +42,7 @@ the two sets are independent. The disk guard, its tag, the G5 layer and G4's clo
 - **A keyboard fault takes the machine down.** A guest write outside the keyboard's allowed windows is a permission fault that halts in the
   layer [verified: `el2/boot/main.c`], and ends the USB observation with it.
 - **Boot disk and driver in one Windows.** The keyboard driver is new code in the kernel of the same session that reads the stick.
-- **Hubs.** The disk guard refuses a hub [verified: `WatariUsbGuardCore.c`]. The stick must sit on the port through a passive adapter; the
-  run of 2026-12-27 had it behind a hub and cannot be repeated that way.
+- **Hubs.** The disk guard refuses a hub unless the firmware is built with `--usb-hubs` (below) [verified: `WatariUsbGuardCore.c`].
 - **`_CCA` is still not measured** (Q-4). A wrong value corrupts DMA silently; in this run the SHA-256 check of the media is the first
   (partial, read-only) look at it.
 - **Writes.** After approval the firmware allows writes to the approved disk and Windows' stack owns it. Nothing of ours writes to it, but
@@ -67,3 +66,13 @@ Manifest `usb_hubs=1`; the loader's plan says so. Bench: `tools/m1bench/run-usb-
 
 **Open:** a hub timer can destroy a handle while `WatariM1BootManagerLib` connects the boot source (between the handle list and its use).
 Handles without a device path are skipped, but the window is not closed. Theoretical so far; more relevant now that hubs are allowed.
+
+## One stick for the ladder and the combined run
+LBA 2048..4095 is a 1 MiB partition filled with 0x55, where `WatariUsbRoReadDxe` looks for its coherency pattern; the FAT32 partition
+follows. The day runs the ladder firmware first (coherency line), then the combined firmware, with the same stick.
+
+## Windows PE on the M1-like QEMU bench
+The combined run on `-M virt,m1-like=on` stops after `Booting UEFI ... HARDDRIVE`: bootmgr spins (constant PC, no exception) after its
+first PMCCNTR_EL0 read [verified: 2026-12-28, USB and RAM disk alike]. The modelled core has no PMUv3 and no `HACR_EL2`, so this is the
+bench's known case of `docs/sessions/2026-11-16-marco-01.md` (bench nf3); on the M1 `HACR_EL2[56]` routes the access to the layer (F-43).
+It does not test the USB route. Windows PE from the stick was run on the virt/HVF bench.

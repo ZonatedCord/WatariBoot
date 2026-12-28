@@ -25,7 +25,8 @@ Host-side tools for the USB install path (design: `docs/design/watari-usb/G5-ARC
 
 ## Setup stick of the combined USB + keyboard run (gate G5K)
 `make-setup-stick.py` makes an image FILE (1 GiB by default) from a setup image of `tools/spi-kbd/make-setup-media.sh` and a driver
-package: GPT the disk guard approves, one FAT32 partition, the Watari tag, `watari-check/check.bin` and a check window in Windows PE (disk
+package: GPT the disk guard approves, the 1 MiB pattern partition of the G3 ladder's coherency probe at LBA 2048 (all 0x55, so one
+stick serves the ladder and the combined run), one FAT32 partition, the Watari tag, `watari-check/check.bin` and a check window in Windows PE (disk
 and volume list, SHA-256 of `check.bin` read by our own `sha256chk.exe` against the expected value, keyboard device report; Windows PE
 has no `certutil` or `findstr`, seen on the bench). The image holds Microsoft files and stays
 under `$WATARI_DATA`. Decision and risks: `docs/adr/draft-usb-keyboard-combined-run.md`.
@@ -36,13 +37,19 @@ under `$WATARI_DATA`. Decision and risks: `docs/adr/draft-usb-keyboard-combined-
     python3 -I tools/usb-install/test_make_setup_stick.py
 
 Writing it to the stick is a separate, manual step on the real device (`write-image.py`, dry run first). The stick then goes on the Mac's
-port through a passive adapter: the disk guard refuses a hub.
+port through a passive adapter, or behind hubs only with a `--usb-hubs` firmware (default off: the disk guard refuses a hub). A card
+reader, keyboard, network or billboard function of an adapter refuses the disk in both cases.
+
+The day: first the coherency line with the ladder firmware (`--bgr8 --usbg3-ladder`, `WATARI_M1_USBG3_OK=1`; it must say
+`USB: coherency coherent ... PASS`), then the combined firmware.
+
+    python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb dma --gate G3 --usb-ctl 1 --go --args wel2.hold=1
 
 Build, bundle and load (the loader accepts nothing else for this firmware):
 
     WATARI_M1_USB_CID=PNP0D10 WATARI_M1_USB_CCA=1 WATARI_M1_SPIKBD_REFCLK_HZ=120000000 WATARI_M1_SPIKBD_BUS_HZ=8000000 \
         WATARI_M1_SPIKBD_INPUTS_G2_PROVEN=1 \
-        tools/build-edk2-m1.sh --bgr8 --usbboot-spikbd-win
+        tools/build-edk2-m1.sh --bgr8 --usbboot-spikbd-win      # add --usb-hubs behind hubs
     WATARI_M1_USBKBD_OK=1 WATARI_M1_EFI=<the .fd> tools/m3a/build-m1-payload.sh <new directory>
     python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb dma --gate G5K --spi poll --usb-ctl 1 \
         --cpuif trap-notc --smp --go --args wel2.hold=1
