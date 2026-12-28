@@ -407,9 +407,10 @@ static WUH_U32 CapLength (const WUH_CFG *Cfg, const WUH_IO *Io)
 
 int WuhResetAllowed (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
 {
-  WUH_U32  Op  = CapLength (Cfg, Io);
-  WUH_U32  Cmd = (Op != 0) ? Rd (Cfg, Io, Op + WUH_OP_USBCMD) : 0xffffffffu;
-  WUH_U32  Sts = (Op != 0) ? Rd (Cfg, Io, Op + WUH_OP_USBSTS) : 0xffffffffu;
+  /* read as the ladder's OpStatus does, no CAPLENGTH check: in device mode the block may read 0 (model HF-56), and rung A goes on */
+  WUH_U32  Cap = Rd (Cfg, Io, 0);
+  WUH_U32  Cmd = (Cap != 0xffffffffu) ? Rd (Cfg, Io, (Cap & 0xff) + WUH_OP_USBCMD) : 0xffffffffu;
+  WUH_U32  Sts = (Cap != 0xffffffffu) ? Rd (Cfg, Io, (Cap & 0xff) + WUH_OP_USBSTS) : 0xffffffffu;
   int      Host;
   int      Refused;
   LINE     L;
