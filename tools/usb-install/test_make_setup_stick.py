@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Host test of make-setup-stick.py: the parts that need no mount (layout against the disk guard rules, write-image.py onto a
+stick-sized FILE, the scripts, the refusals). Run: python3 -I tools/usb-install/test_make_setup_stick.py"""
+import contextlib
+import importlib.util
+import io
+import os
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), os.path.join(HERE, name + ".py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+ms = load("make-setup-stick")
+wi = load("write-image")
+FAILED = []
+
+
+def check(cond, msg):
+    print(("ok   " if cond else "FAIL ") + msg)
+    if not cond:
+        FAILED.append(msg)
+
+
+def refused(msg, fn):
+    try:
+        fn()
+        check(False, msg)
+    except ValueError:
+        check(True, msg)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    img = os.path.join(tmp, "s.img")
+    ms.make_gpt(img, 1024)
+    check(ms.wtag.classify(img)[0] == ms.wtag.APPROVED, "the layout is approved by the disk guard rules (wtag.py)")
+    with open(img, "rb") as f:
+        _, ents = ms.wtag.read_gpt(f, os.path.getsize(img) // 512)
+    check([e["type"] for e in ents] == [ms.wtag.TYPE_BASIC, ms.wtag.TYPE_TAG] and ents[0]["start"] == 2048,
+          "basic data (Windows gives it a letter) from 1 MiB, then the tag")
+    stick = os.path.join(tmp, "stick")
+    with open(stick, "wb") as f:
+        f.truncate(ms.STICK_BYTES)
+    plan = wi.build_plan(img, ms.STICK_BYTES)
+    with open(stick, "r+b") as f:
+        wi.perform_write(img, plan, wi.GuardedWriter(f, wi.allow_list(plan), ms.STICK_BYTES))
+    check(ms.wtag.classify(stick)[0] == ms.wtag.APPROVED, "written to a %d-byte FILE by write-image's plan: approved there" % ms.STICK_BYTES)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = wi.run([img, stick], out=out)
+    check(rc == 0 and "DRY RUN" in out.getvalue(), "write-image.py dry run accepts it on the tagged file")
+    refused("an existing file is not overwritten", lambda: ms.build(img, img, 1024, tmp))
+    refused("output outside WATARI_DATA refused", lambda: ms.build(img, "/tmp/x-watari.img", 1024, tmp))
+    refused("/dev output refused", lambda: ms.build(img, "/dev/disk99", 1024, tmp))
+    refused("/dev source refused", lambda: ms.build("/dev/disk99", os.path.join(tmp, "o.img"), 1024, tmp))
+    refused("an image larger than the stick refused", lambda: ms.build(img, os.path.join(tmp, "o.img"), 8192, tmp))
+
+sha = "ab" * 32
+text = ms.checks_cmd(sha).decode("ascii")
+words = [l.split() for l in text.split("\r\n")]
+check(sha in text and "certutil -hashfile" in text and "list disk" in text and "list volume" in text, "the window lists disks and volumes and hashes the file")
+check(not [w for w in ("clean", "format", "create", "select", "assign", "delete", "attributes", "convert", "online", "offline")
+           if any(w in l for l in words)], "no diskpart verb that could change a disk")
+check(all('%TEMP%' in l for l in text.split("\r\n") if l.startswith(">") or " >\"" in l), "files are written only under %TEMP%")
+check("\r\n" in text and b"checks.cmd" in ms.load_cmd() and b"drvload" in ms.load_cmd(), "load.cmd loads the driver, then opens the window")
+check(len(ms.check_bytes(1)) == ms.MIB and ms.check_bytes(1) == ms.check_bytes(1), "check.bin is deterministic")
+
+print("\n%s" % ("ALL PASSED" if not FAILED else "%d FAILED" % len(FAILED)))
+sys.exit(1 if FAILED else 0)
