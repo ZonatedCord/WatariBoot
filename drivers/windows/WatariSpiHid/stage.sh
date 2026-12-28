@@ -10,5 +10,5 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/drivers/windows/WatariSpiHid" "$STAGE/drivers/spi-hid"
 cp "$HERE"/*.c "$HERE"/*.h "$HERE"/WatariSpiHid.inf "$HERE"/WatariSpiHid.vcxproj "$STAGE/drivers/windows/WatariSpiHid/"
 cp -R "$ROOT/drivers/spi-hid/include" "$ROOT/drivers/spi-hid/src" "$STAGE/drivers/spi-hid/"
-cp "$HERE/build.cmd" "$STAGE/build.cmd"
+cp "$HERE/build.cmd" "$HERE/build-pe.cmd" "$STAGE/"
 "$ROOT/tools/spi-kbd/make-src-iso.sh" "$STAGE" "${1:-}"
