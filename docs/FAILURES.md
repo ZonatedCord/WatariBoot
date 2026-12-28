@@ -397,3 +397,10 @@ First boot ever of the `--usbboot` test firmware (QEMU, bench B, task U-39; issu
 - **Why:** the USB table and the interrupt number were written for controller 0 before the proxy's controller was measured (G1, 2026-12-27).
 - **Fixed:** the layer publishes 809 or 889 (AIC 857); `WatariUsbSsdtDxe` builds the table of the controller in the `/watari-usb` node, or none when controller, base and GSIV disagree; host test that every published interrupt number is unique and names its own AIC line; bench case `g5-ctl1`. Delivery of GSIV 889 to a guest is not shown on the bench.
 - **Lesson:** when the controller is a choice, everything that describes it to the next stage must follow the same choice.
+
+## F-58 · The stick writer stopped before its verification on the first real disk (2026-12-28; renumber at merge if the number is taken)
+- **What happened:** `write-image.py` wrote the whole image, then `FAILED [Errno 25] Inappropriate ioctl for device`: nothing was read back.
+- **Why:** `F_FULLFSYNC` works on files, not on a raw macOS disk (`ENOTTY`). Behind it was a second fault: the tool opened the disk again to verify it, and the exclusive lock makes that fail (`EBUSY`). Both reproduced on a scratch disk image [verified].
+- **Why the tests missed it:** they only used regular files.
+- **Fixed:** the disk ioctl `DKIOCSYNCHRONIZECACHE` for raw disks; the read-back uses the same descriptor, before closing, so macOS cannot mount the stick and change it first. Tests now also write a raw scratch device, with a corruption case. The second real write ended with `done: written, read back, hashes equal`.
+- **Lesson:** a tool for disks needs a test on a raw device; a disk image attached with `hdiutil` is enough.
