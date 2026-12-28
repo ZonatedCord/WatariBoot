@@ -189,6 +189,11 @@ if [ -n "${WATARI_M1_BUILD_TAG:-}" ]; then
 fi
 mkdir -p "$WATARI_LOGS"
 
+# One build at a time from here on: every worktree shares $WATARI_EDK2 (Conf, BaseTools).
+# shellcheck disable=SC1091
+source "$HERE/edk2-lock.sh"
+watari_edk2_lock "$WATARI_EDK2/Conf"
+
 # HVF/GICv3 patch, idempotent (as build-edk2-watari.sh).
 if git -C "$WATARI_EDK2" apply --check "$HERE/edk2-hvf-gicv3.patch" 2>/dev/null; then
     git -C "$WATARI_EDK2" apply "$HERE/edk2-hvf-gicv3.patch"
