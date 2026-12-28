@@ -2,8 +2,12 @@
 /* Portable glue of WatariSpiHid.sys. See wshdrv_glue.h. No WDK, no libc: it also builds in the kernel. */
 #include "wshdrv_glue.h"
 
+#include <string.h>
+
 #define WSHDRV_DISC_ITER_MAX 65536u    /* above the rows times their re-read backstop; this only bounds a bug */
-#define WSHDRV_WAIT_STEP_US  100u      /* ready-line poll step: below the busy-wait limit of the stall callback */
+#define WSHDRV_WAIT_STEP_US  100u      /* ready-line poll step at first: a busy wait, for a quick answer */
+#define WSHDRV_WAIT_QUICK_US 2000u     /* after this long the step grows past the busy-wait limit of the stall callback: it sleeps */
+#define WSHDRV_WAIT_SLOW_US  2000u
 
 /* ---- tiny string helpers (no libc in the kernel) ---- */
 static uint32_t s_len(const char *s)
@@ -294,7 +298,7 @@ wsh_err wshdrv_send_packet(wshdrv_link *l, const uint8_t pkt[WSH_PKT_SIZE], uint
 
     if (l == NULL || pkt == NULL || (status_len != 0 && status == NULL))
         return WSH_E_PARAM;
-    to = l->w->timing.cmd_timeout_us;
+    to = WSHDRV_XFER_TIMEOUT_US;       /* a transfer, not a reply: replies are waited for on the ready line */
     e = cs_open(l);
     if (e != WSH_OK)
         return e;
@@ -318,7 +322,7 @@ wsh_err wshdrv_recv_packet(wshdrv_link *l, uint8_t pkt[WSH_PKT_SIZE])
     e = cs_open(l);
     if (e != WSH_OK)
         return e;
-    e = l->ops->xfer(l->ops->ctx, NULL, pkt, l->w->pkt_size, l->w->timing.cmd_timeout_us);
+    e = l->ops->xfer(l->ops->ctx, NULL, pkt, l->w->pkt_size, WSHDRV_XFER_TIMEOUT_US);
     e2 = cs_close(l);
     return e != WSH_OK ? e : e2;
 }
@@ -358,8 +362,12 @@ wsh_err wshdrv_wait_ready(wshdrv_link *l, uint32_t timeout_us, bool *seen)
             el = waited;                       /* a clock that does not move still ends the wait */
         if (el >= timeout_us)
             return WSH_OK;                     /* *seen stays false: the caller reports the timeout */
-        l->ops->stall_us(l->ops->ctx, WSHDRV_WAIT_STEP_US);
-        waited += WSHDRV_WAIT_STEP_US;
+        {
+            uint32_t pause = el < WSHDRV_WAIT_QUICK_US ? WSHDRV_WAIT_STEP_US : WSHDRV_WAIT_SLOW_US;
+
+            l->ops->stall_us(l->ops->ctx, pause);
+            waited += pause;
+        }
     }
 }
 
@@ -504,4 +512,135 @@ wsh_err wshdrv_frame_report(const wsh_hid_summary *s, const uint8_t *rep, uint32
         return e;
     *report_id = s->uses_report_ids ? out[0] : 0;
     return WSH_OK;
+}
+
+/* ---- the poll tick ---- */
+void wshdrv_poll_init(wshdrv_poll *p)
+{
+    if (p != NULL)
+        memset(p, 0, sizeof *p);
+}
+
+/* Send the releases still owed. true when none is. */
+static bool release_flush(wshdrv_poll *p, wshdrv_submit_fn submit, void *ctx)
+{
+    bool clear = true;
+
+    for (uint32_t i = 0; i < WSHDRV_REL_IDS; i++) {
+        if (!p->sent[i].due)
+            continue;
+        memset(p->release, 0, p->sent[i].len);
+        p->release[0] = p->sent[i].id;                  /* 0 without Report IDs: the report stays all zero */
+        if (submit(ctx, p->release, p->sent[i].len, p->sent[i].id) == WSH_OK) {
+            p->sent[i].due = false;
+        } else {
+            p->submit_failed++;
+            clear = false;
+        }
+    }
+    return clear;
+}
+
+/* Something may have been lost: every report ID the host has seen is owed an all-released report. */
+static void release_owe(wshdrv_poll *p)
+{
+    for (uint32_t i = 0; i < WSHDRV_REL_IDS; i++)
+        if (p->sent[i].len != 0)
+            p->sent[i].due = true;
+}
+
+static bool release_owed(const wshdrv_poll *p)
+{
+    for (uint32_t i = 0; i < WSHDRV_REL_IDS; i++)
+        if (p->sent[i].due)
+            return true;
+    return false;
+}
+
+static void lost(wshdrv_poll *p, wshdrv_submit_fn submit, void *ctx)
+{
+    release_owe(p);
+    (void)release_flush(p, submit, ctx);
+}
+
+static void forward(wshdrv_poll *p, uint8_t *frame, uint32_t len, uint8_t id, wshdrv_submit_fn submit, void *ctx)
+{
+    uint32_t i;
+
+    if (release_owed(p)) {                              /* never a key report before the release is in */
+        p->discarded++;
+        return;
+    }
+    if (submit(ctx, frame, len, id) != WSH_OK) {
+        p->submit_failed++;
+        lost(p, submit, ctx);
+        return;
+    }
+    p->submitted++;
+    for (i = 0; i < WSHDRV_REL_IDS - 1u; i++)           /* this ID's slot, else the first free one, else the last */
+        if (p->sent[i].len == 0 || p->sent[i].id == id)
+            break;
+    p->sent[i].id = id;
+    p->sent[i].len = len > sizeof p->release ? (uint32_t)sizeof p->release : len;
+}
+
+void wshdrv_poll_release(wshdrv_poll *p, wshdrv_submit_fn submit, void *ctx)
+{
+    if (p != NULL && submit != NULL)
+        lost(p, submit, ctx);
+}
+
+bool wshdrv_poll_tick(wshdrv_poll *p, wshdrv_link *l, wsh_input *in, const wsh_hid_summary *s,
+                      uint8_t *frame, uint32_t cap, wshdrv_submit_fn submit, void *ctx)
+{
+    bool failed = false;
+
+    if (p == NULL || l == NULL || in == NULL || s == NULL || frame == NULL || submit == NULL)
+        return false;
+    (void)release_flush(p, submit, ctx);
+    if (p->dead)
+        return false;
+    if (p->skip != 0) {
+        p->skip--;
+        return true;
+    }
+    for (uint32_t i = 0; i < WSHDRV_POLL_BURST; i++) {
+        const uint8_t *rep = NULL;
+        uint32_t len = 0, out_len = 0;
+        uint8_t id = 0;
+        bool got = false;
+        wsh_err e = wshdrv_poll_step(l, in, &got, &rep, &len);
+
+        if (e != WSH_OK) {
+            p->last_error = e;
+            failed = true;
+            p->fails++;
+            lost(p, submit, ctx);
+            if (e != WSH_E_CRC && e != WSH_E_FRAME && e != WSH_E_PROTO)
+                break;                                  /* a bus error: wait for a later tick */
+            continue;                                   /* a bad packet was consumed; the line may have more */
+        }
+        if (!got)
+            break;                                      /* the line is idle */
+        failed = false;
+        p->fails = 0;
+        if (rep == NULL)
+            continue;                                   /* another device, or a fragment */
+        if (wshdrv_frame_report(s, rep, len, frame, cap, &out_len, &id) != WSH_OK) {
+            p->dropped++;
+            lost(p, submit, ctx);
+        } else {
+            forward(p, frame, out_len, id, submit, ctx);
+        }
+    }
+    if (p->fails >= WSHDRV_FAIL_MAX) {
+        p->dead = true;
+        return false;
+    }
+    if (failed && p->fails > WSHDRV_FAIL_FREE) {
+        uint32_t n = p->fails - WSHDRV_FAIL_FREE - 1u;
+
+        p->skip = n < 7u ? 1u << n : WSHDRV_SKIP_MAX;
+    }
+    return true;
 }

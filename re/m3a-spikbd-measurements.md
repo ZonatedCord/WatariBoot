@@ -38,7 +38,7 @@ Names from Linux `drivers/spi/spi-apple.c` at `8488d50bbc52`. "Fits" means the v
 
 Pins 46-49 (`0x0B8`-`0x0C4`): 0x00874220, 0x00874220, 0x008742A0, 0x00874221: bits 6:5 = 1 on all four, so SPI3 is already routed. Enable (195) level 0 and ready (13) level 1, same registers as D6.
 
-Clock: 120 MHz stays verified by the MAC row. The divider 15 is written by us; it is the value Linux computes for the same clocks. If the hardware halves again (OpenBSD writes 30), the bus runs at 4 MHz: slower, never faster than asked.
+Clock: 120 MHz stays verified by the MAC row. The divider 15 is written by us; it is the value Linux computes for the same clocks. OpenBSD writes 30, twice as much. If it is aiming at the same 8 MHz, the unit divides by half the written value and our 15 gives **16 MHz**, faster than asked **[hypothesis: the OpenBSD formula was not checked against the hardware]**. The G2 run worked at whatever the rate is; timing one transfer on the M1 would settle it.
 
 ## USB-C port with the hub, in macOS
 The hub was connected with the external disk, a USB stick and a mouse receiver, and no charger.

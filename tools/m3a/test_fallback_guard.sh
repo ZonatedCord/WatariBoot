@@ -186,6 +186,11 @@ FIRM="$T/uk.fd" WATARI_M1_USBKBD_OK=1 run
 [ "$RC" = 0 ] && echo "$OUTTXT" | grep -q "NOTE: --usbboot-spikbd-win test firmware" && grep -qx "usbkbd=1" "$OUT/bundle/WATARI_M1_EFI.fd.build.txt" && grep -qa "WEL2-USB-G3-TEST-BUILD" "$OUT/bundle/wel2-chain.bin" && ok "combined firmware with WATARI_M1_USBKBD_OK=1: bundled, G3 test layer, manifest usbkbd=1" || { bad "combined bundle"; echo "$OUTTXT" | tail -3; }
 kf ukp 61 'usbboot=1\nusbwrite=0\nspikbd=0\nspikbd_g2=0\nspikbd_win=1\nspikbd_inputs=placeholder\nusbkbd=1\n'
 FIRM="$T/ukp.fd" WATARI_M1_USBKBD_OK=1 refuse "combined firmware with placeholder clocks" "spikbd_inputs='placeholder'"
+kf ukg 68 'usbboot=1\nusbwrite=0\nspikbd=0\nspikbd_g2=0\nspikbd_win=1\nspikbd_inputs=g2-proven\nspikbd_refclk_hz=120000000\nspikbd_bus_hz=8000000\nusbkbd=1\n'
+FIRM="$T/ukg.fd" WATARI_M1_USBKBD_OK=1 run
+[ "$RC" = 0 ] && ok "combined firmware with g2-proven and the G2 clocks: bundled" || { bad "combined g2-proven bundle"; echo "$OUTTXT" | tail -3; }
+kf ukg4 69 'usbboot=1\nusbwrite=0\nspikbd=0\nspikbd_g2=0\nspikbd_win=1\nspikbd_inputs=g2-proven\nspikbd_refclk_hz=120000000\nspikbd_bus_hz=4000000\nusbkbd=1\n'
+FIRM="$T/ukg4.fd" WATARI_M1_USBKBD_OK=1 refuse "combined firmware with g2-proven and other clocks" "spikbd_inputs='g2-proven'"
 kf uk2 62 'usbboot=1\nusbwrite=0\nspikbd_win=1\nspikbd_inputs=measured\n'
 FIRM="$T/uk2.fd" WATARI_M1_USBBOOT_OK=1 WATARI_M1_SPIKBD_WIN_OK=1 refuse "usbboot and spikbd_win without usbkbd" "without usbkbd=1"
 kf uk3 63 'usbboot=0\nspikbd_win=1\nspikbd_inputs=measured\nusbkbd=1\n'

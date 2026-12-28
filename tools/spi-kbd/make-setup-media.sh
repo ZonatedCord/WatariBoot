@@ -9,7 +9,7 @@ set -euo pipefail
 usage() {
     cat <<USAGE
 Usage: $0 --driver DIR --out DIR [--image IMG] [--bcd FILE] [--force] [--dry-run]
-  --driver DIR  driver package folder: at least one .sys, one .inf and one .cat (the build VM output, K-13)
+  --driver DIR  driver package folder: WatariSpiHid.sys, .inf, .cer and watarispihid.cat (the build output, K-13)
   --out DIR     output folder (new or empty; must be under \$WATARI_DATA, e.g. \$WATARI_DATA/setup-media-n8/)
   --image IMG   winram image to COPY (default: \$WATARI_DATA/winram/winram.img); it is never modified
   --bcd FILE    a BCD store you edited inside the build VM (testsigning on); replaces \efi\microsoft\boot\bcd on the copy
@@ -44,12 +44,13 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 # ---- inputs ----------------------------------------------------------------------------------------------------
 [ -d "$DRIVER" ] || die "driver folder not found: $DRIVER"
 DRIVER="$(cd "$DRIVER" && pwd -P)"
+# The whole package by name (load.cmd names the .inf), each file there and not empty.
+PKG_FILES="WatariSpiHid.sys WatariSpiHid.inf watarispihid.cat WatariSpiHid.cer"
 missing=""
-for ext in sys inf cat; do
-    n="$(find "$DRIVER" -maxdepth 1 -type f -iname "*.$ext" | wc -l | tr -d ' ')"
-    [ "$n" -ge 1 ] || missing="$missing .$ext"
+for f in $PKG_FILES; do
+    [ -s "$DRIVER/$f" ] || missing="$missing $f"
 done
-[ -z "$missing" ] || die "driver folder $DRIVER lacks:$missing (expected the built package: .sys + .inf + .cat; K-13 builds it in the VM)"
+[ -z "$missing" ] || die "driver folder $DRIVER lacks or has empty:$missing (the output of drivers/windows/WatariSpiHid/build-pe.cmd)"
 [ -f "$IMAGE" ] || die "winram image not found: $IMAGE (tools/m3a/build-winram-image.sh)"
 IMAGE="$(cd "$(dirname "$IMAGE")" && pwd -P)/$(basename "$IMAGE")"
 if [ -n "$BCD" ]; then [ -f "$BCD" ] || die "--bcd file not found: $BCD"; fi
@@ -151,8 +152,11 @@ mkdir -p "$OUT/bcd-from-image"
 [ -f "$MNT/boot/bcd" ] && cp "$MNT/boot/bcd" "$OUT/bcd-from-image/bcd-boot"
 
 mkdir -p "$MNT/$DRVDIR_ON_IMG"
-find "$DRIVER" -maxdepth 1 -type f -exec cp {} "$MNT/$DRVDIR_ON_IMG/" \;
-mkload > "$MNT/watari-drivers/load.cmd"
+for f in $PKG_FILES; do
+    cp "$DRIVER/$f" "$MNT/$DRVDIR_ON_IMG/$f" || die "cannot copy $f onto the image (full?): do not use $COPY"
+    cmp -s "$DRIVER/$f" "$MNT/$DRVDIR_ON_IMG/$f" || die "$f differs on the image after the copy: do not use $COPY"
+done
+mkload > "$MNT/watari-drivers/load.cmd" || die "cannot write load.cmd onto the image: do not use $COPY"
 cp "$MNT/watari-drivers/load.cmd" "$OUT/load.cmd"
 mkfrag > "$OUT/$DRVNAME-unattend-fragment.xml"
 {   # a complete answer file that holds only the fragment (Setup looks for \autounattend.xml at the root of a drive)

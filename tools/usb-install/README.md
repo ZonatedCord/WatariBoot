@@ -41,9 +41,10 @@ port through a passive adapter: the disk guard refuses a hub.
 Build, bundle and load (the loader accepts nothing else for this firmware):
 
     WATARI_M1_USB_CID=PNP0D10 WATARI_M1_USB_CCA=1 WATARI_M1_SPIKBD_REFCLK_HZ=120000000 WATARI_M1_SPIKBD_BUS_HZ=8000000 \
+        WATARI_M1_SPIKBD_INPUTS_G2_PROVEN=1 \
         tools/build-edk2-m1.sh --bgr8 --usbboot-spikbd-win
     WATARI_M1_USBKBD_OK=1 WATARI_M1_EFI=<the .fd> tools/m3a/build-m1-payload.sh <new directory>
     python3 watari-load.py --rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb dma --gate G5K --spi poll --usb-ctl 1 \
         --cpuif trap-notc --smp --go --args wel2.hold=1
 
-The bundle step needs the clock rule of gate G4 to pass (see the ADR, "Clock inputs").
+The bundle step applies the clock rule of gate G4 (see the ADR, "Clock inputs").

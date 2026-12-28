@@ -17,7 +17,7 @@ One new combination, spelled explicitly at every step. No existing flag, gate or
 |---|---|---|
 | Build | `tools/build-edk2-m1.sh --usbboot-spikbd-win` (needs the USB inputs `WATARI_M1_USB_CID`/`_CCA` and the two keyboard clocks) | `--usbboot --spikbd-win` is still refused; the new flag is refused with every other test flag, `--bench` and `--ramdisk` |
 | Manifest | `usbkbd=1`, with `usbboot=1` and `spikbd_win=1`; `usbkbd=0` in every other build | |
-| Bundle | `WATARI_M1_USBKBD_OK=1`, and the clock rule of G4 (one shared function in bundle script and loader; today `spikbd_inputs=measured`); the chain layer is the G3 test build | `WATARI_M1_USBBOOT_OK` / `WATARI_M1_SPIKBD_WIN_OK` do not bundle it; `usbboot=1` with `spikbd_win=1` without `usbkbd=1` is refused |
+| Bundle | `WATARI_M1_USBKBD_OK=1`, and the clock rule of G4 (one shared function in bundle script and loader; `spikbd_inputs=measured`, or `g2-proven`); the chain layer is the G3 test build | `WATARI_M1_USBBOOT_OK` / `WATARI_M1_SPIKBD_WIN_OK` do not bundle it; `usbboot=1` with `spikbd_win=1` without `usbkbd=1` is refused |
 | Loader | `--gate G5K`, only with `--usb dma` **and** `--spi poll` | `--spi` with `--usb` under any other gate is refused; G1b, G2, G3, G4, G5 keep their rules; a `usbkbd=1` firmware is refused everywhere but `--gate G5K` |
 | Layer | nothing. It gets `wel2.usb.gate=G5` and `wel2.spi.gate=G2`, which it already knows | `el2/` |
 
@@ -53,8 +53,8 @@ the two sets are independent. The disk guard, its tag, the G5 layer and G4's clo
 "One hardware experiment per run" gets one named exception, for two parts that have each run alone on the M1 only partly: the keyboard in
 our firmware (2026-12-27), USB reads in our firmware (2026-12-27). Neither has run under Windows.
 
-## Clock inputs (open)
+## Clock inputs
 The clocks we have (120 MHz from the macOS device registry, 8 MHz from the ADT node, both used by the G2 run that typed keys:
-`re/m3a-spikbd-measurements.md`) are **not** the measurement `spikbd_inputs=measured` stands for. A separate change adds a value
-`g2-proven` for exactly these two numbers; G5K takes it through the shared rule once merged. Until then no bundle of this flavour can be
-built honestly. Do not set `WATARI_M1_SPIKBD_INPUTS_MEASURED=1` for it.
+`re/m3a-spikbd-measurements.md`) are **not** the measurement `spikbd_inputs=measured` stands for. G4 also takes `spikbd_inputs=g2-proven`
+for exactly these two numbers, and G5K takes it through the same rule. Build the M1 firmware with
+`WATARI_M1_SPIKBD_INPUTS_G2_PROVEN=1`, never with `WATARI_M1_SPIKBD_INPUTS_MEASURED=1`.

@@ -53,7 +53,8 @@
 #              Output name gets "-spikbd", separate WORKSPACE. A build WITHOUT the flag must not contain WatariSpiKbd* (check 2); a build WITH it must contain the driver.
 #              REQUIRED for every --spikbd build, no default: WATARI_M1_SPIKBD_REFCLK_HZ and WATARI_M1_SPIKBD_BUS_HZ (decimal Hz), emitted in the
 #              SSDT's _DSD. Manifest: spikbd_inputs=measured (only with WATARI_M1_SPIKBD_INPUTS_MEASURED=1, i.e. both come from the G1 A5
-#              measurement) or spikbd_inputs=placeholder.
+#              measurement), spikbd_inputs=g2-proven (only with WATARI_M1_SPIKBD_INPUTS_G2_PROVEN=1 and exactly 120000000 / 8000000: the
+#              pair that worked in the G2 run, not a measurement) or spikbd_inputs=placeholder.
 #              It also adds WatariSpiKbdProbeDxe (K-8): in a plain --spikbd build only the READ-ONLY probe of gate G1b (pin levels; a guard refuses every write).
 #   --spikbd-words  (implies --spikbd) the G1b probe also reads the 13 whitelist words of the controller; without it, pin levels only (first run). Suffix "-words".
 #   --spikbd-g2     (implies --spikbd) DELIBERATE G2 build: the probe driver makes a local usable copy of the UNMEASURED v1 tables and WRITES (enable pin, SPI3):
@@ -61,12 +62,12 @@
 #   --spikbd-win  watari-spi-kbd K-19 (gate G4), TEST BUILD ONLY: the Windows keyboard flavour. WatariSpiKbdSsdtDxe and its platform library, WITHOUT
 #              WatariSpiKbdProbeDxe: our firmware does not touch the keyboard hardware, Windows' driver is the first to. Same two clock inputs as --spikbd.
 #              Not together with any other test flag. Output name gets "-spikbd-win", separate WORKSPACE. Manifest spikbd_win=1 (spikbd=0);
-#              tools/m3a/build-m1-payload.sh needs WATARI_M1_SPIKBD_WIN_OK=1 and spikbd_inputs=measured.
+#              tools/m3a/build-m1-payload.sh needs WATARI_M1_SPIKBD_WIN_OK=1 and spikbd_inputs=measured (or g2-proven).
 #   --usbboot-spikbd-win  TEST BUILD ONLY, gate G5K (docs/adr/draft-usb-keyboard-combined-run.md): the --usbboot and the --spikbd-win module sets in
 #              one firmware (disk guard, guarded mass storage, both SSDTs; no keyboard probe driver). The one combination; alone on the command line
 #              (--bgr8, --model, the target aside). Needs the inputs of both (WATARI_M1_USB_CID, _CCA, WATARI_M1_SPIKBD_REFCLK_HZ, _BUS_HZ). Suffix
 #              "-usbkbd"; manifest usbkbd=1 with usbboot=1 and spikbd_win=1 (usbkbd=0 in EVERY other build); build-m1-payload.sh needs
-#              WATARI_M1_USBKBD_OK=1 and spikbd_inputs=measured.
+#              WATARI_M1_USBKBD_OK=1 and spikbd_inputs=measured (or g2-proven).
 #   --bgr8     -D WATARI_FB_REPORT_BGR8=TRUE (E11): the 10-bit panel is reported as 8-bit BGR GOP (untruthful,
 #              DESIGN 8.5 stage 2). Output name gets "-bgr8", separate WORKSPACE.
 #   --model m  override the acpigen model.
@@ -177,6 +178,10 @@ if [ "$KBD" = 1 ]; then
         { [ "$(printf '%s' "${!v}" | wc -c)" -le 10 ] && [ "${!v}" -le 4294967295 ]; } || { echo "ERROR: $v does not fit in 32 bits" >&2; exit 2; }
     done
     { [ "$WATARI_M1_SPIKBD_REFCLK_HZ" -ge 1000000 ] && [ "$WATARI_M1_SPIKBD_BUS_HZ" -ge 100000 ] && [ "$WATARI_M1_SPIKBD_BUS_HZ" -le "$WATARI_M1_SPIKBD_REFCLK_HZ" ]; } || { echo "ERROR: WATARI_M1_SPIKBD_REFCLK_HZ and WATARI_M1_SPIKBD_BUS_HZ must be in Hz: reference >= 1 MHz, bus >= 100 kHz and not above the reference" >&2; exit 2; }
+    # g2-proven: the clocks have no measurement, the exact pair drove the keyboard in the G2 run of 2026-12-27; nothing else.
+    if [ "${WATARI_M1_SPIKBD_INPUTS_G2_PROVEN:-}" = 1 ]; then
+        { [ "$WATARI_M1_SPIKBD_REFCLK_HZ" = 120000000 ] && [ "$WATARI_M1_SPIKBD_BUS_HZ" = 8000000 ] && [ "${WATARI_M1_SPIKBD_INPUTS_MEASURED:-}" != 1 ]; } || { echo "ERROR: WATARI_M1_SPIKBD_INPUTS_G2_PROVEN is only for reference 120000000 and bus 8000000, without WATARI_M1_SPIKBD_INPUTS_MEASURED" >&2; exit 2; }
+    fi
 fi
 if [ "$BENCH" = 1 ]; then
     SUFFIX="-bench"; MODEL="${MODEL:-qemu-virt}"
@@ -400,7 +405,7 @@ cp "$FD" "$DEST"
     echo "usbkbd=$USBKBD"
     echo "spikbd_refclk_hz=$([ "$KBD" = 1 ] && echo "$WATARI_M1_SPIKBD_REFCLK_HZ")"
     echo "spikbd_bus_hz=$([ "$KBD" = 1 ] && echo "$WATARI_M1_SPIKBD_BUS_HZ")"
-    echo "spikbd_inputs=$([ "$KBD" = 1 ] && { [ "${WATARI_M1_SPIKBD_INPUTS_MEASURED:-}" = 1 ] && echo measured || echo placeholder; })"
+    echo "spikbd_inputs=$([ "$KBD" = 1 ] && { [ "${WATARI_M1_SPIKBD_INPUTS_MEASURED:-}" = 1 ] && echo measured || { [ "${WATARI_M1_SPIKBD_INPUTS_G2_PROVEN:-}" = 1 ] && echo g2-proven || echo placeholder; }; })"
     echo "bgr8=$BGR8"
     echo "target=$TARGET"
     echo "build_tag=${WATARI_M1_BUILD_TAG:-}"

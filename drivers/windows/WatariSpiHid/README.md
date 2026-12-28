@@ -2,9 +2,13 @@
 # WatariSpiHid.sys (task K-13)
 
 **Builds and loads; never run on the M1.** Built and test-signed in Windows PE on 2026-12-28 (`build-pe.cmd`, EWDK 28000, KMDF 1.33,
-`WatariSpiHid.sys` 59,296 bytes). Rehearsed in QEMU virt: `drvload` succeeds with testsigning on, and a stand-in device without
+`WatariSpiHid.sys` 58,784 bytes). Rehearsed in QEMU virt: `drvload` succeeds with testsigning on, and a stand-in device without
 resources ends in Code 10 (0xC0000182) [verified: run of 2026-12-28; `tools/spi-kbd/README.md`]. Code Analysis last ran on the
 2026-12-21 source; Driver Verifier never. Its behaviour against the keyboard is [hypothesis].
+
+**Never run on the M1: everything in `wshdrv_glue.c`** (reset pulse, chip-select timing, discovery loop, poll tick, releases,
+backoff) and the Windows files around it. G2 ran the libraries of `drivers/spi-hid` under the EDK2 probe driver, which has its own
+loop and timing.
 
 ## What it is
 A KMDF **HID source driver on VHF** for the internal keyboard of the M1 MacBook, bound to our own ACPI `_HID` (`WBHI0001`, a development
@@ -28,10 +32,16 @@ logic is in `drivers/spi-hid` (not edited here), the rest of the logic that is n
    (`wsh_disc_step` driven by `wshdrv_discover`), pick the keyboard interface, `wsh_hid_desc_check` on its descriptor, keep only its first top-level collection, `VhfCreate` + `VhfStart`,
    start the poll timer. Every failure names its step (`SPIKBD: discovery: timeout at <row>`), maps the library error to an NTSTATUS and fails D0 entry:
    no retry loop (Device Manager shows a problem code).
-3. Poll (mode `poll`): WDF periodic timer, 8 ms, at DISPATCH only enqueues a passive work item. The work item takes the bus wait lock,
-   reads the ready pin, and only if it is asserted clocks one packet in, feeds `wsh_input_feed`, checks the report against the descriptor
-   (`wshdrv_frame_report` -> `wsh_hid_frame_for_vhf`) and submits it with `VhfReadReportSubmit`. Up to 4 packets per tick.
-4. `D0Exit`: flag cleared, timer stopped and work item flushed, an all-zero keyboard report is submitted (no stuck key), `VhfDelete`, chip select off.
+3. Poll (mode `poll`): WDF periodic timer, 8 ms, at DISPATCH only enqueues a passive work item. The work item takes the bus wait lock
+   and runs one tick of the glue (`wshdrv_poll_tick`): while the ready pin is asserted, up to 4 packets are clocked in, fed to
+   `wsh_input_feed`, checked against the descriptor (`wshdrv_frame_report`) and submitted with `VhfReadReportSubmit`.
+   - **Lost reports.** After a bus or packet error, a dropped report or a refused submit, an all-keys-released report is sent at once
+     (retried every tick until VHF takes it); no key report passes before it; the next one read resynchronises, since a keyboard
+     report carries the whole key state.
+   - **Dead controller.** A transfer is bounded to 20 ms. After 3 errors in a row ticks are skipped (1, 2, 4 .. 128); after 32 the
+     driver releases the keys and marks the device failed (`WdfDeviceSetFailed`, visible in Device Manager and `pnputil`). A good
+     packet clears the count. The ready wait of discovery sleeps after 2 ms instead of spinning.
+4. `D0Exit`: flag cleared, timer stopped and work item flushed, all keys released (same report as above), `VhfDelete`, chip select off.
 
 ## Safety
 - The driver never touches PMGR, DART or DMA; it has no code for them. Registers are written only through `wsh_io` by the libraries: the SPI
@@ -84,7 +94,8 @@ The way used now: no login, no msbuild. See `tools/spi-kbd/README.md` ("Driver p
 ## Tests
 - Host (clang, ASan/UBSan, virtual time): `make -C drivers/windows/WatariSpiHid test` builds `wshdrv_glue.c` with the libraries and runs `tests/test_glue.c`:
   mode gate (every mode, missing property, bad values), error mapping, reset pulse with the minimum margin, chip-select setup/inactive timing and release on
-  error, discovery against a silent device (named step, nothing clocked), poll step (idle line, keyboard packet, bad CRC, bus error, other device), report framing.
+  error, discovery against a silent device (named step, nothing clocked), poll step (idle line, keyboard packet, bad CRC, bus error, other device), poll tick
+  (lost key-up, lost key-down, refused submit, repeated errors and giving up), report framing.
   `make -C drivers/spi-hid test` stays green (the libraries are unchanged).
 - **Code Analysis** (`/analyze` through the WDK `RunCodeAnalysis` property, driver rule set) ran on 2026-12-21 (result at the top).
 - Planned on the bench VM: **Driver Verifier** (standard settings plus pool tracking, IRQL checking, I/O verification,

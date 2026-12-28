@@ -12,7 +12,8 @@ Puts the built `WatariSpiHid` package on a **copy** of the winram setup image; t
 On the copy: `\watari-drivers\WatariSpiHid\` (the package), `\watari-drivers\load.cmd` and `\autounattend.xml`, whose windowsPE
 `RunSynchronous` searches C: to H: for `load.cmd`. `load.cmd` runs `drvload`, then opens a window "Watari: type here" that shows
 `pnputil /enum-devices /deviceid ACPI\WBHI0001` and stays in front of the language page: the report and the typed keys are both
-on screen. `--bcd` replaces `\efi\microsoft\boot\bcd` on the copy.
+on screen. `--bcd` replaces `\efi\microsoft\boot\bcd` on the copy. The package must hold all four files, none empty; each is
+compared after the copy. Test of the refusals: `tools/spi-kbd/test-setup-media.sh`.
 
 **Driver package and testsigning BCD** (the build VM stops at a password prompt, so both are made in Windows PE): attach the
 EWDK ISO, the source ISO of `drivers/windows/WatariSpiHid/stage.sh`, a FAT32 raw disk holding an empty `watari-out.tag` and a

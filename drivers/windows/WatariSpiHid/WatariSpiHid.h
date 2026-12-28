@@ -16,7 +16,6 @@
 #define WSH_POOL_TAG        'iHsW'      // "WsHi" in a pool dump
 #define WSH_NUM_WINDOWS     3u          // spi3, pinctrl_ap, pinctrl_nub (ARCHITECTURE section 4)
 #define WSH_POLL_PERIOD_MS  8u          // NFR-8: at most 10 ms [hypothesis: the timer may round it up, measured at G4]
-#define WSH_POLL_BURST      4u          // packets taken in one work item before it yields
 
 // Panel string, as in the design: "SPIKBD: <text>". Error level so that it shows without a debug mask.
 #define WSH_LOG(...) DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "SPIKBD: " __VA_ARGS__)
@@ -53,8 +52,6 @@ typedef struct _DEVICE_CONTEXT {
     UCHAR             KbdDesc[WSH_DESC_MAX];
     ULONG             KbdDescLen;
     wsh_hid_summary   KbdSummary;
-    wsh_hid_kbd_layout KbdLayout;
-    BOOLEAN           HaveLayout;
     VHFHANDLE         Vhf;
     UCHAR             Frame[WSH_MSG_MAX];      // report as submitted (bus lock)
 
@@ -65,7 +62,7 @@ typedef struct _DEVICE_CONTEXT {
     WDFTIMER          PollTimer;               // DISPATCH level, only enqueues the work item
     WDFWORKITEM       PollWork;
     volatile LONG     Running;
-    ULONG             Submitted, SubmitFailed, Dropped;
+    wshdrv_poll       Poll;                    // releases, backoff and counters (bus lock)
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, WatariGetContext)

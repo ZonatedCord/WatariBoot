@@ -245,13 +245,12 @@ NTSTATUS WatariBringUp(_In_ PDEVICE_CONTEXT Ctx)
             Ctx->KbdSummary = s;
         }
     }
-    // The layout is only needed to build the key-release report of D0 exit; a descriptor without a unique layout still works.
-    Ctx->HaveLayout = (wsh_hid_kbd_layout_find(Ctx->KbdDesc, Ctx->KbdDescLen, &Ctx->KbdLayout) == WSH_OK);
     e = wsh_input_init(&Ctx->Input);
     if (e != WSH_OK) {
         WSH_LOG("input-init: %s\n", wsh_err_str(e));
         return WatariNtOf(wshdrv_nt_of(e));
     }
+    wshdrv_poll_init(&Ctx->Poll);
     WSH_LOG("desc kbd 0x%lx ok (iface %d)\n", Ctx->KbdDescLen, kbd);
     return STATUS_SUCCESS;
 }

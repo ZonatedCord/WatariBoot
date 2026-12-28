@@ -42,6 +42,7 @@ link /nologo /DRIVER /SUBSYSTEM:NATIVE,10.00 /ENTRY:FxDriverEntry /NODEFAULTLIB 
   wdfdriverentry.lib wdfldr.lib vhfkm.lib >> %LOG% 2>&1
 if errorlevel 1 goto fail
 copy /y "%G%\WatariSpiHid.inf" %W%\WatariSpiHid.inf >nul
+if errorlevel 1 goto fail
 stampinf -f WatariSpiHid.inf -d * -v 1.0.0.1 -a arm64 -k 1.33 >> %LOG% 2>&1
 if errorlevel 1 goto fail
 (
@@ -65,7 +66,11 @@ makecat -v pkg.cdf >> %LOG% 2>&1
 if errorlevel 1 goto fail
 signtool sign /fd sha256 /s My /n "Watari Boot test" watarispihid.cat >> %LOG% 2>&1
 if errorlevel 1 goto fail
-for %%f in (WatariSpiHid.sys WatariSpiHid.inf watarispihid.cat WatariSpiHid.cer) do copy /y %%f %OUT%\pkg\ >> %LOG%
+rem the whole package or nothing: every file copied (verified write) and of the same, non-zero size on the output disk
+for %%f in (WatariSpiHid.sys WatariSpiHid.inf watarispihid.cat WatariSpiHid.cer) do (
+  call :put %%f
+  if errorlevel 1 goto fail
+)
 if exist %OUT%\bcd (
   bcdedit /store %OUT%\bcd /set {default} testsigning on >> %LOG% 2>&1
   if errorlevel 1 goto fail
@@ -78,3 +83,14 @@ exit /b 0
 echo BUILD-RESULT: FAIL >> %LOG%
 type %LOG%
 exit /b 1
+
+:put
+copy /v /y /b %1 %OUT%\pkg\%1 >> %LOG% 2>&1
+if errorlevel 1 (echo copy of %1 failed >> %LOG% & exit /b 1)
+set SRCSIZE=
+set DSTSIZE=
+for %%a in (%1) do set SRCSIZE=%%~za
+for %%a in (%OUT%\pkg\%1) do set DSTSIZE=%%~za
+if "%SRCSIZE%"=="0" (echo %1 is empty >> %LOG% & exit /b 1)
+if not "%SRCSIZE%"=="%DSTSIZE%" (echo %1 differs in size on the output disk >> %LOG% & exit /b 1)
+exit /b 0

@@ -173,6 +173,17 @@ with tempfile.TemporaryDirectory() as tmp:
         rc, out = run(EDK + BOTH, t, tmp)
         check(rc == 2 and sent_nothing(t), "G5K refused: %s" % why)
 
+    clocks = {"spikbd_inputs": "g2-proven", "spikbd_refclk_hz": "120000000", "spikbd_bus_hz": "8000000"}
+    make_bundle(tmp, manifest(**clocks))
+    t = Fake()
+    rc, out = run(EDK + BOTH, t, tmp)
+    check(rc == 0, "G5K accepts g2-proven with exactly the G2 clocks (the rule of G4)")
+    for key, value in (("spikbd_bus_hz", "4000000"), ("spikbd_refclk_hz", "24000000"), ("spikbd_bus_hz", None)):
+        make_bundle(tmp, manifest(**dict(clocks, **{key: value})))
+        t = Fake()
+        rc, out = run(EDK + BOTH, t, tmp)
+        check(rc == 2 and sent_nothing(t), "G5K refused: g2-proven with %s=%s" % (key, value))
+
     make_bundle(tmp, manifest(), chain=b"PRODUCTION LAYER")
     t = Fake()
     rc, out = run(EDK + BOTH, t, tmp)

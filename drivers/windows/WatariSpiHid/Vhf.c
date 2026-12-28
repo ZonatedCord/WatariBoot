@@ -55,22 +55,30 @@ NTSTATUS WatariVhfStart(_In_ WDFDEVICE Device, _In_ PDEVICE_CONTEXT Ctx)
     return status;
 }
 
-// Submits an all-zero input report first (no key stays held in the HID stack), then deletes the child. Idempotent.
+// The glue's submit callback: one report to the VHF child.
+static wsh_err WatariSubmit(void *c, uint8_t *buf, uint32_t len, uint8_t id)
+{
+    PDEVICE_CONTEXT ctx = (PDEVICE_CONTEXT)c;
+    HID_XFER_PACKET pkt;
+    NTSTATUS st;
+
+    pkt.reportBuffer = buf;
+    pkt.reportBufferLen = len;
+    pkt.reportId = id;
+    st = VhfReadReportSubmit(ctx->Vhf, &pkt);
+    if (NT_SUCCESS(st))
+        return WSH_OK;
+    if ((ctx->Poll.submit_failed & (ctx->Poll.submit_failed - 1)) == 0)   // the 1st, 2nd, 3rd, 5th, 9th ... failure
+        WSH_LOG("submit 0x%08x\n", st);
+    return WSH_E_NOTREADY;
+}
+
+// Releases every key first (none stays held in the HID stack), then deletes the child. Idempotent.
 VOID WatariVhfStop(_In_ PDEVICE_CONTEXT Ctx)
 {
     if (Ctx->Vhf == NULL)
         return;
-    if (Ctx->HaveLayout && Ctx->KbdLayout.report_len != 0 && Ctx->KbdLayout.report_len <= sizeof Ctx->Frame) {
-        HID_XFER_PACKET pkt;
-
-        RtlZeroMemory(Ctx->Frame, Ctx->KbdLayout.report_len);
-        if (Ctx->KbdLayout.report_id != 0)
-            Ctx->Frame[0] = Ctx->KbdLayout.report_id;       // report_len counts the ID byte (wsh_hid.h)
-        pkt.reportBuffer = Ctx->Frame;
-        pkt.reportBufferLen = Ctx->KbdLayout.report_len;
-        pkt.reportId = Ctx->KbdLayout.report_id;
-        (void)VhfReadReportSubmit(Ctx->Vhf, &pkt);
-    }
+    wshdrv_poll_release(&Ctx->Poll, WatariSubmit, Ctx);
     VhfDelete(Ctx->Vhf, TRUE);
     Ctx->Vhf = NULL;
 }
@@ -126,51 +134,27 @@ VOID WatariEvtPollTimer(_In_ WDFTIMER Timer)
         WdfWorkItemEnqueue(ctx->PollWork);                     // an item that is already queued stays one
 }
 
-// One work item: up to WSH_POLL_BURST packets while the line stays asserted. Errors are counted by the glue and logged at
-// powers of two so a dead bus does not flood the debug channel; polling never stops on an error (D0 exit stops it).
+// One work item is one tick of the glue (wshdrv_glue.h): packets, the releases after anything lost, the backoff of a dead
+// controller. When the tick gives up the device is marked failed, which shows in Device Manager and pnputil.
 VOID WatariEvtPollWork(_In_ WDFWORKITEM Item)
 {
-    PDEVICE_CONTEXT ctx = WatariGetContext(WdfWorkItemGetParentObject(Item));
+    WDFDEVICE device = (WDFDEVICE)WdfWorkItemGetParentObject(Item);
+    PDEVICE_CONTEXT ctx = WatariGetContext(device);
+    BOOLEAN giveUp = FALSE;
 
     WdfWaitLockAcquire(ctx->BusLock, NULL);
-    for (ULONG i = 0; i < WSH_POLL_BURST && ctx->Running && ctx->Vhf != NULL; i++) {
-        const uint8_t *rep = NULL;
-        uint32_t len = 0, outLen = 0;
-        uint8_t id = 0;
-        bool got = false;
-        wsh_err e = wshdrv_poll_step(&ctx->Link, &ctx->Input, &got, &rep, &len);
+    if (ctx->Running && ctx->Vhf != NULL && !ctx->Poll.dead) {
+        uint32_t fails = ctx->Poll.fails;
 
-        if (e != WSH_OK) {
-            ULONG n = ctx->Link.bus_errors;
-            if ((n & (n - 1)) == 0)                            // 1, 2, 4, 8, ...
-                WSH_LOG("poll: %s (error %lu)\n", wsh_err_str(e), n);
-            if (e != WSH_E_CRC && e != WSH_E_FRAME && e != WSH_E_PROTO)
-                break;                                         // a bus error: wait for the next tick
-            continue;                                          // a bad packet was consumed; the line may have more
+        if (!wshdrv_poll_tick(&ctx->Poll, &ctx->Link, &ctx->Input, &ctx->KbdSummary, ctx->Frame, sizeof ctx->Frame,
+                              WatariSubmit, ctx)) {
+            giveUp = TRUE;
+            WSH_LOG("poll: gave up after %lu errors, last: %s\n", (ULONG)ctx->Poll.fails, wsh_err_str(ctx->Poll.last_error));
+        } else if (ctx->Poll.fails > fails && (ctx->Poll.fails & (ctx->Poll.fails - 1)) == 0) {
+            WSH_LOG("poll: %s (error %lu in a row)\n", wsh_err_str(ctx->Poll.last_error), (ULONG)ctx->Poll.fails);
         }
-        if (rep != NULL) {
-            e = wshdrv_frame_report(&ctx->KbdSummary, rep, len, ctx->Frame, sizeof ctx->Frame, &outLen, &id);
-            if (e != WSH_OK) {
-                ctx->Dropped++;
-            } else {
-                HID_XFER_PACKET pkt;
-                NTSTATUS st;
-
-                pkt.reportBuffer = ctx->Frame;
-                pkt.reportBufferLen = outLen;
-                pkt.reportId = id;
-                st = VhfReadReportSubmit(ctx->Vhf, &pkt);
-                if (NT_SUCCESS(st)) {
-                    ctx->Submitted++;
-                } else {
-                    ctx->SubmitFailed++;
-                    if ((ctx->SubmitFailed & (ctx->SubmitFailed - 1)) == 0)
-                        WSH_LOG("submit 0x%08x\n", st);
-                }
-            }
-        }
-        if (!got)
-            break;                                             // the line was idle: nothing more this tick
     }
     WdfWaitLockRelease(ctx->BusLock);
+    if (giveUp)
+        WdfDeviceSetFailed(device, WdfDeviceFailedNoRestart);   // asynchronous: D0 exit follows and flushes this work item
 }

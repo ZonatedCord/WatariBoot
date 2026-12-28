@@ -325,6 +325,20 @@ with tempfile.TemporaryDirectory() as tmp:
         rc, out = run(EDK + G4, t, tmp)
         check(rc == 2 and untouched(t), "G4 refused: %s" % why)
 
+    G2P = "spikbd_win=1\nspikbd_refclk_hz=%s\nspikbd_bus_hz=%s\nspikbd_inputs=g2-proven\n"
+    add_manifest(tmp, G2P % ("120000000", "8000000"))
+    t = Fake()
+    rc, out = run(EDK + G4, t, tmp)
+    check(rc == 0, "G4 with the clocks of the G2 run (g2-proven) runs: %s" % out[-300:])
+    for body, why in ((G2P % ("24000000", "8000000"), "another reference clock"), (G2P % ("120000000", "4000000"), "another bus rate"),
+                      ("spikbd_win=1\nspikbd_inputs=g2-proven\n", "no clock lines"),
+                      (G2P % ("120000000", "8000000") + "spikbd_bus_hz=4000000\n", "two bus lines"),
+                      (G2P % ("120000000", "8000000") + "spikbd_inputs=placeholder\n", "two inputs lines")):
+        add_manifest(tmp, body)
+        t = Fake()
+        rc, out = run(EDK + G4, t, tmp)
+        check(rc == 2 and untouched(t), "G4 refused: g2-proven with %s" % why)
+
     add_manifest(tmp, "spikbd=1\nspikbd_g2=1\nspikbd_win=0\n")
     t = Fake()
     rc, out = run(EDK + POLL, t, tmp)
