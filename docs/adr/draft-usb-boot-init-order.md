@@ -14,3 +14,6 @@ The layer and the loader need no new condition: a `usbboot=1` bundle already car
 ## Consequences
 - What the U-Boot order leaves behind (`SUSPHY` bits as found, PHY soft reset done) has been seen to work only until EDK2's own xHCI reset; after Windows' reset it is a [hypothesis].
 - QEMU does not tell the two orders apart in behaviour: only the list of registers written differs. `g2` stays available to compare on the M1.
+
+## Also here: the controller that Windows gets
+The m1n1 proxy uses controller 0 on this M1 [verified: G1 of 2026-12-27], so the USB disk is on controller 1. Before this change the layer published GSIV 809 for both controllers and the SSDT described controller 0 only, so Windows would have been pointed at a controller nobody had initialised. Now the layer publishes 809 (AIC 777) or 889 (AIC 857), and `WatariUsbSsdtDxe` builds the table of the controller in the `/watari-usb` node, or no table when ctl, base and GSIV do not agree. Checked on the host against iasl; never run on hardware.

@@ -10,6 +10,7 @@
 #     g5-boot        tagged disk with an ESP holding \EFI\BOOT\BOOTAA64.EFI: approved, SSDT installed, the stand-in runs from USB
 #     g5-bootmgfw    the same with only \EFI\Microsoft\Boot\bootmgfw.efi
 #     g5-ebs         the stand-in calls ExitBootServices: USBCMD.R/S=0 and USBSTS.HCH=1 read from the controller after it
+#     g5-ctl1        as g5-boot on controller 1 (wel2.usb.ctl=1, model option wm1-usb-ctl1): the SSDT is the one of controller 1
 #     g5-ramdisk     a RAM disk AND an approved USB disk: the RAM disk boots
 #     g5-late        the disk is plugged in 2 s after the firmware banner: approved and the stand-in boots from it
 #     g5-toolate     after the decision the approved disk is swapped for a second one while the boot file loads: the second disk
@@ -42,11 +43,12 @@ if [ -z "${WM1_CLEAN:-}" ]; then
           WATARI_DATA="${WATARI_DATA:-/Volumes/Arthur Fonzarelli/WatariBoot-data}")
     [ -n "${WM1_RUNS:-}" ] && PASS+=(WM1_RUNS="$WM1_RUNS")
     [ -n "${FD:-}" ] && PASS+=(FD="$FD")
+    [ -n "${G5_ORDER:-}" ] && PASS+=(G5_ORDER="$G5_ORDER")
     [ -n "${WM1_DISK:-}" ] && PASS+=(WM1_DISK="$WM1_DISK")
     exec env -i "${PASS[@]}" bash "$0" "$@"
 fi
 
-CASES="g5-boot g5-bootmgfw g5-ebs g5-ramdisk g5-late g5-toolate g5-apfs g5-ntfs g5-badprimary g5-badbackup g5-twodisks g5-twoluns g5-nodisk g5-refuse-gate"
+CASES="g5-boot g5-bootmgfw g5-ebs g5-ramdisk g5-late g5-toolate g5-apfs g5-ntfs g5-badprimary g5-badbackup g5-twodisks g5-twoluns g5-nodisk g5-refuse-gate g5-ctl1"
 WCASES="g5-write-coherent g5-write-noncoherent g5-write-twice g5-write-untagged g5-write-corrupt"
 CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,39p "$0"; exit 2; }
 shift
@@ -92,7 +94,7 @@ run_qemu() {
     mkdir -p "$RUN"
 
     ARGS="wel2.usb=dma wel2.usb.gate=G5 wel2.usb.ctl=0 wel2.usb.powered=0x7"
-    DISKS=(good); EXTRA=(); STUBDEF=""; BOOTPATH="EFI/BOOT/BOOTAA64.EFI"; RD=""
+    DISKS=(good); UCTL=""; EXTRA=(); STUBDEF=""; BOOTPATH="EFI/BOOT/BOOTAA64.EFI"; RD=""
     DONE_RE="Watari EL2: halted|G5STUB EBS done|halting|ASSERT \\[BdsDxe\\] BmBoot\\.c\\(1166\\)"
     case "$CASE" in
         g5-bootmgfw)    BOOTPATH="EFI/Microsoft/Boot/bootmgfw.efi" ;;
@@ -107,6 +109,7 @@ run_qemu() {
         g5-twoluns)     DISKS=(good good) ;;
         g5-nodisk)      DISKS=() ;;
         g5-refuse-gate) ARGS="wel2.usb=off" ;;
+        g5-ctl1)        ARGS="${ARGS/wel2.usb.ctl=0/wel2.usb.ctl=1}"; UCTL=",wm1-usb-ctl1=on" ;;
         g5-write-coherent)    ARGS="$ARGS wel2.usb.dmatype=coherent" ;;
         g5-write-noncoherent) ARGS="$ARGS wel2.usb.dmatype=noncoherent" ;;
         g5-write-untagged)    DISKS=(ntfs) ;;   # no tag partition (it keeps a scratch partition, which must stay untouched)
@@ -164,7 +167,7 @@ open(sys.argv[1], 'wb').write(d[:-4096] + b'\\0' * (n - len(d)) + d[-4096:])" "$
     RAM_BASE=0x800000000
     GUEST=$(( RAM_BASE + 0x2000000 + 0x280000 ))
     "$HERE/dtb-fixup.sh" --out "$RUN" --ram-base "$RAM_BASE" --ram-size 0x40000000 --layer "$KERNEL" >"$RUN/dtb.path" 2>"$RUN/dtb.log" || { echo "ERROR: dtb-fixup failed, see $RUN/dtb.log" >&2; exit 2; }
-    CMD=("$QEMU" -M "virt,virtualization=on,gic-version=3,m1-like=on,wm1-usb=on,wm1-trace=on" -cpu watari-m1
+    CMD=("$QEMU" -M "virt,virtualization=on,gic-version=3,m1-like=on,wm1-usb=on,wm1-trace=on$UCTL" -cpu watari-m1
          -accel "tcg,thread=single" -smp 1 -m 1G -nographic -no-reboot -nic none -dtb "$(cat "$RUN/dtb.path")" -kernel "$KERNEL"
          -append "wel2.guest=$(printf '0x%x' "$GUEST") wel2.cpuif=trap wel2.abi=fdt wel2.gfdt=build wel2.fb=layer ${ARGS}"
          ${USBDEV[@]+"${USBDEV[@]}"} ${EXTRA[@]+"${EXTRA[@]}"}
@@ -307,7 +310,9 @@ grep -qx 'timed_out=0' "$RUN/meta.txt" || verdict FAIL "timed out (last: $(tail 
 # QEMU ends by the stand-in's reset (-no-reboot) or by our SIGTERM: status 0 both ways; anything else is a crash or a kill -9
 grep -qx 'qemu_rc=0' "$RUN/meta.txt" || verdict FAIL "QEMU status: $(grep '^qemu_rc=' "$RUN/meta.txt" || echo missing)"
 
+# issue 125: the DWC3 init order the firmware under test must say (G5_ORDER=g2 for a WATARI_M1_USB_ORDER=g2 build)
 approved_run() {
+    need "USB: g5 init order=${G5_ORDER:-u-boot}"
     need "USB: dart verdict="
     need "USB: bypass set, xhci registered Success"
     need "USB: disk approved"
@@ -362,6 +367,15 @@ PY
 }
 
 case "$CASE" in
+    g5-ctl1)
+        approved_run
+        grep -q 'wel2.usb.ctl=1 ' "$RUN/meta.txt" || verdict FAIL "not run with wel2.usb.ctl=1"
+        need "dwc3=502280000"
+        need "USB: ssdt installed (178 bytes, ctl 1,"
+        need "BOOT: no RAM disk, source approved USB disk"
+        need "G5STUB BOOTED source=usb"
+        read_only; unchanged
+        verdict PASS "controller 1: approved, ssdt of controller 1, stand-in from USB; SCSI $(ops); $(CHG)" ;;
     g5-write-coherent|g5-write-noncoherent)
         need "USB: bypass set, xhci registered Success"
         need "USB: disk approved"

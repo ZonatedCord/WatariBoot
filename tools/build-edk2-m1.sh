@@ -146,10 +146,13 @@ if [ "$USBBOOT" = 1 ]; then
     # U-40: _CID and _CCA are required inputs, never defaulted (Q-3, Q-4 are Marco's decisions; a wrong _CCA corrupts silently, R-4).
     case "${WATARI_M1_USB_CID:-}" in PNP0D10|PNP0D15) ;; *) echo "ERROR: --usbboot needs WATARI_M1_USB_CID=PNP0D10 or PNP0D15 (Q-3), no default" >&2; exit 2 ;; esac
     case "${WATARI_M1_USB_CCA:-}" in 0|1) ;; *) echo "ERROR: --usbboot needs WATARI_M1_USB_CCA=0 or 1 (Q-4), no default" >&2; exit 2 ;; esac
-    FILLED="$(mktemp -d)/WatariUsb0.asl"
-    python3 -I "$HERE/fill-usb-ssdt.py" --cid "$WATARI_M1_USB_CID" --cca "$WATARI_M1_USB_CCA" -o "$FILLED"
-    python3 -I "$HERE/check-dsdt-usb.py" "$FILLED" --filled --base 0x382280000 --len 0x8000 --gsiv 809 --uid 0
-    ( cd "$(dirname "$FILLED")" && iasl -p WatariUsb0 "$FILLED" >/dev/null ) || { echo "ERROR: iasl rejects the filled USB SSDT" >&2; exit 1; }
+    for n in "0 0x382280000 809" "1 0x502280000 889"; do     # both controllers: the driver picks the one of the layer's node
+        read -r ctl base gsiv <<<"$n"
+        FILLED="$(mktemp -d)/WatariUsb$ctl.asl"
+        python3 -I "$HERE/fill-usb-ssdt.py" --ctl "$ctl" --cid "$WATARI_M1_USB_CID" --cca "$WATARI_M1_USB_CCA" -o "$FILLED"
+        python3 -I "$HERE/check-dsdt-usb.py" "$FILLED" --filled --base "$base" --len 0x8000 --gsiv "$gsiv" --uid "$ctl"
+        ( cd "$(dirname "$FILLED")" && iasl -p "WatariUsb$ctl" "$FILLED" >/dev/null ) || { echo "ERROR: iasl rejects the filled USB SSDT of controller $ctl" >&2; exit 1; }
+    done
 fi
 if [ "$KBD" = 1 ]; then
     # The SSDT carries the clock rates (and G2 writes hardware with them): explicit inputs, never a default of this script.

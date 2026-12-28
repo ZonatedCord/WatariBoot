@@ -3,8 +3,8 @@
 
   WusDecide     the approval rule. The SSDT is installed only when the disk guard's approved protocol exists AND its StillApproved says yes at
                 install time; otherwise no table (G5-ARCHITECTURE 2.3, 4.1; DESIGN-STATUS U-34 note: Decide() has run before the SSDT in every usbboot boot).
-  WusBuildSsdt  the AML of AcpiTables/WatariUsbSsdt.asl.template for controller 0 (ATC0, window 0x382280000 + 0x8000, GSIV 809), with the two build
-                inputs patched in: _CID (PNP0D10 or PNP0D15) and _CCA (0 or 1). The base image is the iasl output of the filled template; the host
+  WusBuildSsdt  the AML of AcpiTables/WatariUsbSsdt.asl.template for controller 0 (ATC0, window 0x382280000 + 0x8000, GSIV 809) or 1 (ATC1,
+                0x502280000, GSIV 889), with the two build inputs patched in: _CID (PNP0D10 or PNP0D15) and _CCA (0 or 1). The base image is the iasl output of the filled template; the host
                 tests recompile the template for every (CID, CCA) pair and compare byte for byte (checksum and compiler fields masked).
 
   Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
@@ -36,7 +36,10 @@ void WusMarkInstalled (WUS_STATE *State);
 
 WUS_DECISION WusDecide (int HaveApproval, int StillApproved);
 
-/* 0 ok; 1 invalid argument (NULL, Cid not PNP0D10/PNP0D15, Cca not 0/1); 2 buffer smaller than WUS_SSDT_LEN. *Len untouched on failure. */
-int WusBuildSsdt (unsigned Cid, unsigned Cca, unsigned char *Buf, unsigned long Cap, unsigned long *Len);
+/* 1 if (ctl, xHCI base, GSIV) of the layer's node is exactly one of the two controllers this table can describe, else 0. */
+int WusCheckNode (unsigned Ctl, unsigned long long Base, unsigned Gsiv);
+
+/* 0 ok; 1 invalid argument (NULL, Ctl not 0/1, Cid not PNP0D10/PNP0D15, Cca not 0/1); 2 buffer smaller than WUS_SSDT_LEN. *Len untouched on failure. */
+int WusBuildSsdt (unsigned Ctl, unsigned Cid, unsigned Cca, unsigned char *Buf, unsigned long Cap, unsigned long *Len);
 
 #endif

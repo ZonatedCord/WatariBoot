@@ -18,6 +18,8 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 
+#include <Library/WatariUsbPlatformLib.h>
+
 #include "WatariUsbSsdtCore.h"
 
 #ifndef WATARI_USB_CID
@@ -50,6 +52,7 @@ OnApproved (
   unsigned long                      Len;
   UINTN                              Key;
   WUS_DECISION                       Decision;
+  WATARI_USB_NODE                    Node;
 
   Approved = NULL;
   Status   = gBS->LocateProtocol (&gWatariUsbDiskApprovedProtocolGuid, NULL, (VOID **)&Approved);
@@ -73,8 +76,16 @@ OnApproved (
     return;
   }
 
+  //
+  // The table describes the controller the layer gave the firmware (watari,ctl), never a fixed one: a node that does not match is no table.
+  //
+  if (EFI_ERROR (WatariUsbGetNode (&Node)) || !WusCheckNode (Node.Ctl, Node.Dwc3Base, Node.Gsiv)) {
+    DEBUG ((DEBUG_ERROR, "USB: ssdt skipped (no usable /watari-usb node)\n"));
+    return;
+  }
+
   Len = 0;
-  if (WusBuildSsdt (WATARI_USB_CID, WATARI_USB_CCA, Table, sizeof (Table), &Len) != 0) {
+  if (WusBuildSsdt (Node.Ctl, WATARI_USB_CID, WATARI_USB_CCA, Table, sizeof (Table), &Len) != 0) {
     DEBUG ((DEBUG_ERROR, "USB: ssdt build FAIL\n"));
     return;
   }
@@ -92,7 +103,7 @@ OnApproved (
     mNotifyEvent = NULL;
   }
 
-  DEBUG ((DEBUG_INFO, "USB: ssdt installed (%u bytes, _CID 0x%x, _CCA %u)\n", (UINT32)Len, (UINT32)WATARI_USB_CID, (UINT32)WATARI_USB_CCA));
+  DEBUG ((DEBUG_INFO, "USB: ssdt installed (%u bytes, ctl %u, _CID 0x%x, _CCA %u)\n", (UINT32)Len, Node.Ctl, (UINT32)WATARI_USB_CID, (UINT32)WATARI_USB_CCA));
 }
 
 EFI_STATUS

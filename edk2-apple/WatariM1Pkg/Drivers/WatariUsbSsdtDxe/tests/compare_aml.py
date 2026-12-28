@@ -14,21 +14,21 @@ if not shutil.which("iasl"):
     print("FAIL compare_aml: iasl not found: the byte-for-byte check cannot run (WUS_ALLOW_NO_IASL=1 only on a machine that never builds usbboot)"); sys.exit(1)
 os.makedirs(scratch, exist_ok=True)
 bad = 0
-for cid, byte in (("PNP0D10", 0x10), ("PNP0D15", 0x15)):
+for ctl, cid, byte in [(n, i, b) for n in (0, 1) for i, b in (("PNP0D10", 0x10), ("PNP0D15", 0x15))]:
     for cca in (0, 1):
-        asl = os.path.join(scratch, "%02x_%d.asl" % (byte, cca))
+        asl = os.path.join(scratch, "%d_%02x_%d.asl" % (ctl, byte, cca))
         with open(asl, "w") as fh:
-            fh.write(fill.fill_template(cid, cca))
-        r = subprocess.run(["iasl", "-p", os.path.join(scratch, "ref_%02x_%d" % (byte, cca)), asl], capture_output=True, text=True)
+            fh.write(fill.fill_template(cid, cca, ctl))
+        r = subprocess.run(["iasl", "-p", os.path.join(scratch, "ref_%d_%02x_%d" % (ctl, byte, cca)), asl], capture_output=True, text=True)
         if r.returncode != 0:
             print("FAIL iasl:", r.stdout[-300:]); bad += 1; continue
-        ref = bytearray(open(os.path.join(scratch, "ref_%02x_%d.aml" % (byte, cca)), "rb").read())
-        got = bytearray(open(os.path.join(aml_dir, "%x_%d.aml" % (byte, cca)), "rb").read())
+        ref = bytearray(open(os.path.join(scratch, "ref_%d_%02x_%d.aml" % (ctl, byte, cca)), "rb").read())
+        got = bytearray(open(os.path.join(aml_dir, "%d_%x_%d.aml" % (ctl, byte, cca)), "rb").read())
         for b in (ref, got):
             b[9] = 0
             for i in range(28, 36): b[i] = 0
         if ref != got:
-            print("FAIL %s cca=%d: differs at %s" % (cid, cca, [i for i in range(min(len(ref), len(got))) if ref[i] != got[i]][:8])); bad += 1
+            print("FAIL ctl=%d %s cca=%d: differs at %s" % (ctl, cid, cca, [i for i in range(min(len(ref), len(got))) if ref[i] != got[i]][:8])); bad += 1
         else:
-            print("ok   %s cca=%d: %d bytes equal to iasl" % (cid, cca, len(got)))
+            print("ok   ctl=%d %s cca=%d: %d bytes equal to iasl" % (ctl, cid, cca, len(got)))
 sys.exit(1 if bad else 0)
