@@ -9,13 +9,14 @@ The driver package is taken from --driver-pkg, NOT from the source image (whose 
 
 Layout: GPT the disk guard approves (wtag.py): one basic-data FAT32 partition "WATARISETUP" with the files of the source image
 (tools/spi-kbd/make-setup-media.sh: boot.wim, the testsigning BCD, the answer file, the driver package), then the 1 MiB Watari tag.
-Added on the volume: watari-check/check.bin (seeded bytes, SHA-256 recorded) and two scripts of ours: the answer file still runs
+Added on the volume: watari-check/check.bin (seeded bytes, SHA-256 recorded), watari-check/sha256chk.exe (ours, built here from
+sha256chk.c with clang/lld: Windows PE has no certutil and no findstr) and two scripts of ours: the answer file still runs
 watari-drivers/load.cmd, which loads the keyboard driver and opens a window with the disk and volume list, the SHA-256 of check.bin
 read by Windows against the expected value, and the keyboard device report. Nothing there writes to any disk (diskpart: list only).
 
 The image is smaller than the stick on purpose (less to write): write-image.py moves the backup GPT to the stick's end. This tool
 writes REGULAR FILES only; hdiutil attaches them as disk images and every destructive call first checks that the device is that image.
-The image holds Microsoft files: it must live under $WATARI_DATA, never in the repository. macOS built-ins only.
+The image holds Microsoft files: it must live under $WATARI_DATA, never in the repository. macOS built-ins and the Homebrew llvm of the project.
 """
 import argparse
 import hashlib
@@ -93,6 +94,21 @@ def crlf(lines):
     return ("\r\n".join(lines) + "\r\n").encode("ascii")
 
 
+LLVM = "/opt/homebrew/opt/llvm/bin/"
+LLD_LINK = "/opt/homebrew/bin/lld-link"
+
+
+def build_checker(workdir):
+    """sha256chk.exe for Windows ARM64, in workdir. Returns its path."""
+    obj, lib, exe = (os.path.join(workdir, "sha256chk" + x) for x in (".obj", ".lib", ".exe"))
+    run([LLVM + "clang", "-target", "aarch64-pc-windows-msvc", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
+         "-mno-stack-arg-probe", "-O1", "-Wall", "-Wextra", "-Werror", "-c", os.path.join(HERE, "sha256chk.c"), "-o", obj])
+    run([LLVM + "llvm-dlltool", "-m", "arm64", "-d", os.path.join(HERE, "sha256chk.def"), "-l", lib])
+    run([LLD_LINK if os.path.exists(LLD_LINK) else LLVM + "lld-link", "/subsystem:console", "/entry:mainCRTStartup", "/nodefaultlib",
+         "/Brepro", "/out:" + exe, obj, lib])
+    return exe
+
+
 def load_cmd():
     """Run by the answer file of the source image (windowsPE pass): driver, then the check window."""
     return crlf([
@@ -118,10 +134,8 @@ def checks_cmd(sha):
         '>>"%TEMP%\\wlist.txt" echo list volume',
         'diskpart /s "%TEMP%\\wlist.txt"',
         "set WRESULT=FAIL",
-        'certutil -hashfile "%~d0\\' + CHECK_DIR + '\\check.bin" SHA256 >"%TEMP%\\whash.txt" 2>&1',
-        'type "%TEMP%\\whash.txt"',
         "echo expected " + sha,
-        'findstr /i /c:"' + sha + '" "%TEMP%\\whash.txt" >nul && set WRESULT=PASS',
+        '"%~d0\\' + CHECK_DIR + '\\sha256chk.exe" "%~d0\\' + CHECK_DIR + '\\check.bin" ' + sha + " && set WRESULT=PASS",
         "echo ==== WATARI KEYBOARD DEVICE ====",
         "pnputil /enum-devices /deviceid ACPI\\WBHI0001",
         "echo WATARI USB READ: %WRESULT% (check.bin on %~d0 against its SHA-256)",
@@ -231,6 +245,8 @@ def build(source, out, size_mib, data_root, driver_pkg):
     sha = hashlib.sha256(data).hexdigest()
     guid = make_gpt(out, size_mib)
     tmp = tempfile.mkdtemp(prefix="watari-stick.")
+    with open(build_checker(tmp), "rb") as f:
+        checker = f.read()
     src_mnt, dst_mnt = os.path.join(tmp, "src"), os.path.join(tmp, "dst")
     try:
         with Attached(source, True) as src, Attached(out, False) as dst:
@@ -253,7 +269,8 @@ def build(source, out, size_mib, data_root, driver_pkg):
             os.makedirs(os.path.join(dst_mnt, DRIVER_DIR), exist_ok=True)
             for n, src_path in drivers.items():
                 shutil.copyfile(src_path, os.path.join(dst_mnt, DRIVER_DIR, n))
-            for rel, content in ((CHECK_DIR + "/check.bin", data), ("watari-drivers/load.cmd", load_cmd()),
+            for rel, content in ((CHECK_DIR + "/check.bin", data), (CHECK_DIR + "/sha256chk.exe", checker),
+                                 ("watari-drivers/load.cmd", load_cmd()),
                                  ("watari-drivers/checks.cmd", checks_cmd(sha))):
                 with open(os.path.join(dst_mnt, rel), "wb") as f:
                     f.write(content)
@@ -288,6 +305,7 @@ def build(source, out, size_mib, data_root, driver_pkg):
     with open(out + ".sha256", "x") as f:
         f.write("%s  %s\n" % (image_sha, os.path.basename(out)))
     with open(out + ".manifest.txt", "x") as f:
+        f.write("checker_sha256=%s\n" % hashlib.sha256(checker).hexdigest())
         f.write("source=%s\nsource_sha256=%s\nsize=%d\nsha256=%s\ndisk_guid=%s\ncheck_file=%s/check.bin\ncheck_bytes=%d\ncheck_sha256=%s\n"
                 % (source, file_sha(source), size_mib * MIB, image_sha, guid, CHECK_DIR, len(data), sha))
         for n, src_path in drivers.items():

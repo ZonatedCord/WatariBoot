@@ -3,9 +3,12 @@
 """Host test of make-setup-stick.py: the parts that need no mount (layout against the disk guard rules, write-image.py onto a
 stick-sized FILE, the scripts, the refusals). Run: python3 -I tools/usb-install/test_make_setup_stick.py"""
 import contextlib
+import hashlib
 import importlib.util
 import io
 import os
+import struct
+import subprocess
 import sys
 import tempfile
 
@@ -72,12 +75,32 @@ with tempfile.TemporaryDirectory() as tmp:
 sha = "ab" * 32
 text = ms.checks_cmd(sha).decode("ascii")
 words = [l.split() for l in text.split("\r\n")]
-check(sha in text and "certutil -hashfile" in text and "list disk" in text and "list volume" in text, "the window lists disks and volumes and hashes the file")
+check(sha in text and "sha256chk.exe" in text and "certutil" not in text and "findstr" not in text and "list disk" in text and "list volume" in text, "the window lists disks and volumes and hashes the file")
 check(not [w for w in ("clean", "format", "create", "select", "assign", "delete", "attributes", "convert", "online", "offline")
            if any(w in l for l in words)], "no diskpart verb that could change a disk")
 check(all('%TEMP%' in l for l in text.split("\r\n") if l.startswith(">") or " >\"" in l), "files are written only under %TEMP%")
 check("\r\n" in text and b"checks.cmd" in ms.load_cmd() and b"drvload" in ms.load_cmd(), "load.cmd loads the driver, then opens the window")
 check(len(ms.check_bytes(1)) == ms.MIB and ms.check_bytes(1) == ms.check_bytes(1), "check.bin is deterministic")
+
+with tempfile.TemporaryDirectory() as tmp:
+    host = os.path.join(tmp, "host")
+    ms.run(["cc", "-DSHA256CHK_HOST", "-Wall", "-Wextra", "-Werror", "-O1", "-fsanitize=undefined", "-fno-sanitize-recover", os.path.join(HERE, "sha256chk.c"), "-o", host])
+    bad = []
+    for n in (0, 1, 55, 56, 63, 64, 65, 65535, 65536, 65537, 3 * ms.MIB + 17):
+        data = ms.check_bytes(4)[:n]
+        path = os.path.join(tmp, "d")
+        with open(path, "wb") as f:
+            f.write(data)
+        want = hashlib.sha256(data).hexdigest()
+        ok = subprocess.run([host, path, want.upper()], capture_output=True)
+        no = subprocess.run([host, path, "0" * 64], capture_output=True)
+        if (ok.returncode, ok.stdout.decode(), no.returncode) != (0, want, 1):
+            bad.append(n)
+    check(not bad, "sha256chk (host build) agrees with hashlib at the block and buffer edges: %r" % bad)
+    check(subprocess.run([host, os.path.join(tmp, "none"), "0" * 64], capture_output=True).returncode == 2, "sha256chk: unreadable file is exit 2")
+    with open(ms.build_checker(tmp), "rb") as f:
+        pe = f.read()
+    check(pe[:2] == b"MZ" and pe[struct.unpack_from("<I", pe, 0x3c)[0] + 4:][:2] == b"\x64\xaa", "sha256chk.exe is an ARM64 PE")
 
 print("\n%s" % ("ALL PASSED" if not FAILED else "%d FAILED" % len(FAILED)))
 sys.exit(1 if FAILED else 0)
