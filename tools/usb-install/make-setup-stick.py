@@ -7,8 +7,11 @@
 
 The driver package is taken from --driver-pkg, NOT from the source image (whose watari-drivers/WatariSpiHid is left out).
 
-Layout: GPT the disk guard approves (wtag.py): one basic-data FAT32 partition "WATARISETUP" with the files of the source image
+Layout: GPT the disk guard approves (wtag.py): a 1 MiB pattern partition at LBA 2048 (every byte 0x55: the block the coherency probe
+of the G3 ladder firmware reads, WatariUsbRoReadDxe.c PATTERN_LBA; type MSR, so Windows gives it no letter and no write test can take
+it for its scratch range), one basic-data FAT32 partition "WATARISETUP" with the files of the source image
 (tools/spi-kbd/make-setup-media.sh: boot.wim, the testsigning BCD, the answer file, the driver package), then the 1 MiB Watari tag.
+One stick serves both: the ladder run first, then the combined run.
 Added on the volume: watari-check/check.bin (seeded bytes, SHA-256 recorded), watari-check/sha256chk.exe (ours, built here from
 sha256chk.c with clang/lld: Windows PE has no certutil and no findstr) and two scripts of ours: the answer file still runs
 watari-drivers/load.cmd, which loads the keyboard driver and opens a window with the disk and volume list, the SHA-256 of check.bin
@@ -47,27 +50,30 @@ SEED = 0x57415354                      # disk and partition GUIDs, and the check
 STICK_BYTES = 7860125696               # the target stick
 FAT_LABEL = "WATARISETUP"
 CHECK_DIR = "watari-check"
+TYPE_MSR = "E3C9E316-0B5C-4DB8-817D-F92DF00215AE"
+PATTERN_LBA = 2048                     # WatariUsbRoReadDxe.c
 DRIVER_DIR = "watari-drivers/WatariSpiHid"
 CHECK_MIB = 64
 FAT_FILE_MAX = 2 ** 32 - 1
 
 
 def layout(size_mib):
-    """(FAT start, end), (tag start, end) in sectors: FAT from 1 MiB, the tag, 1 MiB free for the backup GPT."""
+    """(pattern), (FAT), (tag) start and end in sectors: the pattern at 1 MiB, FAT from 2 MiB, the tag, 1 MiB free for the backup GPT."""
     total = size_mib * MIB // SECTOR
     tag = (total - 2 * 2048, total - 2048 - 1)
-    return (2048, tag[0] - 1), tag
+    return (PATTERN_LBA, PATTERN_LBA + 2047), (PATTERN_LBA + 2048, tag[0] - 1), tag
 
 
 def make_gpt(path, size_mib, seed=SEED):
-    """A new sparse file with the two partitions (the FAT one still unformatted). Returns the disk GUID text."""
+    """A new sparse file with the three partitions (the FAT one still unformatted). Returns the disk GUID text."""
     if os.path.abspath(path).startswith("/dev/") or os.path.realpath(path).startswith("/dev/"):
         raise ValueError("refusing a /dev path")
     total = size_mib * MIB // SECTOR
-    fat, tag = layout(size_mib)
+    pat, fat, tag = layout(size_mib)
     disk = scratch.derived_guid(seed, "disk")
     ents = bytearray(wtag.ENTRY_SIZE * wtag.ENTRY_COUNT)
-    for i, (ty, lab, (s, e), name) in enumerate(((wtag.TYPE_BASIC, "setup", fat, "WATARI-SETUP"), (wtag.TYPE_TAG, "tag", tag, "WATARI-TAG"))):
+    for i, (ty, lab, (s, e), name) in enumerate(((TYPE_MSR, "pattern", pat, "WATARI-PATTERN"), (wtag.TYPE_BASIC, "setup", fat, "WATARI-SETUP"),
+                                             (wtag.TYPE_TAG, "tag", tag, "WATARI-TAG"))):
         ents[i * 128:(i + 1) * 128] = scratch.entry(ty, scratch.derived_guid(seed, lab), s, e, name)
     ecrc = zlib.crc32(bytes(ents))
     mbr = bytearray(SECTOR)
@@ -78,6 +84,8 @@ def make_gpt(path, size_mib, seed=SEED):
         f.write(mbr)
         f.write(scratch.header(1, total - 1, 34, total - 34, disk, 2, ecrc))
         f.write(ents)
+        f.seek(pat[0] * SECTOR)
+        f.write(b"\x55" * ((pat[1] - pat[0] + 1) * SECTOR))
         f.seek(tag[0] * SECTOR)
         f.write(wtag.tag_sector(wtag.guid_text(disk)))
         f.seek((total - 33) * SECTOR)
@@ -158,9 +166,9 @@ def images_attached():
 
 
 class Attached:
-    """Attach a raw image file (never a device) and detach it on exit. .part is its first partition."""
-    def __init__(self, path, readonly):
-        self.path, self.readonly = os.path.realpath(path), readonly
+    """Attach a raw image file (never a device) and detach it on exit. .part is partition number `index`."""
+    def __init__(self, path, readonly, index=1):
+        self.path, self.readonly, self.index = os.path.realpath(path), readonly, index
 
     def __enter__(self):
         if not os.path.isfile(self.path):
@@ -174,7 +182,7 @@ class Attached:
             if self.dev:
                 subprocess.run(["hdiutil", "detach", self.dev, "-force"], capture_output=True)
             raise ValueError("cannot identify the attached image of " + self.path)
-        self.part = self.dev + "s1"
+        self.part = self.dev + "s%d" % self.index
         return self
 
     def check(self):
@@ -249,7 +257,7 @@ def build(source, out, size_mib, data_root, driver_pkg):
         checker = f.read()
     src_mnt, dst_mnt = os.path.join(tmp, "src"), os.path.join(tmp, "dst")
     try:
-        with Attached(source, True) as src, Attached(out, False) as dst:
+        with Attached(source, True) as src, Attached(out, False, 2) as dst:
             dst.check()
             run(["newfs_msdos", "-F", "32", "-v", FAT_LABEL, dst.part.replace("/dev/", "/dev/r")])
             mount(src, src_mnt, True)
@@ -282,7 +290,7 @@ def build(source, out, size_mib, data_root, driver_pkg):
                         os.unlink(os.path.join(d, n))
             run(["sync"])
         # read back from a fresh read-only attach: every copied file equal to the source, the check file equal to its hash
-        with Attached(source, True) as src, Attached(out, True) as dst:
+        with Attached(source, True) as src, Attached(out, True, 2) as dst:
             mount(src, src_mnt, True)
             mount(dst, dst_mnt, True)
             listing = walk(dst_mnt)
@@ -298,6 +306,10 @@ def build(source, out, size_mib, data_root, driver_pkg):
                 raise ValueError("check.bin differs")
     finally:
         shutil.rmtree(tmp, ignore_errors=True) if not os.path.ismount(src_mnt) and not os.path.ismount(dst_mnt) else None
+    with open(out, "rb") as f:
+        f.seek(PATTERN_LBA * SECTOR)
+        if f.read(4096) != b"\x55" * 4096:
+            raise ValueError("the pattern at lba %d was overwritten" % PATTERN_LBA)
     verdict, why = wtag.classify(out)
     if verdict != wtag.APPROVED:
         raise ValueError("the disk guard rules refuse the image: %s (%s)" % (verdict, why))

@@ -47,8 +47,13 @@ with tempfile.TemporaryDirectory() as tmp:
     check(ms.wtag.classify(img)[0] == ms.wtag.APPROVED, "the layout is approved by the disk guard rules (wtag.py)")
     with open(img, "rb") as f:
         _, ents = ms.wtag.read_gpt(f, os.path.getsize(img) // 512)
-    check([e["type"] for e in ents] == [ms.wtag.TYPE_BASIC, ms.wtag.TYPE_TAG] and ents[0]["start"] == 2048,
-          "basic data (Windows gives it a letter) from 1 MiB, then the tag")
+    check([e["type"] for e in ents] == [ms.TYPE_MSR, ms.wtag.TYPE_BASIC, ms.wtag.TYPE_TAG], "pattern (MSR), basic data, tag")
+    check([e["start"] for e in ents[:2]] == [2048, 4096], "the pattern at LBA 2048, FAT32 after it")
+    ladder = open(os.path.join(HERE, "..", "..", "edk2-apple", "WatariM1Pkg", "Drivers", "WatariUsbRoReadDxe", "WatariUsbRoReadDxe.c")).read()
+    check("#define PATTERN_LBA       2048u" in ladder and ms.PATTERN_LBA == 2048, "PATTERN_LBA is the one of the ladder reader")
+    with open(img, "rb") as f:
+        f.seek(2048 * 512)
+        check(f.read(4096) == b"\x55" * 4096, "the first 4 KiB there are all 0x55 (the largest block size of the probe)")
     stick = os.path.join(tmp, "stick")
     with open(stick, "wb") as f:
         f.truncate(ms.STICK_BYTES)
