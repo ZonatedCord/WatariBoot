@@ -24,6 +24,7 @@
 #include <Protocol/WatariUsbDartReport.h>
 
 #include <Library/BaseLib.h>
+#include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
@@ -46,11 +47,14 @@
   #define G5_ORDER_LINE  "USB: g5 init order=g2"
 #endif
 
-#define KEPT_MAX   5u
+#define KEPT_MAX   8u
 #define KEPT_SIZE  80u
 
 STATIC CHAR8  mKept[KEPT_MAX][KEPT_SIZE];
 STATIC UINTN  mNumKept;
+
+STATIC WATARI_USB_NODE  mNode;
+STATIC EFI_HANDLE       mXhciHandle;
 
 STATIC
 VOID
@@ -72,8 +76,39 @@ EmitLine (
   )
 {
   DEBUG ((DEBUG_ERROR, "%a\n", Text));
-  if ((AsciiStrStr (Text, " STOP ") != NULL) || (AsciiStrStr (Text, "FAIL") != NULL) || (AsciiStrStr (Text, "xhci registered") != NULL) || (AsciiStrStr (Text, " init order=") != NULL)) {
+  if ((AsciiStrStr (Text, " STOP ") != NULL) || (AsciiStrStr (Text, "FAIL") != NULL) || (AsciiStrStr (Text, "xhci registered") != NULL) || (AsciiStrStr (Text, " init order=") != NULL) || (AsciiStrStr (Text, "port power") != NULL)) {
     Keep (Text);
+  }
+}
+
+STATIC
+VOID
+EFIAPI
+PortPowerLine (
+  IN CONST CHAR8  *Text
+  )
+{
+  EmitLine (Text);
+  AsciiPrint ("%a\n", Text);
+}
+
+//
+// XhciDxe installs USB2_HC after its HCRST and Run: that is where ladder rung A powers the root ports (EDK2 never does), and
+// UsbBusDxe connects only after this notify has run. It fires again if the driver is restarted, so the ports are powered again.
+// Printed directly too: the report below has already run by then.
+//
+STATIC
+VOID
+EFIAPI
+OnUsb2Hc (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  VOID  *Hc;
+
+  if (!EFI_ERROR (gBS->HandleProtocol (mXhciHandle, &gEfiUsb2HcProtocolGuid, &Hc))) {
+    WatariDmaPowerPorts (&mNode, PortPowerLine);
   }
 }
 
@@ -123,6 +158,16 @@ WatariDartEntry (
   DEBUG ((DEBUG_ERROR, "USB: g5 bring-up %r, xhci %a\n", Status, Bring.Registered ? "registered" : "not registered"));
   if ((Node.Mode == WATARI_USB_MODE_DMA) && EFI_ERROR (Status)) {
     Keep ("USB: g5 FAIL node or window map: no xHCI registered");
+  }
+
+  if (Bring.Registered) {
+    VOID  *Registration;
+
+    CopyMem (&mNode, &Node, sizeof mNode);
+    mXhciHandle = Bring.XhciHandle;
+    if (EfiCreateProtocolNotifyEvent (&gEfiUsb2HcProtocolGuid, TPL_CALLBACK, OnUsb2Hc, NULL, &Registration) == NULL) {
+      EmitLine ("USB: g5 port power FAIL: no notify");
+    }
   }
 
   if (mNumKept != 0) {

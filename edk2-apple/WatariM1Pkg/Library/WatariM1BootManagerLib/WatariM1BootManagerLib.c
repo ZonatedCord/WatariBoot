@@ -424,6 +424,10 @@ WbsAllows (
   IN EFI_DEVICE_PATH_PROTOCOL  *Path
   )
 {
+  if (Path == NULL) {
+    return FALSE;        /* a handle whose device was removed: a hub timer can destroy it between the handle list and its use */
+  }
+
   return WbsPathAllowed (mWbsSource, WbsPathIsRamDisk (Path), WbsPathIsApprovedUsb (Path)) != 0;
 }
 

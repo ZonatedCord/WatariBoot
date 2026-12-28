@@ -21,6 +21,24 @@ WusCheckNode (
          ((Ctl == 1u) && (Base == 0x502280000ULL) && (Gsiv == 889u));
 }
 
+int
+WusCcaMatches (
+  unsigned    Cca,
+  const char  *DmaType,
+  unsigned    Size
+  )
+{
+  const char  *Want = "coherent";
+  unsigned    I;
+  int         Coherent = (DmaType != 0) && (Size == sizeof "coherent");
+
+  for (I = 0; Coherent && (I < Size); I++) {
+    Coherent = DmaType[I] == Want[I];
+  }
+
+  return (Cca != 0) == Coherent;
+}
+
 /* The bytes that differ for controller 1, found by their context in the base image (the host test compares the result with iasl). */
 static int
 Patch (

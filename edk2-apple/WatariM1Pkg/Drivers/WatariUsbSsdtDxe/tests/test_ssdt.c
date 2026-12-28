@@ -52,6 +52,14 @@ int main (int argc, char **argv)
   CHECK (WusCheckNode (1, 0x382280000ULL, 889) == 0);
   CHECK (WusCheckNode (0, 0x382280000ULL, 889) == 0);
   CHECK (WusCheckNode (2, 0x382280000ULL, 809) == 0);
+  /* _CCA of the build against the layer's watari,dma-type (absent or unknown = noncoherent, as the bring-up reads it) */
+  CHECK (WusCcaMatches (1, "coherent", 9) == 1);
+  CHECK (WusCcaMatches (0, "noncoherent", 12) == 1);
+  CHECK (WusCcaMatches (1, "noncoherent", 12) == 0);
+  CHECK (WusCcaMatches (0, "coherent", 9) == 0);
+  CHECK (WusCcaMatches (1, 0, 0) == 0);
+  CHECK (WusCcaMatches (0, 0, 0) == 1);
+  CHECK (WusCcaMatches (1, "coherentX", 10) == 0);
   CHECK (WusBuildSsdt (0, 0x00, 1, b, sizeof b, &len) == 1);
   CHECK (WusBuildSsdt (0, 0x10, 2, b, sizeof b, &len) == 1);
   CHECK (WusBuildSsdt (0, 0x10, 1, NULL, sizeof b, &len) == 1);

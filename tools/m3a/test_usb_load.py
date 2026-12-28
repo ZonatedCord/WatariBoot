@@ -72,7 +72,10 @@ def make_bundle(tmp, chain=b"CHAIN"):
     return files
 
 
-def run(argv, target, tmp):
+def run(argv, target, tmp, ctl="0"):
+    # the loader requires --usb-ctl whenever the guest gets the controller; the older cases mean controller 0 (ctl=None: as typed)
+    if ctl is not None and "--usb" in argv and argv[argv.index("--usb") + 1] in ("host", "dma") and "--usb-ctl" not in argv:
+        argv = argv + ["--usb-ctl", ctl]
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         rc = wl.main(["--bundle", tmp, "--out", os.path.join(tmp, "out"), "--fdt-dump", os.path.join(tmp, "fdt_m1_dump"),
@@ -407,6 +410,17 @@ with tempfile.TemporaryDirectory() as tmp:
     check(rc == 0 and len(ba) == 1 and "wel2.usb=dma wel2.usb.gate=G5 wel2.usb.ctl=0 wel2.usb.powered=0x7" in ba[0][2],
           "G5 + usbboot=1 manifest: exit 0, tokens: %r" % (ba[0][2] if ba else None))
     check("USB init order: u-boot" in out, "G5 plan output names the DWC3 init order of the firmware")
+    # the controller is never a default when the guest gets it, and never the one the m1n1 proxy is on
+    for argv in (G5, ["--usb", "host", "--gate", "G2"]):
+        t = Fake()
+        rc, out = run(EDK + argv, t, tmp, ctl=None)
+        check(rc == 2 and "--usb-ctl" in out and not t.calls, "%s without --usb-ctl: refused, nothing sent" % argv[1])
+    for ctl, proxy, ok in (("0", 0, False), ("1", 1, False), ("1", 0, True), ("0", None, True)):
+        t = Fake()
+        t.proxy_ctl = proxy
+        rc, out = run(EDK + G5 + ["--usb-ctl", ctl], t, tmp)
+        check((rc == 0 and "kboot_boot" in names(t)) if ok else (rc == 2 and "proxy" in out and sent(t)),
+              "--usb-ctl %s with the proxy on %s: %s" % (ctl, proxy, "accepted" if ok else "refused, nothing sent"))
     check(names(t).count("ps_read") == 3 and max(i for i, x in enumerate(names(t)) if x == "ps_read") < names(t).index("malloc"),
           "G5: power reads before the first write")
     t = Fake()
@@ -432,6 +446,8 @@ with tempfile.TemporaryDirectory() as tmp:
     # --- --repeat N --------------------------------------------------------------------------------------------------
     def run_rep(argv, factory):
         out = io.StringIO()
+        if "--usb" in argv and "--usb-ctl" not in argv:
+            argv = argv + ["--usb-ctl", "0"]
         with contextlib.redirect_stdout(out):
             rc = wl.main(["--bundle", tmp, "--out", os.path.join(tmp, "out"), "--fdt-dump", os.path.join(tmp, "fdt_m1_dump"),
                           "--gfdt-dump", os.path.join(tmp, "gfdt_dump")] + argv, target=Fake(), target_factory=factory)

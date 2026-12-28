@@ -12,6 +12,7 @@
 #     g5-ebs         the stand-in calls ExitBootServices: USBCMD.R/S=0 and USBSTS.HCH=1 read from the controller after it
 #     g5-ctl1        as g5-boot on controller 1 (wel2.usb.ctl=1, model option wm1-usb-ctl1): the SSDT is the one of controller 1
 #     g5-ramdisk     a RAM disk AND an approved USB disk: the RAM disk boots
+#     g5-cca         wel2.usb.dmatype=noncoherent with a _CCA=1 firmware: the SSDT is refused with a line
 #     g5-late        the disk is plugged in 2 s after the firmware banner: approved and the stand-in boots from it
 #     g5-toolate     after the decision the approved disk is swapped for a second one while the boot file loads: the second disk
 #                    is never booted nor written (the model has one root port, so "a second disk" is a swap)
@@ -48,7 +49,7 @@ if [ -z "${WM1_CLEAN:-}" ]; then
     exec env -i "${PASS[@]}" bash "$0" "$@"
 fi
 
-CASES="g5-boot g5-bootmgfw g5-ebs g5-ramdisk g5-late g5-toolate g5-apfs g5-ntfs g5-badprimary g5-badbackup g5-twodisks g5-twoluns g5-nodisk g5-refuse-gate g5-ctl1"
+CASES="g5-boot g5-bootmgfw g5-ebs g5-ramdisk g5-late g5-toolate g5-apfs g5-ntfs g5-badprimary g5-badbackup g5-twodisks g5-twoluns g5-nodisk g5-refuse-gate g5-ctl1 g5-cca"
 WCASES="g5-write-coherent g5-write-noncoherent g5-write-twice g5-write-untagged g5-write-corrupt"
 CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,39p "$0"; exit 2; }
 shift
@@ -110,6 +111,7 @@ run_qemu() {
         g5-nodisk)      DISKS=() ;;
         g5-refuse-gate) ARGS="wel2.usb=off" ;;
         g5-ctl1)        ARGS="${ARGS/wel2.usb.ctl=0/wel2.usb.ctl=1}"; UCTL=",wm1-usb-ctl1=on" ;;
+        g5-cca)         ARGS="$ARGS wel2.usb.dmatype=noncoherent" ;;
         g5-write-coherent)    ARGS="$ARGS wel2.usb.dmatype=coherent" ;;
         g5-write-noncoherent) ARGS="$ARGS wel2.usb.dmatype=noncoherent" ;;
         g5-write-untagged)    DISKS=(ntfs) ;;   # no tag partition (it keeps a scratch partition, which must stay untouched)
@@ -323,6 +325,8 @@ approved_run() {
     fi
     need "USB: dart verdict="
     need "USB: bypass set, xhci registered Success"
+    need "USB: port power ports="
+    forbid "port power FAIL"
     need "USB: disk approved"
     need "USB: ssdt installed"
     forbid "USB: disk REFUSED"
@@ -384,6 +388,13 @@ case "$CASE" in
         need "G5STUB BOOTED source=usb"
         read_only; unchanged
         verdict PASS "controller 1: approved, ssdt of controller 1, stand-in from USB; SCSI $(ops); $(CHG)" ;;
+    g5-cca)
+        # the firmware under test is a _CCA=1 build: with a noncoherent layer it must refuse the SSDT and say so
+        need "USB: ssdt FAIL _CCA 1 does not match"
+        forbid "USB: ssdt installed"
+        need "G5STUB BOOTED source=usb"
+        read_only; unchanged
+        verdict PASS "_CCA=1 against dma-type=noncoherent: no SSDT, stand-in from USB; $(CHG)" ;;
     g5-write-coherent|g5-write-noncoherent)
         need "USB: bypass set, xhci registered Success"
         need "USB: disk approved"

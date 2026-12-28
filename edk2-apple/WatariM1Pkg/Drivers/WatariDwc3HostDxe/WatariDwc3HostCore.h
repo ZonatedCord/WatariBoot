@@ -117,6 +117,10 @@ typedef UINT64  WUH_U64;
 #define WUH_USBSTS_HCH         (1u << 0)
 #define WUH_USBSTS_CNR         (1u << 11)
 #define WUH_MAX_PORTS_READ     16u
+#define WUH_PORTSC_PP          (1u << 9)
+#define WUH_PORTSC_RO_MASK     0x40003c09u   /* as WUL_PORTSC_* of the ladder: CCS, OCA, speed, DR */
+#define WUH_PORTSC_RWS_MASK    0x0e00c3e0u   /* PLS, PP, PIC, WCE, WDE, WOE */
+#define WUH_PP_SETTLE_US       20000u
 
 /* The bounded waits (all times in microseconds; every loop counts iterations, so a stuck register costs at most these). */
 #define WUH_POLL_STEP_US       1000u
@@ -190,6 +194,14 @@ int WuhWriteAllowed (const WUH_CFG *Cfg, unsigned Off, WUH_U32 Old, WUH_U32 New)
  * reset has been run. Same write guard (as the LINUX profile). Returns 1 when all three read back, else 0. Call only with the
  * xHCI halted. */
 int WuhPrologue (const WUH_CFG *Cfg, const WUH_IO *Io);
+
+/* For a caller that resets a controller it did not start (the Windows path): 0 = not halted, do not reset (one FAIL line). 1 = may
+ * reset (halted, or still in device mode with Run/Stop = 0, which gets one line). Reads only. */
+int WuhResetAllowed (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *Result);
+
+/* Set PORTSC.PP on the root ports that read 0, AFTER the xHCI driver has run its HCRST (rung A's point). Appends one line; returns the
+ * number of ports that did not read back powered (1 when the capability registers are unusable). */
+unsigned WuhPowerPorts (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *Result);
 
 /* Run the whole sequence (steps 1..6 and the formatting of step 7). Never returns an error code: the verdict is Result->Ok and the
  * last line. Any failure stops touching the hardware at once. */
