@@ -401,7 +401,10 @@ def refuse_spi_firmware(gate, name, data):
         if [l for l in lines if l.startswith("spikbd_win=")] != ["spikbd_win=1"] or "spikbd=1" in lines or "spikbd_g2=1" in lines:
             raise LoadError("--gate G4 is refused: %s is not the --spikbd-win firmware (it must say spikbd_win=1 once and neither "
                             "spikbd=1 nor spikbd_g2=1)" % name, 2)
-        if [l for l in lines if l.startswith("spikbd_inputs=")] != ["spikbd_inputs=measured"]:
+        keys = ("spikbd_inputs=", "spikbd_refclk_hz=", "spikbd_bus_hz=")
+        inputs, ref, bus = ([l for l in lines if l.startswith(k)] for k in keys)
+        g2_proven = (inputs, ref, bus) == (["spikbd_inputs=g2-proven"], ["spikbd_refclk_hz=120000000"], ["spikbd_bus_hz=8000000"])
+        if inputs != ["spikbd_inputs=measured"] and not g2_proven:
             raise LoadError("--gate G4 is refused: %s does not say spikbd_inputs=measured (the clocks are placeholders)" % name, 2)
     elif "spikbd_win=1" in lines:
         raise LoadError("%s says spikbd_win=1: this firmware is for gate G4 only (--spi poll --gate G4)" % name, 2)

@@ -208,7 +208,7 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
         if [ "$(mval spikbd_win)" = 1 ]; then
             [ "${WATARI_M1_SPIKBD_WIN_OK:-0}" = 1 ] || die "firmware is a --spikbd-win TEST build ($MANIFEST): it shows the keyboard device to Windows, gate G4 only; set WATARI_M1_SPIKBD_WIN_OK=1 to bundle it on purpose"
             [ "$(mval spikbd)" != 1 ] && [ "$(mval spikbd_g2)" != 1 ] || die "firmware manifest says spikbd_win=1 together with spikbd/spikbd_g2=1 ($MANIFEST): inconsistent"
-            [ "$(mval spikbd_inputs)" = measured ] || die "--spikbd-win firmware with spikbd_inputs='$(mval spikbd_inputs)' ($MANIFEST): Windows would drive the controller with these clock rates; rebuild with the G1 A5 values and WATARI_M1_SPIKBD_INPUTS_MEASURED=1"
+            [ "$(mval spikbd_inputs)" = measured ] || { [ "$(mval spikbd_inputs)" = g2-proven ] && [ "$(mval spikbd_refclk_hz)" = 120000000 ] && [ "$(mval spikbd_bus_hz)" = 8000000 ]; } || die "--spikbd-win firmware with spikbd_inputs='$(mval spikbd_inputs)' ($MANIFEST): Windows would drive the controller with these clock rates; rebuild with the G1 A5 values and WATARI_M1_SPIKBD_INPUTS_MEASURED=1 (or, for 120000000 / 8000000 only, WATARI_M1_SPIKBD_INPUTS_G2_PROVEN=1)"
             echo "  NOTE: --spikbd-win test firmware (gate G4: SSDT only, no probe driver; Windows' driver is the first to write; ref clock $(mval spikbd_refclk_hz) Hz, bus $(mval spikbd_bus_hz) Hz; loader: --spi poll --gate G4)"
         fi
         [ -z "$(mval build_tag)" ] || die "firmware has a build tag '$(mval build_tag)' ($MANIFEST)"
