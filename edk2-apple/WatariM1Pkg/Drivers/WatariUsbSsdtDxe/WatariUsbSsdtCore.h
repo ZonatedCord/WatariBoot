@@ -39,6 +39,10 @@ WUS_DECISION WusDecide (int HaveApproval, int StillApproved);
 /* 1 if (ctl, xHCI base, GSIV) of the layer's node is exactly one of the two controllers this table can describe, else 0. */
 int WusCheckNode (unsigned Ctl, unsigned long long Base, unsigned Gsiv);
 
+/* 1 when _CCA (0 or 1) agrees with the layer's `watari,dma-type` property (Size bytes, NUL included; NULL = absent). Absent or unknown
+ * means noncoherent, as WatariUsbDmaBringupLib reads it. A wrong _CCA corrupts DMA silently, so a mismatch gets no table. */
+int WusCcaMatches (unsigned Cca, const char *DmaType, unsigned Size);
+
 /* 0 ok; 1 invalid argument (NULL, Ctl not 0/1, Cid not PNP0D10/PNP0D15, Cca not 0/1); 2 buffer smaller than WUS_SSDT_LEN. *Len untouched on failure. */
 int WusBuildSsdt (unsigned Ctl, unsigned Cid, unsigned Cca, unsigned char *Buf, unsigned long Cap, unsigned long *Len);
 
