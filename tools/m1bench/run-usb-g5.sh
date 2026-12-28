@@ -19,6 +19,10 @@
 #     g5-apfs g5-ntfs g5-badprimary g5-badbackup g5-twodisks g5-twoluns g5-nodisk   refused: halt, no write opcode, disks
 #                    byte-identical, no SSDT. g5-twodisks goes through a usb-hub (the DWC3 model has ONE root port, so the hub is counted
 #                    as a device too); g5-twoluns is one usb-bot device with two approvable units
+#     g5-hub g5-hub-second g5-hub-late g5-hub-hid   firmware --usbboot --usb-hubs (or FD=), TWO chained usb-hubs on the root port: one good
+#                    stick approved and booted; a second stick on the hub refused; the stick plugged in 2 s after the banner approved; a
+#                    keyboard on the hub refused. `all-hubs` runs these four
+#     g5-hub-off     the default (hubs OFF) firmware behind the same two hubs: refused
 #     g5-refuse-gate wel2.usb=off: no xHCI registered, controller untouched, SCSI trace empty, halt
 #   U-38 write cases (gate G5a; firmware --usbboot --usbwrite, default WATARI_M1_EFI-usbboot-usbwrite-u38b.fd; `all-write` runs them):
 #     g5-write-coherent, g5-write-noncoherent   the firmware writes the seeded pattern and halts; PASS only if verify-write-test.py
@@ -50,6 +54,7 @@ if [ -z "${WM1_CLEAN:-}" ]; then
 fi
 
 CASES="g5-boot g5-bootmgfw g5-ebs g5-ramdisk g5-late g5-toolate g5-apfs g5-ntfs g5-badprimary g5-badbackup g5-twodisks g5-twoluns g5-nodisk g5-refuse-gate g5-ctl1 g5-cca"
+HCASES="g5-hub g5-hub-second g5-hub-late g5-hub-hid"
 WCASES="g5-write-coherent g5-write-noncoherent g5-write-twice g5-write-untagged g5-write-corrupt"
 CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,39p "$0"; exit 2; }
 shift
@@ -63,14 +68,15 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-if [ "$CASE" = all ] || [ "$CASE" = all-write ]; then
+if [ "$CASE" = all ] || [ "$CASE" = all-write ] || [ "$CASE" = all-hubs ]; then
     RC=0
     [ "$CASE" = all-write ] && CASES="$WCASES"
+    [ "$CASE" = all-hubs ] && CASES="$HCASES"
     for c in $CASES; do bash "$0" "$c" --timeout "$TMO" || RC=1; done
     [ "$RC" = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
     exit $RC
 fi
-case " $CASES $WCASES " in *" $CASE "*) ;; *) echo "unknown case $CASE" >&2; exit 2 ;; esac
+case " $CASES $WCASES $HCASES g5-hub-off " in *" $CASE "*) ;; *) echo "unknown case $CASE" >&2; exit 2 ;; esac
 
 py() { /usr/bin/python3 -I "$@"; }
 VERIFY="$ROOT/tools/usb-install/verify-write-test.py"
@@ -82,6 +88,7 @@ run_qemu() {
     "$QEMU" -M virt,help 2>&1 | grep -q 'wm1-usb=' || { echo "SKIP: $QEMU has no wm1-usb option"; exit 77; }
     [ -d "$WATARI_DATA" ] || { echo "ERROR: $WATARI_DATA not found" >&2; exit 2; }
     GUESTBIN="${FD:-$WATARI_DATA/build-m1/WATARI_M1_EFI-usbboot$([ -n "$IS_WRITE" ] && echo -usbwrite-u38b || echo -u39b).fd}"
+    case " $HCASES " in *" $CASE "*) GUESTBIN="${FD:-$WATARI_DATA/build-m1/WATARI_M1_EFI-usbboot-hubs-uhub.fd}" ;; esac
     [ -f "$GUESTBIN" ] || { echo "ERROR: $GUESTBIN missing (see the header)" >&2; exit 2; }
     pgrep qemu-system >/dev/null 2>&1 && { echo "ERROR: a qemu-system process is running (one QEMU at a time)" >&2; exit 2; }
     RUNS="${WM1_RUNS:-$WATARI_DATA/run-g5-$([ -n "$IS_WRITE" ] && echo u38 || echo u39)}"
@@ -109,6 +116,7 @@ run_qemu() {
         g5-twodisks)    DISKS=(good good) ;;
         g5-twoluns)     DISKS=(good good) ;;
         g5-nodisk)      DISKS=() ;;
+        g5-hub-second)  DISKS=(good good) ;;
         g5-refuse-gate) ARGS="wel2.usb=off" ;;
         g5-ctl1)        ARGS="${ARGS/wel2.usb.ctl=0/wel2.usb.ctl=1}"; UCTL=",wm1-usb-ctl1=on" ;;
         g5-cca)         ARGS="$ARGS wel2.usb.dmatype=noncoherent" ;;
@@ -140,7 +148,9 @@ run_qemu() {
             g5-twodisks) USBDEV+=(-device "usb-storage,drive=d$i,port=1.$i") ;;
             # scsi_version=2: EDK2 puts the LUN in CDB byte 1, which QEMU would refuse as RDPROTECT for LUN 1 on a newer device
             g5-twoluns)  USBDEV+=(-device "scsi-hd,bus=bot.0,scsi-id=0,lun=$(( i - 1 )),drive=d$i,scsi_version=2") ;;
-            g5-late)     ;;                                                  # plugged in by hotplug()
+            g5-late|g5-hub-late) ;;                                          # plugged in by hotplug()
+            g5-hub-second) USBDEV+=(-device "usb-storage,drive=d$i,port=1.1.$i") ;;
+            g5-hub|g5-hub-hid|g5-hub-off) USBDEV+=(-device "usb-storage,drive=d$i,port=1.1.1") ;;
             g5-toolate)  [ "$i" = 1 ] && USBDEV+=(-device usb-storage,id=u1,drive=d1,port=1) ;;
             *)           USBDEV+=(-device "usb-storage,drive=d$i,port=$i") ;;
         esac
@@ -150,9 +160,11 @@ run_qemu() {
     if [ -n "$IS_WRITE" ] && [ "$CASE" != g5-write-untagged ]; then
         py "$VERIFY" snapshot "$RUN/disk1.img" --out "$RUN/snap.json" >"$RUN/snapshot.txt" || { echo "ERROR: snapshot" >&2; exit 2; }
     fi
+    case "$CASE" in g5-hub*) USBDEV=(-device usb-hub,port=1 -device usb-hub,port=1.1 ${USBDEV[@]+"${USBDEV[@]}"}) ;; esac
+    [ "$CASE" = g5-hub-hid ] && USBDEV+=(-device usb-kbd,port=1.1.2)
     MON=(-monitor none)
     [ "$CASE" = g5-twoluns ] && { USBDEV=(-device usb-bot,id=bot,port=1 "${USBDEV[@]}"); MON=(-monitor stdio); }
-    case "$CASE" in g5-late|g5-toolate) MON=(-monitor stdio) ;; esac
+    case "$CASE" in g5-late|g5-toolate|g5-hub-late) MON=(-monitor stdio) ;; esac
     LD=()
     if [ -n "$RD" ]; then
         # a 64 MiB FAT32 volume with the stand-in + the 4 KiB trailer, padded to 64 KiB (as el2/boot/run-winram-stub.sh), at 0x820000000
@@ -185,7 +197,7 @@ open(sys.argv[1], 'wb').write(d[:-4096] + b'\\0' * (n - len(d)) + d[-4096:])" "$
     } >"$RUN/meta.txt"
     : >"$RUN/uart.txt"; : >"$RUN/trace.log"
     case "$CASE" in
-        g5-twoluns|g5-late|g5-toolate) "${CMD[@]}" < <(hotplug) >"$RUN/qemu.out" 2>"$RUN/qemu.err" & ;;
+        g5-twoluns|g5-late|g5-toolate|g5-hub-late) "${CMD[@]}" < <(hotplug) >"$RUN/qemu.out" 2>"$RUN/qemu.err" & ;;
         *) "${CMD[@]}" >"$RUN/qemu.out" 2>"$RUN/qemu.err" & ;;
     esac
     QPID=$!
@@ -223,6 +235,7 @@ hotplug() {
     case "$CASE" in
         g5-twoluns) echo "qom-set /machine/peripheral/bot attached true" ;;
         g5-late)    wait_log "Watari M1 firmware" && sleep 2 && echo "device_add usb-storage,id=u1,drive=d1,port=1" && echo "hotplug=attached" >>"$RUN/meta.txt" ;;
+        g5-hub-late) wait_log "Watari M1 firmware" && sleep 2 && echo "device_add usb-storage,id=u1,drive=d1,port=1.1.1" && echo "hotplug=attached" >>"$RUN/meta.txt" ;;
         g5-toolate) wait_log "source approved USB disk" && { echo stop; echo "device_del u1"; echo "device_add usb-storage,id=u2,drive=d2,port=1"; echo cont; echo "hotplug=swapped" >>"$RUN/meta.txt"; } ;;
     esac
 }
@@ -456,6 +469,26 @@ case "$CASE" in
         [ "$LAST" = usb_xhci_stop ] || [ "$LAST" = usb_xhci_reset ] || verdict FAIL "last xHCI run/stop event in the trace: ${LAST:-none}"
         read_only; unchanged
         verdict PASS "before usbcmd=$PC usbsts=$PS, after usbcmd=$QC usbsts=$QS (R/S=0 HCH=1), last trace event $LAST; $(CHG)" ;;
+    g5-hub|g5-hub-late)
+        [ "$CASE" = g5-hub ] || grep -qx 'hotplug=attached' "$RUN/meta.txt" || verdict FAIL "the disk was never plugged in"
+        need "USB: hubs allowed by this TEST build"
+        approved_run
+        need "BOOT: no RAM disk, source approved USB disk"
+        grep -aiqF -- 'G5STUB BOOTED source=usb file=\EFI\BOOT\BOOTAA64.EFI' "$LOG" || verdict FAIL "the stand-in did not run from USB: $(grep -aE 'G5STUB|^BOOT:' "$LOG" | tail -1)"
+        [ "$(grep -c 'usb-hub' "$RUN/meta.txt")" -ge 1 ] || verdict FAIL "no hub in the command line"
+        read_only; unchanged
+        verdict PASS "behind two hubs$([ "$CASE" = g5-hub-late ] && echo ', plugged in after the banner'): approved, stand-in from USB; SCSI $(ops); $(CHG)" ;;
+    g5-hub-second|g5-hub-hid|g5-hub-off)
+        if [ "$CASE" = g5-hub-off ]; then forbid "USB: hubs allowed"; else need "USB: hubs allowed by this TEST build"; fi
+        need "USB: bypass set, xhci registered Success"
+        need "USB: disk REFUSED (more than one USB device)"
+        need "BOOT: no RAM disk and no approved USB disk: not booting from USB, halting"
+        forbid "USB: disk approved"
+        forbid "USB: ssdt installed"
+        forbid "G5STUB"
+        has_read || verdict FAIL "no READ(10): the trace cannot prove the disk was looked at ($(ops))"
+        read_only; unchanged
+        verdict PASS "refused (more than one USB device); SCSI $(ops); no write opcode, disks byte-identical" ;;
     g5-ramdisk)
         need "BOOT: source RAM disk"
         need "G5STUB BOOTED source=ramdisk"
