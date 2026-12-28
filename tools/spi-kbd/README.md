@@ -5,37 +5,21 @@ Host tools for the SPI keyboard subsystem (`docs/design/watari-spi-kbd/`). Build
 
 ## make-setup-media.sh (K-14)
 
-Prepares Windows PE / Setup media that loads `WatariSpiHid`. macOS built-ins only; nothing is installed or downloaded.
+Puts the built `WatariSpiHid` package on a **copy** of the winram setup image; the original is only read. macOS built-ins only.
 
-    tools/spi-kbd/make-setup-media.sh --driver <package dir> --out $WATARI_DATA/setup-media-n8 [--image IMG] [--bcd FILE] [--force] [--dry-run]
+    tools/spi-kbd/make-setup-media.sh --driver <package dir> --out $WATARI_DATA/setup-media-<tag> [--image IMG] [--bcd FILE] [--force] [--dry-run]
 
-**Input:** a driver package folder with at least one `.sys`, `.inf` and `.cat` (built in the VM by K-13; the script fails
-clearly if any is missing) and a winram image (default `$WATARI_DATA/winram/winram.img`, from `tools/m3a/build-winram-image.sh`).
-The original image is only read.
+On the copy: `\watari-drivers\WatariSpiHid\` (the package), `\watari-drivers\load.cmd` and `\autounattend.xml`, whose windowsPE
+`RunSynchronous` searches C: to H: for `load.cmd`. `load.cmd` runs `drvload`, then opens a window "Watari: type here" that shows
+`pnputil /enum-devices /deviceid ACPI\WBHI0001` and stays in front of the language page: the report and the typed keys are both
+on screen. `--bcd` replaces `\efi\microsoft\boot\bcd` on the copy.
 
-**What it does:** (1) checks the inputs; (2) copies the image to `<out>/winram-spihid.img` (+ `.sha256`); (3) attaches the
-copy and mounts its FAT32 partition; (4) puts the package into `\watari-drivers\WatariSpiHid\`; (5) writes
-`\autounattend.xml` at the root of the copy: a `windowsPE` pass with `Microsoft-Windows-PnpCustomizationsWinPE`
-`DriverPaths` (candidate drive letters C: to H:, because the RAM disk letter in WinPE is not known **[hypothesis]**);
-the same text is in `<out>/WatariSpiHid-unattend-fragment.xml` for merging into `tools/autounattend/autounattend.xml`;
-(6) copies the image's BCD stores to `<out>/bcd-from-image/`; (7) detaches, writes `dism-fallback.cmd` and `NEXT-STEPS.txt`.
-Whether Setup reads `\autounattend.xml` from the RAM disk is also a **[hypothesis]** (S11 checks it).
+**Driver package and testsigning BCD** (the build VM stops at a password prompt, so both are made in Windows PE): attach the
+EWDK ISO, the source ISO of `drivers/windows/WatariSpiHid/stage.sh`, a FAT32 raw disk holding an empty `watari-out.tag` and a
+copy of the image's BCD named `bcd`, boot a winram image, press Shift+F10 and run `<source drive>:\build-pe.cmd`. The package
+is in `\pkg`, the edited store is `\bcd`, the log `\build.log` ends with `BUILD-RESULT: OK`. Shut down with `wpeutil shutdown`.
 
-**BCD `testsigning` (not doable on the Mac):** macOS has no BCD editor and none is installed. In the build VM, on a copy of
-`bcd-from-image/bcd-efi`:
-
-    bcdedit /store <path>\bcd-efi /set {default} testsigning on
-    bcdedit /store <path>\bcd-efi /enum all
-
-then back on the Mac: re-run with `--bcd <edited file> --force`; it replaces `\efi\microsoft\boot\bcd` on the copy.
-This is the deviation from the winram design's unchanged BCD (Q-8 / R-10).
-
-**DISM fallback (second option, inside the VM only):** if Setup does not load the driver from the answer file,
-`dism-fallback.cmd <copy of boot.wim> <driver folder>` mounts index 1 (WinPE) and 2 (Setup), runs `dism /Add-Driver`,
-and commits. Then put that `boot.wim` into a copy of the image. Never edit the original `boot.wim`.
-
-**Output** goes under `$WATARI_DATA` only (the script refuses folders inside the repo); it contains Microsoft boot
-files, never commit it. Removal: `tools/uninstall-watari.sh` (listed in `docs/INSTALLED.md`, N-8).
-
-**Left for the bench (S10-S12) and the VM:** the real driver package, the BCD edit, the DISM run, and the check that
-PE loads the driver; none is done by this script.
+**Rehearsed** in QEMU virt (HVF), 2026-12-28: the answer file ran, `drvload` succeeded with testsigning on, and a stand-in
+device (`devgen /add /bus ROOT /hardwareid "ACPI\WBHI0001"`) bound to the driver and ended in Code 10, status 0xC0000182: it has
+no resources and no `_DSD`, so the driver refused before touching anything. **[verified: run of 2026-12-28]** Not covered: the
+real SSDT, the M1 firmware path and the RAM disk as the carrier of the answer file **[hypothesis]**.
