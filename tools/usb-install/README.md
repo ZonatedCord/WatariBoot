@@ -26,7 +26,8 @@ Host-side tools for the USB install path (design: `docs/design/watari-usb/G5-ARC
 ## Setup stick of the combined USB + keyboard run (gate G5K)
 `make-setup-stick.py` makes an image FILE (1 GiB by default) from a setup image of `tools/spi-kbd/make-setup-media.sh` and a driver
 package: GPT the disk guard approves, one FAT32 partition, the Watari tag, `watari-check/check.bin` and a check window in Windows PE (disk
-and volume list, SHA-256 of `check.bin` against the expected value, keyboard device report). The image holds Microsoft files and stays
+and volume list, SHA-256 of `check.bin` read by our own `sha256chk.exe` against the expected value, keyboard device report; Windows PE
+has no `certutil` or `findstr`, seen on the bench). The image holds Microsoft files and stays
 under `$WATARI_DATA`. Decision and risks: `docs/adr/draft-usb-keyboard-combined-run.md`.
 
     source tools/env.sh
