@@ -2,7 +2,7 @@
 # WatariSpiHid.sys (task K-13)
 
 **Builds and loads; never run on the M1.** Built and test-signed in Windows PE on 2026-12-28 (`build-pe.cmd`, EWDK 28000, KMDF 1.33,
-`WatariSpiHid.sys` 59,296 bytes). Rehearsed in QEMU virt: `drvload` succeeds with testsigning on, and a stand-in device without
+`WatariSpiHid.sys` 58,784 bytes). Rehearsed in QEMU virt: `drvload` succeeds with testsigning on, and a stand-in device without
 resources ends in Code 10 (0xC0000182) [verified: run of 2026-12-28; `tools/spi-kbd/README.md`]. Code Analysis last ran on the
 2026-12-21 source; Driver Verifier never. Its behaviour against the keyboard is [hypothesis].
 
