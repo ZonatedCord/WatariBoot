@@ -18,6 +18,7 @@ static const wsh_wire *W = &wsh_wire_apple;
 typedef struct fake {
     uint64_t now;
     bool     ready_level;            /* what the ready pin reads */
+    bool     ready_once;             /* the line goes idle after the next transfer */
     uint8_t  next_pkt[WSH_PKT_SIZE]; /* what an RX transaction clocks in */
     bool     xfer_fail;
     bool     cs_state;
@@ -30,6 +31,8 @@ typedef struct fake {
     uint32_t n_enable;
     uint64_t enable_at[8];
     uint32_t tx_len_seen;
+    uint32_t max_timeout;            /* largest transfer timeout asked for */
+    uint64_t busy_us;                /* time spent in stalls short enough to be busy waits (<= 1000 us) */
 } fake;
 
 static wsh_err f_enable(void *c, bool lvl) { fake *f = c; f->enable_log[f->n_enable % 8] = lvl; f->enable_at[f->n_enable % 8] = f->now; f->n_enable++; return WSH_OK; }
@@ -55,22 +58,32 @@ static wsh_err f_cs(void *c, bool a)
 static wsh_err f_xfer(void *c, const uint8_t *tx, uint8_t *rx, uint32_t len, uint32_t to)
 {
     fake *f = c;
-    (void)to;
+    if (to > f->max_timeout)
+        f->max_timeout = to;
     CHECK(f->cs_state);
     if (f->now - f->cs_on_at < f->min_setup)
         f->min_setup = f->now - f->cs_on_at;
     f->n_xfer++;
-    if (f->xfer_fail)
+    if (f->xfer_fail) {
+        if (f->ready_once) {
+            f->ready_level = true;
+            f->ready_once = false;
+        }
         return WSH_E_TIMEOUT;
+    }
     if (tx)
         f->tx_len_seen = len;
     if (rx)
         memcpy(rx, f->next_pkt, len < WSH_PKT_SIZE ? len : WSH_PKT_SIZE);
+    if (f->ready_once) {
+        f->ready_level = true;
+        f->ready_once = false;
+    }
     f->now += len;                       /* 1 us per byte: a bus around 8 MHz */
     return WSH_OK;
 }
 static uint64_t f_now(void *c) { return ((fake *)c)->now; }
-static void f_stall(void *c, uint32_t us) { ((fake *)c)->now += us; }
+static void f_stall(void *c, uint32_t us) { fake *f = c; f->now += us; if (us <= 1000u) f->busy_us += us; }
 
 static fake fk;
 static const wshdrv_ops OPS = { &fk, f_enable, f_ready, f_cs, f_xfer, f_now, f_stall };
@@ -150,7 +163,11 @@ static void test_props_and_mode(void)
     good_props(&p, "poll"); p.ready_res = 3;                         CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_PROPS);
     good_props(&p, "poll");
     CHECK(wshdrv_props_set(&p, "wsh,enable-res", NULL, 2) == 1 && wshdrv_props_set(&p, "wsh,ready-res", NULL, 1) == 1);
-    CHECK(wshdrv_check_props(&p, &m) == WSHDRV_OK);                  /* H-5 swap without a rebuild */
+    CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_PINS);              /* only the roles measured on the machine may be written */
+    good_props(&p, "poll"); p.enable_pin = 13; p.ready_pin = 195;    CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_PINS);
+    good_props(&p, "poll"); p.enable_pin = 196;                      CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_PINS);
+    good_props(&p, "poll"); p.ready_pin = 14;                        CHECK(wshdrv_check_props(&p, &m) == WSHDRV_E_PINS);
+    CHECK(strcmp(wshdrv_verdict_str(WSHDRV_E_PINS), "pins") == 0);
 
     CHECK(wshdrv_regmap_by_name("v1") == &wsh_regmap_v1 && wshdrv_regmap_by_name(NULL) == NULL);
     CHECK(strcmp(wshdrv_verdict_str(WSHDRV_E_MODE_IRQ), "mode-irq") == 0);
@@ -224,6 +241,7 @@ static void test_silent_device(void)
     CHECK(res == NULL && step != NULL && step[0] != 0);              /* the failing row is named */
     CHECK(fk.n_cs_on == 0);                                          /* nothing was clocked at a silent line */
     CHECK(fk.now >= W->timing.cmd_timeout_us);                       /* and the wait lasted the table's timeout */
+    CHECK(fk.busy_us <= 5000u);                                      /* most of it asleep, not spinning a core */
     CHECK(!fk.cs_state);
 
     /* null arguments */
@@ -284,6 +302,153 @@ static void test_poll_step(void)
     CHECK(wshdrv_poll_step(&l, NULL, &got, &r, &len) == WSH_E_PARAM);
 }
 
+/* ---- the poll tick: lost packets, failed submits, a dead controller ---- */
+typedef struct sink { uint8_t rep[64][8]; uint32_t n, fail_next, calls; } sink;
+
+static wsh_err f_submit(void *c, uint8_t *buf, uint32_t len, uint8_t id)
+{
+    sink *k = c;
+
+    CHECK(len == 8 && id == 0 && k->n < 64);
+    k->calls++;
+    if (k->fail_next) {
+        k->fail_next--;
+        return WSH_E_NOTREADY;
+    }
+    memcpy(k->rep[k->n++], buf, len);
+    return WSH_OK;
+}
+
+static const uint8_t ENTER[8] = { 0, 0, 0x28, 0, 0, 0, 0, 0 };
+static const uint8_t KEY_A[8] = { 0, 0, 0x04, 0, 0, 0, 0, 0 };
+static const uint8_t NONE[8]  = { 0 };
+
+static struct { wshdrv_link l; wsh_input in; wshdrv_poll p; wsh_hid_summary s; uint8_t frame[64]; sink k; } T;
+
+static void tick_setup(void)
+{
+    fake_reset();
+    memset(&T.k, 0, sizeof T.k);
+    memset(&T.s, 0, sizeof T.s);
+    T.s.max_input_bytes = 8;
+    CHECK(wshdrv_link_init(&T.l, &OPS, W, true) == WSH_OK);
+    CHECK(wsh_input_init(&T.in) == WSH_OK);
+    wshdrv_poll_init(&T.p);
+    fk.ready_level = true;
+}
+
+/* one tick in which the keyboard offers `rep` once; corrupt: the packet fails its CRC */
+static bool tick_packet(const uint8_t *rep, bool corrupt)
+{
+    build_kbd_packet(fk.next_pkt, rep, 8);
+    if (corrupt)
+        fk.next_pkt[40] ^= 0xff;
+    fk.ready_level = false;
+    fk.ready_once = true;
+    return wshdrv_poll_tick(&T.p, &T.l, &T.in, &T.s, T.frame, sizeof T.frame, f_submit, &T.k);
+}
+
+static bool tick_idle(void)
+{
+    fk.ready_level = true;
+    return wshdrv_poll_tick(&T.p, &T.l, &T.in, &T.s, T.frame, sizeof T.frame, f_submit, &T.k);
+}
+
+#define SENT(i, r) CHECK(T.k.n > (i) && memcmp(T.k.rep[i], (r), 8) == 0)
+
+static void test_lost_key_up(void)
+{
+    tick_setup();
+    CHECK(tick_packet(ENTER, false) && T.k.n == 1);
+    CHECK(tick_packet(NONE, true));                  /* the release of Enter is corrupted */
+    CHECK(T.k.n == 2); SENT(1, NONE);                /* released at once, not held until the next key */
+    CHECK(tick_packet(KEY_A, false));                /* normal reports resume with the next one read */
+    CHECK(T.k.n == 3); SENT(2, KEY_A);
+
+    /* the same for a bus timeout and for a report longer than the descriptor allows */
+    tick_setup();
+    CHECK(tick_packet(ENTER, false));
+    fk.xfer_fail = true;
+    CHECK(tick_packet(NONE, false) && T.k.n == 2); SENT(1, NONE);
+
+    tick_setup();
+    CHECK(tick_packet(ENTER, false));
+    T.s.max_input_bytes = 4;                         /* every further report is dropped by the framing check */
+    CHECK(tick_packet(NONE, false) && T.p.dropped == 1 && T.k.n == 2); SENT(1, NONE);
+}
+
+static void test_lost_key_down(void)
+{
+    tick_setup();
+    CHECK(tick_packet(ENTER, true) && T.k.n == 0);   /* nothing was ever given to the host: nothing to release */
+    CHECK(tick_packet(NONE, false) && T.k.n == 1); SENT(0, NONE);
+    CHECK(tick_packet(KEY_A, true) && T.k.n == 2); SENT(1, NONE);
+}
+
+static void test_failed_submit(void)
+{
+    /* the key-up is refused by the host: a release goes out in the same tick */
+    tick_setup();
+    CHECK(tick_packet(ENTER, false));
+    T.k.fail_next = 1;
+    CHECK(tick_packet(NONE, false));
+    CHECK(T.k.n == 2 && T.p.submit_failed == 1); SENT(1, NONE);
+
+    /* the release is refused too: it is retried on idle ticks, and no key report passes before it is in */
+    tick_setup();
+    CHECK(tick_packet(ENTER, false));
+    T.k.fail_next = 3;
+    CHECK(tick_packet(NONE, false) && T.k.n == 1);   /* report and release refused */
+    CHECK(tick_packet(KEY_A, false) && T.k.n == 1);  /* release refused again: the new report is discarded */
+    CHECK(T.p.discarded == 1);
+    CHECK(tick_idle() && T.k.n == 2); SENT(1, NONE);
+    CHECK(tick_idle() && T.k.n == 2);
+    CHECK(tick_packet(KEY_A, false) && T.k.n == 3); SENT(2, KEY_A);
+
+    /* D0 exit releases whatever was given to the host */
+    tick_setup();
+    CHECK(tick_packet(ENTER, false));
+    wshdrv_poll_release(&T.p, f_submit, &T.k);
+    CHECK(T.k.n == 2); SENT(1, NONE);
+}
+
+static void test_repeated_errors(void)
+{
+    uint32_t ticks = 0, attempts;
+
+    tick_setup();
+    CHECK(tick_packet(ENTER, false));
+    fk.xfer_fail = true;
+    fk.ready_level = false;
+    fk.n_xfer = 0;
+    while (wshdrv_poll_tick(&T.p, &T.l, &T.in, &T.s, T.frame, sizeof T.frame, f_submit, &T.k)) {
+        ticks++;
+        CHECK(ticks < 10000);
+    }
+    attempts = fk.n_xfer;
+    CHECK(T.p.dead && attempts == WSHDRV_FAIL_MAX);  /* a bounded number of attempts */
+    CHECK(ticks > 1000);                             /* spread out: the backoff skipped most ticks */
+    CHECK(fk.max_timeout <= WSHDRV_XFER_TIMEOUT_US);
+    CHECK(T.k.n >= 2); SENT(T.k.n - 1, NONE);
+    CHECK(!tick_idle() && fk.n_xfer == attempts);    /* dead: the controller is not touched again */
+
+    /* errors below the limit: a good packet clears the count and the backoff */
+    tick_setup();
+    fk.xfer_fail = true;
+    for (int i = 0; i < 40; i++)
+        CHECK(tick_packet(KEY_A, false));
+    CHECK(T.p.fails > 3);
+    fk.xfer_fail = false;
+    while (T.p.skip)
+        CHECK(tick_idle());
+    CHECK(tick_packet(KEY_A, false) && T.p.fails == 0 && T.p.skip == 0 && T.k.n == 1);
+
+    /* the first errors cost no tick: typing latency after a single bad packet is unchanged */
+    tick_setup();
+    CHECK(tick_packet(KEY_A, true) && T.p.skip == 0);
+    CHECK(tick_packet(KEY_A, false) && T.k.n == 1);
+}
+
 static void test_frame_report(void)
 {
     wsh_hid_summary s;
@@ -324,8 +489,57 @@ static void test_find_keyboard(void)
     CHECK(wshdrv_find_keyboard(&r) == 2);
 }
 
+/* A register file for the SPI3 pin function words: no write callback exists. */
+static uint32_t func_rd(void *c, uint64_t off) { return ((uint32_t *)c)[off / 4]; }
+
+static void test_pinfunc(void)
+{
+    static uint32_t reg[64];
+    wsh_io io = { reg, func_rd, NULL, NULL, NULL };
+    wsh_pinmap pm = wsh_pinmap_v1;
+
+    pm.win_len = sizeof reg;
+    pm.mode = WSH_MODE_POLL;
+    /* the words read on the j293 before the first write (re/m3a-spikbd-measurements.md) */
+    reg[46] = 0x00874220; reg[47] = 0x00874220; reg[48] = 0x008742a0; reg[49] = 0x00874221;
+    CHECK(wshdrv_check_pinfunc(&io, &pm) == WSH_OK);
+    reg[48] = 0x00874200;                                            /* GPIO function: SPI3 does not reach the keyboard */
+    CHECK(wshdrv_check_pinfunc(&io, &pm) == WSH_E_UNSUPPORTED);
+    reg[48] = 0xffffffffu;
+    CHECK(wshdrv_check_pinfunc(&io, &pm) == WSH_E_TIMEOUT);
+    pm.n_func = 0;
+    CHECK(wshdrv_check_pinfunc(&io, &pm) == WSH_E_REGMAP);           /* nothing to check is a refusal, never a pass */
+    CHECK(wshdrv_check_pinfunc(&io, NULL) == WSH_E_PARAM);
+}
+
+static void test_first_collection(void)
+{
+    static const uint8_t two[] = {
+        0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x85, 0x01, 0x75, 0x08, 0x95, 0x08, 0x81, 0x02, 0xc0,   /* keyboard */
+        0x05, 0x0c, 0x09, 0x01, 0xa1, 0x01, 0x85, 0x52, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02, 0xc0,   /* consumer */
+    };
+    static const uint8_t nested[] = { 0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0xa1, 0x00, 0xc0, 0xc0 };
+    static const uint8_t open_end[] = { 0x05, 0x01, 0x09, 0x06, 0xa1, 0x01 };
+    static const uint8_t cut[] = { 0x05, 0x01, 0x26, 0xff };
+    wsh_hid_summary s;
+
+    CHECK(wshdrv_first_collection_len(two, sizeof two) == 15);
+    CHECK(wsh_hid_desc_check(two, 15, &s) == WSH_OK && s.n_top == 1 && s.top[0].usage == WSH_HID_USAGE_KEYBOARD);
+    CHECK(wshdrv_first_collection_len(two, 15) == 15);
+    CHECK(wshdrv_first_collection_len(nested, sizeof nested) == sizeof nested);
+    CHECK(wshdrv_first_collection_len(open_end, sizeof open_end) == 0);
+    CHECK(wshdrv_first_collection_len(cut, sizeof cut) == 0);
+    CHECK(wshdrv_first_collection_len(NULL, 4) == 0);
+}
+
 int main(void)
 {
+    test_lost_key_up();
+    test_lost_key_down();
+    test_failed_submit();
+    test_repeated_errors();
+    test_pinfunc();
+    test_first_collection();
     test_props_and_mode();
     test_error_map();
     test_reset_pulse();

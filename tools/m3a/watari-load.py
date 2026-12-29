@@ -234,6 +234,28 @@ def manifest_usbboot(data):
     return vals == ["1"]
 
 
+def usb_order_line(data):
+    """The plan line for the DWC3 init order of a --usbboot firmware (manifest field usb_order=, issue 125). Informative only."""
+    vals = [s.strip()[len("usb_order="):] for s in data.decode("utf-8", "replace").splitlines() if s.strip().startswith("usb_order=")]
+    text = {"uboot": "u-boot (core and PHY soft reset as U-Boot does)",
+            "g2": "g2 (the order that saw no device on the M1, F-56)"}
+    if not vals:
+        return "USB init order: g2 (the manifest has no usb_order field: built before issue 125)"
+    if len(vals) != 1 or vals[0] not in text:
+        return "USB init order: unknown (bad usb_order field in the manifest)"
+    return "USB init order: " + text[vals[0]]
+
+
+def usb_hubs_line(data):
+    """The plan line for the disk guard's hub setting (manifest field usb_hubs=). Informative: the firmware decides."""
+    vals = [s.strip() for s in data.decode("utf-8", "replace").splitlines() if s.strip().startswith("usb_hubs=")]
+    if vals == ["usb_hubs=1"]:
+        return "USB hubs: ALLOWED by this test firmware (the disk guard passes over hubs; disk, tag and late-arrival rules unchanged)"
+    if vals in ([], ["usb_hubs=0"]):
+        return "USB hubs: refused (a disk behind a hub halts the guard)"
+    return "USB hubs: unknown (bad usb_hubs field in the manifest)"
+
+
 def manifest_claims_usbboot(data):
     """For gate G3, which must never run a --usbboot firmware: True if ANY line is exactly `usbboot=1`, conflicting fields included
     (fail closed). A manifest without the field (an old G3 bundle) is False."""
@@ -370,7 +392,39 @@ def check_usb_args(args, bootargs, expect):
 # --spi <mode> needs one of these --gate values (irq: not in this build). G4 (watari-spi-kbd K-19, Windows Setup) is a LOADER gate: the
 # windows and the layer's write token are those of G2 (the layer knows G1b, G2, G5 and is unchanged); what it adds is the firmware check.
 SPI_GATES = {"probe": ("G1b",), "poll": ("G2", "G4")}
-SPI_LAYER_GATE = {"G4": "G2"}
+SPI_LAYER_GATE = {"G4": "G2", "G5K": "G2"}
+
+# The one run with two hardware parts (docs/adr/draft-usb-keyboard-combined-run.md): `--usb dma --spi poll --gate G5K`, only with the
+# --usbboot-spikbd-win firmware. A LOADER gate: the layer gets gate G5 for USB and G2 for the keyboard, both of which it already knows.
+USBKBD_GATE = "G5K"
+USBKBD_FIELDS = (("usbkbd", "1"), ("usbboot", "1"), ("usbwrite", "0"), ("spikbd", "0"), ("spikbd_g2", "0"), ("spikbd_win", "1"))
+
+
+def spikbd_inputs_ok(lines):
+    """The clock-input rule of every run in which Windows drives the keyboard (G4 and G5K): one place to change. Accepts measured, or
+    g2-proven with exactly the clocks of the G2 run; a repeated line is refused."""
+    keys = ("spikbd_inputs=", "spikbd_refclk_hz=", "spikbd_bus_hz=")
+    inputs, ref, bus = ([l for l in lines if l.startswith(k)] for k in keys)
+    g2_proven = (inputs, ref, bus) == (["spikbd_inputs=g2-proven"], ["spikbd_refclk_hz=120000000"], ["spikbd_bus_hz=8000000"])
+    return inputs == ["spikbd_inputs=measured"] or g2_proven
+
+
+def refuse_usbkbd(gate, name, data):
+    """G5K runs only the combined firmware (each of USBKBD_FIELDS exactly once), and that firmware runs under no other gate. data is the
+    verified manifest or None (no manifest in the bundle)."""
+    lines = [l.strip() for l in data.decode("utf-8", "replace").splitlines()] if data is not None else []
+    if gate != USBKBD_GATE:
+        if "usbkbd=1" in lines:
+            raise LoadError("%s says usbkbd=1: this firmware is for gate G5K only (--usb dma --spi poll --gate G5K)" % name, 2)
+        return
+    for key, want in USBKBD_FIELDS:
+        if [l for l in lines if l.startswith(key + "=")] != ["%s=%s" % (key, want)]:
+            raise LoadError("--gate G5K is refused: the firmware manifest %s does not say %s=%s exactly once (not the "
+                            "--usbboot-spikbd-win build with measured clocks)" % (name or "(absent)", key, want), 2)
+    if not spikbd_inputs_ok(lines):
+        raise LoadError("--gate G5K is refused: the firmware manifest %s does not say spikbd_inputs=measured, or g2-proven for 120000000 / 8000000 (the clocks are placeholders)" % name, 2)
+
+
 
 
 def spi_manifest_name(args, edk2_name):
@@ -389,8 +443,8 @@ def refuse_spi_firmware(gate, name, data):
         if [l for l in lines if l.startswith("spikbd_win=")] != ["spikbd_win=1"] or "spikbd=1" in lines or "spikbd_g2=1" in lines:
             raise LoadError("--gate G4 is refused: %s is not the --spikbd-win firmware (it must say spikbd_win=1 once and neither "
                             "spikbd=1 nor spikbd_g2=1)" % name, 2)
-        if [l for l in lines if l.startswith("spikbd_inputs=")] != ["spikbd_inputs=measured"]:
-            raise LoadError("--gate G4 is refused: %s does not say spikbd_inputs=measured (the clocks are placeholders)" % name, 2)
+        if not spikbd_inputs_ok(lines):
+            raise LoadError("--gate G4 is refused: %s does not say spikbd_inputs=measured, or g2-proven for 120000000 / 8000000 (the clocks are placeholders)" % name, 2)
     elif "spikbd_win=1" in lines:
         raise LoadError("%s says spikbd_win=1: this firmware is for gate G4 only (--spi poll --gate G4)" % name, 2)
 
@@ -442,6 +496,11 @@ class DryTarget:
         self._console = ""
         self.adt = None                     # a dry run has no ADT: the power check uses the static PMGR table only
         self.ps_values = {}                 # addr -> value for ps_read; anything else reads as ACTIVE (0xff)
+
+    proxy_ctl = None                        # the USB controller the m1n1 proxy is on: None = cannot tell
+
+    def proxy_usb_ctl(self):
+        return self.proxy_ctl
 
     def ps_read(self, addr):
         self._log("ps_read", addr)
@@ -584,6 +643,16 @@ class M1n1Target:
     @property
     def adt(self):
         return getattr(self.u, "adt", None)
+
+    def proxy_usb_ctl(self):
+        """The USB controller (usb-drd index) that carries this proxy session, or None when it cannot tell. iodev_whoami() returns
+        the iodev of the running proxy, IODEV_USB0 (4) + the usb-drd index [verified: m1n1 f41fa7b proxyclient/m1n1/proxy.py
+        IODEV, src/proxy.c P_IODEV_WHOAMI, src/usb.c iodev_register_device; never run on the M1]."""
+        try:
+            iodev = int(self.p.iodev_whoami())
+        except Exception:                                      # an older client or target: the operator's --usb-ctl stands
+            return None
+        return iodev - 4 if iodev in (4, 5) else None
 
     def ps_read(self, addr):
         """One 32-bit READ of a PMGR power-state register (watari-usb power check), under m1n1's exception guard as ehw2.py does it;
@@ -789,12 +858,12 @@ def prevalidate(args):
         if not 1 <= args.ramdisk_test <= RD_MAX // MIB - 4:
             raise LoadError("--ramdisk-test %d: between 1 and %d MiB" % (args.ramdisk_test, RD_MAX // MIB - 4), 2)
         return
-    if args.gate == "G5" and args.usb == "dma" and args.edk2:
+    if args.gate in ("G5", USBKBD_GATE) and args.usb == "dma" and args.edk2:
         mf = os.path.basename(args.edk2) + ".build.txt"
         if not manifest_usbboot(verify_bundle(args.bundle, [mf])[mf]):
-            raise LoadError("--gate G5 is refused: %s does not say usbboot=1" % mf, 2)
+            raise LoadError("--gate %s is refused: %s does not say usbboot=1" % (args.gate, mf), 2)
     mf = spi_manifest_name(args, os.path.basename(args.edk2) if args.edk2 else None)
-    if mf:
+    if mf and args.gate != USBKBD_GATE:
         refuse_spi_firmware(args.gate, mf, verify_bundle(args.bundle, [mf])[mf])
     mf = g3_manifest_name(args, os.path.basename(args.edk2) if args.edk2 else None)
     data = verify_bundle(args.bundle, [mf])[mf] if mf else None
@@ -804,6 +873,7 @@ def prevalidate(args):
     data = verify_bundle(args.bundle, [mf])[mf] if mf else None
     check_ladder(args, mf, data)
     refuse_usbwrite(args, mf, data)
+    refuse_usbkbd(args.gate, mf, data)
     if args.ramdisk:
         if not (args.edk2 and args.rung in EDK2_RUNGS):
             raise LoadError("--ramdisk goes with --edk2 on rung D0 (preview) or D2 (jump): the layer needs wel2.abi=fdt for it", 2)
@@ -1306,7 +1376,8 @@ def run(args, target, expect_digest=None):
     required = [x for x in (layer_name, guest_name, edk2_name) if x]
     if args.usb == "dma" and "wel2-chain.bin" not in required:
         required.append("wel2-chain.bin")             # the G3 test-build marker is looked for in it, preview included
-    g5_manifest = (edk2_name + ".build.txt") if (args.gate == "G5" and args.usb == "dma" and edk2_name) else None
+    combined = args.gate == USBKBD_GATE
+    g5_manifest = (edk2_name + ".build.txt") if (args.gate in ("G5", USBKBD_GATE) and args.usb == "dma" and edk2_name) else None
     if g5_manifest:
         required.append(g5_manifest)                  # G5: the firmware manifest must be a verified file of the bundle
     spi_manifest = spi_manifest_name(args, edk2_name)
@@ -1373,6 +1444,9 @@ def run(args, target, expect_digest=None):
 
     # the manifest of every mode (w_manifest): a ladder firmware is refused everywhere but --usb dma --gate G3
     ladder_rung = check_ladder(args, w_manifest, load(w_manifest) if w_manifest else None)
+    refuse_usbkbd(args.gate, w_manifest, load(w_manifest) if w_manifest else None)
+    if combined and (args.usb != "dma" or args.spi != "poll"):
+        raise LoadError("--gate G5K needs --usb dma AND --spi poll (USB disk and internal keyboard in one run)", 2)
 
     # --- 1b. watari-usb G1b: wel2.usb=probe. The argument guards run before any proxy call; the power check is a READ of the PMGR
     # power-state registers (nothing is written) and also precedes the first write of the run.
@@ -1382,17 +1456,19 @@ def run(args, target, expect_digest=None):
         if USB_G3_MARKER not in load("wel2-chain.bin"):
             raise LoadError("--usb dma: gate G3 is not implemented in this bundle: its wel2-chain.bin is not a G3 test build "
                             "(wel2.usb=dma is refused by every other layer)", 2)
-        if args.gate not in USB_DMA_GATES:
+        if args.gate not in USB_DMA_GATES and not combined:
             raise LoadError("--usb dma needs --gate G3 or --gate G5 (the deliberate gate token; the loader adds wel2.usb.gate= itself)", 2)
         if g3_manifest:
             refuse_g3_usbboot(g3_manifest, load(g3_manifest))
-        if args.gate == "G5":
+        if args.gate == "G5" or combined:
             # The layer cannot tell a usbboot firmware from another (G5-ARCHITECTURE 2.8): the loader is the only check.
             if not g5_manifest:
-                raise LoadError("--gate G5 needs --edk2 (the firmware's manifest is read from the bundle)", 2)
+                raise LoadError("--gate %s needs --edk2 (the firmware's manifest is read from the bundle)" % args.gate, 2)
             if not manifest_usbboot(load(g5_manifest)):
-                raise LoadError("--gate G5 is refused: %s does not say usbboot=1 (a production or older firmware, or a manifest without "
-                                "the field, is not the guarded --usbboot build)" % g5_manifest, 2)
+                raise LoadError("--gate %s is refused: %s does not say usbboot=1 (a production or older firmware, or a manifest without "
+                                "the field, is not the guarded --usbboot build)" % (args.gate, g5_manifest), 2)
+            say(usb_order_line(load(g5_manifest)))
+            say(usb_hubs_line(load(g5_manifest)))
         if ladder_rung:
             if USB_LADDER_MARKER not in load("wel2-chain.bin"):
                 raise LoadError("the G3 ladder firmware needs a G3 test layer that knows wel2.usb.rung: this bundle's wel2-chain.bin "
@@ -1414,7 +1490,9 @@ def run(args, target, expect_digest=None):
     spi_gate = None
     if spi_gates:
         spi_gate = args.gate if args.gate in spi_gates else spi_gates[0]
-    if spi_gate and args.usb != "off":
+    if combined:
+        spi_gate = USBKBD_GATE                           # checked above: --usb dma and --spi poll
+    if spi_gate and args.usb != "off" and not combined:
         raise LoadError("--spi and --usb together are refused: one hardware experiment per run (and --gate would be ambiguous)", 2)
     if spi_gate and args.gate != spi_gate:
         raise LoadError("--spi %s needs --gate %s (the deliberate gate token; the loader adds wel2.spi.gate= itself)" %
@@ -1436,18 +1514,27 @@ def run(args, target, expect_digest=None):
             raise LoadError("--spi %s needs --edk2 (rung D0 preview or D2): /watari-spi-kbd is in the layer-built guest FDT" % args.spi, 2)
     check_usb_args(args, args.args, [])                  # the raw --args alone: no wel2.usb* in it, whatever --usb says
     check_spi_args(args.args, [])                        # the same for wel2.spi*
-    if spi_gate:
+    if spi_gate and not combined:                        # G5K: refuse_usbkbd above checked the manifest
         if spi_manifest:
             refuse_spi_firmware(spi_gate, spi_manifest, load(spi_manifest))
         elif spi_gate == "G4":
             raise LoadError("--gate G4 needs --edk2 (the firmware's manifest is read from the bundle)", 2)
     if args.usb in ("probe", "host", "dma"):
+        if args.usb in ("host", "dma"):                # the DWC3 is reset and handed to the guest
+            if not args.usb_ctl_given:
+                raise LoadError("--usb %s needs --usb-ctl 0 or 1 given explicitly: the controller that does NOT carry the m1n1 "
+                                "proxy" % args.usb, 2)
+            proxy = target.proxy_usb_ctl()
+            if proxy == args.usb_ctl:
+                raise LoadError("--usb-ctl %d carries the m1n1 proxy of this session: handing it to the guest would cut the "
+                                "link. Use the other controller" % proxy, 2)
+            say("USB proxy port: %s" % ("controller %d" % proxy if proxy is not None else "cannot tell: check the G1 table and the cable"))
         say("== USB power check (read-only): controller %d, the blocks the layer would map ==" % args.usb_ctl)
         if target.dry_run:
             say("(dry run: no PMGR is read; every gate is reported ACTIVE, the mask is only an example)")
         try:
             usb = (args.usb_ctl, usb_power.require_all(target, args.usb_ctl, say), args.usb,
-                   args.gate if args.usb in ("host", "dma") else None, args.usb_dma_type, ladder_rung, args.usb_phy_host)
+                   ("G5" if combined else args.gate) if args.usb in ("host", "dma") else None, args.usb_dma_type, ladder_rung, args.usb_phy_host)
             if args.usb_phy_host:
                 usb_power.require_phy(target, say)
         except usb_power.PowerError as e:
@@ -1466,6 +1553,8 @@ def run(args, target, expect_digest=None):
         say("SPI power check: PASS, wel2.spi.powered=0x%x" % powered)
         if spi_gate == "G4":
             say("gate G4: the layer is given wel2.spi.gate=G2")
+        if combined:
+            say("gate G5K: the layer is given wel2.usb.gate=G5 and wel2.spi.gate=G2")
 
     # Payload identity for --repeat (U-36), computed BEFORE the first write so that a push that differs from push 1 sends nothing:
     # the verified bytes of every file sent, the firmware manifest and wel2-chain.bin (if in the bundle), the RAM-disk SHA-256, and
@@ -1765,11 +1854,11 @@ def parse_args(argv):
     ap.add_argument("--pmlog-size", type=int, default=None, metavar="KIB", help="ring size in KiB (default 2048: EDK2's range stays 2 MB aligned; a multiple of 16)")
     ap.add_argument("--pmlog-base", type=lambda s: int(s, 0), default=None, metavar="ADDR",
                     help="fixed 16 KB aligned base instead of an allocated block (with --pmlog)")
-    ap.add_argument("--gate", choices=("G1b", "G2", "G3", "G4", "G5"), default=None,
+    ap.add_argument("--gate", choices=("G1b", "G2", "G3", "G4", "G5", "G5K"), default=None,
                     help="the deliberate gate token: G2 with --usb host (watari-usb); G3 or G5 with --usb dma (test bundle only; G5 also "
                     "needs the bundle's firmware manifest to say usbboot=1, and passes wel2.usb=dma wel2.usb.gate=G5 wel2.usb.ctl wel2.usb.powered); "
                     "G1b with --spi probe, G2 or G4 with --spi poll (G4: only the --spikbd-win firmware; the layer gets gate G2) "
-                    "(watari-spi-kbd); refused otherwise. The loader then also passes wel2.usb.gate= or wel2.spi.gate=")
+                    "(watari-spi-kbd); G5K with --usb dma AND --spi poll together (only the --usbboot-spikbd-win firmware, manifest usbkbd=1); refused otherwise. The loader then also passes wel2.usb.gate= or wel2.spi.gate=")
     ap.add_argument("--allow-usb-write", action="store_true",
                     help="gate G5a only: the bundle's firmware is the --usbwrite TEST build (manifest usbwrite=1), which WRITES to the "
                     "scratch partition of the USB disk; needs --usb dma --gate G5; refused with any other firmware")
@@ -1792,7 +1881,7 @@ def parse_args(argv):
     ap.add_argument("--usb-dma-type", choices=("coherent", "noncoherent"), default=None,
                     help="with --usb dma: the DMA type the EDK2 test driver uses (default: the layer's, coherent)")
     ap.add_argument("--usb-ctl", type=int, choices=(0, 1), default=None,
-                    help="USB controller for --usb probe|host|dma (default 0; the G3 ladder firmware needs an explicit 1)")
+                    help="USB controller for --usb probe|host|dma (required for host and dma; probe defaults to 0; the G3 ladder needs 1)")
     ap.add_argument("--usb-rung", choices=("A", "B", "C", "all"), default=None,
                     help="G3 ladder firmware only: which init sequence runs (default all; C needs --usb-phy-host)")
     ap.add_argument("--usb-phy-host", action="store_true",

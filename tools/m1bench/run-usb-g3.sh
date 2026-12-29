@@ -50,6 +50,7 @@ if [ -z "${WM1_CLEAN:-}" ]; then
           WATARI_DATA="${WATARI_DATA:-/Volumes/Arthur Fonzarelli/WatariBoot-data}")
     [ -n "${WM1_RUNS:-}" ] && PASS+=(WM1_RUNS="$WM1_RUNS")
     [ -n "${FD:-}" ] && PASS+=(FD="$FD")
+    [ -n "${STICK_IMAGE:-}" ] && PASS+=(STICK_IMAGE="$STICK_IMAGE")
     exec env -i "${PASS[@]}" bash "$0" "$@"
 fi
 
@@ -139,7 +140,8 @@ GUEST=$(( RAM_BASE + 0x2000000 + 0x280000 ))
 make -s -C "$ROOT/el2/boot" "$LAYER" >"$RUN/build.log" 2>&1 || { echo "ERROR: layer build failed, see $RUN/build.log" >&2; exit 2; }
 KERNEL="$ROOT/el2/boot/build-$([ "$LAYER" = chain ] && echo chain || echo usbg3-chain)/wel2.bin"
 STICK="$RUN/stick.img"
-/usr/bin/python3 -I "$HERE/usb-g3-stick.py" make "$STICK" && /usr/bin/python3 -I "$HERE/usb-g3-stick.py" expect "$STICK" >"$RUN/expect.txt" || { echo "ERROR: stick image" >&2; exit 2; }
+# STICK_IMAGE=<file>: run on a copy of that image (e.g. the Setup stick image) instead of the generated stick; the file itself is not attached.
+{ if [ -n "${STICK_IMAGE:-}" ]; then cp -c "$STICK_IMAGE" "$STICK" 2>/dev/null || cp "$STICK_IMAGE" "$STICK"; else /usr/bin/python3 -I "$HERE/usb-g3-stick.py" make "$STICK"; fi; } && /usr/bin/python3 -I "$HERE/usb-g3-stick.py" expect "$STICK" >"$RUN/expect.txt" || { echo "ERROR: stick image" >&2; exit 2; }
 exp() { sed -n "s/^$1=//p" "$RUN/expect.txt"; }
 "$HERE/dtb-fixup.sh" --out "$RUN" --ram-base "$RAM_BASE" --ram-size 0x40000000 --layer "$KERNEL" ${FBDTB[@]+"${FBDTB[@]}"} >"$RUN/dtb.path" 2>"$RUN/dtb.log" || { echo "ERROR: dtb-fixup failed, see $RUN/dtb.log" >&2; exit 2; }
 DTB="$(cat "$RUN/dtb.path")"

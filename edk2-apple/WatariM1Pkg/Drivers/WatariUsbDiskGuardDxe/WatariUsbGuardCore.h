@@ -21,6 +21,9 @@
 
 #define WGC_PATH_MAX     128
 #define WGC_MAX_DEVICES  4
+/* With hubs passed over (test builds only) the table also holds the hubs: two chained hubs are up to four of them (USB 2 and SuperSpeed
+   sides), plus the disk and whatever else makes the decision a refusal. */
+#define WGC_MAX_HUBBED   16
 
 /* Identity of an approved disk: size, GPT disk GUID (raw, from the primary header), and the device path bytes of its handle. */
 typedef struct {
@@ -84,11 +87,19 @@ typedef struct {
 typedef struct {
   WGC_STATE   State;
   WGC_REASON  Reason;
-  WGC_DEV     Dev[WGC_MAX_DEVICES];
+  WGC_DEV     Dev[WGC_MAX_HUBBED];
   WGC_IDENT   Approved;   /* valid only while State == WgcApproved */
+  WDC_U8      AllowHubs;  /* 0 (default): a hub refuses. 1: a device whose every interface is a hub is passed over */
 } WGC_GUARD;
 
 void WgcGuardInit (WGC_GUARD *G);
+
+/* Build setting, default off, to be called right after WgcGuardInit: pass over devices that are only hubs. Nothing else changes: a
+   device with a hub interface AND another one is still refused, and every arrival or removal after the decision still revokes. */
+void WgcGuardAllowHubs (WGC_GUARD *G);
+
+/* 1 if a device that is not only a hub is in the table: with hubs allowed the glue waits for one before it decides. */
+int WgcGuardHasCandidate (const WGC_GUARD *G);
 
 /* One USB interface seen (idempotent per Key + IfNum + class). Before the decision: recorded. After it: a new device or interface
    revokes the approval (WgcrLateDevice). A full table refuses (WgcrTooManyDevices). */

@@ -1072,8 +1072,68 @@ static void t_guard(void)
 	CHECK(!WuhWriteAllowed(&u, 0x20, 0, 1) && !WuhWriteAllowed(&l, 0x20, 0, 1) && !WuhWriteAllowed(&l, WUH_DWC3_GFLADJ, 0, 1));
 }
 
+/* The Windows path's two guards around the reset (rung A's, moved to where the --usbboot firmware can use them). */
+static void t_reset_guard(void)
+{
+	static const struct { uint32_t cmd, sts, gctl; int ok; const char *say; } k[] = {
+		{ 0,          1, 0x2000, 1, 0 },                      /* halted */
+		{ 0,          1, 0x1000, 1, 0 },                      /* halted, host mode */
+		{ 0,          0, 0x2000, 1, "device mode, R/S=0" },   /* the M1 as m1n1 leaves it: not halted, device mode */
+		{ 0,          0, 0x1000, 0, "not halted: no reset" }, /* host mode and not halted */
+		{ 1,          0, 0x2000, 0, "not halted: no reset" }, /* running */
+		{ 0xffffffff, 1, 0x2000, 0, "not halted: no reset" }, /* nothing answers */
+	};
+	WUH_CFG c = ok_cfg(); static WUH_RESULT r; unsigned i;
+
+	printf("  reset guard: a controller that is not halted is not reset\n");
+	c.Profile = WUH_PROFILE_UBOOT;
+	for (i = 0; i < sizeof k / sizeof k[0]; i++) {
+		fresh();
+		REG[WUH_DWC3_GCTL / 4] = k[i].gctl;
+		REG[(0x20 + WUH_OP_USBCMD) / 4] = k[i].cmd;
+		USBSTS_READY = k[i].sts;
+		memset(&r, 0, sizeof r);
+		CHECK(WuhResetAllowed(&c, &IO, &r) == k[i].ok);
+		CHECK(NWRITES == 0);
+		CHECK(r.NumLines == (k[i].say ? 1u : 0u));
+		if (k[i].say) CHECK(strstr(r.Lines[0], k[i].say) != 0 && strlen(r.Lines[0]) < 80);
+		if (!k[i].ok) CHECK(strstr(r.Lines[0], "FAIL") != 0);
+	}
+	fresh(); REG[0] = 0xffffffffu; memset(&r, 0, sizeof r);      /* no readable capability register */
+	CHECK(WuhResetAllowed(&c, &IO, &r) == 0 && NWRITES == 0);
+	/* device mode with the xHCI block reading 0 (model HF-56; the ladder's rung A reads USBCMD / USBSTS = 0 there and goes on) */
+	fresh(); REG[0] = 0; USBSTS_READY = 0; memset(&r, 0, sizeof r);
+	REG[(0x20 + WUH_OP_USBCMD) / 4] = 0;
+	CHECK(WuhResetAllowed(&c, &IO, &r) == 1 && NWRITES == 0);
+	fresh(); REG[0] = 0; USBSTS_READY = 0; REG[WUH_DWC3_GCTL / 4] = 0x1000u; memset(&r, 0, sizeof r);
+	CHECK(WuhResetAllowed(&c, &IO, &r) == 0);                 /* the same words in host mode: refused */
+}
+
+static void t_power_ports(void)
+{
+	WUH_CFG c = ok_cfg(); static WUH_RESULT r;
+
+	printf("  port power: only unpowered ports, only PP and the sticky bits, read back\n");
+	fresh();
+	REG[(0x20 + 0x400) / 4] = 0x00020ee3u;                      /* powered, CCS, a change bit */
+	REG[(0x20 + 0x410) / 4] = 0x000202a0u & ~0x200u;            /* PP = 0, a change bit and PLS */
+	memset(&r, 0, sizeof r);
+	CHECK(WuhPowerPorts(&c, &IO, &r) == 0);
+	CHECK(NWRITES == 1 && REG[(0x20 + 0x410) / 4] == 0x000002a0u);  /* no RW1C bit, no PED */
+	CHECK(r.NumLines == 1 && strstr(r.Lines[0], "port power ports=2 set=1 fail=0") != 0);
+	CHECK(DELAY_TOTAL == 20000);
+	fresh(); memset(&r, 0, sizeof r);                           /* both already powered: nothing written */
+	CHECK(WuhPowerPorts(&c, &IO, &r) == 0 && NWRITES == 0 && strstr(r.Lines[0], "set=0 fail=0") != 0);
+	fresh(); REG[(0x20 + 0x410) / 4] = 0; FORCE_CLEAR[(0x20 + 0x410) / 4] = 0x200u; memset(&r, 0, sizeof r);
+	CHECK(WuhPowerPorts(&c, &IO, &r) == 1 && strstr(r.Lines[0], "fail=1") != 0 && strstr(r.Lines[0], "FAIL") != 0);
+	fresh(); REG[WUH_XHCI_HCSPARAMS1 / 4] = 0; memset(&r, 0, sizeof r);
+	CHECK(WuhPowerPorts(&c, &IO, &r) == 1 && NWRITES == 0 && strstr(r.Lines[0], "FAIL") != 0);
+}
+
 int main(void)
 {
+	t_reset_guard();
+	t_power_ports();
 	t_profile0_trace();
 	t_profile_uboot();
 	t_profile_linux();

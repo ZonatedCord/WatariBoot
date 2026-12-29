@@ -837,7 +837,7 @@ WatariUsbRoReadEntry (
   // Mode, windows and the whole sequence: WatariUsbDmaBringupLib. Not a usable dma node, or a window that cannot be mapped: nothing is
   // published (as before the move); a refused step (STOP line) still publishes the hook, with no xHCI registered.
   //
-  Status = WatariDmaBringUp ("g3", &Node, EmitLine, &mBring);
+  Status = WatariDmaBringUp ("g3", &Node, WUH_PROFILE_DEFAULT, EmitLine, &mBring);
   if (EFI_ERROR (Status)) {
     return EFI_SUCCESS;
   }

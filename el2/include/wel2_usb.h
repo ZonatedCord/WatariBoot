@@ -36,7 +36,8 @@
  * bench model patch 0010 uses the same]: DWC3 0x3_8228_0000 / 0x5_0228_0000, DART streams 0x3_82f0_0000, 0x3_82f8_0000 /
  * 0x5_02f0_0000, 0x5_02f8_0000. The DWC3 window is 0x1_0000 (4 granules of 16 KB: the ADT length 0xcd00 plus the Apple vendor
  * block 0x3200 end inside the 4th), each DART window 0x4000 [verified: usb-route 1.2]. The AIC line of the xHCI is 777, which
- * the guest sees as vSPI 809 (watari,gsiv) [verified: el2/vgic/intr_map.c row dwc3_0].
+ * the guest sees as vSPI 809 (watari,gsiv) [verified: el2/vgic/intr_map.c row dwc3_0]; controller 1 is AIC 857, vSPI 889 (row
+ * dwc3_1).
  */
 #ifndef WEL2_USB_H
 #define WEL2_USB_H
@@ -48,7 +49,9 @@ struct wel2_pt;
 
 enum wel2_usb_mode { WEL2_USB_OFF = 0, WEL2_USB_PROBE = 1, WEL2_USB_HOST = 2, WEL2_USB_DMA = 3 };
 
-#define WEL2_USB_GSIV        809u      /* guest SPI of the xHCI line (AIC 777) */
+#define WEL2_USB_GSIV        809u      /* guest SPI of the xHCI line of controller 0 (AIC 777) */
+#define WEL2_USB_GSIV_CTL1   889u      /* the same for controller 1 (AIC 857) */
+#define WEL2_USB_GSIV_OF(ctl) ((ctl) ? WEL2_USB_GSIV_CTL1 : WEL2_USB_GSIV)
 #define WEL2_USB_NWIN        3u        /* DWC3, DART stream 0, DART stream 1 */
 #define WEL2_USB_POWERED_ALL 0x7u      /* the three blocks above */
 #define WEL2_USB_NPHY        2u        /* USB2 PHY and pipehandler of controller 1 (wel2.usb.phy=host) */
@@ -88,7 +91,7 @@ struct wel2_gfdt_usb {
 	const char *mode;                  /* "probe", "host" or (test build) "dma" */
 	const char *dma_type;              /* mode dma only: "coherent" | "noncoherent" (watari,dma-type; route "bypass"); else NULL */
 	uint32_t ctl;
-	uint32_t gsiv;                     /* WEL2_USB_GSIV */
+	uint32_t gsiv;                     /* WEL2_USB_GSIV_OF(ctl) */
 	uint32_t powered;                  /* the mask the loader found powered */
 	const char *rung;                  /* watari,rung, or NULL (no property) */
 	const char *phy;                   /* watari,usb-phy ("host") with the two PHY windows, or NULL */

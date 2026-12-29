@@ -3,24 +3,26 @@
 # copy-to-board.sh: copy the repository tools and the day-7c/7b bundles from the Mac to the UNO Q over ssh (docs/procedures/m3a-host-unoq.md).
 #
 #   tools/unoq/copy-to-board.sh <user@board> usbladder usbprobe usbhost spikbd-g1b-words      small bundles, about 5 MB each
+#   tools/unoq/copy-to-board.sh <user@board> m3a-usbladder-final-1228 m3a-g5k-final-1228      day 8, whole folder names
 #   tools/unoq/copy-to-board.sh <user@board> j293                                             the Windows one, about 670 MB
 #
 # Asks for the board's password once. Copies the committed files only (git archive HEAD) into ~/WatariBoot-host/repo and each bundle into
-# ~/WatariBoot-host/work/<folder> (day7c-<name> if it exists, else day7b-<name>) and checks every hash there. Never overwrites a
+# ~/WatariBoot-host/work/<folder> (the folder <name> itself if it exists, else day7c-<name>, else day7b-<name>) and checks every hash there. Never overwrites a
 # bundle already there, never deletes. Does not touch the M1.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-[ $# -ge 2 ] || { sed -n 3,10p "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n 3,11p "$0"; exit 2; }
 BOARD="$1"; shift
 DATA="${WATARI_DATA:-/Volumes/Arthur Fonzarelli/WatariBoot-data}"
 NEED=300                                                              # MB: repository, venv, room to work
 pick() {                                                              # the newest bundle folder of a name
-    if [ -f "$DATA/day7c-$1/bundle/SHA256SUMS" ]; then echo "day7c-$1"; else echo "day7b-$1"; fi
+    if [ -f "$DATA/$1/bundle/SHA256SUMS" ]; then echo "$1"                  # a whole folder name, e.g. m3a-g5k-final-1228
+    elif [ -f "$DATA/day7c-$1/bundle/SHA256SUMS" ]; then echo "day7c-$1"; else echo "day7b-$1"; fi
 }
 for n in "$@"; do
     case "$n" in *[!a-z0-9-]*|"") echo "bad bundle name: $n" >&2; exit 2 ;; esac
     d="$(pick "$n")"
-    [ -f "$DATA/$d/bundle/SHA256SUMS" ] || { echo "no bundle $DATA/day7c-$n or day7b-$n (is the data disk plugged in?)" >&2; exit 1; }
+    [ -f "$DATA/$d/bundle/SHA256SUMS" ] || { echo "no bundle $DATA/$n, day7c-$n or day7b-$n (is the data disk plugged in?)" >&2; exit 1; }
     echo "$n: taking $d"
     NEED=$((NEED + $(du -sm "$DATA/$d/bundle" | cut -f1)))
 done

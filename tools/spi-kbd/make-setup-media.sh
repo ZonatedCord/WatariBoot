@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# K-14 (docs/design/watari-spi-kbd/TASKS.md): put the WatariSpiHid driver folder and an answer-file fragment
-# (windowsPE pass, Microsoft-Windows-PnpCustomizationsWinPE DriverPaths) onto a COPY of the winram image, so that
+# K-14 (docs/design/watari-spi-kbd/TASKS.md): put the WatariSpiHid driver folder, load.cmd (drvload) and the
+# answer file that runs it in the windowsPE pass onto a COPY of the winram image, so that
 # Windows PE / Setup loads our keyboard driver. The original image is only read. macOS built-ins only (hdiutil,
 # diskutil, cp, shasum): nothing is installed. Details: tools/spi-kbd/README.md.
 set -euo pipefail
@@ -9,14 +9,14 @@ set -euo pipefail
 usage() {
     cat <<USAGE
 Usage: $0 --driver DIR --out DIR [--image IMG] [--bcd FILE] [--force] [--dry-run]
-  --driver DIR  driver package folder: at least one .sys, one .inf and one .cat (the build VM output, K-13)
+  --driver DIR  driver package folder: WatariSpiHid.sys, .inf, .cer and watarispihid.cat (the build output, K-13)
   --out DIR     output folder (new or empty; must be under \$WATARI_DATA, e.g. \$WATARI_DATA/setup-media-n8/)
   --image IMG   winram image to COPY (default: \$WATARI_DATA/winram/winram.img); it is never modified
   --bcd FILE    a BCD store you edited inside the build VM (testsigning on); replaces \efi\microsoft\boot\bcd on the copy
   --force       reuse a non-empty output folder (existing files are overwritten)
   --dry-run     check the inputs and print the plan; write nothing
 Output: <out>/winram-spihid.img (+ .sha256), <out>/WatariSpiHid-unattend-fragment.xml, <out>/bcd-from-image/,
-        <out>/dism-fallback.cmd, <out>/NEXT-STEPS.txt
+        <out>/load.cmd, <out>/NEXT-STEPS.txt
 USAGE
 }
 
@@ -44,12 +44,13 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 # ---- inputs ----------------------------------------------------------------------------------------------------
 [ -d "$DRIVER" ] || die "driver folder not found: $DRIVER"
 DRIVER="$(cd "$DRIVER" && pwd -P)"
+# The whole package by name (load.cmd names the .inf), each file there and not empty.
+PKG_FILES="WatariSpiHid.sys WatariSpiHid.inf watarispihid.cat WatariSpiHid.cer"
 missing=""
-for ext in sys inf cat; do
-    n="$(find "$DRIVER" -maxdepth 1 -type f -iname "*.$ext" | wc -l | tr -d ' ')"
-    [ "$n" -ge 1 ] || missing="$missing .$ext"
+for f in $PKG_FILES; do
+    [ -s "$DRIVER/$f" ] || missing="$missing $f"
 done
-[ -z "$missing" ] || die "driver folder $DRIVER lacks:$missing (expected the built package: .sys + .inf + .cat; K-13 builds it in the VM)"
+[ -z "$missing" ] || die "driver folder $DRIVER lacks or has empty:$missing (the output of drivers/windows/WatariSpiHid/build-pe.cmd)"
 [ -f "$IMAGE" ] || die "winram image not found: $IMAGE (tools/m3a/build-winram-image.sh)"
 IMAGE="$(cd "$(dirname "$IMAGE")" && pwd -P)/$(basename "$IMAGE")"
 if [ -n "$BCD" ]; then [ -f "$BCD" ] || die "--bcd file not found: $BCD"; fi
@@ -77,27 +78,40 @@ echo "driver : $DRIVER ($(find "$DRIVER" -maxdepth 1 -type f | wc -l | tr -d ' '
 echo "image  : $IMAGE (read only; copied to $COPY)"
 echo "out    : $OUT"
 if [ "$DRY" = 1 ]; then
-    echo "dry-run: would copy the image, add \\$DRVDIR_ON_IMG\\ and \\autounattend.xml to the copy, write the fragment, DISM script, BCD copies"
+    echo "dry-run: would copy the image, add \\$DRVDIR_ON_IMG\\, load.cmd and \\autounattend.xml to the copy, write the fragment and BCD copies"
     exit 0
 fi
 
-# ---- the answer-file fragment and the DISM fallback script (text we write ourselves) -----------------------------
-# The drive letter of the RAM disk inside WinPE is not known in advance [hypothesis]: list the usual candidates.
+# ---- the answer-file fragment and the load script (text we write ourselves) --------------------------------------
+# The answer file runs load.cmd in the windowsPE pass: drvload, then the device state on the screen (on the M1 the
+# screen is the only channel). The drive letter of the RAM disk is not known in advance, so it is searched.
 mkfrag() {  # no arguments; prints the windowsPE fragment
-    local letters p
     echo '<settings pass="windowsPE">'
-    echo '  <component name="Microsoft-Windows-PnpCustomizationsWinPE" processorArchitecture="arm64"'
+    echo '  <component name="Microsoft-Windows-Setup" processorArchitecture="arm64"'
     echo '             publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"'
     echo '             xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">'
-    echo '    <DriverPaths>'
-    p=1
-    for letters in C D E F G H; do
-        echo "      <PathAndCredentials wcm:action=\"add\" wcm:keyValue=\"$p\"><Path>$letters:\\${DRVDIR_ON_IMG//\//\\}</Path></PathAndCredentials>"
-        p=$((p+1))
-    done
-    echo '    </DriverPaths>'
+    echo '    <RunSynchronous>'
+    echo '      <RunSynchronousCommand wcm:action="add">'
+    echo '        <Order>1</Order>'
+    echo "        <Path>cmd /c for %d in (C D E F G H) do @if exist %d:\\watari-drivers\\load.cmd call %d:\\watari-drivers\\load.cmd</Path>"
+    echo '      </RunSynchronousCommand>'
+    echo '    </RunSynchronous>'
     echo '  </component>'
     echo '</settings>'
+}
+mkload() {  # the script Windows PE runs; CRLF line ends
+    cat <<LOADEOF | sed 's/$/\r/'
+@echo off
+rem SPDX-License-Identifier: MIT
+title Watari keyboard driver
+set D=%~dp0$DRVNAME
+echo WATARI: loading $DRVNAME from %D%
+drvload "%D%\\$DRVNAME.inf"
+echo WATARI: drvload exit %errorlevel%
+echo WATARI: the next window reports the device and stays open: type on the internal keyboard there.
+ping -n 5 127.0.0.1 >nul
+start "Watari: type here" cmd /k "pnputil /enum-devices /deviceid ACPI\\WBHI0001 & echo WATARI type here"
+LOADEOF
 }
 
 # ---- copy the image, mount the copy ------------------------------------------------------------------------------
@@ -138,11 +152,16 @@ mkdir -p "$OUT/bcd-from-image"
 [ -f "$MNT/boot/bcd" ] && cp "$MNT/boot/bcd" "$OUT/bcd-from-image/bcd-boot"
 
 mkdir -p "$MNT/$DRVDIR_ON_IMG"
-find "$DRIVER" -maxdepth 1 -type f -exec cp {} "$MNT/$DRVDIR_ON_IMG/" \;
+for f in $PKG_FILES; do
+    cp "$DRIVER/$f" "$MNT/$DRVDIR_ON_IMG/$f" || die "cannot copy $f onto the image (full?): do not use $COPY"
+    cmp -s "$DRIVER/$f" "$MNT/$DRVDIR_ON_IMG/$f" || die "$f differs on the image after the copy: do not use $COPY"
+done
+mkload > "$MNT/watari-drivers/load.cmd" || die "cannot write load.cmd onto the image: do not use $COPY"
+cp "$MNT/watari-drivers/load.cmd" "$OUT/load.cmd"
 mkfrag > "$OUT/$DRVNAME-unattend-fragment.xml"
 {   # a complete answer file that holds only the fragment (Setup looks for \autounattend.xml at the root of a drive)
     echo '<?xml version="1.0" encoding="utf-8"?>'
-    echo '<!-- SPDX-License-Identifier: MIT. Watari Boot K-14: driver path only; merge with tools/autounattend/autounattend.xml if both are wanted. -->'
+    echo '<!-- SPDX-License-Identifier: MIT. Watari Boot K-14: load the driver only; merge with tools/autounattend/autounattend.xml if both are wanted. -->'
     echo '<unattend xmlns="urn:schemas-microsoft-com:unattend">'
     sed 's/^/  /' "$OUT/$DRVNAME-unattend-fragment.xml"
     echo '</unattend>'
@@ -161,39 +180,14 @@ diskutil unmount "$MNT" >/dev/null
 hdiutil detach "$IMG_DEV" -quiet; IMG_DEV=""
 ( cd "$OUT" && shasum -a 256 winram-spihid.img > winram-spihid.img.sha256 )
 
-# DISM fallback: runs INSIDE the Windows build VM, never on the Mac. boot.wim indices 1 = WinPE, 2 = Setup [hypothesis].
-cat > "$OUT/dism-fallback.cmd" <<'DISMEOF'
-@echo off
-rem SPDX-License-Identifier: MIT
-rem Fallback (run inside the Windows build VM, elevated): inject the driver into boot.wim of the image COPY.
-rem Usage: dism-fallback.cmd <boot.wim copy> <driver folder>   e.g. dism-fallback.cmd D:\boot.wim E:\WatariSpiHid
-rem Work on a COPY of boot.wim; then put it back as \sources\boot.wim of a COPY of the image.
-if "%~2"=="" (echo usage: %0 boot.wim driver-folder & exit /b 2)
-set WIM=%~1
-set DRV=%~2
-set MNT=%TEMP%\wim-mnt
-mkdir "%MNT%" 2>nul
-for %%I in (1 2) do (
-  dism /Mount-Wim /WimFile:"%WIM%" /Index:%%I /MountDir:"%MNT%" || exit /b 1
-  dism /Image:"%MNT%" /Add-Driver /Driver:"%DRV%" /ForceUnsigned || (dism /Unmount-Wim /MountDir:"%MNT%" /Discard & exit /b 1)
-  dism /Unmount-Wim /MountDir:"%MNT%" /Commit || exit /b 1
-)
-echo done: %WIM% now holds the driver in index 1 (WinPE) and 2 (Setup)
-DISMEOF
-
 cat > "$OUT/NEXT-STEPS.txt" <<EOF
 Watari K-14 setup media. $BCD_NOTE.
 Image copy: $COPY (sha256 in winram-spihid.img.sha256). Original untouched: $IMAGE
 
-1. BCD testsigning (macOS has no BCD editor). Inside the build VM, on a COPY of the BCD (bcd-from-image/bcd-efi):
-     bcdedit /store <path>\\bcd-efi /set {default} testsigning on
-     bcdedit /store <path>\\bcd-efi /enum all          (check "testsigning Yes")
-   Bring the edited file back to the Mac, then re-run this script with --bcd <edited file> --force
-   (it replaces \\efi\\microsoft\\boot\\bcd on the copy). If {default} does not exist in the store, bcdedit /enum all
-   shows the loader identifier; use that instead.
-2. If Setup does not load the driver from the answer file: dism-fallback.cmd (inside the VM) on a copy of
-   \\sources\\boot.wim, then put that copy into a copy of the image.
-3. Bench S10-S12 (TEST-STRATEGY.md) then G4: not part of this script.
+1. BCD testsigning (macOS has no BCD editor): put a copy of bcd-from-image/bcd-efi as \bcd on the FAT32 output
+   disk of drivers/windows/WatariSpiHid/build-pe.cmd (it turns testsigning on), then re-run this script with
+   --bcd <edited file> and a new --out.
+2. Rehearse in a VM before a day on the machine (tools/spi-kbd/README.md).
 EOF
 echo "== done. Output: $OUT"; ls -l "$OUT"
 cat "$OUT/NEXT-STEPS.txt"

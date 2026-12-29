@@ -568,11 +568,11 @@
           "output": 344496
         },
         "claude-opus-5-6": {
-          "cache_read": 73700456,
-          "cache_write_1h": 1354708,
+          "cache_read": 74737676,
+          "cache_write_1h": 1436521,
           "cache_write_5m": 0,
-          "input": 778,
-          "output": 270391
+          "input": 792,
+          "output": 273059
         },
         "claude-sonnet-5-6": {
           "cache_read": 68539887,
@@ -635,6 +635,31 @@
           "cache_write_5m": 0,
           "input": 12,
           "output": 3339
+        }
+      }
+    },
+    "c285ee9ed10e": {
+      "models": {
+        "claude-haiku-5-5": {
+          "cache_read": 5227521,
+          "cache_write_1h": 0,
+          "cache_write_5m": 450986,
+          "input": 98,
+          "output": 68554
+        },
+        "claude-opus-5-6": {
+          "cache_read": 13853475,
+          "cache_write_1h": 224989,
+          "cache_write_5m": 0,
+          "input": 196,
+          "output": 63385
+        },
+        "claude-sonnet-5-6": {
+          "cache_read": 128145039,
+          "cache_write_1h": 0,
+          "cache_write_5m": 7170102,
+          "input": 1184,
+          "output": 588407
         }
       }
     },

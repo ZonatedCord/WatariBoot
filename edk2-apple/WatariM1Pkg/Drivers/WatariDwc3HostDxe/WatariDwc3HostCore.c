@@ -397,6 +397,85 @@ static int UBootReset (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
   return GctlInit (Cfg, Io, R);
 }
 
+/* CAPLENGTH if it is usable, else 0. */
+static WUH_U32 CapLength (const WUH_CFG *Cfg, const WUH_IO *Io)
+{
+  WUH_U32  Cap = Rd (Cfg, Io, 0) & 0xff;
+
+  return ((Cap >= WUH_XHCI_CAPLENGTH_MIN) && (Cap <= WUH_XHCI_CAPLENGTH_MAX) && ((Cap & 3) == 0)) ? Cap : 0;
+}
+
+int WuhResetAllowed (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
+{
+  /* read as the ladder's OpStatus does, no CAPLENGTH check: in device mode the block may read 0 (model HF-56), and rung A goes on */
+  WUH_U32  Cap = Rd (Cfg, Io, 0);
+  WUH_U32  Cmd = (Cap != 0xffffffffu) ? Rd (Cfg, Io, (Cap & 0xff) + WUH_OP_USBCMD) : 0xffffffffu;
+  WUH_U32  Sts = (Cap != 0xffffffffu) ? Rd (Cfg, Io, (Cap & 0xff) + WUH_OP_USBSTS) : 0xffffffffu;
+  int      Host;
+  int      Refused;
+  LINE     L;
+
+  if ((Cmd != 0xffffffffu) && ((Cmd & WUH_USBCMD_RS) == 0) && ((Sts & WUH_USBSTS_HCH) != 0)) {
+    return 1;
+  }
+
+  /* the one exception (ladder rung A, RunRung): a core still in device mode with Run/Stop = 0 */
+  Host    = ((Rd (Cfg, Io, WUH_DWC3_GCTL) & WUH_GCTL_PRTCAPDIR_MASK) >> WUH_GCTL_PRTCAPDIR_SHIFT) == WUH_PRTCAPDIR_HOST;
+  Refused = Host || (Cmd == 0xffffffffu) || ((Cmd & WUH_USBCMD_RS) != 0);
+  L       = NewLine (R);
+  LStr (&L, Refused ? "dwc3 host FAIL not halted: no reset usbcmd=" : "dwc3 device mode, R/S=0: usbcmd=");
+  LHex (&L, Cmd, 8);
+  LStr (&L, " usbsts=");
+  LHex (&L, Sts, 8);
+  return !Refused;
+}
+
+unsigned WuhPowerPorts (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
+{
+  WUH_U32   Op    = CapLength (Cfg, Io);
+  unsigned  Ports = (Op != 0) ? Rd (Cfg, Io, WUH_XHCI_HCSPARAMS1) >> 24 : 0;
+  WUH_U32   Wrote = 0;
+  unsigned  Set   = 0;
+  unsigned  Failed = 0;
+  unsigned  I;
+  LINE      L;
+
+  if ((Ports == 0) || (Ports > WUH_MAX_PORTS_READ)) {
+    L = NewLine (R);
+    LStr (&L, "port power FAIL: bad capability registers");
+    return 1;
+  }
+
+  for (I = 0; I < Ports; I++) {
+    WUH_U32  V = Rd (Cfg, Io, Op + WUH_OP_PORTSC + 0x10 * I);
+
+    if ((V != 0xffffffffu) && ((V & WUH_PORTSC_PP) == 0)) {
+      /* the one xHCI write of this file: PP plus what a write must keep; every RW1C bit and PED are written 0 */
+      Io->Write32 (Io->Ctx, Cfg->Dwc3Base + Op + WUH_OP_PORTSC + 0x10 * I, (V & (WUH_PORTSC_RO_MASK | WUH_PORTSC_RWS_MASK)) | WUH_PORTSC_PP);
+      Wrote |= 1u << I;
+      Set++;
+    }
+  }
+
+  if (Wrote != 0) {
+    Io->Delay (Io->Ctx, WUH_PP_SETTLE_US);
+    for (I = 0; I < Ports; I++) {
+      if (((Wrote & (1u << I)) != 0) && ((Rd (Cfg, Io, Op + WUH_OP_PORTSC + 0x10 * I) & WUH_PORTSC_PP) == 0)) {
+        Failed++;
+      }
+    }
+  }
+
+  L = NewLine (R);
+  LStr (&L, (Failed != 0) ? "port power FAIL ports=" : "port power ports=");
+  LDec (&L, Ports);
+  LStr (&L, " set=");
+  LDec (&L, Set);
+  LStr (&L, " fail=");
+  LDec (&L, Failed);
+  return Failed;
+}
+
 void WuhRun (const WUH_CFG *Cfg, const WUH_IO *Io, WUH_RESULT *R)
 {
   unsigned  I;

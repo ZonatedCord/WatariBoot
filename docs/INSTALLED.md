@@ -57,6 +57,7 @@ To compare: `comm -13 <(sort brew-prima.txt) <(brew list --formula | sort)` must
 The M1 host of `docs/procedures/m3a-host-unoq.md`. Installed 2026-12-27 [verified: board]:
 - With `apt`: `gcc`, `libc6-dev`, `make`, `python3-venv`, and their dependencies.
 - Claude Code 2.1.358 under `~/.local`, with a `PATH` line added to `~/.bashrc`.
+- 2026-12-29, by `tools/unoq/setup-host.sh --install`, all inside `~/WatariBoot-host`: m1n1 source at the pinned commit, a Python venv with `asn1` 3.3.0, `construct` 2.10.70, `enum-compat` 0.0.3 and `pyserial` 3.5. Goes away with that folder.
 
 Removal (`tools/uninstall-watari.sh` does not cover the board): remove the four packages with `apt` and then the dependencies it reports as no longer needed, checking the proposed list first; delete the Claude Code files under `~/.local`; take the added `PATH` line out of `~/.bashrc`.
 

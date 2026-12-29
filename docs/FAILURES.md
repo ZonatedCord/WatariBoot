@@ -390,4 +390,17 @@ First boot ever of the `--usbboot` test firmware (QEMU, bench B, task U-39; issu
 - **2026-12-27, sources compared:** U-Boot and Linux both run the controller before they look at the port, and Linux also power-cycles the USB2 PHY in host mode; our G2 did neither. One firmware now tries the three sequences in one boot (`docs/adr/draft-usb-host-ladder.md`, `docs/procedures/m3a-usb-ladder.md`). Bench only: **F-56 stays open until the M1 sees a device.** Against the first suspect: at G2 port 0 already read RxDetect with power on.
 - **2026-12-27, evening, on the M1: the port sees devices.** Rung A (U-Boot order: controller running before the port is read) gives `CCS=yes at 565 ms` on `PORT0`; two hubs, a full-speed device and the stick enumerate; `h1`, `h2`, `h3` agree; `stop SUCCESS ... HALTED` [verified: photos and video]. B and C did not run, so no PHY write was made. `PORT1` (USB3) stayed at `CCS=never`: only USB2 is shown to work.
 - **Cause:** consistent with "we looked at a halted controller", but not isolated: rung A also differs from G2 in other steps. The 5 V were there: a phone on the hub charges with the M1 in m1n1 [Marco], while the CD3217 `VBUS` field read 0 V, so **do not trust our decoding of that field**. The stick's dark light under m1n1 meant nothing.
-- **Left:** the same order in the Windows profile.
+- **2026-12-28:** the Windows firmware (`--usbboot`) now uses the U-Boot order by default (`docs/adr/draft-usb-boot-init-order.md`). Host and QEMU only: **still not proven on the M1**, neither in the firmware path to Windows nor after Windows' own reset.
+
+## F-57 · Windows' ACPI would have described the wrong USB controller (2026-12-28, found before any M1 run; renumber at merge if the number is taken)
+- **What happened:** the m1n1 proxy is on controller 0, so the disk goes on controller 1. The layer published GSIV 809 (controller 0, AIC 777) for both controllers, and the xHCI SSDT described controller 0 only. Windows would have been pointed at a controller nobody had initialised. Found while preparing issue 125, never run on the M1.
+- **Why:** the USB table and the interrupt number were written for controller 0 before the proxy's controller was measured (G1, 2026-12-27).
+- **Fixed:** the layer publishes 809 or 889 (AIC 857); `WatariUsbSsdtDxe` builds the table of the controller in the `/watari-usb` node, or none when controller, base and GSIV disagree; host test that every published interrupt number is unique and names its own AIC line; bench case `g5-ctl1`. Delivery of GSIV 889 to a guest is not shown on the bench.
+- **Lesson:** when the controller is a choice, everything that describes it to the next stage must follow the same choice.
+
+## F-58 · The stick writer stopped before its verification on the first real disk (2026-12-28; renumber at merge if the number is taken)
+- **What happened:** `write-image.py` wrote the whole image, then `FAILED [Errno 25] Inappropriate ioctl for device`: nothing was read back.
+- **Why:** `F_FULLFSYNC` works on files, not on a raw macOS disk (`ENOTTY`). Behind it was a second fault: the tool opened the disk again to verify it, and the exclusive lock makes that fail (`EBUSY`). Both reproduced on a scratch disk image [verified].
+- **Why the tests missed it:** they only used regular files.
+- **Fixed:** the disk ioctl `DKIOCSYNCHRONIZECACHE` for raw disks; the read-back uses the same descriptor, before closing, so macOS cannot mount the stick and change it first. Tests now also write a raw scratch device, with a corruption case. The second real write ended with `done: written, read back, hashes equal`.
+- **Lesson:** a tool for disks needs a test on a raw device; a disk image attached with `hdiutil` is enough.

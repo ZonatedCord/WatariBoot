@@ -4,7 +4,7 @@
 #   tools/test-spikbd-flavour.sh
 # Also the --spikbd-win flavour (gate G4): exclusivity, the module-list check tools/check-m1-spikbd.sh and the DSC/FDF guards.
 # 1. tools/build-edk2-m1.sh refuses (exit 2, before any work) a --spikbd build without explicit, well-formed clock inputs;
-# 2. the manifest records them and their source (spikbd_inputs=placeholder unless WATARI_M1_SPIKBD_INPUTS_MEASURED=1);
+# 2. the manifest records them and their source (spikbd_inputs=placeholder unless ..._INPUTS_MEASURED=1, or g2-proven with ..._INPUTS_G2_PROVEN=1 and exactly 120000000 / 8000000);
 # 3. production is unchanged: every WatariSpiKbd driver line of the DSC and FDF sits under `!if $(WATARI_M1_SPIKBD) == TRUE`.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/.." && pwd)"
@@ -27,6 +27,19 @@ refuse "leading zero (octal in C): refused" 120000000 010
 refuse "MHz instead of Hz: refused" 120 8
 refuse "bus above the reference (swapped): refused" 8000000 120000000
 refuse "over 32 bits: refused" 4294967296 8000000
+
+# g2-proven: only the exact pair of the G2 run, and never together with "measured". The invalid build tag stops the script right
+# after the input checks in every case, so no run here can start an EDK2 build.
+g2() {   # $1 label, $2 REFCLK, $3 BUS, $4 MEASURED, $5 word the error must hold
+    env WATARI_M1_BUILD_TAG='!' WATARI_M1_SPIKBD_REFCLK_HZ="$2" WATARI_M1_SPIKBD_BUS_HZ="$3" WATARI_M1_SPIKBD_INPUTS_G2_PROVEN=1 \
+        WATARI_M1_SPIKBD_INPUTS_MEASURED="$4" "$B" --spikbd-win >/dev/null 2>"$T/err"; local rc=$?
+    { [ "$rc" = 2 ] && grep -q "$5" "$T/err"; } && ok "$1" || { bad "$1 (rc=$rc)"; cat "$T/err"; }
+}
+g2 "g2-proven with another reference clock: refused" 24000000 8000000 "" WATARI_M1_SPIKBD_INPUTS_G2_PROVEN
+g2 "g2-proven with another bus rate: refused" 120000000 4000000 "" WATARI_M1_SPIKBD_INPUTS_G2_PROVEN
+g2 "g2-proven with a bus rate one off: refused" 120000000 8000001 "" WATARI_M1_SPIKBD_INPUTS_G2_PROVEN
+g2 "g2-proven together with measured: refused" 120000000 8000000 1 WATARI_M1_SPIKBD_INPUTS_G2_PROVEN
+g2 "g2-proven with the pair of the G2 run: inputs accepted" 120000000 8000000 "" WATARI_M1_BUILD_TAG
 
 # --spikbd-win: same clock inputs, and exclusive with every other test flag (all refused before the EDK2 tree is touched)
 env WATARI_M1_SPIKBD_REFCLK_HZ= WATARI_M1_SPIKBD_BUS_HZ= "$B" --spikbd-win >/dev/null 2>"$T/err"; rc=$?
@@ -70,7 +83,7 @@ line '[ "$SPIKBD_WIN" = 1 ] && SUFFIX="${SUFFIX}-spikbd-win"' "its own output su
 line '[ "$SPIKBD_WIN" = 1 ] && DEFS+=(-D WATARI_M1_SPIKBD_WIN=TRUE)' "passes WATARI_M1_SPIKBD_WIN"
 line 'echo "spikbd_refclk_hz=$([ "$KBD" = 1 ] && echo "$WATARI_M1_SPIKBD_REFCLK_HZ")"' "manifest records the reference clock"
 line 'echo "spikbd_bus_hz=$([ "$KBD" = 1 ] && echo "$WATARI_M1_SPIKBD_BUS_HZ")"' "manifest records the bus rate"
-line 'echo "spikbd_inputs=$([ "$KBD" = 1 ] && { [ "${WATARI_M1_SPIKBD_INPUTS_MEASURED:-}" = 1 ] && echo measured || echo placeholder; })"' "manifest records the source"
+line 'echo "spikbd_inputs=$([ "$KBD" = 1 ] && { [ "${WATARI_M1_SPIKBD_INPUTS_MEASURED:-}" = 1 ] && echo measured || { [ "${WATARI_M1_SPIKBD_INPUTS_G2_PROVEN:-}" = 1 ] && echo g2-proven || echo placeholder; }; })"' "manifest records the source"
 
 for f in "$REPO/edk2-apple/WatariM1Pkg/WatariM1Pkg.dsc" "$REPO/edk2-apple/WatariM1Pkg/WatariM1Pkg.fdf"; do
     n="$(basename "$f")"

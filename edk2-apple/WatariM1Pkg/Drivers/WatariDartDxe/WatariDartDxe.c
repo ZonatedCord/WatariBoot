@@ -1,5 +1,6 @@
 /** @file
   Watari Boot, watari-usb G5-FR-7: WatariDartDxe (the `--usbboot` DART bypass + DWC3 host init + xHCI registration).
+  DWC3 init order: the U-Boot one unless the build says otherwise (docs/adr/draft-usb-boot-init-order.md).
 
   --usbboot FLAVOUR ONLY (-D WATARI_M1_USBBOOT=TRUE). At entry, and only when the layer's /watari-usb node says `watari,mode` = "dma":
   DART verdict (read only) -> DWC3 host init (no xHCI register written) -> AC64 check -> DART bypass on both instances -> xHCI window
@@ -23,17 +24,37 @@
 #include <Protocol/WatariUsbDartReport.h>
 
 #include <Library/BaseLib.h>
+#include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Library/WatariUsbPlatformLib.h>
 #include <Library/WatariUsbDmaBringupLib.h>
 
-#define KEPT_MAX   4u
+#include "../WatariDwc3HostDxe/WatariDwc3HostCore.h"
+
+//
+// The DWC3 init order is a build setting (issue 125, F-56), never a silent default: -D WATARI_M1_USB_ORDER=uboot|g2 in the DSC.
+// The text of G5_ORDER_LINE is what tools/build-edk2-m1.sh looks for to check that the manifest says what was compiled.
+//
+#if !defined (WATARI_USB_ORDER_UBOOT)
+  #error "WatariDartDxe needs -DWATARI_USB_ORDER_UBOOT=0|1 (WatariM1Pkg.dsc)"
+#elif WATARI_USB_ORDER_UBOOT
+  #define G5_PROFILE     WUH_PROFILE_UBOOT
+  #define G5_ORDER_LINE  "USB: g5 init order=u-boot"
+#else
+  #define G5_PROFILE     WUH_PROFILE_DEFAULT
+  #define G5_ORDER_LINE  "USB: g5 init order=g2"
+#endif
+
+#define KEPT_MAX   8u
 #define KEPT_SIZE  80u
 
 STATIC CHAR8  mKept[KEPT_MAX][KEPT_SIZE];
 STATIC UINTN  mNumKept;
+
+STATIC WATARI_USB_NODE  mNode;
+STATIC EFI_HANDLE       mXhciHandle;
 
 STATIC
 VOID
@@ -55,8 +76,39 @@ EmitLine (
   )
 {
   DEBUG ((DEBUG_ERROR, "%a\n", Text));
-  if ((AsciiStrStr (Text, " STOP ") != NULL) || (AsciiStrStr (Text, "FAIL") != NULL) || (AsciiStrStr (Text, "xhci registered") != NULL)) {
+  if ((AsciiStrStr (Text, " STOP ") != NULL) || (AsciiStrStr (Text, "FAIL") != NULL) || (AsciiStrStr (Text, "xhci registered") != NULL) || (AsciiStrStr (Text, " init order=") != NULL) || (AsciiStrStr (Text, "port power") != NULL)) {
     Keep (Text);
+  }
+}
+
+STATIC
+VOID
+EFIAPI
+PortPowerLine (
+  IN CONST CHAR8  *Text
+  )
+{
+  EmitLine (Text);
+  AsciiPrint ("%a\n", Text);
+}
+
+//
+// XhciDxe installs USB2_HC after its HCRST and Run: that is where ladder rung A powers the root ports (EDK2 never does), and
+// UsbBusDxe connects only after this notify has run. It fires again if the driver is restarted, so the ports are powered again.
+// Printed directly too: the report below has already run by then.
+//
+STATIC
+VOID
+EFIAPI
+OnUsb2Hc (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  VOID  *Hc;
+
+  if (!EFI_ERROR (gBS->HandleProtocol (mXhciHandle, &gEfiUsb2HcProtocolGuid, &Hc))) {
+    WatariDmaPowerPorts (&mNode, PortPowerLine);
   }
 }
 
@@ -98,10 +150,24 @@ WatariDartEntry (
     return EFI_SUCCESS;
   }
 
-  Status = WatariDmaBringUp ("g5", &Node, EmitLine, &Bring);
+  if (Node.Mode == WATARI_USB_MODE_DMA) {
+    EmitLine (G5_ORDER_LINE);
+  }
+
+  Status = WatariDmaBringUp ("g5", &Node, G5_PROFILE, EmitLine, &Bring);
   DEBUG ((DEBUG_ERROR, "USB: g5 bring-up %r, xhci %a\n", Status, Bring.Registered ? "registered" : "not registered"));
   if ((Node.Mode == WATARI_USB_MODE_DMA) && EFI_ERROR (Status)) {
     Keep ("USB: g5 FAIL node or window map: no xHCI registered");
+  }
+
+  if (Bring.Registered) {
+    VOID  *Registration;
+
+    CopyMem (&mNode, &Node, sizeof mNode);
+    mXhciHandle = Bring.XhciHandle;
+    if (EfiCreateProtocolNotifyEvent (&gEfiUsb2HcProtocolGuid, TPL_CALLBACK, OnUsb2Hc, NULL, &Registration) == NULL) {
+      EmitLine ("USB: g5 port power FAIL: no notify");
+    }
   }
 
   if (mNumKept != 0) {

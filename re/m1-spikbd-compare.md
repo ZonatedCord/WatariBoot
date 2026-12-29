@@ -23,12 +23,9 @@ Also: our comments say Linux's device limit is 3. It is 4, and fewer than 4 is r
 ## State, 2026-12-27
 | Row | State |
 |---|---|
-| 1 | read and judged by G1b and, before its first write, by G2: **written, host-tested, not run on the M1**. Writing the pins: not written, needs Marco's yes. The Windows driver does not check them yet |
-| 2 | **written, host-tested, not run on the M1** |
-| 3 | **written, host-tested, not run on the M1** |
-| 4 | EDK2 probe only: **written, host-tested, not run on the M1** |
-| 5 | **written, host-tested, not run on the M1** |
-| 6 | **written, host-tested, not run on the M1** |
+| 1 | read and judged by G1b and, before its first write, by G2 on the M1. Writing the pins: not written, needs Marco's yes. The Windows driver reads them before its first write since 2026-12-28 (host-tested, not run on the M1) |
+| 2, 3, 5, 6 | in the G2 build (`25e973c`), which drove the keyboard on the M1 on 2026-12-27. The failures they guard against were not provoked there: those paths are host-tested only |
+| 4 | EDK2 probe only: in the same build, not exercised (discovery succeeded); host-tested |
 
 ## Not settled
 - **CLKDIV:** OpenBSD writes twice the value (30). Linux and U-Boot write 15, as we do. If OpenBSD's reading were right, our bus would run at 16 MHz. To check on the M1 by timing one transfer.

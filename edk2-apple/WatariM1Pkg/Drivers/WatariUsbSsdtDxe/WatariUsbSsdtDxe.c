@@ -11,12 +11,15 @@
 **/
 #include <Uefi.h>
 #include <Protocol/AcpiTable.h>
+#include <Protocol/FdtClient.h>
 #include <Protocol/WatariUsbDiskGuard.h>
 #include <Guid/EventGroup.h>
 
 #include <Library/DebugLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
+
+#include <Library/WatariUsbPlatformLib.h>
 
 #include "WatariUsbSsdtCore.h"
 
@@ -50,6 +53,11 @@ OnApproved (
   unsigned long                      Len;
   UINTN                              Key;
   WUS_DECISION                       Decision;
+  WATARI_USB_NODE                    Node;
+  FDT_CLIENT_PROTOCOL                *FdtClient;
+  INT32                              FdtNode;
+  CONST VOID                         *DmaType;
+  UINT32                             Size;
 
   Approved = NULL;
   Status   = gBS->LocateProtocol (&gWatariUsbDiskApprovedProtocolGuid, NULL, (VOID **)&Approved);
@@ -73,8 +81,34 @@ OnApproved (
     return;
   }
 
+  //
+  // The table describes the controller the layer gave the firmware (watari,ctl), never a fixed one: a node that does not match is no table.
+  //
+  if (EFI_ERROR (WatariUsbGetNode (&Node)) || !WusCheckNode (Node.Ctl, Node.Dwc3Base, Node.Gsiv)) {
+    DEBUG ((DEBUG_ERROR, "USB: ssdt skipped (no usable /watari-usb node)\n"));
+    return;
+  }
+
+  //
+  // _CCA is a build input, the DMA type the layer's: they must say the same, or Windows would do DMA the wrong way, silently.
+  //
+  DmaType = NULL;
+  Size    = 0;
+  if (!EFI_ERROR (gBS->LocateProtocol (&gFdtClientProtocolGuid, NULL, (VOID **)&FdtClient)) &&
+      !EFI_ERROR (FdtClient->FindCompatibleNode (FdtClient, WATARI_USB_COMPATIBLE, &FdtNode)) &&
+      EFI_ERROR (FdtClient->GetNodeProperty (FdtClient, FdtNode, "watari,dma-type", &DmaType, &Size)))
+  {
+    DmaType = NULL;
+  }
+
+  if (!WusCcaMatches (WATARI_USB_CCA, DmaType, Size)) {
+    DEBUG ((DEBUG_ERROR, "USB: ssdt skipped (_CCA %u does not match watari,dma-type)\n", (UINT32)WATARI_USB_CCA));
+    AsciiPrint ("USB: ssdt FAIL _CCA %u does not match the layer's dma-type: Windows gets no USB\n", (UINT32)WATARI_USB_CCA);
+    return;
+  }
+
   Len = 0;
-  if (WusBuildSsdt (WATARI_USB_CID, WATARI_USB_CCA, Table, sizeof (Table), &Len) != 0) {
+  if (WusBuildSsdt (Node.Ctl, WATARI_USB_CID, WATARI_USB_CCA, Table, sizeof (Table), &Len) != 0) {
     DEBUG ((DEBUG_ERROR, "USB: ssdt build FAIL\n"));
     return;
   }
@@ -92,7 +126,7 @@ OnApproved (
     mNotifyEvent = NULL;
   }
 
-  DEBUG ((DEBUG_INFO, "USB: ssdt installed (%u bytes, _CID 0x%x, _CCA %u)\n", (UINT32)Len, (UINT32)WATARI_USB_CID, (UINT32)WATARI_USB_CCA));
+  DEBUG ((DEBUG_INFO, "USB: ssdt installed (%u bytes, ctl %u, _CID 0x%x, _CCA %u)\n", (UINT32)Len, Node.Ctl, (UINT32)WATARI_USB_CID, (UINT32)WATARI_USB_CCA));
 }
 
 EFI_STATUS

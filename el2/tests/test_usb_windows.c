@@ -759,6 +759,14 @@ static void t_production_refuses_dma(void)
 	CHECK_EQ(usb_windows_gfdt_fill(&out, &c), 0);
 	CHECK(out.dma_type == NULL);
 	parse_err("wel2.usb=host wel2.usb.gate=G2 wel2.usb.powered=0x7 wel2.usb.dmatype=coherent");
+	/* the guest number follows the controller: each dwc3 has its own AIC line (777 / 857, vSPI = 32 + line) */
+	for (unsigned ctl = 0; ctl < 2; ctl++) {
+		struct wel2_usb_cfg g = parse_ok(ctl ? "wel2.usb=probe wel2.usb.ctl=1 wel2.usb.powered=0x7"
+		                                     : "wel2.usb=probe wel2.usb.ctl=0 wel2.usb.powered=0x7");
+
+		CHECK_EQ(usb_windows_gfdt_fill(&out, &g), 0);
+		CHECK_EQ(out.gsiv, ctl ? 889 : 809);
+	}
 }
 
 /* U-35 (G5-ARCHITECTURE): no window of the table, for either controller, overlaps the ans/sart ranges of the t8103 fixture ADT;
