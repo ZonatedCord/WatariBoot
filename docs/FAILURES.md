@@ -411,3 +411,9 @@ First boot ever of the `--usbboot` test firmware (QEMU, bench B, task U-39; issu
 - **Why we missed it:** the limit was written down, and the ladder run of 2026-12-27 had already listed a full-speed device beside the hubs, but nobody compared the two. The bench had hubs and no billboard.
 - **Fixed (M1 still to do):** in `--usb-hubs` builds a billboard without endpoints is passed over; the default build still refuses it. The refusal line now stays on the panel for 15 s and counts what was on the bus. macOS confirms the real device: class 0x11, no endpoints, on port 4 of the first hub [verified: ioreg, 2026-12-29]; the bench has the same layout (`g5-hub-bill`).
 - **Lesson:** before a hardware day, compare the device list already seen on the real adapter with what the firmware accepts. The bench case `g5-hub-bill` (same layout as the real adapter) must pass on the bundle's own firmware file before every USB day.
+
+## F-60 · Windows starts from the USB stick but then does not seem to see it (2026-12-29; renumber at merge if the number is taken)
+- **What happened (real M1, day 8, second try):** the firmware boots Windows Setup from the stick; Setup stops at "Installa il driver per visualizzare l'hardware" and our check window never opens [verified: photo, video]. The answer file that opens it is on the stick, so Windows most likely lost the stick when its own USB driver took over [hypothesis].
+- **What the run does not tell:** the panel's `IRQ` row holds totals only. Whether the xHCI interrupt (AIC 857, GSIV 889) reached Windows, and the state of the controller and its ports after the handover, were not measured.
+- **Gap known before the run:** no Windows had ever run with our ACPI xHCI node, on any bench, and delivery of GSIV 889 was never shown (`docs/adr/draft-usb-boot-init-order.md`).
+- **Cause: open.**
