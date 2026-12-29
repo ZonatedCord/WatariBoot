@@ -216,6 +216,7 @@ TAGSUF=""
 if [ -n "${WATARI_M1_BUILD_TAG:-}" ]; then
     case "$WATARI_M1_BUILD_TAG" in *[!A-Za-z0-9_-]*) echo "ERROR: WATARI_M1_BUILD_TAG may hold letters, digits, - and _ only" >&2; exit 2 ;; esac
     TAGSUF="-$WATARI_M1_BUILD_TAG"
+    echo "NOTE: build tag '$WATARI_M1_BUILD_TAG': for the bench only, build-m1-payload.sh will refuse this firmware. For an M1 bundle, build without a tag from a clean commit" >&2
 fi
 OUTSUF=""; OUTSUB=""
 if [ -n "${WATARI_M1_OUT_NAME:-}" ]; then

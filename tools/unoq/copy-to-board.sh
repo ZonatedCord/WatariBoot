@@ -3,7 +3,7 @@
 # copy-to-board.sh: copy the repository tools and the day-7c/7b bundles from the Mac to the UNO Q over ssh (docs/procedures/m3a-host-unoq.md).
 #
 #   tools/unoq/copy-to-board.sh <user@board> usbladder usbprobe usbhost spikbd-g1b-words      small bundles, about 5 MB each
-#   tools/unoq/copy-to-board.sh <user@board> m3a-usbladder-final-1228 m3a-g5k-final-1228      day 8, whole folder names
+#   tools/unoq/copy-to-board.sh <user@board> m3a-g5k-1229                                     day 8 (second try), a whole folder name
 #   tools/unoq/copy-to-board.sh <user@board> j293                                             the Windows one, about 670 MB
 #
 # Asks for the board's password once. Copies the committed files only (git archive HEAD) into ~/WatariBoot-host/repo and each bundle into

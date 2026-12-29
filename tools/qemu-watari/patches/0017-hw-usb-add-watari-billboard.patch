@@ -1,0 +1,129 @@
+Subject: [PATCH 17] hw/usb: add watari-usb-billboard, a USB-C billboard without endpoints (F-59)
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/hw/usb/meson.build	2026-12-29 18:26:20
++++ b/hw/usb/meson.build	2026-12-29 18:26:20
+@@ -35,6 +35,7 @@
+ 
+ # emulated usb devices
+ system_ss.add(when: 'CONFIG_USB_HUB', if_true: files('dev-hub.c'))
++system_ss.add(when: 'CONFIG_USB_HUB', if_true: files('dev-watari-billboard.c'))
+ system_ss.add(when: 'CONFIG_USB_HID', if_true: files('dev-hid.c'))
+ system_ss.add(when: 'CONFIG_USB_TABLET_WACOM', if_true: files('dev-wacom.c'))
+ system_ss.add(when: 'CONFIG_USB_STORAGE_CORE', if_true: files('dev-storage.c'))
+--- /dev/null	2026-12-29 18:26:20
++++ b/hw/usb/dev-watari-billboard.c	2026-12-29 18:26:20
+@@ -0,0 +1,112 @@
++/*
++ * A minimal USB-C billboard device: one interface of class 0x11 without endpoints, as the M1 test adapter shows it
++ * next to its hubs (Watari Boot F-59). Descriptors only: it answers the standard requests and stalls everything else.
++ * Test bench only. Written from the USB 2.0 and Billboard Device Class specifications.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "hw/usb/usb.h"
++#include "migration/vmstate.h"
++#include "qemu/module.h"
++#include "desc.h"
++#include "qom/object.h"
++
++#define TYPE_WATARI_BILLBOARD "watari-usb-billboard"
++OBJECT_DECLARE_SIMPLE_TYPE(WatariBillboard, WATARI_BILLBOARD)
++
++struct WatariBillboard {
++    USBDevice dev;
++};
++
++enum { STR_MANUFACTURER = 1, STR_PRODUCT, STR_SERIAL };
++
++static const USBDescStrings bb_strings = {
++    [STR_MANUFACTURER] = "Watari",
++    [STR_PRODUCT]      = "Billboard",
++    [STR_SERIAL]       = "1",
++};
++
++static const USBDescIface bb_iface = {
++    .bInterfaceNumber = 0,
++    .bNumEndpoints    = 0,
++    .bInterfaceClass  = 0x11,
++};
++
++static const USBDescDevice bb_device = {
++    .bcdUSB             = 0x0201,
++    .bMaxPacketSize0    = 8,
++    .bNumConfigurations = 1,
++    .confs = (USBDescConfig[]) {
++        {
++            .bNumInterfaces      = 1,
++            .bConfigurationValue = 1,
++            .bmAttributes        = USB_CFG_ATT_ONE,
++            .bMaxPower           = 50,
++            .nif                 = 1,
++            .ifs                 = &bb_iface,
++        },
++    },
++};
++
++static const USBDesc bb_desc = {
++    .id = {
++        .idVendor      = 0x9636,
++        .idProduct     = 0x9311,
++        .bcdDevice     = 0x0100,
++        .iManufacturer = STR_MANUFACTURER,
++        .iProduct      = STR_PRODUCT,
++        .iSerialNumber = STR_SERIAL,
++    },
++    .full = &bb_device,
++    .str  = bb_strings,
++};
++
++static void bb_realize(USBDevice *dev, Error **errp)
++{
++    usb_desc_create_serial(dev);
++    usb_desc_init(dev);
++}
++
++static void bb_handle_control(USBDevice *dev, USBPacket *p, int request, int value, int index, int length, uint8_t *data)
++{
++    if (usb_desc_handle_control(dev, p, request, value, index, length, data) < 0) {
++        p->status = USB_RET_STALL;
++    }
++}
++
++static void bb_handle_data(USBDevice *dev, USBPacket *p)
++{
++    p->status = USB_RET_STALL;
++}
++
++static const VMStateDescription bb_vmstate = {
++    .name = TYPE_WATARI_BILLBOARD,
++    .unmigratable = 1,
++};
++
++static void bb_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    USBDeviceClass *uc = USB_DEVICE_CLASS(klass);
++
++    uc->realize        = bb_realize;
++    uc->product_desc   = "Watari USB-C billboard (no endpoints)";
++    uc->usb_desc       = &bb_desc;
++    uc->handle_attach  = usb_desc_attach;
++    uc->handle_control = bb_handle_control;
++    uc->handle_data    = bb_handle_data;
++    dc->desc = "USB-C billboard, class 0x11 without endpoints";
++    dc->vmsd = &bb_vmstate;
++    set_bit(DEVICE_CATEGORY_USB, dc->categories);
++}
++
++static const TypeInfo bb_types[] = {
++    {
++        .name          = TYPE_WATARI_BILLBOARD,
++        .parent        = TYPE_USB_DEVICE,
++        .instance_size = sizeof(WatariBillboard),
++        .class_init    = bb_class_init,
++    },
++};
++DEFINE_TYPES(bb_types)

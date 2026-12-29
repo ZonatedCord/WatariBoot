@@ -488,6 +488,7 @@ case "$CASE" in
         if [ "$CASE" = g5-hub-off ]; then forbid "USB: hubs allowed"; else need "USB: hubs allowed by this TEST build"; fi
         need "USB: bypass set, xhci registered Success"
         need "USB: disk REFUSED (more than one USB device)"
+        [ "$CASE" != g5-hub-bill-second ] || need "(more than one USB device) hub=2 bill=1 disk=2 other=0"   # proves the firmware saw the billboard
         need "BOOT: no RAM disk and no approved USB disk: not booting from USB, halting"
         forbid "USB: disk approved"
         forbid "USB: ssdt installed"

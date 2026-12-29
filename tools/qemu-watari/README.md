@@ -34,6 +34,7 @@ QEMU's own device models were read for the API (`pl031.c`, `or-irq.h`, `virt.c`)
 | `0014-hw-arm-wm1-spi3-pin-function-at-reset.patch` | With `wm1-spi=on`, pins 46..49 of pinctrl_ap reset to function 1 (b6:5 = 1), the SPI3 pins the keyboard firmware checks before its first write; a binary without it makes the `--spikbd-g2` firmware refuse. No HF row or variant, so a wrong value cannot be injected on the bench (host tests only). |
 | `0015-hw-arm-wm1-spi-silent-faults-type-on-their-own.patch` | With HF-76 `silent-boot` or `silent-info` the fake keyboard starts typing by itself 2.5 s after power-on, so the bench can type into the firmware's fallback read. |
 | `0016-hw-arm-wm1-usb-controller-1-raises-its-own-aic-line.patch` | With `wm1-usb-ctl1=on` the xHCI raises AIC 857 instead of 777 (HF-81). |
+| `0017-hw-usb-add-watari-billboard.patch` | New device `watari-usb-billboard`: a USB-C billboard (class 0x11, no endpoints, full speed), as the M1 test adapter has (F-59). |
 
 The model behind 0004-0013 is written from `docs/design/m1-like-bench/HARDWARE-FACTS.md` only; every hunk cites an `HF-nn` row (`tools/m1bench/check_facts.py`). The MIT bench tooling that drives it is in `tools/m1bench/`.
 
