@@ -21,7 +21,9 @@
 #                    as a device too); g5-twoluns is one usb-bot device with two approvable units
 #     g5-hub g5-hub-second g5-hub-late g5-hub-hid   firmware --usbboot --usb-hubs (or FD=), TWO chained usb-hubs on the root port: one good
 #                    stick approved and booted; a second stick on the hub refused; the stick plugged in 2 s after the banner approved; a
-#                    keyboard on the hub refused. `all-hubs` runs these four
+#                    keyboard on the hub refused
+#     g5-hub-bill g5-hub-bill-second   the owner's adapter (2026-12-29): two hubs, a USB-C billboard (our QEMU device watari-usb-billboard)
+#                    and the stick: approved and booted; the same with a second stick: refused. `all-hubs` runs these six
 #     g5-hub-off     the default (hubs OFF) firmware behind the same two hubs: refused
 #     g5-refuse-gate wel2.usb=off: no xHCI registered, controller untouched, SCSI trace empty, halt
 #   U-38 write cases (gate G5a; firmware --usbboot --usbwrite, default WATARI_M1_EFI-usbboot-usbwrite-u38b.fd; `all-write` runs them):
@@ -54,7 +56,7 @@ if [ -z "${WM1_CLEAN:-}" ]; then
 fi
 
 CASES="g5-boot g5-bootmgfw g5-ebs g5-ramdisk g5-late g5-toolate g5-apfs g5-ntfs g5-badprimary g5-badbackup g5-twodisks g5-twoluns g5-nodisk g5-refuse-gate g5-ctl1 g5-cca"
-HCASES="g5-hub g5-hub-second g5-hub-late g5-hub-hid"
+HCASES="g5-hub g5-hub-second g5-hub-late g5-hub-hid g5-hub-bill g5-hub-bill-second"
 WCASES="g5-write-coherent g5-write-noncoherent g5-write-twice g5-write-untagged g5-write-corrupt"
 CASE="${1:-}"; [ -n "$CASE" ] || { sed -n 2,39p "$0"; exit 2; }
 shift
@@ -116,7 +118,7 @@ run_qemu() {
         g5-twodisks)    DISKS=(good good) ;;
         g5-twoluns)     DISKS=(good good) ;;
         g5-nodisk)      DISKS=() ;;
-        g5-hub-second)  DISKS=(good good) ;;
+        g5-hub-second|g5-hub-bill-second)  DISKS=(good good) ;;
         g5-refuse-gate) ARGS="wel2.usb=off" ;;
         g5-ctl1)        ARGS="${ARGS/wel2.usb.ctl=0/wel2.usb.ctl=1}"; UCTL=",wm1-usb-ctl1=on" ;;
         g5-cca)         ARGS="$ARGS wel2.usb.dmatype=noncoherent" ;;
@@ -149,8 +151,8 @@ run_qemu() {
             # scsi_version=2: EDK2 puts the LUN in CDB byte 1, which QEMU would refuse as RDPROTECT for LUN 1 on a newer device
             g5-twoluns)  USBDEV+=(-device "scsi-hd,bus=bot.0,scsi-id=0,lun=$(( i - 1 )),drive=d$i,scsi_version=2") ;;
             g5-late|g5-hub-late) ;;                                          # plugged in by hotplug()
-            g5-hub-second) USBDEV+=(-device "usb-storage,drive=d$i,port=1.1.$i") ;;
-            g5-hub|g5-hub-hid|g5-hub-off) USBDEV+=(-device "usb-storage,drive=d$i,port=1.1.1") ;;
+            g5-hub-second|g5-hub-bill-second) USBDEV+=(-device "usb-storage,drive=d$i,port=1.1.$i") ;;
+            g5-hub|g5-hub-hid|g5-hub-off|g5-hub-bill) USBDEV+=(-device "usb-storage,drive=d$i,port=1.1.1") ;;
             g5-toolate)  [ "$i" = 1 ] && USBDEV+=(-device usb-storage,id=u1,drive=d1,port=1) ;;
             *)           USBDEV+=(-device "usb-storage,drive=d$i,port=$i") ;;
         esac
@@ -162,6 +164,7 @@ run_qemu() {
     fi
     case "$CASE" in g5-hub*) USBDEV=(-device usb-hub,port=1 -device usb-hub,port=1.1 ${USBDEV[@]+"${USBDEV[@]}"}) ;; esac
     [ "$CASE" = g5-hub-hid ] && USBDEV+=(-device usb-kbd,port=1.1.2)
+    case "$CASE" in g5-hub-bill*) USBDEV+=(-device watari-usb-billboard,port=1.1.3) ;; esac
     MON=(-monitor none)
     [ "$CASE" = g5-twoluns ] && { USBDEV=(-device usb-bot,id=bot,port=1 "${USBDEV[@]}"); MON=(-monitor stdio); }
     case "$CASE" in g5-late|g5-toolate|g5-hub-late) MON=(-monitor stdio) ;; esac
@@ -469,8 +472,8 @@ case "$CASE" in
         [ "$LAST" = usb_xhci_stop ] || [ "$LAST" = usb_xhci_reset ] || verdict FAIL "last xHCI run/stop event in the trace: ${LAST:-none}"
         read_only; unchanged
         verdict PASS "before usbcmd=$PC usbsts=$PS, after usbcmd=$QC usbsts=$QS (R/S=0 HCH=1), last trace event $LAST; $(CHG)" ;;
-    g5-hub|g5-hub-late)
-        [ "$CASE" = g5-hub ] || grep -qx 'hotplug=attached' "$RUN/meta.txt" || verdict FAIL "the disk was never plugged in"
+    g5-hub|g5-hub-late|g5-hub-bill)
+        [ "$CASE" != g5-hub-late ] || grep -qx 'hotplug=attached' "$RUN/meta.txt" || verdict FAIL "the disk was never plugged in"
         need "USB: hubs allowed by this TEST build"
         approved_run
         need "BOOT: no RAM disk, source approved USB disk"
@@ -478,7 +481,7 @@ case "$CASE" in
         [ "$(grep -c 'usb-hub' "$RUN/meta.txt")" -ge 1 ] || verdict FAIL "no hub in the command line"
         read_only; unchanged
         verdict PASS "behind two hubs$([ "$CASE" = g5-hub-late ] && echo ', plugged in after the banner'): approved, stand-in from USB; SCSI $(ops); $(CHG)" ;;
-    g5-hub-second|g5-hub-hid|g5-hub-off)
+    g5-hub-second|g5-hub-hid|g5-hub-off|g5-hub-bill-second)
         if [ "$CASE" = g5-hub-off ]; then forbid "USB: hubs allowed"; else need "USB: hubs allowed by this TEST build"; fi
         need "USB: bypass set, xhci registered Success"
         need "USB: disk REFUSED (more than one USB device)"

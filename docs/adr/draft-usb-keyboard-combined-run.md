@@ -64,6 +64,10 @@ with one unit and a valid tag is still required, any other class refuses, and ev
 waits longer for the bus (settle 8 s, at most 60 s) and takes no decision while only hubs are there [hypothesis: the values].
 Manifest `usb_hubs=1`; the loader's plan says so. Bench: `tools/m1bench/run-usb-g5.sh all-hubs` and `g5-hub-off`.
 
+**Billboards (2026-12-29, F-59).** The same setting also passes over a device whose every interface is class 0x11 with no endpoints: the
+owner's adapter has one next to its hubs [verified: M1 photo, 2026-12-29], and it can carry no data beyond its descriptors. It alone may
+come or go after the decision; as soon as it shows any other interface or a disk unit it refuses or revokes. Default builds refuse it.
+
 **Open:** a hub timer can destroy a handle while `WatariM1BootManagerLib` connects the boot source (between the handle list and its use).
 Handles without a device path are skipped, but the window is not closed. Theoretical so far; more relevant now that hubs are allowed.
 

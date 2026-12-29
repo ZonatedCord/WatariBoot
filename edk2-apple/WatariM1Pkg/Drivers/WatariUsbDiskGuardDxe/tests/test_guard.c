@@ -570,6 +570,96 @@ static void t_hubs (const char *Dir)
 #undef HUBBED
 }
 
+/* A USB-C billboard next to the hubs (the owner's adapter): passed over only with the setting, only while it is nothing else. */
+static void t_billboard (const char *Dir)
+{
+  RIG      R;
+  WDC_U64  K;
+
+  /* default build: refused, with the disk and alone */
+  RigOpen (&R, Dir, "good.img");
+  WgcGuardInterface (&R.G, 200, 0, WgcIfBillboard);
+  Report (&R, 1);
+  CHECK (WgcGuardDecide (&R.G, 1) == WgcRefused && R.G.Reason == WgcrTooManyDevices);
+  Free (&R);
+  RigOpen (&R, Dir, "good.img");
+  Report (&R, 1);
+  CHECK (WgcGuardDecide (&R.G, 1) == WgcApproved);
+  WgcGuardInterface (&R.G, 200, 0, WgcIfBillboard);
+  CHECK (R.G.State == WgcRefused && R.G.Reason == WgcrLateDevice);
+  Free (&R);
+
+#define ADAPTER()                                                                         \
+  RigOpen (&R, Dir, "good.img");                                                          \
+  WgcGuardAllowHubs (&R.G);                                                               \
+  WgcGuardInterface (&R.G, 101, 0, WgcIfHub);                                             \
+  WgcGuardInterface (&R.G, 102, 0, WgcIfHub);                                             \
+  WgcGuardInterface (&R.G, 200, 0, WgcIfBillboard)
+
+  /* the census of 2026-12-29 on the M1: two hubs, a billboard, the stick */
+  ADAPTER ();
+  CHECK (!WgcGuardHasCandidate (&R.G));
+  Report (&R, 1);
+  CHECK (WgcGuardHasCandidate (&R.G));
+  CHECK (WgcGuardDecide (&R.G, 1) == WgcApproved && TryWrite (&R, 100) == WgcWriteOk);
+  /* it goes, comes back, and another one comes: still approved */
+  { WDC_U64 Keys[] = { 1, 101, 102 }; WgcGuardPrune (&R.G, Keys, 3); }
+  CHECK (R.G.State == WgcApproved);
+  WgcGuardInterface (&R.G, 200, 0, WgcIfBillboard);
+  WgcGuardInterface (&R.G, 201, 0, WgcIfBillboard);
+  CHECK (R.G.State == WgcApproved && TryWrite (&R, 101) == WgcWriteOk);
+  /* the same device turns out to be something else: revoked */
+  WgcGuardInterface (&R.G, 201, 1, WgcIfMass);
+  CHECK (R.G.State == WgcRefused && R.G.Reason == WgcrLateDevice && TryWrite (&R, 102) == WgcWriteProtected);
+  Free (&R);
+
+  /* the disk or a hub leaving still revokes */
+  ADAPTER ();
+  Report (&R, 1);
+  CHECK (WgcGuardDecide (&R.G, 1) == WgcApproved);
+  { WDC_U64 Keys[] = { 1, 101, 200 }; WgcGuardPrune (&R.G, Keys, 3); }
+  CHECK (R.G.State == WgcRefused && R.G.Reason == WgcrDeviceRemoved);
+  Free (&R);
+
+  /* a billboard with a second face, before the decision: hub, other class, mass storage, a disk unit */
+  for (K = 0; K < 3; K++) {
+    ADAPTER ();
+    Report (&R, 1);
+    WgcGuardInterface (&R.G, 200, 1, K == 0 ? WgcIfHub : K == 1 ? WgcIfOther : WgcIfMass);
+    CHECK (WgcGuardDecide (&R.G, 1) == WgcRefused && R.G.Reason == WgcrTooManyDevices);
+    Free (&R);
+  }
+
+  ADAPTER ();
+  Report (&R, 1);
+  WgcGuardUnit (&R.G, 200, DiskUntagged, 0);
+  CHECK (WgcGuardDecide (&R.G, 1) == WgcRefused);
+  Free (&R);
+
+  /* a stick that also shows a billboard interface is not a plain stick */
+  ADAPTER ();
+  Report (&R, 1);
+  WgcGuardInterface (&R.G, 1, 1, WgcIfBillboard);
+  CHECK (WgcGuardDecide (&R.G, 1) == WgcRefused && R.G.Reason == WgcrNotMassStorage);
+  Free (&R);
+
+  /* only hubs and a billboard: no disk; a refusal stays a refusal */
+  ADAPTER ();
+  CHECK (WgcGuardDecide (&R.G, 1) == WgcRefused && R.G.Reason == WgcrNoDevice);
+  WgcGuardInterface (&R.G, 202, 0, WgcIfBillboard);
+  CHECK (R.G.State == WgcRefused && R.G.Reason == WgcrNoDevice);
+  Free (&R);
+
+  /* late billboards cannot overflow the table quietly */
+  ADAPTER ();
+  Report (&R, 1);
+  CHECK (WgcGuardDecide (&R.G, 1) == WgcApproved);
+  for (K = 300; K < 300 + WGC_MAX_HUBBED; K++) { WgcGuardInterface (&R.G, K, 0, WgcIfBillboard); }
+  CHECK (R.G.State == WgcRefused && R.G.Reason == WgcrTooManyDevices);
+  Free (&R);
+#undef ADAPTER
+}
+
 int main (int Argc, char **Argv)
 {
   const char  *Dir = Argc > 1 ? Argv[1] : "build/fx";
@@ -582,6 +672,7 @@ int main (int Argc, char **Argv)
   t_block_size_and_path (Dir);
   t_init_args (Dir);
   t_hubs (Dir);
+  t_billboard (Dir);
   printf ("%d checks, %d failed\n", gChecks, gFail);
   return gFail ? 1 : 0;
 }

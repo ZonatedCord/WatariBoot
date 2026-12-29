@@ -404,3 +404,10 @@ First boot ever of the `--usbboot` test firmware (QEMU, bench B, task U-39; issu
 - **Why the tests missed it:** they only used regular files.
 - **Fixed:** the disk ioctl `DKIOCSYNCHRONIZECACHE` for raw disks; the read-back uses the same descriptor, before closing, so macOS cannot mount the stick and change it first. Tests now also write a raw scratch device, with a corruption case. The second real write ended with `done: written, read back, hashes equal`.
 - **Lesson:** a tool for disks needs a test on a raw device; a disk image attached with `hdiutil` is enough.
+
+## F-59 · The disk guard refused the owner's USB adapter, so Windows did not start (2026-12-29; renumber at merge if the number is taken)
+- **What happened (real M1, day 8, second jump):** the combined firmware stopped before Windows with `BOOT: no RAM disk and no approved USB disk`, about 8 s after `hubs allowed`. A clean halt, no exception [verified: photo and video].
+- **Why:** the adapter holds two hubs (`1a40:0801`, `05e3:0610`), a USB-C billboard device (`9636:9311`, interface class `11/00/00`) and the stick [verified: photo of the ladder run]. The guard passes over hubs and wants exactly one other device; it counted two. The refusal line is overwritten within a few frames; `(MORE THAN` can be read in the dissolving text [verified: video, frame by frame].
+- **Why we missed it:** the limit was written down, and the ladder run of 2026-12-27 had already listed a full-speed device beside the hubs, but nobody compared the two. The bench had hubs and no billboard.
+- **Fixed (host tests; bench and M1 still to do):** in `--usb-hubs` builds a billboard without endpoints is passed over. The default build still refuses it.
+- **Lesson:** before a hardware day, compare the device list already seen on the real adapter with what the firmware accepts.

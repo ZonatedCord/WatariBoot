@@ -7,7 +7,7 @@
   (not including) the interface number and any logical-unit node. A handle without a USB node is the root hub and is skipped
   [hypothesis: UsbBusDxe puts the root-hub UsbIo on the controller handle, whose path has no USB node; check on bench B (U-39)].
   A hub interface (class 9), or any class but 8, refuses. Built with WATARI_USB_ALLOW_HUBS (tools/build-edk2-m1.sh --usb-hubs, default
-  off) a device that is only a hub is passed over; everything else is as strict.
+  off) a device that is only a hub, or only a USB-C billboard without endpoints, is passed over; everything else is as strict.
 
   Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
   SPDX-License-Identifier: BSD-2-Clause-Patent
@@ -39,6 +39,7 @@
 #define SCAN_PERIOD_100NS 10000000ULL   /* 1 s */
 #define MAX_HANDLES       32
 #define USB_HUB_CLASS_CODE  0x09   /* USB 2.0 table 9-8, base class 9 (UsbBusDxe/UsbHub.h defines the same) */
+#define USB_BILLBOARD_CLASS_CODE  0x11   /* USB-C billboard; the owner's adapter reports 11/00/00 [verified: M1 photo, 2026-12-29] */
 
 STATIC_ASSERT (sizeof (WATARI_USB_DISK_IDENT) == sizeof (WGC_IDENT), "ident layout");
 STATIC_ASSERT (WATARI_USB_DISK_PATH_MAX == WGC_PATH_MAX, "path size");
@@ -158,7 +159,8 @@ Scan (
     if (EFI_ERROR (UsbIo->UsbGetInterfaceDescriptor (UsbIo, &Desc))) {
       Class = WgcIfOther;   /* cannot tell: fail closed */
     } else {
-      Class = (Desc.InterfaceClass == USB_MASS_STORE_CLASS) ? WgcIfMass : (Desc.InterfaceClass == USB_HUB_CLASS_CODE) ? WgcIfHub : WgcIfOther;
+      Class = (Desc.InterfaceClass == USB_MASS_STORE_CLASS) ? WgcIfMass : (Desc.InterfaceClass == USB_HUB_CLASS_CODE) ? WgcIfHub :
+              (Desc.InterfaceClass == USB_BILLBOARD_CLASS_CODE && Desc.NumEndpoints == 0) ? WgcIfBillboard : WgcIfOther;
     }
 
     WgcGuardInterfaceP (&mGuard, Key, Bytes, BytesLen, (UINT32)If, Class);
@@ -288,8 +290,8 @@ Decide (
      settled and Decide(not settled) cannot approve; the second call below latches the refusal. */
 #ifdef WATARI_USB_ALLOW_HUBS
   // Here and not at driver entry: the console does not exist yet there (Print asserts).
-  Print (L"USB: hubs allowed by this TEST build (the disk guard passes over them)\n");
-  DEBUG ((DEBUG_ERROR, "USB: hubs allowed by this TEST build (the disk guard passes over them)\n"));
+  Print (L"USB: hubs allowed by this TEST build (the disk guard passes over them and billboards)\n");
+  DEBUG ((DEBUG_ERROR, "USB: hubs allowed by this TEST build (the disk guard passes over them and billboards)\n"));
 #endif
   Tpl = gBS->RaiseTPL (TPL_CALLBACK);
   mSettleMs = 0;
