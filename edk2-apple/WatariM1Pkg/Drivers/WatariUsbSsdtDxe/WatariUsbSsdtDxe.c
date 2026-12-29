@@ -120,13 +120,14 @@ OnApproved (
     return;
   }
 
+  AsciiPrint ("USB: ssdt installed for Windows (ctl %u, PNP0D%x)\n", Node.Ctl, (UINT32)WATARI_USB_CID);
   WusMarkInstalled (&mState);
   if (mNotifyEvent != NULL) {
     gBS->CloseEvent (mNotifyEvent);             /* one table only: stop listening */
     mNotifyEvent = NULL;
   }
 
-  DEBUG ((DEBUG_INFO, "USB: ssdt installed (%u bytes, ctl %u, _CID 0x%x, _CCA %u)\n", (UINT32)Len, Node.Ctl, (UINT32)WATARI_USB_CID, (UINT32)WATARI_USB_CCA));
+  DEBUG ((DEBUG_INFO, "USB: ssdt installed (%u bytes, ctl %u, _HID PNP0D%x, _CCA %u)\n", (UINT32)Len, Node.Ctl, (UINT32)WATARI_USB_CID, (UINT32)WATARI_USB_CCA));
 }
 
 EFI_STATUS
