@@ -402,7 +402,7 @@ case "$CASE" in
         approved_run
         grep -q 'wel2.usb.ctl=1 ' "$RUN/meta.txt" || verdict FAIL "not run with wel2.usb.ctl=1"
         need "dwc3=502280000"
-        need "USB: ssdt installed (178 bytes, ctl 1,"
+        need "USB: ssdt installed (163 bytes, ctl 1,"
         need "BOOT: no RAM disk, source approved USB disk"
         need "G5STUB BOOTED source=usb"
         read_only; unchanged

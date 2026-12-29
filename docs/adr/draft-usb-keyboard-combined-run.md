@@ -30,7 +30,7 @@ the two sets are independent. The disk guard, its tag, the G5 layer and G4's clo
 |---|---|
 | Stage-2 tables | One static pool. The two window sets are disjoint (DWC3/DART of one controller; SPI3 and two pin controllers); the pool already fits the M1 RAM map, the USB windows, the framebuffer shadow and the SPI windows [verified: `el2/tests/test_spi_windows.c`, host] |
 | Guest FDT | `/watari-usb` and `/watari-spi-kbd`, two nodes, two readers |
-| ACPI | Two SSDTs, OEM table IDs `WTRIUSB0`/`WTRIUSB1` and `WTRISKBD`, devices `\_SB.XHC0`/`XHC1` and `\_SB.SKBD`, `_HID` `WTRI0001` and `WBHI0001` [verified: `tools/test-usbkbd-flavour.sh`] |
+| ACPI | Two SSDTs, OEM table IDs `WTRIUSB0`/`WTRIUSB1` and `WTRISKBD`, devices `\_SB.XHC0`/`XHC1` and `\_SB.SKBD`, `_HID` `PNP0D10` (was `WTRI0001`, F-60) and `WBHI0001` [verified: `tools/test-usbkbd-flavour.sh`] |
 | AIC / interrupts | Only the xHCI has a line (AIC 777 or 857 to vINTID 809 or 889). The keyboard is polled: no interrupt, AIC 617 stays denied, so it cannot storm [verified: `el2/boot/main.c`, layer] |
 | Boot arguments | The layer reads 255 characters; both token sets must fit. The loader refuses a line over 250 before anything is sent |
 | Memory / DMA | The keyboard driver is PIO and programs no DMA [verified: ADR spi-kbd-pio-no-dma]. The USB controller is in bypass: a wrong address from it reaches any RAM, the keyboard driver's included |

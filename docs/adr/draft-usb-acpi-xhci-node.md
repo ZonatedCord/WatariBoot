@@ -5,6 +5,8 @@
 - Context documents: `re/m3b-usb-display-windows.md` section 4, `re/usb-route.md` section 4, `docs/design/watari-edk2-m1/DESIGN.md` 9.2 (DSDT v0), `edk2-apple/WatariM1Pkg/AcpiTables/Dsdt.asl` (its comment lists "xHCI" as deliberately absent).
 - **Does not approve USB bring-up or DMA.** The SSDT is installed only after the bring-up succeeded, so it cannot appear before gates G2 and G3 passed.
 
+> **Correction 2026-12-29 (F-60):** decision 2's private `_HID` with the standard ID in `_CID` does not work: Windows binds no driver. `_HID` is now `PNP0D10`/`PNP0D15` itself and there is no `_CID`. The check of decision 6 is done on the M1-like bench.
+
 ## Context
 Windows enumerates an SoC xHCI from ACPI: a vendor `_HID`, a `_CID` of `PNP0D10` (xHCI with standard debug) or `PNP0D15` (without), `_CRS`; inbox USBXHCI binds if the hardware is spec compliant [verified: Microsoft Learn, as quoted in usb-route 4.1]. Open: whether the DWC3 has the debug capability (decides `PNP0D10` vs `PNP0D15`), `_CCA`, what Windows does with `_DMA`/IORT for an xHCI (no Microsoft page found [verified: usb-route 4.4]).
 

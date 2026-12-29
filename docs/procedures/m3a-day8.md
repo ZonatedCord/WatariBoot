@@ -25,7 +25,7 @@ Status: **first try 2026-12-29: section 1 PASS, section 2 stopped by our own dis
 | 0.2 | **Time Machine backup of the M1, finished today**, confirmed by the owner. Nothing is downloaded or installed today without it | confirmed | not confirmed |
 | 0.3 | **Charge the M1.** The board gives it only 3 W and the stick takes the charger's port [verified: `docs/sessions/2026-12-27-marco-01.md`] | well charged | low battery |
 | 0.4 | Copy the new bundle to the board and check it (below) | hash equal | any mismatch |
-| 0.4b | On the Mac, before copying: bench cases `g5-hub-bill` and `g5-hub-bill-second` with `FD=` the bundle's own firmware | both PASS (done 2026-12-29 for `m3a-g5k-1229`) | anything else |
+| 0.4b | On the Mac, before copying: bench cases `g5-hub-bill` and `g5-hub-bill-second` with `FD=` the bundle's own firmware | both PASS (done 2026-12-29 for `m3a-g5k-1229b`) | anything else |
 | 0.5 | The stick is written and checked (below) | `done: written, read back, hashes equal, target classifies as DiskApproved` | anything else |
 | 0.6 | Wiring and G1 (below) | controller 1 is free of the proxy | not clear |
 
@@ -33,18 +33,19 @@ Status: **first try 2026-12-29: section 1 PASS, section 2 stopped by our own dis
 | Folder in `$WATARI_DATA` | SHA-256 of `SHA256SUMS` |
 |---|---|
 | `m3a-usbladder-final-1228/bundle` | `d421b66a4f6e19c595ea3d8627d683193b60ec235db04d8e33a2463723af26cc` |
-| **`m3a-g5k-1229/bundle`** (use this one) | `2ccf9ebd5f48f861dd3f9fbe96301199550a8830bc761a3f3da7eae70ad874b2` |
+| **`m3a-g5k-1229b/bundle`** (use this one) | `502597a49cc38525f357ce3c959f1503b631ba9b1204aaefa4bc35f31f84fae9` |
+| `m3a-g5k-1229/bundle` (**do not use**: Windows binds no USB driver, F-60) | `2ccf9ebd5f48f861dd3f9fbe96301199550a8830bc761a3f3da7eae70ad874b2` |
 | `m3a-g5k-final-1228/bundle` (**do not use**: it refuses the owner's adapter, F-59) | `42460cfd9e4205027d937ef4c529c80cdf72db51ec86fffa52a66a91e1e6f4fe` |
 
 On the Mac, in the repository, with the data disk plugged in. The script copies the repository and the bundle, never overwrites a bundle and checks every hash:
 ```sh
 source tools/env.sh
-tools/unoq/copy-to-board.sh <user>@<board> m3a-g5k-1229
+tools/unoq/copy-to-board.sh <user>@<board> m3a-g5k-1229b
 ```
 On the board (`~/WatariBoot-host/env.sh` must exist; if not, `m3a-host-unoq.md` "Folder, m1n1 and Python packages" comes first):
 ```sh
 source ~/WatariBoot-host/env.sh
-for n in m3a-usbladder-final-1228 m3a-g5k-1229; do
+for n in m3a-usbladder-final-1228 m3a-g5k-1229b; do
   ( cd "$HOSTDIR/work/$n" && sha256sum --quiet -c SHA256SUMS && sha256sum SHA256SUMS )
 done
 ```
@@ -105,7 +106,7 @@ A PASS shows one block read correctly. It does not prove coherent DMA in general
 ## 2. The combined firmware
 In the same m1n1 session as G1 (after any power cycle, repeat the lines of 0.6 first):
 ```sh
-cd "$HOSTDIR/work/m3a-g5k-1229"
+cd "$HOSTDIR/work/m3a-g5k-1229b"
 K="--rung D2 --edk2 WATARI_M1_EFI.fd --fb band --usb dma --gate G5K --spi poll --usb-ctl 1 --cpuif trap-notc --smp"
 python3 watari-load.py $K --dry-run --args wel2.hold=1
 logged day8-g5k python3 watari-load.py $K --go --args wel2.hold=1
@@ -123,8 +124,8 @@ logged day8-g5k python3 watari-load.py $K --go --args wel2.hold=1
 |---|---|---|---|
 | a | firmware USB | `USB: g5 init order=u-boot`, `USB: g5 ctl=1 dwc3=502280000 dma-type=coherent`, `USB: dart verdict=can-set-bypass` (or `already-bypass`), `USB: bypass set, xhci registered Success` | yes |
 | b | disk approved | `USB: hubs allowed by this TEST build (...)`, about 8 s of silence, `USB: disk approved`, then `BOOT: no RAM disk, source approved USB disk` | **yes** |
-| c | ACPI tables | `USB: ssdt installed (... ctl 1, ...)`, `SPIKBD: ssdt installed (..., mode poll, ...)` **[hypothesis: debug lines, they may not show; not a PASS condition]**. A line with `ssdt skipped` or `FAIL` is a finding | if seen |
-| d | Windows boot | Windows logo; band rows `CATCH <n>` growing, `GUEST EXCEPTION: NONE`, `LAST ERROR: NONE`, `CPU_ON OK 7 REF 0 UP 01234567` | each change |
+| c | ACPI tables | `USB: ssdt installed for Windows (ctl 1, PNP0D10)` (on the screen since 2026-12-29); `USB: ssdt installed (... ctl 1, ...)`, `SPIKBD: ssdt installed (..., mode poll, ...)` **[hypothesis: debug lines, they may not show; not a PASS condition]**. A line with `ssdt skipped` or `FAIL` is a finding | if seen |
+| d | Windows boot | Windows logo; band rows `CATCH <n>` growing, `GUEST EXCEPTION: NONE`, `LAST ERROR: NONE`, `CPU_ON OK 7 REF 0 UP 01234567`, row `IRQ DV=<n>`: AIC device interrupts, **must grow once Windows uses the stick** | each change |
 | e | script | `WATARI: loading WatariSpiHid`, `WATARI: drvload exit 0` | yes |
 | f | check window | title "Watari: checks, then type here": `==== WATARI USB CHECK (read only) ====`, disk and volume list, `expected <hex>`, `read     <hex>`, then `==== WATARI KEYBOARD DEVICE ====`, the `drvload exit` line again, the device report | **the whole window** |
 | g | result | `WATARI USB READ: PASS (check.bin on <letter>: against its SHA-256)`, `WATARI type here` | **yes** |
@@ -147,7 +148,7 @@ The expected hash begins `87b4815e` [verified: stick manifest].
 | `BOOT: the approved USB disk failed to boot; no fallback to the RAM disk: halting` | the firmware could not start the boot file | check the stick on the Mac, off the M1 |
 | `Booting ...` and then nothing, `CATCH` not growing | Windows boot manager stopped. Seen on the M1-like bench after its first PMCCNTR_EL0 read [verified: ADR combined run]; on the M1 the layer should route that access (F-43) **[hypothesis for USB boot]** | photograph the band, especially `CATCH` and `LAST` |
 | Stop code | Windows bugcheck | **all four parameters**; `0x7B`: boot device lost after the handover |
-| Language page or "Installa il driver..." page, **no Watari window** | the answer file or script was not found: Windows probably **does not see the stick** [hypothesis] (or the stick has a letter past H:) | photo; suspects: port power after Windows' reset, the xHCI SSDT, `_CCA` |
+| Language page or "Installa il driver..." page, **no Watari window** | the answer file or script was not found: Windows probably **does not see the stick** [hypothesis] (or the stick has a letter past H:) | **photo of the `IRQ DV=` row**: 0 = Windows' driver did not start or the interrupt does not arrive; growing = the interrupt works, look at the ports, hubs or `_CCA` |
 | Window, but the stick is missing from the disk or volume list | the stick dropped after the script started | photo of the list |
 | `WATARI USB READ: FAIL` with a `read` hash | **wrong data read over DMA** | power off; do not use the stick from Windows again until understood (`_CCA`, Q-4) |
 | `sha256chk: cannot read the file`, then `FAIL` | the file could not be read | same caution as above |

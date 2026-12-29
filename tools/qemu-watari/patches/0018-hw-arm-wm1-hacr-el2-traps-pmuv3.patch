@@ -63,7 +63,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
 +    g_assert_not_reached();
 +}
 +
-+/* Every PMUv3 encoding: CRn 9 CRm 12..14 and CRn 14 CRm 8..15 of op1 3, and CRn 9 CRm 14 op2 1, 2, 6 of op1 0. */
++/* HF-27, every PMUv3 encoding: CRn 9 CRm 12..14 and CRn 14 CRm 8..15 of op1 3, and CRn 9 CRm 14 op2 1, 2, 6 of op1 0. */
 +static void wm1_define_pmuv3_traps(ARMCPU *cpu)
 +{
 +    static const struct { uint8_t op1, crn, crm, op2_mask; } blocks[] = {
@@ -76,7 +76,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
 +        for (unsigned op2 = 0; op2 < 8; op2++) {
 +            g_autofree char *name = g_strdup_printf("WM1_PMUV3_%u_%u_%u_%u", blocks[i].op1, blocks[i].crn,
 +                                                    blocks[i].crm, op2);
-+            ARMCPRegInfo r = {
++            ARMCPRegInfo r = {      /* HF-27 */
 +                .name = name, .state = ARM_CP_STATE_AA64,
 +                .opc0 = 3, .opc1 = blocks[i].op1, .crn = blocks[i].crn, .crm = blocks[i].crm, .opc2 = op2,
 +                .access = blocks[i].op1 == 3 ? PL0_RW : PL1_RW, .type = ARM_CP_IO | ARM_CP_NO_RAW,
