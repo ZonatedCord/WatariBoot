@@ -151,8 +151,10 @@ run_qemu() {
             # scsi_version=2: EDK2 puts the LUN in CDB byte 1, which QEMU would refuse as RDPROTECT for LUN 1 on a newer device
             g5-twoluns)  USBDEV+=(-device "scsi-hd,bus=bot.0,scsi-id=0,lun=$(( i - 1 )),drive=d$i,scsi_version=2") ;;
             g5-late|g5-hub-late) ;;                                          # plugged in by hotplug()
-            g5-hub-second|g5-hub-bill-second) USBDEV+=(-device "usb-storage,drive=d$i,port=1.1.$i") ;;
-            g5-hub|g5-hub-hid|g5-hub-off|g5-hub-bill) USBDEV+=(-device "usb-storage,drive=d$i,port=1.1.1") ;;
+            g5-hub-second) USBDEV+=(-device "usb-storage,drive=d$i,port=1.1.$i") ;;
+            g5-hub-bill)        USBDEV+=(-device "usb-storage,drive=d$i,port=1.3.2") ;;
+            g5-hub-bill-second) USBDEV+=(-device "usb-storage,drive=d$i,port=1.3.$(( 3 - i ))") ;;
+            g5-hub|g5-hub-hid|g5-hub-off) USBDEV+=(-device "usb-storage,drive=d$i,port=1.1.1") ;;
             g5-toolate)  [ "$i" = 1 ] && USBDEV+=(-device usb-storage,id=u1,drive=d1,port=1) ;;
             *)           USBDEV+=(-device "usb-storage,drive=d$i,port=$i") ;;
         esac
@@ -162,9 +164,10 @@ run_qemu() {
     if [ -n "$IS_WRITE" ] && [ "$CASE" != g5-write-untagged ]; then
         py "$VERIFY" snapshot "$RUN/disk1.img" --out "$RUN/snap.json" >"$RUN/snapshot.txt" || { echo "ERROR: snapshot" >&2; exit 2; }
     fi
-    case "$CASE" in g5-hub*) USBDEV=(-device usb-hub,port=1 -device usb-hub,port=1.1 ${USBDEV[@]+"${USBDEV[@]}"}) ;; esac
+    H2=1.1; case "$CASE" in g5-hub-bill*) H2=1.3 ;; esac       # the adapter as macOS lists it: hub, port 3 = second hub (stick on its port 2), port 4 = billboard
+    case "$CASE" in g5-hub*) USBDEV=(-device usb-hub,port=1 -device "usb-hub,port=$H2" ${USBDEV[@]+"${USBDEV[@]}"}) ;; esac
     [ "$CASE" = g5-hub-hid ] && USBDEV+=(-device usb-kbd,port=1.1.2)
-    case "$CASE" in g5-hub-bill*) USBDEV+=(-device watari-usb-billboard,port=1.1.3) ;; esac
+    case "$CASE" in g5-hub-bill*) USBDEV+=(-device watari-usb-billboard,port=1.4) ;; esac
     MON=(-monitor none)
     [ "$CASE" = g5-twoluns ] && { USBDEV=(-device usb-bot,id=bot,port=1 "${USBDEV[@]}"); MON=(-monitor stdio); }
     case "$CASE" in g5-late|g5-toolate|g5-hub-late) MON=(-monitor stdio) ;; esac

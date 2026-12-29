@@ -36,6 +36,7 @@
 #define MAX_WAIT_MS       30000  /* no stable bus within this: refuse */
 #endif
 #define STEP_MS           100
+#define REFUSED_SHOW_MS   15000   /* how long the refusal line stays before the boot manager writes over it */
 #define SCAN_PERIOD_100NS 10000000ULL   /* 1 s */
 #define MAX_HANDLES       32
 #define USB_HUB_CLASS_CODE  0x09   /* USB 2.0 table 9-8, base class 9 (UsbBusDxe/UsbHub.h defines the same) */
@@ -285,6 +286,8 @@ Decide (
   BOOLEAN     Done;
   WGC_STATE   S;
   EFI_HANDLE  Handle = NULL;
+  UINTN       I;
+  INT32       Hub = 0, Bill = 0, Mass = 0, Other = 0;
 
   /* Wait until the census has not changed for SETTLE_MS (the timer scan resets mSettleMs), or MAX_WAIT_MS passed: then the bus never
      settled and Decide(not settled) cannot approve; the second call below latches the refusal. */
@@ -324,10 +327,19 @@ Decide (
   }
 
   S = WgcGuardDecide (&mGuard, Done);
+  for (I = 0; I < WGC_MAX_HUBBED; I++) {   // what was on the bus, for the refusal line: a device counts once per kind of interface
+    Hub   += (mGuard.Dev[I].Used && mGuard.Dev[I].HubMask != 0) ? 1 : 0;
+    Bill  += (mGuard.Dev[I].Used && mGuard.Dev[I].BillMask != 0) ? 1 : 0;
+    Mass  += (mGuard.Dev[I].Used && mGuard.Dev[I].MassMask != 0) ? 1 : 0;
+    Other += (mGuard.Dev[I].Used && mGuard.Dev[I].OtherMask != 0) ? 1 : 0;
+  }
+
   gBS->RestoreTPL (Tpl);
   if (S != WgcApproved) {
-    Print (L"USB: disk REFUSED (%a)\n", WgcReasonName (mGuard.Reason));
-    DEBUG ((DEBUG_ERROR, "USB: disk REFUSED (%a)\n", WgcReasonName (mGuard.Reason)));
+    Print (L"USB: disk REFUSED (%a) hub=%d bill=%d disk=%d other=%d\n", WgcReasonName (mGuard.Reason), Hub, Bill, Mass, Other);
+    DEBUG ((DEBUG_ERROR, "USB: disk REFUSED (%a) hub=%d bill=%d disk=%d other=%d\n", WgcReasonName (mGuard.Reason), Hub, Bill, Mass, Other));
+    // The band on the M1 shows only the last line, and the boot manager's halt line follows at once: leave the reason readable and filmable.
+    gBS->Stall (REFUSED_SHOW_MS * 1000);
     return EFI_ACCESS_DENIED;
   }
 
