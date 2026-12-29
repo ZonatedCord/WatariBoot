@@ -844,8 +844,12 @@ void cpuif_intr_sum(struct wel2_intr_sum *s)
         s->unexpected += g_cif[i].st_unexp;
     }
     s->sgi = g_sgi_trapped;
-    if (g_aic_on)
-        s->unexpected += (uint64_t)g_aic.st.ipi_unexpected + g_aic.st.bad;
+    if (g_aic_on) {
+        uint64_t odd = (uint64_t)g_aic.st.ipi_unexpected + g_aic.st.bad;
+
+        s->unexpected += odd;
+        s->device = g_aic.st.events > odd ? g_aic.st.events - odd : 0;
+    }
     if (g_plat->intr_sum)
         g_plat->intr_sum(s);             /* M1: timers and spurious FIQs from the FIQ module */
 }

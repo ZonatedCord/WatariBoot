@@ -145,7 +145,9 @@ unsigned wel2_intr_format_row(char *buf, unsigned cap, const struct wel2_intr_su
 
 	if (!cap)
 		return 0;
-	put_s(buf, cap, &n, "IRQ TV=");
+	put_s(buf, cap, &n, "IRQ DV=");
+	put_dec(buf, cap, &n, s->device);
+	put_s(buf, cap, &n, " TV=");
 	put_dec(buf, cap, &n, s->vtimer);
 	put_s(buf, cap, &n, " TP=");
 	put_dec(buf, cap, &n, s->ptimer);
