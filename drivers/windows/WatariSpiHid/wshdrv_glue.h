@@ -161,6 +161,13 @@ wsh_err wshdrv_discover(wshdrv_link *l, wsh_disc *d, const wsh_disc_script *s,
 int wshdrv_find_keyboard(const wsh_disc_result *res);
 
 /*
+ * The trackpad: the interface whose number is the trackpad's device code, with a descriptor that passed discovery and
+ * whose first top-level collection is Generic Desktop / Mouse; -1 otherwise. The summary does not say whether X and Y
+ * are relative, so that is not checked [hypothesis: before multitouch is enabled they are].
+ */
+int wshdrv_find_pointer(const wsh_disc_result *res);
+
+/*
  * One poll step: ready line, one packet, the pump. *got is true when a packet was clocked in. rep and len are set when a
  * keyboard input report is ready (valid until the next call). A bus error counts and is returned; the caller keeps polling.
  */
@@ -175,15 +182,26 @@ wsh_err wshdrv_frame_report(const wsh_hid_summary *s, const uint8_t *rep, uint32
 
 /*
  * The poll tick: the burst of poll steps, what goes to the HID host, and what happens when something is lost.
+ * Two sinks, the keyboard and the optional pointer (trackpad), each with its own release bookkeeping, frame check, counters
+ * and submit callback. A bus or packet error loses a packet of unknown device: both release. What goes wrong with a
+ * packet that is known to be the pointer's stays with the pointer: no error count, no backoff, no keyboard release.
  * Keyboard reports carry the whole key state [verified: HID 1.11, array items], so:
  *  - after anything that may have lost a report (bus or packet error, report dropped, submit refused) an all-keys-released
  *    report is sent for every Report ID given to the host so far, and retried every tick until the host takes it;
  *  - until then no key report is passed on; the first one read afterwards is passed, and resynchronises the state.
+ * A mouse report that is all zero (but its ID) is "no button, no movement", so the same release serves the pointer.
  * A dead controller: after WSHDRV_FAIL_FREE consecutive errors ticks are skipped (1, 2, 4 .. WSHDRV_SKIP_MAX), and after
  * WSHDRV_FAIL_MAX the tick gives up (`dead`); the driver then marks the device failed. A good packet clears the count.
  */
 #define WSHDRV_XFER_TIMEOUT_US 20000u  /* one 256-byte transfer (about 0.3 ms at 8 MHz); bounds the busy wait of a dead controller */
-#define WSHDRV_POLL_BURST      4u      /* packets taken in one tick */
+/*
+ * Packets taken in one tick. A moving trackpad sends about 125 reports per second or more [hypothesis], and the 8 ms tick may
+ * be rounded up to 15.6 ms: 2 to 3 packets per tick plus the keyboard. 8 leaves room to drain a backlog, so a key report
+ * does not queue behind pointer reports; worst case about 6 ms of work per tick at 8 MHz [hypothesis]. Bad packets keep the
+ * old bound per tick, so that noise does not reach WSHDRV_FAIL_MAX sooner.
+ */
+#define WSHDRV_POLL_BURST      8u
+#define WSHDRV_BAD_BURST       4u
 #define WSHDRV_FAIL_FREE       3u
 #define WSHDRV_SKIP_MAX        128u
 #define WSHDRV_FAIL_MAX        32u
@@ -191,22 +209,38 @@ wsh_err wshdrv_frame_report(const wsh_hid_summary *s, const uint8_t *rep, uint32
 
 typedef wsh_err (*wshdrv_submit_fn)(void *ctx, uint8_t *buf, uint32_t len, uint8_t report_id);
 
-typedef struct wshdrv_poll {
+typedef struct wshdrv_sink {
     struct { uint32_t len; uint8_t id; bool due; } sent[WSHDRV_REL_IDS];  /* len 0: slot free */
+    uint32_t submitted, submit_failed, dropped, discarded;
+    uint32_t bad_msg;                  /* pointer only: messages the pump refused */
+} wshdrv_sink;
+
+typedef struct wshdrv_poll {
+    wshdrv_sink kbd, ptr;
+    /* the pointer, all NULL when there is none (wshdrv_poll_pointer) */
+    wsh_input             *ptr_in;
+    const wsh_hid_summary *ptr_summary;
+    wshdrv_submit_fn       ptr_submit;
+    void                  *ptr_ctx;
     uint32_t fails, skip;
     bool     dead;
     wsh_err  last_error;
-    uint32_t submitted, submit_failed, dropped, discarded;
     uint8_t  release[WSH_MSG_MAX];
 } wshdrv_poll;
 
 void wshdrv_poll_init(wshdrv_poll *p);
 
+/*
+ * Attach the pointer sink after wshdrv_poll_init; `in` was set up for WSH_DEV_TRACKPAD and outlives the poll state. A NULL
+ * argument other than `ctx` detaches it: trackpad packets are then ignored.
+ */
+void wshdrv_poll_pointer(wshdrv_poll *p, wsh_input *in, const wsh_hid_summary *s, wshdrv_submit_fn submit, void *ctx);
+
 /* One tick. `frame` is the caller's buffer for one report. false once the tick has given up. */
 bool wshdrv_poll_tick(wshdrv_poll *p, wshdrv_link *l, wsh_input *in, const wsh_hid_summary *s,
                       uint8_t *frame, uint32_t cap, wshdrv_submit_fn submit, void *ctx);
 
-/* All keys released now (D0 exit). */
+/* All keys released now, and the pointer's buttons when one is attached (D0 exit). `submit` is the keyboard's. */
 void wshdrv_poll_release(wshdrv_poll *p, wshdrv_submit_fn submit, void *ctx);
 
 #endif

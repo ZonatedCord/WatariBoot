@@ -1,0 +1,101 @@
+Subject: [PATCH 20] hw/arm: wm1: the fake SPI trackpad reports mouse_move and mouse_button of the QEMU monitor
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/include/hw/arm/watari_m1_spi.h
++++ b/include/hw/arm/watari_m1_spi.h
+@@ -94,6 +94,9 @@
+     unsigned type_pos, type_n, type_len;
+     uint8_t type_ev[64][9];
+     QEMUTimer *boot_timer, *ready_timer, *type_timer;
++    int tp_dx, tp_dy;                   /* trackpad in mouse mode: motion not yet reported */
++    uint8_t tp_btn;
++    bool tp_dirty;
+     uint8_t live_mod, live_key[6];      /* keys held through QEMU's input layer (monitor command sendkey) */
+     uint8_t out_id;
+ 
+--- a/hw/arm/watari_m1_spi.c
++++ b/hw/arm/watari_m1_spi.c
+@@ -668,6 +668,9 @@
+     s->kbd_served = s->tp_served = s->typing = false;
+     s->type_pos = 0;
+     s->live_mod = 0;
++    s->tp_dx = s->tp_dy = 0;
++    s->tp_btn = 0;
++    s->tp_dirty = false;
+     memset(s->live_key, 0, sizeof(s->live_key));
+     s->hold_until = 0;
+     s->out_id = 0;
+@@ -786,7 +789,64 @@
+     .mask = INPUT_EVENT_MASK_KEY,
+     .event = live_key_event,
+ };
++
++/*
++ * The trackpad before multitouch is enabled: a relative mouse, as its descriptor says (report id 2, buttons, dx, dy). The monitor
++ * commands mouse_move and mouse_button move it. A motion longer than one report is sent in pieces.
++ */
++static void live_tp_event(DeviceState *dev, QemuConsole *src, QemuInputEvent *evt)
++{
++    WM1SpiState *s = WM1_SPI(dev);
++
++    if (evt->type == INPUT_EVENT_KIND_REL) {
++        if (evt->rel.axis == INPUT_AXIS_X) {
++            s->tp_dx += evt->rel.value;
++        } else if (evt->rel.axis == INPUT_AXIS_Y) {
++            s->tp_dy += evt->rel.value;
++        }
++        s->tp_dirty = true;
++    } else if (evt->type == INPUT_EVENT_KIND_BTN) {
++        int bit = evt->btn.button == INPUT_BUTTON_LEFT ? 1 : evt->btn.button == INPUT_BUTTON_RIGHT ? 2 :
++                  evt->btn.button == INPUT_BUTTON_MIDDLE ? 4 : 0;
+ 
++        s->tp_btn = evt->btn.down ? s->tp_btn | bit : s->tp_btn & ~bit;
++        s->tp_dirty |= bit != 0;
++    }
++}
++
++static void live_tp_sync(DeviceState *dev)
++{
++    WM1SpiState *s = WM1_SPI(dev);
++
++    if (!s->tp_dirty) {
++        return;
++    }
++    s->tp_dirty = false;
++    if (!s->powered || !s->tp_served) {
++        ev("trackpad event dropped: trackpad not in use");
++        s->tp_dx = s->tp_dy = 0;
++        return;
++    }
++    do {
++        int x = MAX(-127, MIN(127, s->tp_dx)), y = MAX(-127, MIN(127, s->tp_dy));
++        uint8_t r[4] = { 2, s->tp_btn, (uint8_t)x, (uint8_t)y };
++
++        s->tp_dx -= x;
++        s->tp_dy -= y;
++        ev("trackpad buttons=%u dx=%d dy=%d", s->tp_btn, x, y);
++        dev_put_msg(s, 0x20, 2, 0x10, 0x02, 0x00, s->out_id++, 0, r, sizeof(r), false);
++    } while (s->tp_dx || s->tp_dy);
++    s->hold_until = vnow();
++    dev_update_ready(s);
++}
++
++static const QemuInputHandler live_tp_handler = {
++    .name = "Watari SPI bench trackpad",
++    .mask = INPUT_EVENT_MASK_BTN | INPUT_EVENT_MASK_REL,
++    .event = live_tp_event,
++    .sync = live_tp_sync,
++};
++
+ static void build_phrase(WM1SpiState *s)
+ {
+     static const char phrase[] = "watari boot";
+@@ -1516,6 +1576,7 @@
+     s->stress_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, stress_cb, s);
+     build_phrase(s);
+     qemu_input_handler_activate(qemu_input_handler_register(dev, &live_key_handler));
++    qemu_input_handler_activate(qemu_input_handler_register(dev, &live_tp_handler));
+     memory_region_init_io(&s->iomem, OBJECT(dev), &wm1_spi_ops, s, "watari-spi3", WM1_SPI_SIZE);
+     sysbus_init_mmio(sbd, &s->iomem);
+     sysbus_init_irq(sbd, &s->irq);

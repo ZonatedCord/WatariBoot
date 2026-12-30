@@ -458,21 +458,25 @@ int wshdrv_find_keyboard(const wsh_disc_result *res)
     return -1;
 }
 
-wsh_err wshdrv_poll_step(wshdrv_link *l, wsh_input *in, bool *got, const uint8_t **rep, uint32_t *len)
+int wshdrv_find_pointer(const wsh_disc_result *res)
 {
-    uint8_t pkt[WSH_PKT_SIZE];
-    bool a = false;
-    wsh_err e;
+    const uint32_t i = wsh_wire_apple.dev[WSH_DEV_TRACKPAD];
+    const wsh_hid_summary *s;
 
-    if (got)
-        *got = false;
-    if (rep)
-        *rep = NULL;
-    if (len)
-        *len = 0;
-    if (l == NULL || in == NULL || got == NULL || rep == NULL || len == NULL)
-        return WSH_E_PARAM;
-    e = ready_asserted(l, &a);
+    if (res == NULL || i >= res->n_iface || i >= WSH_IFACE_MAX || res->iface[i].desc_len == 0)
+        return -1;
+    s = &res->iface[i].summary;
+    return s->n_top >= 1 && s->top[0].page == WSH_HID_PAGE_GENERIC_DESKTOP && s->top[0].usage == WSH_HID_USAGE_MOUSE
+               ? (int)i : -1;
+}
+
+/* The ready line and, when asserted, one packet. */
+static wsh_err poll_recv(wshdrv_link *l, uint8_t pkt[WSH_PKT_SIZE], bool *got)
+{
+    bool a = false;
+    wsh_err e = ready_asserted(l, &a);
+
+    *got = false;
     if (e != WSH_OK) {
         l->bus_errors++;
         return e;
@@ -487,6 +491,25 @@ wsh_err wshdrv_poll_step(wshdrv_link *l, wsh_input *in, bool *got, const uint8_t
         return e;
     }
     *got = true;
+    return WSH_OK;
+}
+
+wsh_err wshdrv_poll_step(wshdrv_link *l, wsh_input *in, bool *got, const uint8_t **rep, uint32_t *len)
+{
+    uint8_t pkt[WSH_PKT_SIZE];
+    wsh_err e;
+
+    if (got)
+        *got = false;
+    if (rep)
+        *rep = NULL;
+    if (len)
+        *len = 0;
+    if (l == NULL || in == NULL || got == NULL || rep == NULL || len == NULL)
+        return WSH_E_PARAM;
+    e = poll_recv(l, pkt, got);
+    if (e != WSH_OK || !*got)
+        return e;
     e = wsh_input_feed(in, l->w, pkt, rep, len);
     if (e != WSH_OK) {
         l->bus_errors++;
@@ -522,19 +545,19 @@ void wshdrv_poll_init(wshdrv_poll *p)
 }
 
 /* Send the releases still owed. true when none is. */
-static bool release_flush(wshdrv_poll *p, wshdrv_submit_fn submit, void *ctx)
+static bool release_flush(wshdrv_poll *p, wshdrv_sink *k, wshdrv_submit_fn submit, void *ctx)
 {
     bool clear = true;
 
     for (uint32_t i = 0; i < WSHDRV_REL_IDS; i++) {
-        if (!p->sent[i].due)
+        if (!k->sent[i].due)
             continue;
-        memset(p->release, 0, p->sent[i].len);
-        p->release[0] = p->sent[i].id;                  /* 0 without Report IDs: the report stays all zero */
-        if (submit(ctx, p->release, p->sent[i].len, p->sent[i].id) == WSH_OK) {
-            p->sent[i].due = false;
+        memset(p->release, 0, k->sent[i].len);
+        p->release[0] = k->sent[i].id;                  /* 0 without Report IDs: the report stays all zero */
+        if (submit(ctx, p->release, k->sent[i].len, k->sent[i].id) == WSH_OK) {
+            k->sent[i].due = false;
         } else {
-            p->submit_failed++;
+            k->submit_failed++;
             clear = false;
         }
     }
@@ -542,62 +565,102 @@ static bool release_flush(wshdrv_poll *p, wshdrv_submit_fn submit, void *ctx)
 }
 
 /* Something may have been lost: every report ID the host has seen is owed an all-released report. */
-static void release_owe(wshdrv_poll *p)
+static void release_owe(wshdrv_sink *k)
 {
     for (uint32_t i = 0; i < WSHDRV_REL_IDS; i++)
-        if (p->sent[i].len != 0)
-            p->sent[i].due = true;
+        if (k->sent[i].len != 0)
+            k->sent[i].due = true;
 }
 
-static bool release_owed(const wshdrv_poll *p)
+static bool release_owed(const wshdrv_sink *k)
 {
     for (uint32_t i = 0; i < WSHDRV_REL_IDS; i++)
-        if (p->sent[i].due)
+        if (k->sent[i].due)
             return true;
     return false;
 }
 
-static void lost(wshdrv_poll *p, wshdrv_submit_fn submit, void *ctx)
+static void lost(wshdrv_poll *p, wshdrv_sink *k, wshdrv_submit_fn submit, void *ctx)
 {
-    release_owe(p);
-    (void)release_flush(p, submit, ctx);
+    release_owe(k);
+    (void)release_flush(p, k, submit, ctx);
 }
 
-static void forward(wshdrv_poll *p, uint8_t *frame, uint32_t len, uint8_t id, wshdrv_submit_fn submit, void *ctx)
+/* A packet of unknown device may be gone: both sinks, the keyboard first. */
+static void lost_any(wshdrv_poll *p, wshdrv_submit_fn submit, void *ctx)
+{
+    lost(p, &p->kbd, submit, ctx);
+    if (p->ptr_in != NULL)
+        lost(p, &p->ptr, p->ptr_submit, p->ptr_ctx);
+}
+
+static void forward(wshdrv_poll *p, wshdrv_sink *k, uint8_t *frame, uint32_t len, uint8_t id,
+                    wshdrv_submit_fn submit, void *ctx)
 {
     uint32_t i;
 
-    if (release_owed(p)) {                              /* never a key report before the release is in */
-        p->discarded++;
+    if (release_owed(k)) {                              /* never a report before the release is in */
+        k->discarded++;
         return;
     }
     if (submit(ctx, frame, len, id) != WSH_OK) {
-        p->submit_failed++;
-        lost(p, submit, ctx);
+        k->submit_failed++;
+        lost(p, k, submit, ctx);
         return;
     }
-    p->submitted++;
+    k->submitted++;
     for (i = 0; i < WSHDRV_REL_IDS - 1u; i++)           /* this ID's slot, else the first free one, else the last */
-        if (p->sent[i].len == 0 || p->sent[i].id == id)
+        if (k->sent[i].len == 0 || k->sent[i].id == id)
             break;
-    p->sent[i].id = id;
-    p->sent[i].len = len > sizeof p->release ? (uint32_t)sizeof p->release : len;
+    k->sent[i].id = id;
+    k->sent[i].len = len > sizeof p->release ? (uint32_t)sizeof p->release : len;
+}
+
+/* A report out of a pump: the descriptor's length check, then the host. */
+static void deliver(wshdrv_poll *p, wshdrv_sink *k, const wsh_hid_summary *s, const uint8_t *rep, uint32_t len,
+                    uint8_t *frame, uint32_t cap, wshdrv_submit_fn submit, void *ctx)
+{
+    uint32_t out_len = 0;
+    uint8_t id = 0;
+
+    if (wshdrv_frame_report(s, rep, len, frame, cap, &out_len, &id) != WSH_OK) {
+        k->dropped++;
+        lost(p, k, submit, ctx);
+    } else {
+        forward(p, k, frame, out_len, id, submit, ctx);
+    }
+}
+
+void wshdrv_poll_pointer(wshdrv_poll *p, wsh_input *in, const wsh_hid_summary *s, wshdrv_submit_fn submit, void *ctx)
+{
+    const bool on = in != NULL && s != NULL && submit != NULL;
+
+    if (p == NULL)
+        return;
+    memset(&p->ptr, 0, sizeof p->ptr);
+    p->ptr_in = on ? in : NULL;
+    p->ptr_summary = on ? s : NULL;
+    p->ptr_submit = on ? submit : NULL;
+    p->ptr_ctx = on ? ctx : NULL;
 }
 
 void wshdrv_poll_release(wshdrv_poll *p, wshdrv_submit_fn submit, void *ctx)
 {
     if (p != NULL && submit != NULL)
-        lost(p, submit, ctx);
+        lost_any(p, submit, ctx);
 }
 
 bool wshdrv_poll_tick(wshdrv_poll *p, wshdrv_link *l, wsh_input *in, const wsh_hid_summary *s,
                       uint8_t *frame, uint32_t cap, wshdrv_submit_fn submit, void *ctx)
 {
     bool failed = false;
+    uint32_t bad = 0;
 
     if (p == NULL || l == NULL || in == NULL || s == NULL || frame == NULL || submit == NULL)
         return false;
-    (void)release_flush(p, submit, ctx);
+    (void)release_flush(p, &p->kbd, submit, ctx);
+    if (p->ptr_in != NULL)
+        (void)release_flush(p, &p->ptr, p->ptr_submit, p->ptr_ctx);
     if (p->dead)
         return false;
     if (p->skip != 0) {
@@ -605,33 +668,58 @@ bool wshdrv_poll_tick(wshdrv_poll *p, wshdrv_link *l, wsh_input *in, const wsh_h
         return true;
     }
     for (uint32_t i = 0; i < WSHDRV_POLL_BURST; i++) {
-        const uint8_t *rep = NULL;
-        uint32_t len = 0, out_len = 0;
-        uint8_t id = 0;
-        bool got = false;
-        wsh_err e = wshdrv_poll_step(l, in, &got, &rep, &len);
+        uint8_t pkt[WSH_PKT_SIZE];
+        wsh_pkt_hdr h;
+        const uint8_t *data, *rep = NULL;
+        uint32_t len = 0;
+        bool got = false, pointer = false;
+        wsh_err e = poll_recv(l, pkt, &got);
 
-        if (e != WSH_OK) {
+        if (e != WSH_OK) {                              /* a bus error: wait for a later tick */
             p->last_error = e;
             failed = true;
             p->fails++;
-            lost(p, submit, ctx);
-            if (e != WSH_E_CRC && e != WSH_E_FRAME && e != WSH_E_PROTO)
-                break;                                  /* a bus error: wait for a later tick */
-            continue;                                   /* a bad packet was consumed; the line may have more */
+            lost_any(p, submit, ctx);
+            break;
         }
         if (!got)
             break;                                      /* the line is idle */
+        /* whose packet: only a packet that decodes names its device */
+        e = wsh_pkt_decode(l->w, pkt, &h, &data);
+        if (e == WSH_OK) {
+            pointer = p->ptr_in != NULL && h.device == l->w->dev[WSH_DEV_TRACKPAD];
+            e = wsh_input_feed(pointer ? p->ptr_in : in, l->w, pkt, &rep, &len);
+            if (pointer) {
+                failed = false;                         /* the bus works; what follows is the pointer's alone */
+                p->fails = 0;
+                if (e != WSH_OK) {
+                    p->ptr.bad_msg++;
+                    lost(p, &p->ptr, p->ptr_submit, p->ptr_ctx);
+                } else if (rep != NULL) {
+                    deliver(p, &p->ptr, p->ptr_summary, rep, len, frame, cap, p->ptr_submit, p->ptr_ctx);
+                }
+                continue;
+            }
+            if (e != WSH_OK) {                          /* a bad keyboard message */
+                lost(p, &p->kbd, submit, ctx);
+            }
+        } else {
+            lost_any(p, submit, ctx);
+        }
+        if (e != WSH_OK) {
+            l->bus_errors++;
+            p->last_error = e;
+            failed = true;
+            p->fails++;
+            if (++bad >= WSHDRV_BAD_BURST)
+                break;
+            continue;                                   /* a bad packet was consumed; the line may have more */
+        }
         failed = false;
         p->fails = 0;
         if (rep == NULL)
             continue;                                   /* another device, or a fragment */
-        if (wshdrv_frame_report(s, rep, len, frame, cap, &out_len, &id) != WSH_OK) {
-            p->dropped++;
-            lost(p, submit, ctx);
-        } else {
-            forward(p, frame, out_len, id, submit, ctx);
-        }
+        deliver(p, &p->kbd, s, rep, len, frame, cap, submit, ctx);
     }
     if (p->fails >= WSHDRV_FAIL_MAX) {
         p->dead = true;

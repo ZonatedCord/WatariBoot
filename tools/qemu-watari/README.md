@@ -36,6 +36,8 @@ QEMU's own device models were read for the API (`pl031.c`, `or-irq.h`, `virt.c`)
 | `0016-hw-arm-wm1-usb-controller-1-raises-its-own-aic-line.patch` | With `wm1-usb-ctl1=on` the xHCI raises AIC 857 instead of 777 (HF-81). |
 | `0017-hw-usb-add-watari-billboard.patch` | New device `watari-usb-billboard`: a USB-C billboard (class 0x11, no endpoints, full speed), as the M1 test adapter has (F-59). |
 | `0018-hw-arm-wm1-hacr-el2-traps-pmuv3.patch` | `HACR_EL2` is storage and its bit 56 traps the PMUv3 registers of EL1/EL0 to EL2 with EC 0x18 (HF-26, HF-27 `trap-ec18`): Windows gets past bootmgr on the M1-like bench (F-60). |
+| `0019-hw-arm-wm1-spi-keyboard-types-qemu-key-events.patch` | Key events of QEMU's input layer (monitor command `sendkey`) become input reports of the fake SPI keyboard, so the bench can type at any time, also inside Windows (F-61, S11). Dropped before the keyboard descriptor was served. |
+| `0020-hw-arm-wm1-spi-trackpad-moves-as-a-mouse.patch` | The monitor commands `mouse_move` and `mouse_button` become reports of the fake SPI trackpad in the relative mouse form of its descriptor (report id 2, buttons, dx, dy). That the real trackpad does this before multitouch is enabled is a [hypothesis]. |
 
 The model behind 0004-0013 is written from `docs/design/m1-like-bench/HARDWARE-FACTS.md` only; every hunk cites an `HF-nn` row (`tools/m1bench/check_facts.py`). The MIT bench tooling that drives it is in `tools/m1bench/`.
 

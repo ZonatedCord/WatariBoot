@@ -146,10 +146,11 @@ def load_cmd():
         "echo WATARI: drvload exit %WATARI_DRVLOAD%",
         "ping -n 5 127.0.0.1 >nul",
         "rem Windows PE does not install the virtual HID device by itself (F-61)",
-        'if exist "%~dp0WatariSpiHid\\WatariVhfChild.inf" drvload "%~dp0WatariSpiHid\\WatariVhfChild.inf"',
+        'drvload "%~dp0WatariSpiHid\\WatariVhfChild.inf"',
         "echo WATARI: virtual keyboard driver exit %errorlevel%",
         "ping -n 5 127.0.0.1 >nul",
-        'start "Watari: checks, then type here" cmd /k "%~dp0checks.cmd"',
+        "rem /wait: Setup opens its own window only afterwards. Side by side, Setup's window took the keys from behind (F-61)",
+        'start "Watari: checks, then type here" /wait cmd /c "%~dp0checks.cmd"',
     ])
 
 
@@ -174,6 +175,7 @@ def checks_cmd(sha):
         "cls",
         "mode con cols=100 lines=30",
         "pnputil /enum-devices /class Keyboard",
+        "pnputil /enum-devices /class Mouse",
         "echo WATARI USB READ: %WRESULT% (check.bin on %~d0 against its SHA-256)",
         "echo.",
         "echo  ############################################",
@@ -181,8 +183,18 @@ def checks_cmd(sha):
         "echo  ############################################",
         "echo WATARI type here",
         "set WATARI_TYPED=",
+        ":ask",
         "set /p WATARI_TYPED=^> ",
-        "echo WATARI KEYBOARD: you typed [%WATARI_TYPED%]",
+        "if not defined WATARI_TYPED goto ask",
+        "echo WATARI KEYBOARD: you typed:",
+        "set WATARI_TYPED",
+        "echo.",
+        "echo  Fai una foto. Muovi il dito sul trackpad: la freccia si muove?",
+        "echo  Poi scrivi  setup  e premi Invio: si apre l'installazione di Windows.",
+        ":wait",
+        "set WATARI_GO=",
+        "set /p WATARI_GO=^> ",
+        'if /i not "%WATARI_GO%"=="setup" goto wait',
     ])
 
 
@@ -262,7 +274,7 @@ def driver_files(pkg):
     if not os.path.isdir(pkg):
         raise ValueError("no such driver package directory: " + pkg)
     files = {n: os.path.join(pkg, n) for n in sorted(os.listdir(pkg)) if not n.startswith(".") and os.path.isfile(os.path.join(pkg, n))}
-    missing = [n for n in ("WatariSpiHid.inf", "WatariSpiHid.sys", "WatariSpiHid.cat") if n.lower() not in {f.lower() for f in files}]
+    missing = [n for n in ("WatariSpiHid.inf", "WatariSpiHid.sys", "WatariSpiHid.cat", "WatariVhfChild.inf") if n.lower() not in {f.lower() for f in files}]
     if missing:
         raise ValueError("the driver package %s lacks %s" % (pkg, ", ".join(missing)))
     return files

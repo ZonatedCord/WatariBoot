@@ -167,10 +167,51 @@ static void test_pump(void)
     CHECK(wsh_input_feed(&in, W, pkt, &r, &len) == WSH_E_FRAME && r == NULL);
 }
 
+/* Two instances fed the same packet stream: fragments of one device never disturb the other. */
+static void test_two_devices(void)
+{
+    static wsh_input kb, tp;
+    static const uint8_t key[8] = { 0, 0, 0x1E, 0, 0, 0, 0, 0 };
+    uint8_t km[400], tm[400], big[300], pkt[2][WSH_PKT_SIZE], whole[WSH_PKT_SIZE];
+    const uint8_t *r;
+    uint32_t len, kt, tt;
+    const uint8_t TP = W->dev[WSH_DEV_TRACKPAD];
+
+    CHECK(wsh_input_init(&kb) == WSH_OK && wsh_input_init_dev(&tp, WSH_DEV_TRACKPAD) == WSH_OK);
+    CHECK(wsh_input_init_dev(&tp, WSH_DEV_MGMT) == WSH_E_PARAM && wsh_input_init_dev(&tp, WSH_DEV_INFO) == WSH_E_PARAM);
+    CHECK(wsh_input_init_dev(NULL, WSH_DEV_TRACKPAD) == WSH_E_PARAM);
+
+    for (unsigned i = 0; i < sizeof big; i++)
+        big[i] = (uint8_t)(i * 7u);
+    kt = build(km, sizeof km, 0x10, 0x01, big, sizeof big);
+    big[0] ^= 0xFF;
+    tt = build(tm, sizeof tm, 0x10, 0x02, big, sizeof big);
+
+    /* K1 T1 K2 T2, each packet fed to both */
+    put_pkt(pkt[0], RD, KB, 0, (uint16_t)(kt - 246), km, 246);
+    put_pkt(pkt[1], RD, TP, 0, (uint16_t)(tt - 246), tm, 246);
+    for (int i = 0; i < 2; i++) {
+        CHECK(wsh_input_feed(&kb, W, pkt[i], &r, &len) == WSH_OK && r == NULL);
+        CHECK(wsh_input_feed(&tp, W, pkt[i], &r, &len) == WSH_OK && r == NULL);
+    }
+    put_pkt(pkt[0], RD, KB, 246, 0, km + 246, (uint16_t)(kt - 246));
+    put_pkt(pkt[1], RD, TP, 246, 0, tm + 246, (uint16_t)(tt - 246));
+    CHECK(wsh_input_feed(&tp, W, pkt[0], &r, &len) == WSH_OK && r == NULL);
+    CHECK(wsh_input_feed(&kb, W, pkt[0], &r, &len) == WSH_OK && r && len == sizeof big && r[0] == (uint8_t)(big[0] ^ 0xFF));
+    CHECK(wsh_input_feed(&kb, W, pkt[1], &r, &len) == WSH_OK && r == NULL);
+    CHECK(wsh_input_feed(&tp, W, pkt[1], &r, &len) == WSH_OK && r && len == sizeof big && memcmp(r, big, sizeof big) == 0);
+
+    /* a whole report goes only to its own instance */
+    put_pkt(whole, RD, TP, 0, 0, km, (uint16_t)build(km, sizeof km, 0x10, 0x01, key, sizeof key));
+    CHECK(wsh_input_feed(&kb, W, whole, &r, &len) == WSH_OK && r == NULL);
+    CHECK(wsh_input_feed(&tp, W, whole, &r, &len) == WSH_OK && r && len == 8 && memcmp(r, key, 8) == 0);
+}
+
 int main(void)
 {
     test_report();
     test_pump();
+    test_two_devices();
     printf("test_core_input: ok\n");
     return 0;
 }

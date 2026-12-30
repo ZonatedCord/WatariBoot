@@ -10,7 +10,7 @@ source "$HERE/../env.sh" >/dev/null || exit 2
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 : > "$T/img"
 PASS=0; FAIL=0
-ALL="WatariSpiHid.sys WatariSpiHid.inf watarispihid.cat WatariSpiHid.cer"
+ALL="WatariSpiHid.sys WatariSpiHid.inf watarispihid.cat WatariSpiHid.cer WatariVhfChild.inf"
 run() {   # $1 want (accept|refuse), $2 label, rest: files of the package
     local want="$1" label="$2" got=refuse d f; shift 2
     d="$(mktemp -d "$T/pkg.XXXXXX")"
@@ -22,9 +22,10 @@ run() {   # $1 want (accept|refuse), $2 label, rest: files of the package
 }
 # shellcheck disable=SC2086
 run accept "complete package" $ALL
-run refuse "no catalog" WatariSpiHid.sys WatariSpiHid.inf WatariSpiHid.cer
+run refuse "no catalog" WatariSpiHid.sys WatariSpiHid.inf WatariSpiHid.cer WatariVhfChild.inf
+run refuse "no virtual device INF" WatariSpiHid.sys WatariSpiHid.inf watarispihid.cat WatariSpiHid.cer
 run refuse "no certificate" WatariSpiHid.sys WatariSpiHid.inf watarispihid.cat
-run refuse "another driver's .sys" other.sys WatariSpiHid.inf watarispihid.cat WatariSpiHid.cer
-run refuse "an empty .sys" WatariSpiHid.sys:empty WatariSpiHid.inf watarispihid.cat WatariSpiHid.cer
+run refuse "another driver's .sys" other.sys WatariSpiHid.inf watarispihid.cat WatariSpiHid.cer WatariVhfChild.inf
+run refuse "an empty .sys" WatariSpiHid.sys:empty WatariSpiHid.inf watarispihid.cat WatariSpiHid.cer WatariVhfChild.inf
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

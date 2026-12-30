@@ -73,9 +73,9 @@ with tempfile.TemporaryDirectory() as tmp:
 
 with tempfile.TemporaryDirectory() as tmp:
     refused("a driver package without its files is refused", lambda: ms.driver_files(tmp))
-    for n in ("WatariSpiHid.inf", "WatariSpiHid.sys", "WatariSpiHid.cat"):
+    for n in ("WatariSpiHid.inf", "WatariSpiHid.sys", "WatariSpiHid.cat", "WatariVhfChild.inf"):
         open(os.path.join(tmp, n), "w").close()
-    check(sorted(ms.driver_files(tmp)) == ["WatariSpiHid.cat", "WatariSpiHid.inf", "WatariSpiHid.sys"], "the package files are listed")
+    check(sorted(ms.driver_files(tmp)) == ["WatariSpiHid.cat", "WatariSpiHid.inf", "WatariSpiHid.sys", "WatariVhfChild.inf"], "the package files are listed")
 
 def unattend(body):
     return ('<?xml version="1.0"?><unattend xmlns="urn:schemas-microsoft-com:unattend"><settings pass="windowsPE">'

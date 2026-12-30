@@ -55,6 +55,14 @@ typedef struct _DEVICE_CONTEXT {
     VHFHANDLE         Vhf;
     UCHAR             Frame[WSH_MSG_MAX];      // report as submitted (bus lock)
 
+    // ---- the pointer child (the trackpad), optional: PtrDescLen 0 or VhfPointer NULL means none ----
+    UCHAR             PtrDesc[WSH_DESC_MAX];
+    ULONG             PtrDescLen;
+    wsh_hid_summary   PtrSummary;
+    wsh_input         PtrInput;
+    VHFHANDLE         VhfPointer;
+    BOOLEAN           PtrLogged;               // one line per D0 for whatever goes wrong while polling (bus lock)
+
     // ---- polling ----
     // BusLock: controller access (work item, later feature reports); never a DPC. It is held across VhfDelete(.., TRUE) in D0Exit,
     // so NO VHF callback may take it (deadlock).
@@ -78,11 +86,12 @@ NTSTATUS WatariReadDsd(_In_ WDFDEVICE Device, _Out_ wshdrv_props *Props);
 NTSTATUS WatariMapResources(_In_ PDEVICE_CONTEXT Ctx, _In_ WDFCMRESLIST Translated);
 VOID     WatariUnmapResources(_In_ PDEVICE_CONTEXT Ctx);
 NTSTATUS WatariPrepareLibraries(_In_ PDEVICE_CONTEXT Ctx);   // pin maps, wsh_io, ops (no register is touched)
-NTSTATUS WatariBringUp(_In_ PDEVICE_CONTEXT Ctx);            // controller init, reset pulse, discovery, keyboard pick
+NTSTATUS WatariBringUp(_In_ PDEVICE_CONTEXT Ctx);            // controller init, reset pulse, discovery, child picks
 VOID     WatariQuiesce(_In_ PDEVICE_CONTEXT Ctx);            // chip select released, best effort
 
 // Vhf.c
 NTSTATUS WatariVhfStart(_In_ WDFDEVICE Device, _In_ PDEVICE_CONTEXT Ctx);
+VOID     WatariVhfStartPointer(_In_ WDFDEVICE Device, _In_ PDEVICE_CONTEXT Ctx);   // optional, after the keyboard; never fails D0
 VOID     WatariVhfStop(_In_ PDEVICE_CONTEXT Ctx);
 NTSTATUS WatariPollCreate(_In_ WDFDEVICE Device, _In_ PDEVICE_CONTEXT Ctx);   // timer, work item and lock objects
 VOID     WatariPollStart(_In_ PDEVICE_CONTEXT Ctx);

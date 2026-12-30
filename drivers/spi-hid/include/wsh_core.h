@@ -195,21 +195,25 @@ wsh_err wsh_msg_feed(wsh_msg *m, const wsh_pkt_hdr *h, const uint8_t *data, bool
 wsh_err wsh_input_report(const wsh_wire *w, uint8_t pkt_flags, uint8_t pkt_device,
                          const uint8_t *msg, uint32_t total, const uint8_t **rep, uint32_t *len);
 
-/* Caller-owned pump state: reassembly of a keyboard message that spans several packets. */
+/* Caller-owned pump state: reassembly of one device's message that spans several packets. */
 typedef struct wsh_input {
     wsh_msg msg;
+    uint8_t dev;                /* enum wsh_dev_kind served by this instance */
     uint8_t buf[WSH_MSG_MAX];
 } wsh_input;
 
+/* The keyboard pump. */
 wsh_err wsh_input_init(wsh_input *in);
+/* A pump for `dev`: WSH_DEV_KEYBOARD or WSH_DEV_TRACKPAD, anything else is WSH_E_PARAM. One instance per device. */
+wsh_err wsh_input_init_dev(wsh_input *in, enum wsh_dev_kind dev);
 /*
- * One received packet in, at most one keyboard report out. WSH_OK with `*rep` NULL: nothing
+ * One received packet in, at most one report of the instance's device out. WSH_OK with `*rep` NULL: nothing
  * to deliver (another device, a reply, a status or boot packet, a fragment that is not the
  * last). WSH_OK with `*rep` set: a report of `*len` bytes inside `pkt` or `in->buf`, valid
  * until the next call. Errors: WSH_E_CRC / WSH_E_FRAME (packet or message), WSH_E_PROTO
  * (reassembly; the partial message is dropped), WSH_E_PARAM; the pump stays usable.
- * Only keyboard fragments are reassembled; whole-message packets of any device never touch
- * a partial message, as in the source.
+ * Only fragments of the instance's device are reassembled; packets of any other device are
+ * ignored and never touch a partial message.
  */
 wsh_err wsh_input_feed(wsh_input *in, const wsh_wire *w, const uint8_t pkt[WSH_PKT_SIZE],
                        const uint8_t **rep, uint32_t *len);

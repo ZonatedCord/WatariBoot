@@ -33,10 +33,12 @@ typedef struct fake {
     uint32_t tx_len_seen;
     uint32_t max_timeout;            /* largest transfer timeout asked for */
     uint64_t busy_us;                /* time spent in stalls short enough to be busy waits (<= 1000 us) */
+    uint8_t  q[64][WSH_PKT_SIZE];    /* a queue of packets; while it holds any, the ready line is asserted (active low) */
+    uint32_t q_n, q_at;
 } fake;
 
 static wsh_err f_enable(void *c, bool lvl) { fake *f = c; f->enable_log[f->n_enable % 8] = lvl; f->enable_at[f->n_enable % 8] = f->now; f->n_enable++; return WSH_OK; }
-static wsh_err f_ready(void *c, bool *lvl) { fake *f = c; *lvl = f->ready_level; return WSH_OK; }
+static wsh_err f_ready(void *c, bool *lvl) { fake *f = c; *lvl = f->q_at < f->q_n ? false : f->ready_level; return WSH_OK; }
 static wsh_err f_cs(void *c, bool a)
 {
     fake *f = c;
@@ -74,7 +76,7 @@ static wsh_err f_xfer(void *c, const uint8_t *tx, uint8_t *rx, uint32_t len, uin
     if (tx)
         f->tx_len_seen = len;
     if (rx)
-        memcpy(rx, f->next_pkt, len < WSH_PKT_SIZE ? len : WSH_PKT_SIZE);
+        memcpy(rx, f->q_at < f->q_n ? f->q[f->q_at++] : f->next_pkt, len < WSH_PKT_SIZE ? len : WSH_PKT_SIZE);
     if (f->ready_once) {
         f->ready_level = true;
         f->ready_once = false;
@@ -374,7 +376,7 @@ static void test_lost_key_up(void)
     tick_setup();
     CHECK(tick_packet(ENTER, false));
     T.s.max_input_bytes = 4;                         /* every further report is dropped by the framing check */
-    CHECK(tick_packet(NONE, false) && T.p.dropped == 1 && T.k.n == 2); SENT(1, NONE);
+    CHECK(tick_packet(NONE, false) && T.p.kbd.dropped == 1 && T.k.n == 2); SENT(1, NONE);
 }
 
 static void test_lost_key_down(void)
@@ -392,7 +394,7 @@ static void test_failed_submit(void)
     CHECK(tick_packet(ENTER, false));
     T.k.fail_next = 1;
     CHECK(tick_packet(NONE, false));
-    CHECK(T.k.n == 2 && T.p.submit_failed == 1); SENT(1, NONE);
+    CHECK(T.k.n == 2 && T.p.kbd.submit_failed == 1); SENT(1, NONE);
 
     /* the release is refused too: it is retried on idle ticks, and no key report passes before it is in */
     tick_setup();
@@ -400,7 +402,7 @@ static void test_failed_submit(void)
     T.k.fail_next = 3;
     CHECK(tick_packet(NONE, false) && T.k.n == 1);   /* report and release refused */
     CHECK(tick_packet(KEY_A, false) && T.k.n == 1);  /* release refused again: the new report is discarded */
-    CHECK(T.p.discarded == 1);
+    CHECK(T.p.kbd.discarded == 1);
     CHECK(tick_idle() && T.k.n == 2); SENT(1, NONE);
     CHECK(tick_idle() && T.k.n == 2);
     CHECK(tick_packet(KEY_A, false) && T.k.n == 3); SENT(2, KEY_A);
@@ -532,8 +534,317 @@ static void test_first_collection(void)
     CHECK(wshdrv_first_collection_len(NULL, 4) == 0);
 }
 
+/* ---- the optional pointer ---- */
+typedef struct psink { uint8_t rep[96][4]; uint32_t n, fail_next, calls; } psink;
+
+static struct { wsh_input in; wsh_hid_summary s; psink k; } P;
+
+static wsh_err f_submit_ptr(void *c, uint8_t *buf, uint32_t len, uint8_t id)
+{
+    psink *k = c;
+
+    CHECK(c == &P.k && len == 4 && id == 2 && buf[0] == 2 && k->n < 96);
+    k->calls++;
+    if (k->fail_next) {
+        k->fail_next--;
+        return WSH_E_NOTREADY;
+    }
+    memcpy(k->rep[k->n++], buf, len);
+    return WSH_OK;
+}
+
+static const uint8_t MOVE[4]  = { 2, 1, 5, 0xFB };     /* id 2, button 1, dx 5, dy -5 */
+static const uint8_t STILL[4] = { 2, 0, 0, 0 };        /* the release */
+
+#define PSENT(i, r) CHECK(P.k.n > (i) && memcmp(P.k.rep[i], (r), 4) == 0)
+
+static void ptr_setup(bool attach)
+{
+    tick_setup();
+    memset(&P, 0, sizeof P);
+    P.s.uses_report_ids = true;
+    P.s.max_input_bytes = 3;
+    CHECK(wsh_input_init_dev(&P.in, WSH_DEV_TRACKPAD) == WSH_OK);
+    if (attach)
+        wshdrv_poll_pointer(&T.p, &P.in, &P.s, f_submit_ptr, &P.k);
+}
+
+static void build_packet(uint8_t pkt[WSH_PKT_SIZE], enum wsh_dev_kind dev, const uint8_t *m, uint16_t off, uint16_t rem,
+                         uint16_t n)
+{
+    wsh_pkt_hdr ph = { .flags = W->flag[WSH_FLAG_READ], .device = W->dev[dev], .offset = off, .remaining = rem, .length = n };
+
+    CHECK(wsh_pkt_encode(W, &ph, m + off, pkt) == WSH_OK);
+}
+
+static uint32_t build_msg(uint8_t *m, uint32_t cap, const uint8_t *rep, uint16_t n)
+{
+    wsh_msg_hdr mh = { .type0 = 0x10, .type1 = 1, .id = 4, .length = n };
+    uint32_t total;
+
+    CHECK(wsh_msg_build(W, &mh, rep, m, cap, &total) == WSH_OK);
+    return total;
+}
+
+static void queue_reset(void) { fk.q_n = fk.q_at = 0; }
+
+static uint8_t *queue_slot(void) { CHECK(fk.q_n < 64); return fk.q[fk.q_n++]; }
+
+static void queue_report(enum wsh_dev_kind dev, const uint8_t *rep, uint16_t n)
+{
+    uint8_t m[64];
+    uint32_t total = build_msg(m, sizeof m, rep, n);
+
+    build_packet(queue_slot(), dev, m, 0, 0, (uint16_t)total);
+}
+
+static bool tick_queue(void)
+{
+    fk.ready_level = true;               /* idle once the queue is empty */
+    return wshdrv_poll_tick(&T.p, &T.l, &T.in, &T.s, T.frame, sizeof T.frame, f_submit, &T.k);
+}
+
+/* the keyboard still types, and the pointer's trouble has not touched it */
+static void check_keyboard_unharmed(uint32_t sent_before)
+{
+    queue_reset();
+    queue_report(WSH_DEV_KEYBOARD, KEY_A, 8);
+    CHECK(tick_queue() && T.k.n == sent_before + 1);
+    SENT(sent_before, KEY_A);
+    CHECK(T.p.fails == 0 && T.p.skip == 0 && !T.p.dead && T.l.bus_errors == 0);
+    CHECK(T.p.kbd.dropped == 0 && T.p.kbd.discarded == 0 && T.p.kbd.submit_failed == 0);
+}
+
+static void test_find_pointer(void)
+{
+    static wsh_disc_result r;
+
+    memset(&r, 0, sizeof r);
+    CHECK(wshdrv_find_pointer(NULL) == -1 && wshdrv_find_pointer(&r) == -1);
+    r.n_iface = 3;
+    CHECK(wshdrv_find_pointer(&r) == -1);                            /* lost: no descriptor */
+    r.iface[2].desc_len = 10; r.iface[2].summary.n_top = 1;
+    r.iface[2].summary.top[0].page = 1; r.iface[2].summary.top[0].usage = WSH_HID_USAGE_MOUSE;
+    CHECK(wshdrv_find_pointer(&r) == 2);
+    r.iface[2].summary.top[0].usage = WSH_HID_USAGE_KEYBOARD;        /* not a mouse */
+    CHECK(wshdrv_find_pointer(&r) == -1);
+    r.iface[2].summary.top[0].usage = WSH_HID_USAGE_MOUSE;
+    r.iface[2].summary.top[0].page = 0x0d;                           /* digitizer page */
+    CHECK(wshdrv_find_pointer(&r) == -1);
+    r.iface[2].summary.top[0].page = 1;
+    r.n_iface = 2;                                                   /* no such interface */
+    CHECK(wshdrv_find_pointer(&r) == -1);
+    r.n_iface = 3;
+    r.iface[1] = r.iface[2]; r.iface[2].desc_len = 0;                /* a mouse that is not the trackpad device */
+    CHECK(wshdrv_find_pointer(&r) == -1);
+}
+
+static void test_routing(void)
+{
+    ptr_setup(true);
+    queue_report(WSH_DEV_TRACKPAD, MOVE, 4);
+    queue_report(WSH_DEV_KEYBOARD, ENTER, 8);
+    queue_report(WSH_DEV_MGMT, MOVE, 4);
+    CHECK(tick_queue() && T.k.n == 1 && P.k.n == 1);
+    SENT(0, ENTER);
+    PSENT(0, MOVE);
+    CHECK(T.p.kbd.submitted == 1 && T.p.ptr.submitted == 1);
+}
+
+static void test_interleaved_fragments(void)
+{
+    static const uint8_t long_key[8] = { 0, 0, 0x04, 0x05, 0, 0, 0, 0 };
+    uint8_t km[64], tm[64];
+    uint32_t kt, tt;
+
+    ptr_setup(true);
+    kt = build_msg(km, sizeof km, long_key, 8);
+    tt = build_msg(tm, sizeof tm, MOVE, 4);
+    build_packet(queue_slot(), WSH_DEV_KEYBOARD, km, 0, (uint16_t)(kt - 6), 6);
+    build_packet(queue_slot(), WSH_DEV_TRACKPAD, tm, 0, (uint16_t)(tt - 6), 6);
+    build_packet(queue_slot(), WSH_DEV_KEYBOARD, km, 6, 0, (uint16_t)(kt - 6));
+    build_packet(queue_slot(), WSH_DEV_TRACKPAD, tm, 6, 0, (uint16_t)(tt - 6));
+    CHECK(tick_queue() && T.k.n == 1 && P.k.n == 1);
+    SENT(0, long_key);
+    PSENT(0, MOVE);
+    CHECK(T.p.ptr.bad_msg == 0 && T.p.fails == 0);
+}
+
+/* no pointer attached, or detached: trackpad packets are ignored whatever they hold */
+static void test_no_pointer(void)
+{
+    for (int detach = 0; detach < 2; detach++) {
+        ptr_setup(detach != 0);
+        if (detach)
+            wshdrv_poll_pointer(&T.p, NULL, NULL, NULL, NULL);
+        CHECK(tick_packet(ENTER, false) && T.k.n == 1);
+        queue_report(WSH_DEV_TRACKPAD, MOVE, 4);
+        build_packet(queue_slot(), WSH_DEV_TRACKPAD, T.frame, 0, 600, 200);   /* would overflow any pump */
+        CHECK(tick_queue() && T.k.n == 1 && P.k.calls == 0);
+        check_keyboard_unharmed(1);
+    }
+    /* a NULL piece does not attach half a pointer */
+    ptr_setup(false);
+    wshdrv_poll_pointer(&T.p, &P.in, &P.s, NULL, &P.k);
+    queue_report(WSH_DEV_TRACKPAD, MOVE, 4);
+    CHECK(tick_queue() && P.k.calls == 0 && T.p.ptr.dropped == 0);    /* ignored, not framed and dropped */
+}
+
+/* reports longer than the descriptor, and multitouch-like messages: the pointer's loss only */
+static void test_pointer_long_reports(void)
+{
+    static const uint8_t wide[12] = { 2, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+    static uint8_t huge[700];
+
+    ptr_setup(true);
+    CHECK(tick_packet(ENTER, false));
+    queue_report(WSH_DEV_TRACKPAD, MOVE, 4);
+    CHECK(tick_queue() && P.k.n == 1);
+    queue_reset();
+    queue_report(WSH_DEV_TRACKPAD, wide, sizeof wide);
+    CHECK(tick_queue() && T.p.ptr.dropped == 1);
+    CHECK(P.k.n == 2); PSENT(1, STILL);                               /* the button is released */
+    CHECK(T.k.n == 1);
+    check_keyboard_unharmed(1);
+
+    /* a message larger than the pump: first fragment refused, the rest out of order; more of them than FAIL_MAX */
+    ptr_setup(true);
+    CHECK(tick_packet(ENTER, false));
+    for (int round = 0; round < 8; round++) {
+        queue_reset();
+        for (int i = 0; i < 4; i++) {
+            build_packet(queue_slot(), WSH_DEV_TRACKPAD, huge, 0, 500, 200);
+            build_packet(queue_slot(), WSH_DEV_TRACKPAD, huge, 200, 300, 200);
+        }
+        CHECK(tick_queue());
+    }
+    CHECK(T.p.ptr.bad_msg == 64 && T.p.ptr.bad_msg > WSHDRV_FAIL_MAX);
+    CHECK(T.k.n == 1 && P.k.calls == 0);
+    check_keyboard_unharmed(1);
+}
+
+static void test_pointer_submit_fails(void)
+{
+    ptr_setup(true);
+    CHECK(tick_packet(ENTER, false));
+    queue_report(WSH_DEV_TRACKPAD, MOVE, 4);
+    CHECK(tick_queue() && P.k.n == 1);
+    P.k.fail_next = 1000;                                             /* and it stays broken */
+    for (int i = 0; i < 40; i++) {
+        queue_reset();
+        queue_report(WSH_DEV_TRACKPAD, MOVE, 4);
+        queue_report(WSH_DEV_KEYBOARD, (i & 1) ? ENTER : KEY_A, 8);
+        CHECK(tick_queue() && T.k.n == 2u + (uint32_t)i);             /* the keyboard report of this tick is in */
+    }
+    CHECK(T.p.ptr.submit_failed > 40 && T.p.ptr.discarded == 39);
+    CHECK(T.p.kbd.submit_failed == 0 && T.p.kbd.discarded == 0 && T.p.fails == 0 && !T.p.dead);
+    /* the host takes it again: the release first, then reports */
+    P.k.fail_next = 0;
+    queue_reset();
+    queue_report(WSH_DEV_TRACKPAD, MOVE, 4);
+    CHECK(tick_queue() && P.k.n == 3);
+    PSENT(1, STILL);
+    PSENT(2, MOVE);
+}
+
+static void test_releases_per_sink(void)
+{
+    uint8_t m[64];
+
+    /* a bus error and a corrupted packet: the device is unknown, both release */
+    for (int crc = 0; crc < 2; crc++) {
+        ptr_setup(true);
+        queue_report(WSH_DEV_TRACKPAD, MOVE, 4);
+        queue_report(WSH_DEV_KEYBOARD, ENTER, 8);
+        CHECK(tick_queue() && T.k.n == 1 && P.k.n == 1);
+        queue_reset();
+        queue_report(WSH_DEV_TRACKPAD, MOVE, 4);
+        if (crc)
+            fk.q[0][40] ^= 0xff;
+        else
+            fk.xfer_fail = true;
+        CHECK(tick_queue());
+        CHECK(T.k.n == 2 && P.k.n == 2 && T.p.fails == 1);
+        SENT(1, NONE);
+        PSENT(1, STILL);
+        fk.xfer_fail = false;
+    }
+
+    /* a bad keyboard message releases the keyboard only, a bad pointer message the pointer only */
+    for (int ptr_bad = 0; ptr_bad < 2; ptr_bad++) {
+        uint32_t total;
+
+        ptr_setup(true);
+        queue_report(WSH_DEV_TRACKPAD, MOVE, 4);
+        queue_report(WSH_DEV_KEYBOARD, ENTER, 8);
+        CHECK(tick_queue());
+        queue_reset();
+        total = build_msg(m, sizeof m, MOVE, 4);
+        m[9] ^= 1;                                                    /* message CRC, packet CRC good */
+        build_packet(queue_slot(), ptr_bad ? WSH_DEV_TRACKPAD : WSH_DEV_KEYBOARD, m, 0, 0, (uint16_t)total);
+        CHECK(tick_queue());
+        CHECK(T.k.n == (ptr_bad ? 1u : 2u) && P.k.n == (ptr_bad ? 2u : 1u));
+        CHECK(T.p.fails == (ptr_bad ? 0u : 1u) && T.p.ptr.bad_msg == (ptr_bad ? 1u : 0u));
+    }
+
+    /* a refused keyboard submit leaves the pointer alone; D0 exit releases both */
+    ptr_setup(true);
+    queue_report(WSH_DEV_TRACKPAD, MOVE, 4);
+    CHECK(tick_queue() && P.k.n == 1);
+    queue_reset();
+    T.k.fail_next = 1;
+    queue_report(WSH_DEV_KEYBOARD, ENTER, 8);
+    CHECK(tick_queue() && P.k.n == 1);
+    queue_reset();
+    queue_report(WSH_DEV_KEYBOARD, ENTER, 8);
+    CHECK(tick_queue() && T.k.n == 1 && P.k.n == 1);
+    wshdrv_poll_release(&T.p, f_submit, &T.k);
+    CHECK(T.k.n == 2 && P.k.n == 2);
+    SENT(1, NONE);
+    PSENT(1, STILL);
+}
+
+static void test_flood(void)
+{
+    uint32_t keys = 0;
+
+    ptr_setup(true);
+    for (int tick = 0; tick < 50; tick++) {
+        /* a full burst: a key report behind 7 pointer reports (more than 2 ticks' worth at 125 per second and 15.6 ms) */
+        const uint8_t *key = (tick & 1) ? NONE : KEY_A;
+
+        queue_reset();
+        P.k.n = 0;
+        T.k.n = 0;
+        for (int i = 0; i < 7; i++)
+            queue_report(WSH_DEV_TRACKPAD, MOVE, 4);
+        queue_report(WSH_DEV_KEYBOARD, key, 8);
+        CHECK(tick_queue());
+        CHECK(T.k.n == 1 && P.k.n == 7 && fk.q_at == fk.q_n);         /* in the same tick, nothing left behind */
+        SENT(0, key);
+        keys++;
+    }
+    CHECK(T.p.kbd.submitted == keys && T.p.ptr.submitted == 350 && T.p.fails == 0);
+
+    /* bad packets keep their own, smaller bound per tick */
+    ptr_setup(true);
+    for (int i = 0; i < 8; i++) {
+        queue_report(WSH_DEV_TRACKPAD, MOVE, 4);
+        fk.q[i][40] ^= 0xff;
+    }
+    CHECK(tick_queue() && fk.q_at == WSHDRV_BAD_BURST && T.p.fails == WSHDRV_BAD_BURST);
+}
+
 int main(void)
 {
+    test_find_pointer();
+    test_routing();
+    test_interleaved_fragments();
+    test_no_pointer();
+    test_pointer_long_reports();
+    test_pointer_submit_fails();
+    test_releases_per_sink();
+    test_flood();
     test_lost_key_up();
     test_lost_key_down();
     test_failed_submit();

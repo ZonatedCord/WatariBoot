@@ -33,8 +33,9 @@ logic is in `drivers/spi-hid` (not edited here), the rest of the logic that is n
    start the poll timer. Every failure names its step (`SPIKBD: discovery: timeout at <row>`), maps the library error to an NTSTATUS and fails D0 entry:
    no retry loop (Device Manager shows a problem code).
 3. Poll (mode `poll`): WDF periodic timer, 8 ms, at DISPATCH only enqueues a passive work item. The work item takes the bus wait lock
-   and runs one tick of the glue (`wshdrv_poll_tick`): while the ready pin is asserted, up to 4 packets are clocked in, fed to
+   and runs one tick of the glue (`wshdrv_poll_tick`): while the ready pin is asserted, up to 8 packets are clocked in, fed to
    `wsh_input_feed`, checked against the descriptor (`wshdrv_frame_report`) and submitted with `VhfReadReportSubmit`.
+   The burst is 8 packets (4 bad ones) so that trackpad reports do not queue a key report behind them.
    - **Lost reports.** After a bus or packet error, a dropped report or a refused submit, an all-keys-released report is sent at once
      (retried every tick until VHF takes it); no key report passes before it; the next one read resynchronises, since a keyboard
      report carries the whole key state.
@@ -42,6 +43,14 @@ logic is in `drivers/spi-hid` (not edited here), the rest of the logic that is n
      driver releases the keys and marks the device failed (`WdfDeviceSetFailed`, visible in Device Manager and `pnputil`). A good
      packet clears the count. The ready wait of discovery sleeps after 2 ms instead of spinning.
 4. `D0Exit`: flag cleared, timer stopped and work item flushed, all keys released (same report as above), `VhfDelete`, chip select off.
+
+## Trackpad as a mouse (task K-21, stage 2a; never run)
+If interface 2 gave a descriptor whose first collection is Generic Desktop / Mouse, a second VHF child is created with that
+collection and the trackpad's input reports are forwarded unchanged. Nothing new is sent to the hardware.
+[hypothesis: before multitouch is enabled the trackpad reports as a relative mouse; to be measured on the M1. The QEMU model
+does so.] [hypothesis: VHF accepts two children of one device.] The pointer is optional: no interface, another kind of
+descriptor, a failed `VhfCreate`/`VhfStart`, a refused submit or a report that does not fit the descriptor cost only the
+pointer (one log line), never the keyboard or D0 entry. A bus or packet error releases both children.
 
 ## Safety
 - The driver never touches PMGR, DART or DMA; it has no code for them. Registers are written only through `wsh_io` by the libraries: the SPI
@@ -105,4 +114,4 @@ The way used now: no login, no msbuild. See `tools/spi-kbd/README.md` ("Driver p
 
 ## Design points not covered yet (deliberate)
 `GetFeature` / `SetFeature` / `WriteReport` are refused with `STATUS_NOT_SUPPORTED` (design 2.6 forwards the feature reports later; the keyboard LEDs are not driven).
-One keyboard child only; the trackpad is a second child later (ARCHITECTURE 7). No interrupt mode. No power management beyond re-initialising at every D0 entry.
+No multitouch enable for the trackpad (nothing is sent to it); gestures and Precision Touchpad are later steps. No interrupt mode. No power management beyond re-initialising at every D0 entry.

@@ -183,6 +183,33 @@ NTSTATUS WatariPrepareLibraries(_In_ PDEVICE_CONTEXT Ctx)
     return STATUS_SUCCESS;
 }
 
+// The trackpad as it is before anyone enables multitouch: its own descriptor, nothing sent to it [hypothesis: it then
+// reports as a relative mouse]. Optional: whatever is wrong leaves PtrDescLen 0 and the keyboard goes on alone.
+static VOID WatariPickPointer(_In_ PDEVICE_CONTEXT Ctx, _In_ const wsh_disc_result *res)
+{
+    int ptr = wshdrv_find_pointer(res);
+    uint32_t len, first;
+    wsh_hid_summary s;
+
+    if (ptr < 0) {
+        WSH_LOG("pointer: no mouse interface, keyboard only\n");
+        return;
+    }
+    len = res->iface[ptr].desc_len;
+    RtlCopyMemory(Ctx->PtrDesc, res->iface[ptr].desc, len);
+    // As for the keyboard: only the first top-level collection, when the prefix passes the check.
+    first = wshdrv_first_collection_len(Ctx->PtrDesc, len);
+    if (first != 0 && first < len && wsh_hid_desc_check(Ctx->PtrDesc, first, &s) == WSH_OK)
+        len = first;
+    if (wsh_hid_desc_check(Ctx->PtrDesc, len, &Ctx->PtrSummary) != WSH_OK ||
+        wsh_input_init_dev(&Ctx->PtrInput, WSH_DEV_TRACKPAD) != WSH_OK) {
+        WSH_LOG("pointer: descriptor refused, keyboard only\n");
+        return;
+    }
+    Ctx->PtrDescLen = len;
+    WSH_LOG("desc ptr 0x%lx ok (iface %d)\n", Ctx->PtrDescLen, ptr);
+}
+
 // D0 entry, step by step. Each failure names its step on the debug channel and maps the library error to an NTSTATUS.
 // The order is the design's: controller to PIO with chip select released, enable pin pulse, discovery, descriptor check.
 NTSTATUS WatariBringUp(_In_ PDEVICE_CONTEXT Ctx)
@@ -192,6 +219,8 @@ NTSTATUS WatariBringUp(_In_ PDEVICE_CONTEXT Ctx)
     wsh_err e;
     int kbd;
 
+    Ctx->PtrDescLen = 0;                        // nothing of an earlier D0 is kept
+    Ctx->PtrLogged = FALSE;
     // Before the first write: the SPI3 pins must already be routed by the boot chain (read only, window pinctrl_ap, which
     // wshdrv_check_props made the enable window). This driver never writes them.
     e = wshdrv_check_pinfunc(&Ctx->IoEnable, &Ctx->PinEnable);
@@ -252,6 +281,7 @@ NTSTATUS WatariBringUp(_In_ PDEVICE_CONTEXT Ctx)
     }
     wshdrv_poll_init(&Ctx->Poll);
     WSH_LOG("desc kbd 0x%lx ok (iface %d)\n", Ctx->KbdDescLen, kbd);
+    WatariPickPointer(Ctx, res);
     return STATUS_SUCCESS;
 }
 
