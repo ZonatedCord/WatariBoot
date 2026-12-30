@@ -148,7 +148,10 @@ wsh_err wshdrv_wait_ready(wshdrv_link *l, uint32_t timeout_us, bool *seen);
 
 /*
  * Run wsh_disc from START to DONE. On WSH_OK `*res` is valid until the next call. On error `*step` is the row name
- * ("idle" when the failure was before any row). No retry here: a failed discovery fails D0 entry.
+ * ("idle" when the failure was before any row). A request without a usable reply is sent again (wsh_disc_resend,
+ * WSH_DISC_RESENDS) with the device still powered; the whole discovery is not restarted: a failed one fails D0 entry.
+ * A damaged or missing boot
+ * packet does not stop it. Longest run with the m1 script, from the waits: about 8 s; a dead device fails after 2.5 s.
  */
 wsh_err wshdrv_discover(wshdrv_link *l, wsh_disc *d, const wsh_disc_script *s,
                         const wsh_disc_result **res, const char **step);

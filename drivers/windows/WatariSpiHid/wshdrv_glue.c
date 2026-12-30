@@ -389,6 +389,7 @@ wsh_err wshdrv_discover(wshdrv_link *l, wsh_disc *d, const wsh_disc_script *s,
     e = wsh_disc_init(d, l->w, s);
     if (e != WSH_OK)
         return e;
+    wsh_disc_resend(d, WSH_DISC_RESENDS);
     ev.type = WSH_EV_START;
     ev.pkt = NULL;
     ev.status = NULL;

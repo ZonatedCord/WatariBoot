@@ -32,6 +32,12 @@ logic is in `drivers/spi-hid` (not edited here), the rest of the logic that is n
    (`wsh_disc_step` driven by `wshdrv_discover`), pick the keyboard interface, `wsh_hid_desc_check` on its descriptor, keep only its first top-level collection, `VhfCreate` + `VhfStart`,
    start the poll timer. Every failure names its step (`SPIKBD: discovery: timeout at <row>`), maps the library error to an NTSTATUS and fails D0 entry:
    no retry loop (Device Manager shows a problem code).
+   A discovery request whose reply is damaged or late is sent again, up to 2 times, without cycling the power: 250 ms per
+   copy, and the last copy of a request whose answer is used waits the full 1 s. A boot packet with a bad checksum, or none
+   within 1 s, does not stop discovery either: the first request is sent and its answer decides (a later boot packet is
+   dropped). Longest D0 entry, computed from the waits: about 2.5 s for a dead device, about 8 s in the worst partial case
+   (7 s before). [hypothesis: the real device answers a request after a lost boot packet; the bench model does]
+   [verified: host tests; not yet run in Windows]
 3. Poll (mode `poll`): WDF periodic timer, 8 ms, at DISPATCH only enqueues a passive work item. The work item takes the bus wait lock
    and runs one tick of the glue (`wshdrv_poll_tick`): while the ready pin is asserted, up to 8 packets are clocked in, fed to
    `wsh_input_feed`, checked against the descriptor (`wshdrv_frame_report`) and submitted with `VhfReadReportSubmit`.

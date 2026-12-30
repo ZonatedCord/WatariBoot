@@ -213,10 +213,12 @@ static void fuzz_disc_hostile(void)
 
     for (int round = 0; round < 2000; round++) {
         CHECK(wsh_disc_init(&disc, W, &wsh_disc_script_m1) == WSH_OK);
+        if (round & 1)
+            wsh_disc_resend(&disc, WSH_DISC_RESENDS);
         wsh_event st = { .type = WSH_EV_START };
         CHECK(wsh_disc_step(&disc, &st, &a) == WSH_OK);
         for (unsigned reads = 0; a.type != WSH_ACT_FAIL && a.type != WSH_ACT_DONE; reads++) {
-            CHECK(reads < 600);                      /* 1 s per row at 50 ms per event */
+            CHECK(reads < 1200);                     /* at most 1.5 s per row at 50 ms per event */
             wsh_event e = { .type = WSH_EV_PACKET_RX, .pkt = pkt, .now_us = reads * 50000u };
             switch (a.type) {
             case WSH_ACT_SEND_PACKET: e.type = WSH_EV_SENT; break;

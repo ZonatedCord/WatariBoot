@@ -241,9 +241,10 @@ static void test_silent_device(void)
     e = wshdrv_discover(&l, &d, &wsh_disc_script_m1, &res, &step);
     CHECK(e == WSH_E_TIMEOUT);
     CHECK(res == NULL && step != NULL && step[0] != 0);              /* the failing row is named */
-    CHECK(fk.n_cs_on == 0);                                          /* nothing was clocked at a silent line */
+    CHECK(strcmp(step, "device-info") == 0);
+    CHECK(fk.n_cs_on == 1 + WSH_DISC_RESENDS && fk.n_xfer == 2 * fk.n_cs_on);   /* only the request and its status, never a read */
     CHECK(fk.now >= W->timing.cmd_timeout_us);                       /* and the wait lasted the table's timeout */
-    CHECK(fk.busy_us <= 5000u);                                      /* most of it asleep, not spinning a core */
+    CHECK(fk.busy_us <= 5000u * (2u + WSH_DISC_RESENDS));             /* per wait; most of it asleep, not spinning a core */
     CHECK(!fk.cs_state);
 
     /* null arguments */
@@ -974,8 +975,288 @@ static void test_flood(void)
     CHECK(tick_queue() && fk.q_at == WSHDRV_BAD_BURST && T.p.fails == WSHDRV_BAD_BURST);
 }
 
+/* ---- discovery against a simulated device with faults ---- */
+enum { F_NONE, F_PKT_CRC, F_MSG_CRC, F_LENGTH, F_HALF, F_SILENT };
+
+typedef struct sim {
+    uint64_t now;
+    bool     high;
+    struct { uint64_t at; uint8_t p[WSH_PKT_SIZE]; } q[64];
+    uint32_t qn;
+    uint32_t mult;               /* every device delay times this */
+    uint32_t fault, faults_left; /* the next `faults_left` replies after each power-on are damaged */
+    uint32_t left;
+    uint32_t reply_us;           /* reply delay before `mult` */
+    uint32_t boots, requests, mute_after;   /* requests of t1 `mute_after` and later get nothing (0: none) */
+    bool     no_boot, bad_boot;  /* boot packet lost, or with a wrong checksum, at every power-on */
+    uint32_t boot_us;            /* boot packet delay before `mult` */
+} sim;
+
+static sim M;
+
+static void sim_push(const uint8_t p[WSH_PKT_SIZE], uint64_t at)
+{
+    uint32_t i;
+
+    CHECK(M.qn < 64);
+    for (i = M.qn++; i > 0 && M.q[i - 1].at > at; i--)
+        M.q[i] = M.q[i - 1];
+    M.q[i].at = at;
+    memcpy(M.q[i].p, p, WSH_PKT_SIZE);
+}
+
+static wsh_err s_enable(void *c, bool lvl)
+{
+    (void)c;
+    if (!lvl) {
+        M.qn = 0;
+    } else if (!M.high) {
+        uint8_t p[WSH_PKT_SIZE];
+        wsh_pkt_hdr h = { .flags = W->flag[WSH_FLAG_READ], .length = 4 };
+
+        M.left = M.faults_left;
+        M.boots++;
+        CHECK(wsh_pkt_encode(W, &h, W->boot, p) == WSH_OK);
+        if (M.bad_boot)
+            p[W->crc_off] ^= 1;
+        if (!M.no_boot)
+            sim_push(p, M.now + (uint64_t)M.boot_us * M.mult);
+    }
+    M.high = lvl;
+    return WSH_OK;
+}
+static wsh_err s_ready(void *c, bool *lvl) { (void)c; *lvl = !(M.qn && M.now >= M.q[0].at); return WSH_OK; }
+static wsh_err s_cs(void *c, bool a) { (void)c; (void)a; return WSH_OK; }
+
+static void sim_reply(const uint8_t *req)
+{
+    static const uint8_t kbd[] = { 0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x75, 0x08, 0x95, 0x08, 0x81, 0x02, 0xc0 };
+    static const uint8_t ptr[] = { 0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x75, 0x08, 0x95, 0x04, 0x81, 0x06, 0xc0 };
+    const uint8_t t0 = req[W->data_off], t1 = req[W->data_off + 1], t2 = req[W->data_off + 2];
+    uint8_t pl[64] = { 0 }, m[128], p[WSH_PKT_SIZE];
+    uint32_t n, total, fault = F_NONE, chunk = 20;
+    uint64_t at;
+    wsh_msg_hdr mh = { .type0 = t0, .type1 = t1, .type2 = t2, .id = 1 };
+
+    M.requests++;
+    if (M.mute_after && t1 >= M.mute_after)
+        return;
+    if (t1 == 0x01) {
+        n = 24; pl[4] = 3;
+    } else if (t1 == 0x02) {
+        n = 8; pl[0] = 1;
+    } else {
+        CHECK(t1 == 0x10 && (t2 == 1 || t2 == 2));
+        n = t2 == 1 ? sizeof kbd : sizeof ptr;
+        memcpy(pl, t2 == 1 ? kbd : ptr, n);
+    }
+    if (M.left) {
+        M.left--;
+        fault = M.fault;
+    }
+    mh.length = (uint16_t)n;
+    CHECK(wsh_msg_build(W, &mh, pl, m, sizeof m, &total) == WSH_OK);
+    if (fault == F_SILENT)
+        return;
+    if (fault == F_MSG_CRC)
+        m[total - 1] ^= 1;
+    at = M.now + (uint64_t)M.reply_us * M.mult;
+    for (uint32_t off = 0; off < total; off += chunk) {
+        uint32_t len = total - off < chunk ? total - off : chunk;
+        wsh_pkt_hdr h = { .flags = W->flag[WSH_FLAG_WRITE], .device = W->dev[WSH_DEV_INFO], .offset = (uint16_t)off,
+                          .remaining = (uint16_t)(total - off - len), .length = (uint16_t)len };
+
+        CHECK(wsh_pkt_encode(W, &h, m + off, p) == WSH_OK);
+        if (fault == F_PKT_CRC && off == 0)
+            p[W->crc_off] ^= 1;
+        if (fault == F_LENGTH && off == 0) {
+            uint16_t crc;
+            p[W->length_off + 1] = 1;                       /* longer than the data area, checksum right */
+            crc = wsh_crc16_calc(&W->crc, p, W->crc_off);
+            p[W->crc_off] = (uint8_t)crc; p[W->crc_off + 1] = (uint8_t)(crc >> 8);
+        }
+        sim_push(p, at);
+        if (fault == F_HALF)
+            break;
+    }
+}
+
+static wsh_err s_xfer(void *c, const uint8_t *tx, uint8_t *rx, uint32_t len, uint32_t to)
+{
+    (void)c; (void)to;
+    M.now += len;
+    if (tx) {
+        sim_reply(tx);
+    } else if (rx && len == WSH_PKT_SIZE) {
+        if (M.qn && M.now >= M.q[0].at) {
+            memcpy(rx, M.q[0].p, len);
+            memmove(&M.q[0], &M.q[1], --M.qn * sizeof M.q[0]);
+        } else {
+            memset(rx, 0, len);
+        }
+    } else if (rx) {
+        memcpy(rx, W->status_ok, len);
+    }
+    return WSH_OK;
+}
+static uint64_t s_now(void *c) { (void)c; return M.now; }
+static void s_stall(void *c, uint32_t us) { (void)c; M.now += us; }
+static const wshdrv_ops SIM = { NULL, s_enable, s_ready, s_cs, s_xfer, s_now, s_stall };
+
+static void sim_reset(uint32_t fault, uint32_t faults, uint32_t mult)
+{
+    memset(&M, 0, sizeof M);
+    M.fault = fault;
+    M.faults_left = faults;
+    M.mult = mult;
+    M.reply_us = 1000;
+    M.boot_us = 20000;
+}
+
+/* one power-on and discovery, as D0 entry does it; *took is the discovery's virtual time */
+static wsh_err sim_bring_up(const wsh_disc_result **res, const char **step, uint64_t *took)
+{
+    static wsh_disc d;
+    wshdrv_link l;
+    wsh_err e;
+    uint64_t t0;
+
+    CHECK(wshdrv_link_init(&l, &SIM, W, true) == WSH_OK);
+    CHECK(wshdrv_reset_pulse(&l) == WSH_OK);
+    t0 = M.now;
+    e = wshdrv_discover(&l, &d, &wsh_disc_script_m1, res, step);
+    *took = M.now - t0;
+    return e;
+}
+
+#define GOOD_RESULT(r) do { CHECK(wshdrv_find_keyboard(r) == 1 && wshdrv_find_pointer(r) == 2); \
+    CHECK((r)->iface[1].desc_len == 13 && (r)->iface[2].desc_len == 13 && (r)->n_lost == 0); } while (0)
+
+static void test_disc_bad_crc_and_slow(void)
+{
+    const wsh_disc_result *res;
+    const char *step;
+    uint64_t took;
+
+    for (uint32_t mult = 1; mult <= 10; mult += 9)
+        for (uint32_t bad = 0; bad <= 1; bad++) {       /* each alone, both, neither */
+            sim_reset(F_PKT_CRC, bad, mult);
+            CHECK(sim_bring_up(&res, &step, &took) == WSH_OK);
+            GOOD_RESULT(res);
+            CHECK(res->resent == bad && res->bad_crc == bad && M.boots == 2 /* the pulse has two rising edges */);
+            CHECK(M.requests == 6 + bad && took < 700000u);
+        }
+}
+
+/* every kind of damage, once and twice in a row; three times is a failed row */
+static void test_disc_damaged_replies(void)
+{
+    const wsh_disc_result *res;
+    const char *step;
+    uint64_t took;
+
+    for (uint32_t fault = F_PKT_CRC; fault <= F_SILENT; fault++) {
+        for (uint32_t n = 1; n <= WSH_DISC_RESENDS; n++) {
+            sim_reset(fault, n, 10);
+            CHECK(sim_bring_up(&res, &step, &took) == WSH_OK);
+            GOOD_RESULT(res);
+            CHECK(res->resent == n && M.requests == 6 + n);
+        }
+        sim_reset(fault, WSH_DISC_RESENDS + 1u, 1);
+        CHECK(sim_bring_up(&res, &step, &took) != WSH_OK && strcmp(step, "device-info") == 0);
+        CHECK(M.requests == WSH_DISC_RESENDS + 1u && took < 1600000u);
+    }
+}
+
+/* a device slower than a copy's wait: replies to earlier copies arrive late, then again */
+static void test_disc_late_and_duplicate(void)
+{
+    static const uint32_t delays[] = { 240000u, 260000u, 400000u, 600000u, 900000u };
+    const wsh_disc_result *res;
+    const char *step;
+    uint64_t took;
+
+    for (uint32_t i = 0; i < sizeof delays / sizeof delays[0]; i++) {
+        sim_reset(F_NONE, 0, 1);
+        M.reply_us = delays[i];
+        CHECK(sim_bring_up(&res, &step, &took) == WSH_OK);
+        CHECK(wshdrv_find_keyboard(res) == 1 && res->iface[1].desc_len == 13);
+        CHECK(took < 8000000u);
+        if (delays[i] <= 600000u)
+            GOOD_RESULT(res);
+    }
+}
+
+static void test_disc_dead_time_bound(void)
+{
+    const wsh_disc_result *res;
+    const char *step;
+    uint64_t took;
+
+    sim_reset(F_NONE, 0, 1);                                    /* nothing at all: one row, nothing sent */
+    M.no_boot = true;
+    M.mute_after = 1;
+    CHECK(sim_bring_up(&res, &step, &took) == WSH_E_TIMEOUT && strcmp(step, "device-info") == 0);
+    CHECK(M.requests == 3 && took > 2400000u && took < 2600000u);
+    sim_reset(F_NONE, 0, 1);                                    /* mute after the boot packet */
+    M.mute_after = 1;
+    CHECK(sim_bring_up(&res, &step, &took) == WSH_E_TIMEOUT && M.requests == 3 && took < 1600000u);
+    sim_reset(F_NONE, 0, 1);                                    /* mute after the device count */
+    M.mute_after = 2;
+    CHECK(sim_bring_up(&res, &step, &took) == WSH_E_TIMEOUT && strcmp(step, "report-desc") == 0);
+    CHECK(M.requests == 1 + 3 * 3 + 3 && took < 4000000u);
+}
+
+static void test_disc_boot_faults(void)
+{
+    const wsh_disc_result *res;
+    const char *step;
+    uint64_t took;
+
+    for (uint32_t mult = 1; mult <= 10; mult += 9)
+        for (int lost = 0; lost <= 1; lost++)                   /* damaged, or never sent */
+            for (uint32_t bad = 0; bad <= 2; bad++) {           /* and damaged replies on top */
+                sim_reset(F_PKT_CRC, bad, mult);
+                M.bad_boot = !lost;
+                M.no_boot = lost;
+                CHECK(sim_bring_up(&res, &step, &took) == WSH_OK);
+                GOOD_RESULT(res);
+                CHECK(res->no_boot == 1 && res->resent == bad && M.requests == 6 + bad);
+                /* a damaged packet is acted on at once; a missing one costs its wait */
+                CHECK(lost ? took >= 1000000u : took < 800000u);
+                CHECK(took < 1800000u);
+            }
+    sim_reset(F_NONE, 0, 1);                                    /* a good boot packet is not reported */
+    CHECK(sim_bring_up(&res, &step, &took) == WSH_OK && res->no_boot == 0);
+}
+
+/* the boot packet arrives after the first request went out: it is dropped, wherever it lands */
+static void test_disc_late_boot(void)
+{
+    static const uint32_t at[] = { 1060000u, 1100000u, 1300000u };   /* just after the boot row gave up, and later */
+    const wsh_disc_result *res;
+    const char *step;
+    uint64_t took;
+
+    for (uint32_t i = 0; i < sizeof at / sizeof at[0]; i++)
+        for (uint32_t slow = 0; slow <= 1; slow++) {
+            sim_reset(F_NONE, 0, 1);
+            M.boot_us = at[i];
+            M.reply_us = slow ? 200000u : 1000u;                /* before the reply, between fragments, or after */
+            CHECK(sim_bring_up(&res, &step, &took) == WSH_OK);
+            GOOD_RESULT(res);
+            CHECK(res->no_boot == 1 && res->resent == 0 && M.requests == 6);
+        }
+}
+
 int main(void)
 {
+    test_disc_boot_faults();
+    test_disc_late_boot();
+    test_disc_bad_crc_and_slow();
+    test_disc_damaged_replies();
+    test_disc_late_and_duplicate();
+    test_disc_dead_time_bound();
     test_find_pointer();
     test_routing();
     test_interleaved_fragments();

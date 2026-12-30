@@ -233,6 +233,14 @@ wsh_err wsh_input_feed(wsh_input *in, const wsh_wire *w, const uint8_t pkt[WSH_P
 #define WSH_DISC_SKIP_MAX  4096u
 #define WSH_DISC_REREAD_US 1000u
 #define WSH_LOST_MAX       8u     /* optional steps recorded as lost */
+/*
+ * Sending a request again (wsh_disc_resend; off unless the caller asks, so a row then behaves as the table says). Each copy
+ * but the last waits WSH_DISC_ATTEMPT_US for the reply: 25 times the 10 ms of the slow device of the bench. The last copy of
+ * a row whose answer is used waits the row's whole limit, so a slow device is tolerated as before. 2 is what a driver asks
+ * for: one bad reply is what was seen, the second is margin, and the time of a mute device stays small.
+ */
+#define WSH_DISC_ATTEMPT_US 250000u
+#define WSH_DISC_RESENDS    2u
 
 enum wsh_take { WSH_TAKE_NONE = 0, WSH_TAKE_IFACE_COUNT, WSH_TAKE_DESCRIPTOR };
 
@@ -281,6 +289,8 @@ typedef struct wsh_disc_result {
     uint32_t       bad_crc;     /* packets dropped for their CRC */
     uint32_t       dropped;     /* every packet dropped while waiting, the bad CRC ones included */
     uint32_t       n_lost;
+    uint32_t       resent;      /* requests sent again */
+    uint32_t       no_boot;     /* 1: went on without a good boot packet (wsh_disc_resend only) */
     wsh_disc_lost  lost[WSH_LOST_MAX];
     wsh_disc_iface iface[WSH_IFACE_MAX];
 } wsh_disc_result;
@@ -326,6 +336,7 @@ typedef struct wsh_disc {
     const wsh_wire        *w;
     const wsh_disc_script *s;
     uint32_t               phase, row, iface;
+    uint32_t               resends, attempt; /* copies allowed after the first; copies sent so far for this request, less one */
     wsh_msg                msg;
     uint8_t                id;           /* message counter of the next request */
     uint8_t                exp[3];       /* type bytes the awaited reply must carry */
@@ -340,9 +351,20 @@ typedef struct wsh_disc {
 /* WSH_E_PARAM: null pointer or a profile/script the engine cannot run. */
 wsh_err wsh_disc_init(wsh_disc *d, const wsh_wire *w, const wsh_disc_script *s);
 /*
+ * After wsh_disc_init: a request whose reply does not come in time, or comes damaged (packet or message CRC, lengths,
+ * missing fragment), is sent again up to `resends` times before the row fails or is lost. Only requests of the script are
+
+ * repeated; the boot row sends nothing. With resends the boot packet is also not required: a packet with a bad checksum
+ * during that row (the device is alive), or the row's time limit (the packet may be lost; the first request shows whether
+ * the device is there), goes on to the first request, and result.no_boot is set. A boot packet that arrives later is not a
+ * reply (its flag is that of input) and is dropped. A late reply to an earlier copy is the same reply and is taken; one that
+ * arrives in a later row carries other type bytes and is dropped. No-op for a null pointer.
+ */
+void wsh_disc_resend(wsh_disc *d, uint32_t resends);
+/*
  * Takes one event, fills one action. Returns WSH_OK, or the error of a FAIL action.
  * WSH_E_PARAM (null pointer, PACKET_RX without pkt) leaves state and `out` untouched.
- * No retry inside: the caller decides whether to START again.
+ * No restart inside: the caller decides whether to START again.
  */
 wsh_err wsh_disc_step(wsh_disc *d, const wsh_event *ev, wsh_action *out);
 

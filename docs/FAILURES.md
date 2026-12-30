@@ -445,4 +445,4 @@ First boot ever of the `--usbboot` test firmware (QEMU, bench B, task U-39; issu
 ## F-63 · One bad reply at power-on and the keyboard driver never starts (2026-12-30, bench only; renumber at merge if the number is taken)
 - **What happened:** the simulated keyboard answered the first question after each power-on with a wrong checksum, and ten times slower than usual. `WatariSpiHid` switched it off and on again, met the same fault seven times, and Windows had no keyboard. The check window said so and the USB check still passed [verified: screenshot and trace, `run-8d`].
 - **Cause:** discovery never repeats a question inside one power cycle.
-- **Fix:** in progress when this was written; see the diary of the day.
+- **Fix:** the Windows driver sends a request again, at most twice, when its reply is damaged or missing, and starts even when the boot packet is the damaged one. A completely dead device still fails within seconds. The slow answers alone were never the problem (host tests for each case).

@@ -250,6 +250,10 @@ NTSTATUS WatariBringUp(_In_ PDEVICE_CONTEXT Ctx)
         WSH_LOG("discovery: %s at %s\n", wsh_err_str(e), step);
         return WatariNtOf(wshdrv_nt_of(e));
     }
+    if (res->no_boot != 0)
+        WSH_LOG("discovery: no good boot packet, the device answered without it\n");
+    if (res->resent != 0 || res->bad_crc != 0)
+        WSH_LOG("discovery: %lu requests sent again, %lu bad checksums\n", (ULONG)res->resent, (ULONG)res->bad_crc);
     kbd = wshdrv_find_keyboard(res);
     if (kbd < 0) {
         WSH_LOG("%s\n", wshdrv_verdict_str(WSHDRV_E_NOKBD));
