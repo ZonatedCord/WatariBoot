@@ -594,6 +594,12 @@ static void lost_any(wshdrv_poll *p, wshdrv_submit_fn submit, void *ctx)
         lost(p, &p->ptr, p->ptr_submit, p->ptr_ctx);
 }
 
+static void count_fail(wshdrv_poll *p)
+{
+    if (p->fails != UINT32_MAX)
+        p->fails++;
+}
+
 static void forward(wshdrv_poll *p, wshdrv_sink *k, uint8_t *frame, uint32_t len, uint8_t id,
                     wshdrv_submit_fn submit, void *ctx)
 {
@@ -667,7 +673,7 @@ void wshdrv_poll_release(wshdrv_poll *p, wshdrv_submit_fn submit, void *ctx)
 bool wshdrv_poll_tick(wshdrv_poll *p, wshdrv_link *l, wsh_input *in, const wsh_hid_summary *s,
                       uint8_t *frame, uint32_t cap, wshdrv_submit_fn submit, void *ctx)
 {
-    bool failed = false;
+    bool failed = false, idle = false;
     uint32_t bad = 0;
 
     if (p == NULL || l == NULL || in == NULL || s == NULL || frame == NULL || submit == NULL)
@@ -675,8 +681,6 @@ bool wshdrv_poll_tick(wshdrv_poll *p, wshdrv_link *l, wsh_input *in, const wsh_h
     (void)release_flush(p, &p->kbd, submit, ctx);
     if (p->ptr_in != NULL)
         (void)release_flush(p, &p->ptr, p->ptr_submit, p->ptr_ctx);
-    if (p->dead)
-        return false;
     if (p->skip != 0) {
         p->skip--;
         return true;
@@ -692,12 +696,14 @@ bool wshdrv_poll_tick(wshdrv_poll *p, wshdrv_link *l, wsh_input *in, const wsh_h
         if (e != WSH_OK) {                              /* a bus error: wait for a later tick */
             p->last_error = e;
             failed = true;
-            p->fails++;
+            count_fail(p);
             lost_any(p, submit, ctx);
             break;
         }
-        if (!got)
-            break;                                      /* the line is idle */
+        if (!got) {
+            idle = i == 0;                              /* the line is idle, and was for the whole tick */
+            break;
+        }
         /* whose packet: only a packet that decodes names its device */
         e = wsh_pkt_decode(l->w, pkt, &h, &data);
         if (e == WSH_OK) {
@@ -726,7 +732,7 @@ bool wshdrv_poll_tick(wshdrv_poll *p, wshdrv_link *l, wsh_input *in, const wsh_h
             l->bus_errors++;
             p->last_error = e;
             failed = true;
-            p->fails++;
+            count_fail(p);
             if (++bad >= WSHDRV_BAD_BURST)
                 break;
             continue;                                   /* a bad packet was consumed; the line may have more */
@@ -737,14 +743,16 @@ bool wshdrv_poll_tick(wshdrv_poll *p, wshdrv_link *l, wsh_input *in, const wsh_h
             continue;                                   /* another device, or a fragment */
         deliver(p, &p->kbd, s, rep, len, frame, cap, submit, ctx);
     }
-    if (p->fails >= WSHDRV_FAIL_MAX) {
-        p->dead = true;
-        return false;
+    if (!idle || p->fails == 0) {
+        p->idle = 0;
+    } else if (++p->idle >= WSHDRV_IDLE_CLEAR) {
+        p->idle = 0;
+        p->fails = 0;
     }
     if (failed && p->fails > WSHDRV_FAIL_FREE) {
         uint32_t n = p->fails - WSHDRV_FAIL_FREE - 1u;
 
-        p->skip = n < 7u ? 1u << n : WSHDRV_SKIP_MAX;
+        p->skip = n < 31u && (1u << n) < WSHDRV_SKIP_MAX ? 1u << n : WSHDRV_SKIP_MAX;
     }
     return true;
 }

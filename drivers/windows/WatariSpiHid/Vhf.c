@@ -171,24 +171,24 @@ VOID WatariEvtPollTimer(_In_ WDFTIMER Timer)
         WdfWorkItemEnqueue(ctx->PollWork);                     // an item that is already queued stays one
 }
 
-// One work item is one tick of the glue (wshdrv_glue.h): packets, the releases after anything lost, the backoff of a dead
-// controller. When the tick gives up the device is marked failed, which shows in Device Manager and pnputil.
+// One work item is one tick of the glue (wshdrv_glue.h): packets, the releases after anything lost, the backoff of a failing
+// bus. It never gives up on the device. Errors are logged at the 1st, 2nd, 4th ... in a row, and one line says it recovered
+// after an episode long enough to have backed off.
 VOID WatariEvtPollWork(_In_ WDFWORKITEM Item)
 {
     WDFDEVICE device = (WDFDEVICE)WdfWorkItemGetParentObject(Item);
     PDEVICE_CONTEXT ctx = WatariGetContext(device);
-    BOOLEAN giveUp = FALSE;
 
     WdfWaitLockAcquire(ctx->BusLock, NULL);
-    if (ctx->Running && ctx->Vhf != NULL && !ctx->Poll.dead) {
+    if (ctx->Running && ctx->Vhf != NULL) {
         uint32_t fails = ctx->Poll.fails;
 
-        if (!wshdrv_poll_tick(&ctx->Poll, &ctx->Link, &ctx->Input, &ctx->KbdSummary, ctx->Frame, sizeof ctx->Frame,
-                              WatariSubmit, ctx)) {
-            giveUp = TRUE;
-            WSH_LOG("poll: gave up after %lu errors, last: %s\n", (ULONG)ctx->Poll.fails, wsh_err_str(ctx->Poll.last_error));
-        } else if (ctx->Poll.fails > fails && (ctx->Poll.fails & (ctx->Poll.fails - 1)) == 0) {
+        (void)wshdrv_poll_tick(&ctx->Poll, &ctx->Link, &ctx->Input, &ctx->KbdSummary, ctx->Frame, sizeof ctx->Frame,
+                               WatariSubmit, ctx);
+        if (ctx->Poll.fails > fails && (ctx->Poll.fails & (ctx->Poll.fails - 1)) == 0) {
             WSH_LOG("poll: %s (error %lu in a row)\n", wsh_err_str(ctx->Poll.last_error), (ULONG)ctx->Poll.fails);
+        } else if (ctx->Poll.fails == 0 && fails > WSHDRV_FAIL_FREE) {
+            WSH_LOG("poll: recovered after %lu errors\n", (ULONG)fails);
         }
         if (!ctx->PtrLogged &&
             (ctx->Poll.ptr.bad_msg | ctx->Poll.ptr.dropped | ctx->Poll.ptr.submit_failed) != 0) {
@@ -198,6 +198,4 @@ VOID WatariEvtPollWork(_In_ WDFWORKITEM Item)
         }
     }
     WdfWaitLockRelease(ctx->BusLock);
-    if (giveUp)
-        WdfDeviceSetFailed(device, WdfDeviceFailedNoRestart);   // asynchronous: D0 exit follows and flushes this work item
 }

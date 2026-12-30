@@ -39,9 +39,11 @@ logic is in `drivers/spi-hid` (not edited here), the rest of the logic that is n
    - **Lost reports.** After a bus or packet error, a dropped report or a refused submit, an all-keys-released report is sent at once
      (retried every tick until VHF takes it); no key report passes before it; the next one read resynchronises, since a keyboard
      report carries the whole key state.
-   - **Dead controller.** A transfer is bounded to 20 ms. After 3 errors in a row ticks are skipped (1, 2, 4 .. 128); after 32 the
-     driver releases the keys and marks the device failed (`WdfDeviceSetFailed`, visible in Device Manager and `pnputil`). A good
-     packet clears the count. The ready wait of discovery sleeps after 2 ms instead of spinning.
+   - **Failing bus.** A transfer is bounded to 20 ms. After 3 errors in a row ticks are skipped (1, 2, 4 .. 32, about 256 ms).
+     The driver never gives up and never marks the device failed: it keeps retrying at that pause, and the first good packet
+     (or 4 polled ticks with an idle line and no error) restores full speed. Owed releases go out before any new report. The log
+     has the 1st, 2nd, 4th .. error in a row and one line on recovery. The ready wait of discovery sleeps after 2 ms instead
+     of spinning. [hypothesis: the controller itself recovers without a new bring-up; on the bench only the ready line was stuck]
 4. `D0Exit`: flag cleared, timer stopped and work item flushed, all keys released (same report as above), `VhfDelete`, chip select off.
 
 ## Trackpad as a mouse (task K-21, stage 2a; never run)
@@ -104,7 +106,7 @@ The way used now: no login, no msbuild. See `tools/spi-kbd/README.md` ("Driver p
 - Host (clang, ASan/UBSan, virtual time): `make -C drivers/windows/WatariSpiHid test` builds `wshdrv_glue.c` with the libraries and runs `tests/test_glue.c`:
   mode gate (every mode, missing property, bad values), error mapping, reset pulse with the minimum margin, chip-select setup/inactive timing and release on
   error, discovery against a silent device (named step, nothing clocked), poll step (idle line, keyboard packet, bad CRC, bus error, other device), poll tick
-  (lost key-up, lost key-down, refused submit, repeated errors and giving up), report framing.
+  (lost key-up, lost key-down, refused submit, repeated errors, a long failure and recovery), report framing.
   `make -C drivers/spi-hid test` stays green (the libraries are unchanged).
 - **Code Analysis** (`/analyze` through the WDK `RunCodeAnalysis` property, driver rule set) ran on 2026-12-21 (result at the top).
 - Planned on the bench VM: **Driver Verifier** (standard settings plus pool tracking, IRQL checking, I/O verification,

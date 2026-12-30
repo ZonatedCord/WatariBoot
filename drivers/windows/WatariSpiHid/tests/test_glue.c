@@ -304,18 +304,22 @@ static void test_poll_step(void)
     CHECK(wshdrv_poll_step(&l, NULL, &got, &r, &len) == WSH_E_PARAM);
 }
 
-/* ---- the poll tick: lost packets, failed submits, a dead controller ---- */
+/* ---- the poll tick: lost packets, failed submits, a failing bus ---- */
 typedef struct sink { uint8_t rep[64][8]; uint32_t n, fail_next, calls; } sink;
 
 static wsh_err f_submit(void *c, uint8_t *buf, uint32_t len, uint8_t id)
 {
     sink *k = c;
 
-    CHECK(len == 8 && id == 0 && k->n < 64);
+    CHECK(len == 8 && id == 0);
     k->calls++;
     if (k->fail_next) {
         k->fail_next--;
         return WSH_E_NOTREADY;
+    }
+    if (k->n == 64) {                        /* a long fault releases hundreds of times: keep the last 64 */
+        memmove(k->rep[0], k->rep[1], 63 * sizeof k->rep[0]);
+        k->n--;
     }
     memcpy(k->rep[k->n++], buf, len);
     return WSH_OK;
@@ -414,26 +418,103 @@ static void test_failed_submit(void)
     CHECK(T.k.n == 2); SENT(1, NONE);
 }
 
-static void test_repeated_errors(void)
+static bool tick_raw(void)
 {
-    uint32_t ticks = 0, attempts;
+    return wshdrv_poll_tick(&T.p, &T.l, &T.in, &T.s, T.frame, sizeof T.frame, f_submit, &T.k);
+}
+
+/* the ready line asserted and every transfer failing, for `n` ticks */
+static void fail_ticks(uint32_t n)
+{
+    fk.xfer_fail = true;
+    fk.ready_level = false;
+    fk.ready_once = false;
+    for (uint32_t i = 0; i < n; i++)
+        CHECK(tick_raw() && T.p.skip <= 32u);        /* never gives up, never pauses longer than 32 ticks */
+}
+
+static void test_long_failure(void)
+{
+    uint32_t attempts, n;
 
     tick_setup();
     CHECK(tick_packet(ENTER, false));
-    fk.xfer_fail = true;
-    fk.ready_level = false;
     fk.n_xfer = 0;
-    while (wshdrv_poll_tick(&T.p, &T.l, &T.in, &T.s, T.frame, sizeof T.frame, f_submit, &T.k)) {
-        ticks++;
-        CHECK(ticks < 10000);
-    }
+    fail_ticks(10000);
     attempts = fk.n_xfer;
-    CHECK(T.p.dead && attempts == WSHDRV_FAIL_MAX);  /* a bounded number of attempts */
-    CHECK(ticks > 1000);                             /* spread out: the backoff skipped most ticks */
+    CHECK(attempts > 290 && attempts < 320 && T.p.fails == attempts);   /* one in 33 ticks: still trying, rarely */
     CHECK(fk.max_timeout <= WSHDRV_XFER_TIMEOUT_US);
     CHECK(T.k.n >= 2); SENT(T.k.n - 1, NONE);
-    CHECK(!tick_idle() && fk.n_xfer == attempts);    /* dead: the controller is not touched again */
+    /* the fault ends with a key waiting: it is read within one pause, and speed is normal at once */
+    fk.xfer_fail = false;
+    T.k.n = 0;
+    build_kbd_packet(fk.next_pkt, KEY_A, 8);
+    fk.ready_level = false;
+    fk.ready_once = true;
+    for (n = 0; fk.ready_once; n++)
+        CHECK(n < 33 && tick_raw());
+    CHECK(T.p.fails == 0 && T.p.skip == 0 && T.k.n == 1); SENT(0, KEY_A);
+    CHECK(tick_packet(NONE, false) && T.k.n == 2); SENT(1, NONE);
+}
 
+/* the host refused the releases during the fault: they go out before the first new report */
+static void test_release_first_after_failure(void)
+{
+    tick_setup();
+    CHECK(tick_packet(ENTER, false));
+    T.k.fail_next = 100000;
+    fail_ticks(2000);
+    CHECK(T.k.n == 1);
+    T.k.fail_next = 0;
+    fk.xfer_fail = false;
+    build_kbd_packet(fk.next_pkt, KEY_A, 8);
+    fk.ready_once = true;
+    for (uint32_t n = 0; fk.ready_once; n++)
+        CHECK(n < 33 && tick_raw());
+    CHECK(T.k.n == 3);
+    SENT(1, NONE);
+    SENT(2, KEY_A);
+}
+
+static void test_no_wrap(void)
+{
+    tick_setup();
+    T.p.fails = UINT32_MAX - 1u;
+    for (int i = 0; i < 5; i++) {
+        T.p.skip = 0;
+        fail_ticks(1);
+        CHECK(T.p.fails == UINT32_MAX && T.p.skip == 32u);
+    }
+    T.p.skip = 0;
+    CHECK(tick_packet(KEY_A, true) && T.p.fails == UINT32_MAX && T.p.skip == 32u);   /* the bad packet path too */
+}
+
+/* an idle line after errors: 4 quiet polls forget them, one does not */
+static void test_idle_after_errors(void)
+{
+    tick_setup();
+    fail_ticks(2000);
+    fk.xfer_fail = false;
+    while (T.p.skip)
+        CHECK(tick_idle());
+    for (int i = 0; i < 3; i++)
+        CHECK(tick_idle() && T.p.fails > 3 && T.p.skip == 0);        /* still polled every tick */
+    CHECK(tick_idle() && T.p.fails == 0);
+    CHECK(tick_packet(KEY_A, true) && T.p.fails == 1 && T.p.skip == 0);   /* a later bad packet costs no pause */
+
+    /* a line that flaps between errors and one idle tick keeps backing off */
+    tick_setup();
+    for (int i = 0; i < 20; i++) {
+        T.p.skip = 0;
+        fail_ticks(1);
+        T.p.skip = 0;
+        CHECK(tick_idle());
+    }
+    CHECK(T.p.fails == 20);
+}
+
+static void test_repeated_errors(void)
+{
     /* errors below the limit: a good packet clears the count and the backoff */
     tick_setup();
     fk.xfer_fail = true;
@@ -613,7 +694,7 @@ static void check_keyboard_unharmed(uint32_t sent_before)
     queue_report(WSH_DEV_KEYBOARD, KEY_A, 8);
     CHECK(tick_queue() && T.k.n == sent_before + 1);
     SENT(sent_before, KEY_A);
-    CHECK(T.p.fails == 0 && T.p.skip == 0 && !T.p.dead && T.l.bus_errors == 0);
+    CHECK(T.p.fails == 0 && T.p.skip == 0 && T.l.bus_errors == 0);
     CHECK(T.p.kbd.dropped == 0 && T.p.kbd.discarded == 0 && T.p.kbd.submit_failed == 0);
 }
 
@@ -709,7 +790,7 @@ static void test_pointer_long_reports(void)
     CHECK(T.k.n == 1);
     check_keyboard_unharmed(1);
 
-    /* a message larger than the pump: first fragment refused, the rest out of order; more of them than FAIL_MAX */
+    /* a message larger than the pump: first fragment refused, the rest out of order; many of them */
     ptr_setup(true);
     CHECK(tick_packet(ENTER, false));
     for (int round = 0; round < 8; round++) {
@@ -720,7 +801,7 @@ static void test_pointer_long_reports(void)
         }
         CHECK(tick_queue());
     }
-    CHECK(T.p.ptr.bad_msg == 64 && T.p.ptr.bad_msg > WSHDRV_FAIL_MAX);
+    CHECK(T.p.ptr.bad_msg == 64);
     CHECK(T.k.n == 1 && P.k.calls == 0);
     check_keyboard_unharmed(1);
 }
@@ -739,7 +820,7 @@ static void test_pointer_submit_fails(void)
         CHECK(tick_queue() && T.k.n == 2u + (uint32_t)i);             /* the keyboard report of this tick is in */
     }
     CHECK(T.p.ptr.submit_failed > 40 && T.p.ptr.discarded == 39);
-    CHECK(T.p.kbd.submit_failed == 0 && T.p.kbd.discarded == 0 && T.p.fails == 0 && !T.p.dead);
+    CHECK(T.p.kbd.submit_failed == 0 && T.p.kbd.discarded == 0 && T.p.fails == 0);
     /* the host takes it again: the release first, then reports */
     P.k.fail_next = 0;
     queue_reset();
@@ -907,6 +988,10 @@ int main(void)
     test_lost_key_up();
     test_lost_key_down();
     test_failed_submit();
+    test_long_failure();
+    test_release_first_after_failure();
+    test_no_wrap();
+    test_idle_after_errors();
     test_repeated_errors();
     test_pinfunc();
     test_first_collection();

@@ -190,21 +190,29 @@ wsh_err wshdrv_frame_report(const wsh_hid_summary *s, const uint8_t *rep, uint32
  *    report is sent for every Report ID given to the host so far, and retried every tick until the host takes it;
  *  - until then no key report is passed on; the first one read afterwards is passed, and resynchronises the state.
  * A mouse report that is all zero (but its ID) is "no button, no movement", so the same release serves the pointer.
- * A dead controller: after WSHDRV_FAIL_FREE consecutive errors ticks are skipped (1, 2, 4 .. WSHDRV_SKIP_MAX), and after
- * WSHDRV_FAIL_MAX the tick gives up (`dead`); the driver then marks the device failed. A good packet clears the count.
+ * A failing bus: after WSHDRV_FAIL_FREE consecutive failed ticks' errors, ticks are skipped (1, 2, 4 .. WSHDRV_SKIP_MAX).
+ * The poll never gives up: a fault can end (a stuck ready line did, on the bench), so it retries at the longest pause for as
+ * long as the device runs. A good packet clears the count at once. So do WSHDRV_IDLE_CLEAR polled ticks in a row with the
+ * line idle and no error: the fault is over and nothing is waiting, so a single bad packet later must not cost the longest
+ * pause. One idle tick is not enough, or a flapping line would never back off.
  */
-#define WSHDRV_XFER_TIMEOUT_US 20000u  /* one 256-byte transfer (about 0.3 ms at 8 MHz); bounds the busy wait of a dead controller */
+#define WSHDRV_XFER_TIMEOUT_US 20000u  /* one 256-byte transfer (about 0.3 ms at 8 MHz); bounds the busy wait of a failing bus */
 /*
  * Packets taken in one tick. A moving trackpad sends about 125 reports per second or more [hypothesis], and the 8 ms tick may
  * be rounded up to 15.6 ms: 2 to 3 packets per tick plus the keyboard. 8 leaves room to drain a backlog, so a key report
  * does not queue behind pointer reports; worst case about 6 ms of work per tick at 8 MHz [hypothesis]. Bad packets keep the
- * old bound per tick, so that noise does not reach WSHDRV_FAIL_MAX sooner.
+ * old bound per tick, so that noise costs no more time than before.
  */
 #define WSHDRV_POLL_BURST      8u
 #define WSHDRV_BAD_BURST       4u
 #define WSHDRV_FAIL_FREE       3u
-#define WSHDRV_SKIP_MAX        128u
-#define WSHDRV_FAIL_MAX        32u
+/*
+ * The longest pause, in ticks: about 256 ms at 8 ms per tick, 0.5 s if the tick is rounded to 15.6 ms. It is the longest a key
+ * waits once the fault ends. A failing attempt busy-waits at most WSHDRV_XFER_TIMEOUT_US, so a fault that never ends costs
+ * under 8 % of one core [hypothesis: computed, not measured].
+ */
+#define WSHDRV_SKIP_MAX        32u
+#define WSHDRV_IDLE_CLEAR      4u
 #define WSHDRV_REL_IDS         4u
 
 typedef wsh_err (*wshdrv_submit_fn)(void *ctx, uint8_t *buf, uint32_t len, uint8_t report_id);
@@ -223,8 +231,8 @@ typedef struct wshdrv_poll {
     const wsh_hid_summary *ptr_summary;
     wshdrv_submit_fn       ptr_submit;
     void                  *ptr_ctx;
-    uint32_t fails, skip;
-    bool     dead;
+    uint32_t fails, skip;              /* fails saturates at UINT32_MAX */
+    uint32_t idle;                     /* polled ticks in a row with an idle line, while fails is not 0 */
     wsh_err  last_error;
     uint8_t  release[WSH_MSG_MAX];
 } wshdrv_poll;
@@ -237,7 +245,7 @@ void wshdrv_poll_init(wshdrv_poll *p);
  */
 void wshdrv_poll_pointer(wshdrv_poll *p, wsh_input *in, const wsh_hid_summary *s, wshdrv_submit_fn submit, void *ctx);
 
-/* One tick. `frame` is the caller's buffer for one report. false once the tick has given up. */
+/* One tick. `frame` is the caller's buffer for one report. false only for a NULL argument. */
 bool wshdrv_poll_tick(wshdrv_poll *p, wshdrv_link *l, wsh_input *in, const wsh_hid_summary *s,
                       uint8_t *frame, uint32_t cap, wshdrv_submit_fn submit, void *ctx);
 
