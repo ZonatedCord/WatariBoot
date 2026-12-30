@@ -56,11 +56,11 @@ cd "$HOSTDIR/work/m3a-g5k-1229b" && sh fdt-dump-src/build.sh "$WATARI_HOST_TOOLS
 Then run the `--dry-run` line of section 2: it must end without `ERROR`.
 
 ### 0.5 The stick (the owner only, at their own keyboard)
-The image is `$WATARI_DATA/usb-stick-g5k-final-1228` (1 GiB), SHA-256 `be28a0ef2320727b873b1460cad9509441ca510bf31cc0bae827e515cca3d096` [verified: file, manifest and sidecar, 2026-12-28]. It erases nothing by being on disk; writing it **destroys what is on the stick**.
+The image is `$WATARI_DATA/usb-stick-final-1230d` (1 GiB), SHA-256 `60751372bb6fa6bb8a0fddbe9b1bc2ba4a94851cfc7e7d8445d021d9e09b64c4` [verified: file and bench runs `run-8e`, `run-8f`, 2026-12-30]. It erases nothing by being on disk; writing it **destroys what is on the stick**.
 
 No write command is given here, on purpose. In words: the owner copies the image to the writing Mac's internal storage and checks its SHA-256, ejects the data disk, leaves the target stick as the only external disk, unmounts its volumes by hand, and writes it with `tools/usb-install/write-image.py`: **first without the write flag** (dry run), then, only if the dry run accepts the target and it is the right disk by size and model, with it. The tool asks to type the size and model back. It accepts only a blank stick or one with our tag; a refusal is final. Details and checks: `m3a-usb-g5.md` section 5.
 
-The stick written on 2026-12-28 is used again as it is: **do not rewrite it**. It serves both runs: it holds the 0x55 block the ladder reads at LBA 2048 [verified: `make-setup-stick.py`].
+The stick written on 2026-12-28 holds the old keyboard driver (F-61): **it must be written again** with this image. It serves both runs: it holds the 0x55 block the ladder reads at LBA 2048 [verified: `make-setup-stick.py`].
 
 ### 0.6 Wiring and G1
 - Board's **blue USB-A** port, A-to-C data cable, M1 **left port nearest the hinge**. The stick goes in the **other left port, farther from the hinge** [verified: `iodev_whoami` = controller 0 with this wiring, M1, 2026-12-29].
