@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: MIT -->
 # M3a day 3: EDK2 on top of the Watari EL2 layer on the real M1 (rungs D0-D5, PLAN T13 H1-H8), read from photos of the screen
 
-Status: written 2026-11-13, **never run**. Everything that was not seen on the hardware is marked **[check]**. Repository text is English; Claude talks to the people in Italian.
+> **Run on 2026-11-16**: our EDK2 ran on the layer on the M1 (`docs/STATUS.md`). Kept for the record.
+
+Status (as written before the run): written 2026-11-13, **never run**. Everything that was not seen on the hardware is marked **[check]**. Repository text is English; Claude talks to the people in Italian.
 
 **People.** Marco owns the target: 13" MacBook Pro M1 (j293 / t8103). Ciani owns the host Mac (the "host Mac"): debug host for the m1n1 proxyclient, safety Mac for DFU revive. Claude Code runs on Ciani's Mac. Same roles, cable, tethered-boot volume and zero-footprint rules as day 2 (`docs/procedures/m3a-day2-hardware.md`, which this text follows section by section).
 

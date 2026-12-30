@@ -30,7 +30,7 @@ the two sets are independent. The disk guard, its tag, the G5 layer and G4's clo
 |---|---|
 | Stage-2 tables | One static pool. The two window sets are disjoint (DWC3/DART of one controller; SPI3 and two pin controllers); the pool already fits the M1 RAM map, the USB windows, the framebuffer shadow and the SPI windows [verified: `el2/tests/test_spi_windows.c`, host] |
 | Guest FDT | `/watari-usb` and `/watari-spi-kbd`, two nodes, two readers |
-| ACPI | Two SSDTs, OEM table IDs `WTRIUSB0`/`WTRIUSB1` and `WTRISKBD`, devices `\_SB.XHC0`/`XHC1` and `\_SB.SKBD`, `_HID` `WTRI0001` and `WBHI0001` [verified: `tools/test-usbkbd-flavour.sh`] |
+| ACPI | Two SSDTs, OEM table IDs `WTRIUSB0`/`WTRIUSB1` and `WTRISKBD`, devices `\_SB.XHC0`/`XHC1` and `\_SB.SKBD`, `_HID` `PNP0D10` (was `WTRI0001`, F-60) and `WBHI0001` [verified: `tools/test-usbkbd-flavour.sh`] |
 | AIC / interrupts | Only the xHCI has a line (AIC 777 or 857 to vINTID 809 or 889). The keyboard is polled: no interrupt, AIC 617 stays denied, so it cannot storm [verified: `el2/boot/main.c`, layer] |
 | Boot arguments | The layer reads 255 characters; both token sets must fit. The loader refuses a line over 250 before anything is sent |
 | Memory / DMA | The keyboard driver is PIO and programs no DMA [verified: ADR spi-kbd-pio-no-dma]. The USB controller is in bypass: a wrong address from it reaches any RAM, the keyboard driver's included |
@@ -63,6 +63,10 @@ The adapter used on the M1 has two hubs behind it. A test build may pass over de
 with one unit and a valid tag is still required, any other class refuses, and every arrival or removal after the decision revokes. It
 waits longer for the bus (settle 8 s, at most 60 s) and takes no decision while only hubs are there [hypothesis: the values].
 Manifest `usb_hubs=1`; the loader's plan says so. Bench: `tools/m1bench/run-usb-g5.sh all-hubs` and `g5-hub-off`.
+
+**Billboards (2026-12-29, F-59).** The same setting also passes over a device whose every interface is class 0x11 with no endpoints: the
+owner's adapter has one next to its hubs [verified: M1 photo, 2026-12-29], and it can carry no data beyond its descriptors. It alone may
+come or go after the decision; as soon as it shows any other interface or a disk unit it refuses or revokes. Default builds refuse it.
 
 **Open:** a hub timer can destroy a handle while `WatariM1BootManagerLib` connects the boot source (between the handle list and its use).
 Handles without a device path are skipped, but the window is not closed. Theoretical so far; more relevant now that hubs are allowed.

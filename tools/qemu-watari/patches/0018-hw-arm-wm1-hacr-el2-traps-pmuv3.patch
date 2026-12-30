@@ -1,0 +1,106 @@
+Subject: [PATCH 18] hw/arm: wm1: HACR_EL2 bit 56 traps the PMUv3 registers to EL2 (HF-26, HF-27)
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/hw/arm/watari_m1_sysregs.c
++++ b/hw/arm/watari_m1_sysregs.c
+@@ -14,6 +14,7 @@
+ #include "target/arm/cpu.h"
+ #include "target/arm/cpregs.h"
+ #include "target/arm/cpu-features.h"
++#include "target/arm/internals.h"
+ #include "qemu/timer.h"
+ 
+ typedef struct WM1Bank {
+@@ -274,6 +275,80 @@
+     WM1_RAZWI("PMINTENCLR_EL1", 0, 9, 14, 2, PL1_RW),
+ };
+ 
++/*
++ * HF-26 HACR_EL2 (S3_4_C1_C1_7) is plain storage, and HF-27: with its bit 56 set, a PMUv3 access of EL1 or EL0 traps to
++ * EL2. The syndrome is the architectural EC 0x18 (variant trap-ec18). The real M1 reports EC 0x3F with the ISS in AFSR1_EL2
++ * (F-43); that form is not modelled. With the bit clear the access is UNDEFINED, as in HF-05.
++ */
++#define WM1_HACR_PMU (1ULL << 56)
++static uint64_t wm1_hacr[WM1_MAX_CORES];
++
++static uint64_t wm1_hacr_read(CPUARMState *env, const ARMCPRegInfo *ri)
++{
++    WM1_FACT("HF-26");
++    return wm1_hacr[wm1_bank_of(env)->core];
++}
++
++static void wm1_hacr_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
++{
++    WM1_FACT("HF-26");
++    wm1_hacr[wm1_bank_of(env)->core] = value;
++}
++
++static const ARMCPRegInfo wm1_hacr_reg = {
++    .name = "WM1_HACR_EL2", .state = ARM_CP_STATE_AA64,
++    .opc0 = 3, .opc1 = 4, .crn = 1, .crm = 1, .opc2 = 7,
++    .access = PL2_RW, .type = ARM_CP_IO | ARM_CP_NO_RAW | ARM_CP_OVERRIDE,
++    .readfn = wm1_hacr_read, .writefn = wm1_hacr_write,
++};
++
++static CPAccessResult wm1_pmuv3_access(CPUARMState *env, const ARMCPRegInfo *ri, bool isread)
++{
++    WM1_FACT("HF-27");
++    if (arm_current_el(env) < 2 && (wm1_hacr[wm1_bank_of(env)->core] & WM1_HACR_PMU)) {
++        wm1_hyp("HF-27");
++        return CP_ACCESS_TRAP_EL2;
++    }
++    return CP_ACCESS_UNDEFINED;
++}
++
++static uint64_t wm1_pmuv3_read(CPUARMState *env, const ARMCPRegInfo *ri)
++{
++    g_assert_not_reached();                /* wm1_pmuv3_access never allows the access */
++}
++
++static void wm1_pmuv3_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
++{
++    g_assert_not_reached();
++}
++
++/* HF-27, every PMUv3 encoding: CRn 9 CRm 12..14 and CRn 14 CRm 8..15 of op1 3, and CRn 9 CRm 14 op2 1, 2, 6 of op1 0. */
++static void wm1_define_pmuv3_traps(ARMCPU *cpu)
++{
++    static const struct { uint8_t op1, crn, crm, op2_mask; } blocks[] = {
++        { 3, 9, 12, 0xff }, { 3, 9, 13, 0x07 }, { 3, 9, 14, 0x09 }, { 0, 9, 14, 0x46 },
++        { 3, 14, 8, 0xff }, { 3, 14, 9, 0xff }, { 3, 14, 10, 0xff }, { 3, 14, 11, 0x7f },
++        { 3, 14, 12, 0xff }, { 3, 14, 13, 0xff }, { 3, 14, 14, 0xff }, { 3, 14, 15, 0xff },
++    };
++
++    for (size_t i = 0; i < ARRAY_SIZE(blocks); i++) {
++        for (unsigned op2 = 0; op2 < 8; op2++) {
++            g_autofree char *name = g_strdup_printf("WM1_PMUV3_%u_%u_%u_%u", blocks[i].op1, blocks[i].crn,
++                                                    blocks[i].crm, op2);
++            ARMCPRegInfo r = {      /* HF-27 */
++                .name = name, .state = ARM_CP_STATE_AA64,
++                .opc0 = 3, .opc1 = blocks[i].op1, .crn = blocks[i].crn, .crm = blocks[i].crm, .opc2 = op2,
++                .access = blocks[i].op1 == 3 ? PL0_RW : PL1_RW, .type = ARM_CP_IO | ARM_CP_NO_RAW,
++                .accessfn = wm1_pmuv3_access, .readfn = wm1_pmuv3_read, .writefn = wm1_pmuv3_write,
++            };
++
++            if (blocks[i].op2_mask & (1u << op2)) {
++                define_one_arm_cp_reg(cpu, &r);
++            }
++        }
++    }
++}
++
+ void wm1_sysregs_init(ARMCPU *cpu, unsigned core, WM1State *st,
+                       const WM1RegHooks *hooks, void *owner)
+ {
+@@ -296,6 +371,10 @@
+     if (wm1_var("HF-05") == 1) {
+         wm1_hyp("HF-05");
+         define_arm_cp_regs(cpu, wm1_raz_wi_pmu_regs);
++    } else {
++        wm1_hacr[core] = 0;
++        define_one_arm_cp_reg(cpu, &wm1_hacr_reg);
++        wm1_define_pmuv3_traps(cpu);
+     }
+ }
+ 

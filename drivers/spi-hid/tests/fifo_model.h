@@ -93,6 +93,7 @@ typedef struct fm {
     uint32_t done_delay;      /* status reads between the last word and completion */
     uint32_t done_wait;
     uint32_t clock_step;      /* virtual time that passes at each status read */
+    uint32_t jump_every, jump_us, now_calls;  /* the caller is suspended: every n-th clock read finds jump_us gone by */
 } fm;
 
 static inline void fm_reset(fm *m)
@@ -223,7 +224,11 @@ static inline void fm_wr32(void *ctx, uint64_t off, uint32_t v)
 
 static inline uint64_t fm_now(void *ctx)
 {
-    return ((fm *)ctx)->now;
+    fm *m = ctx;
+
+    if (m->jump_every && ++m->now_calls % m->jump_every == 0)
+        m->now += m->jump_us;
+    return m->now;
 }
 
 static inline void fm_stall(void *ctx, uint32_t us)

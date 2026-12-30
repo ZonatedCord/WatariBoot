@@ -7,9 +7,11 @@
 > **Watari Boot: Native Windows on Apple Silicon**: an open research project to dual-boot Windows 11 ARM64 on Apple Silicon Macs, starting from the M1.
 
 > [!WARNING]
-> **Not usable yet.** Watari Boot is an early-stage research project. On a real M1, Windows now starts on top of our layer and reaches the first page of Windows Setup (first on 2026-11-24, with the right colours since 2026-12-11), but Windows has no keyboard or storage there yet: since 2026-12-27 both the internal keyboard and a USB stick answer to our own firmware, not to Windows. Those runs need a second machine connected over USB as a debug host (another Mac or an Arduino UNO Q), and the runs themselves write nothing to the M1's disk (they load into RAM; a one-time Asahi installer step on 2026-11-10 created a small m1n1 partition on the test Mac, see [F-29](docs/FAILURES.md)). Everything you can try yourself runs in **QEMU** on a Mac and never touches your Mac's disk or boot configuration. Do not expect a usable Windows install on Apple Silicon from this repository today.
+> **Not usable yet.** Watari Boot is an early-stage research project. On a real M1, Windows Setup now starts from a USB stick on top of our layer, and Windows reads that stick (2026-12-30). The internal keyboard does not type in Windows on the M1 yet: the fix works on our QEMU bench and waits for the next run on the Mac. Nothing can be installed.
+>
+> The runs on the M1 need a second machine connected over USB as a debug host (another Mac or an Arduino UNO Q). They load into RAM and write nothing to the M1's disk; a one-time Asahi installer step on 2026-11-10 created a small m1n1 partition on the test Mac ([F-29](docs/FAILURES.md)). Everything you can try yourself runs in **QEMU** and never touches your Mac's disk or boot configuration.
 
-Questions? See the [FAQ](docs/FAQ.md).
+**Read next:** [Status](docs/STATUS.md) · [FAQ](docs/FAQ.md) · [Failures](docs/FAILURES.md) · [Plan](docs/PLAN.md) · [Contributing](docs/CONTRIBUTING.md) · [Guide for newcomers](docs/learn/)
 
 ## What we are trying to do
 
@@ -40,12 +42,22 @@ Everything else stays native: cores, memory, and real peripherals (which still n
 
 ## Where we are
 
-As of 2026-12-27:
+As of 2026-12-30:
 
-- **On a real M1, in Windows:** Setup's first page, the "load driver" page (with our old disk image). No keyboard, no storage. The 20-minute soak test is still open.
-- **On a real M1, in our firmware (before Windows):** a USB stick behind a hub is found and read (USB2 speed, reads only), and the internal keyboard shows the keys typed on it. One run each.
-- **On the QEMU bench only, not tried on the M1:** with a new disk image Setup gets past the driver page to the language page (nothing can be installed from that image).
-- **Next:** give Windows the USB start-up order that worked ([#125](https://github.com/ZonatedCord/WatariBoot/issues/125)), then the internal keyboard in Windows ([#126](https://github.com/ZonatedCord/WatariBoot/issues/126)); both are planned for the next M1 day ([#127](https://github.com/ZonatedCord/WatariBoot/issues/127)), USB first.
+| In Windows | QEMU bench | Real M1 |
+|---|---|---|
+| Windows Setup starts, eight cores | ✅ | ✅ |
+| Picture with the right colours | ✅ | ✅ |
+| USB stick: Setup starts from it and Windows reads it | ✅ | ✅ |
+| Internal keyboard | ✅ (simulated keyboard) | ❌ driver loads, no key arrives; the fix is not tried there yet |
+| Trackpad as a simple mouse | ✅ (simulated trackpad) | ❔ not tried |
+| Internal SSD, Wi-Fi, audio, graphics acceleration | no driver | no driver |
+| Installing Windows | only on virtual disks | ❌ |
+
+**Next:** the corrected keyboard driver on the real M1 ([#126](https://github.com/ZonatedCord/WatariBoot/issues/126), [#127](https://github.com/ZonatedCord/WatariBoot/issues/127)). A usable Windows on a real M1 (desktop, storage, keyboard, USB) is months away, not weeks. Details: [docs/STATUS.md](docs/STATUS.md).
+
+<details>
+<summary><b>All milestones, from the first study to today</b></summary>
 
 | Milestone | Result |
 |---|---|
@@ -71,9 +83,12 @@ As of 2026-12-27:
 | · day 6: **USB controller in host mode** on the real M1 (G2, first register writes), but no device seen on the port yet; first read-only look at the internal keyboard (addresses and pins only, no key data). The 20-minute soak is still to be done | ✅ 2026-12-22 |
 | · **USB port sees devices** on the real M1, with the start-up order U-Boot uses: hub and stick found, 64 MiB read three times with the same hash (G3, reads only, in our firmware) | ✅ 2026-12-27 |
 | · **internal keyboard answers** on the real M1: first writes to it, typed keys shown on the panel (in our firmware; the end of the run was not filmed, to be repeated) | ✅ 2026-12-27 |
-| Watari EL2: **M3b**: Windows on the real M1 to the lock screen (framebuffer, keyboard); needs input and storage in Windows on the M1. Next steps: the working USB order in the Windows profile, then the keyboard driver and its interrupt. DART bypass is the **provisional** route; the definitive one is a dedicated DART driver ([ADR](docs/adr/draft-usb-dma-route.md)) | ⏭️ next |
+| · **Windows Setup starts from a USB stick** on the real M1, on eight cores | ✅ 2026-12-29 |
+| · **Windows reads the USB stick** on the real M1 (a test file read with the right hash); our keyboard driver loads there, but no typed key arrives (F-61) | ✅ 2026-12-30 |
+| · keyboard and trackpad in Windows Setup **on the QEMU bench**, eight cores, also with injected faults (F-61 to F-63 fixed) | ✅ 2026-12-30, bench only |
+| Watari EL2: **M3b**: Windows on the real M1 to the lock screen (framebuffer, keyboard); needs input and storage in Windows on the M1. Next step: the corrected keyboard driver on the M1. DART bypass is the **provisional** route; the definitive one is a dedicated DART driver ([ADR](docs/adr/draft-usb-dma-route.md)) | ⏭️ next |
 
-Current state and next steps: [docs/STATUS.md](docs/STATUS.md). Estimated time to a usable Windows on a real M1 (desktop, storage, keyboard, USB): months, not weeks.
+</details>
 
 ## Failures are part of the project
 
@@ -101,7 +116,7 @@ Paths, options and caveats: [tools/](tools/) and the [plan](docs/PLAN.md).
 | [re/](re/) | research notes (Windows ARM64 HAL, interrupts, M1 FIQ/timer, prior art, Plan B feasibility, hardware-day results) |
 | [docs/](docs/) | plan, status, session diaries, ADRs, designs, failures, hardware procedures ([docs/procedures/](docs/procedures/)), a guide for newcomers ([docs/learn/](docs/learn/)) |
 | [edk2-apple/WatariM1Pkg/](edk2-apple/WatariM1Pkg/) | our EDK2 platform for the M1 (GOP on the panel, RAM disk, ACPI tables for the j293, USB and internal-keyboard test drivers) |
-| [drivers/](drivers/) | internal keyboard: shared library with host tests, and a Windows driver not yet loaded on the M1 |
+| [drivers/](drivers/) | internal keyboard and trackpad: shared library with host tests, and the Windows driver `WatariSpiHid` |
 | [edk2-apple/WatariQemuPkg/](edk2-apple/WatariQemuPkg/) | our EDK2 drivers for the QEMU bench (ACPI override, timer-as-FIQ experiment, parking protocol) |
 | [tools/](tools/) | `acpigen` (ACPI table generator + tests), build and QEMU scripts, unattended install, host-side scripts for the hardware days ([tools/m3a/](tools/m3a/)), Arduino UNO Q as host ([tools/unoq/](tools/unoq/)), token counter |
 | [ralph/](ralph/) | prompts and logs of the autonomous agent loops |
@@ -120,16 +135,16 @@ Watari Boot is developed by **Marco** ([@ZonatedCord](https://github.com/Zonated
 
 ## Tokens and costs
 <!-- TOKEN-COUNTER:START -->
-**Total tokens: 4,647,706,905 · Estimated cost: $1571.18** (updated 2026-12-28; ciani: 15 sessions, $101.99, marco: 44 sessions, $1469.19)
+**Total tokens: 4,777,863,032 · Estimated cost: $1628.85** (updated 2026-12-30; ciani: 15 sessions, $101.99, marco: 44 sessions, $1526.85)
 
 | Model | Input | Output | Cache written | Cache read | Estimated cost |
 |---|---:|---:|---:|---:|---:|
 | `claude-fable-5-2` | 492 | 445,448 | 3,182,474 | 36,831,998 | $58.16 |
-| `claude-haiku-5-5` | 1,772 | 1,210,604 | 8,126,731 | 87,963,840 | $2.50 |
+| `claude-haiku-5-5` | 1,824 | 1,243,425 | 8,425,371 | 89,713,830 | $2.57 |
 | `claude-opus-5-5` | 14,376 | 4,403,612 | 42,100,375 | 1,741,427,340 | $772.36 |
-| `claude-opus-5-6` | 1,908 | 629,508 | 3,654,415 | 174,439,505 | $76.72 |
+| `claude-opus-5-6` | 2,986 | 1,044,210 | 5,956,825 | 278,846,007 | $124.32 |
 | `claude-sonnet-5-5` | 28,876 | 12,442,938 | 87,228,482 | 2,085,262,988 | $552.96 |
-| `claude-sonnet-5-6` | 3,578 | 2,233,015 | 21,053,754 | 335,018,876 | $108.47 |
+| `claude-sonnet-5-6` | 3,876 | 2,463,549 | 23,394,256 | 353,397,474 | $118.47 |
 
 <sub>Estimate at Anthropic API prices, computed from local Claude Code transcripts with `tools/token-usage.py`. With a subscription (Pro/Max) the real cost is the subscription fee: this is the equivalent pay-as-you-go cost. Subagent output may be under-reported in the logs.</sub>
 <!-- TOKEN-COUNTER:END -->

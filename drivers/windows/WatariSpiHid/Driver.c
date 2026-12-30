@@ -142,6 +142,7 @@ NTSTATUS WatariEvtD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE Pre
         WdfWaitLockRelease(ctx->BusLock);
         return status;
     }
+    WatariVhfStartPointer(Device, ctx);
     InterlockedExchange(&ctx->Running, 1);
     WdfWaitLockRelease(ctx->BusLock);
     WatariPollStart(ctx);

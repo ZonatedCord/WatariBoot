@@ -11,13 +11,13 @@ An open research project to run **Windows 11 ARM64 natively on Apple Silicon**, 
 
 **No.** What works now:
 - In **QEMU** (on a Mac, nothing touches your disk or boot setup), Windows 11 ARM64 boots on top of our layer to the lock screen.
-- On a **real M1**, Windows starts on top of the layer and reaches the **first page of Windows Setup** (the "load driver" page) with the right colours. There is no keyboard, no storage, it needs a second Mac as a tethered debug host, and everything runs from RAM.
+- On a **real M1**, **Windows Setup starts from a USB stick** on top of the layer, and Windows reads that stick (2026-12-30). The internal keyboard does not type in Windows there yet; the fix works on our QEMU bench, where the trackpad also works as a simple mouse. It needs a second machine as a tethered debug host, our layer and firmware run from RAM, and there is no driver for the internal SSD, so nothing can be installed.
 
 Sources: milestone table in the [README](../README.md), [STATUS.md](STATUS.md).
 
 ## 3. When will it be usable?
 
-There is no date. The next milestone is **M3b**: Windows on the real M1 to the lock screen, with the built-in display and a USB keyboard ([PLAN.md](PLAN.md), M3b row). It needs USB input and storage on the real M1; neither works yet. The README estimates a usable Windows on a real M1 (desktop, storage, keyboard, USB) at "months, not weeks".
+There is no date. The next milestone is **M3b**: Windows on the real M1 to the lock screen, with the built-in display and a keyboard ([PLAN.md](PLAN.md), M3b row). Windows already reads a USB stick on the real M1; a keyboard that types in Windows is the next gap, then a place to install Windows. The README estimates a usable Windows on a real M1 (desktop, storage, keyboard, USB) at "months, not weeks".
 
 ## 4. Which Macs?
 
@@ -31,7 +31,7 @@ The real-hardware runs themselves load everything into RAM, tethered to a second
 
 - Host tests, no Windows needed: `make -C tools/acpigen test` (ACPI table generator) and `make -C el2 test` (the layer's vGIC model).
 - The **QEMU bench**: an Apple Silicon Mac, Homebrew, plenty of disk (we keep 75-115 GB of data on an external disk) and your own official Windows 11 ARM64 ISO. Steps: [README, "Try the QEMU bench"](../README.md). Everything the project installs is listed in [INSTALLED.md](INSTALLED.md) and removable with `tools/uninstall-watari.sh`.
-- **Real hardware** needs an M1 Mac, a second Mac as debug host, and a backup. The step-by-step procedures are in [procedures/](procedures/), starting with [m3a-day1-hardware.md](procedures/m3a-day1-hardware.md). The latest plan is [m3a-day7.md](procedures/m3a-day7.md); nothing in it is approved for hardware yet. Please do not improvise on a Mac you care about.
+- **Real hardware** needs an M1 Mac, a second machine as debug host (a Mac or an Arduino UNO Q), and a backup. The step-by-step procedures are in [procedures/](procedures/), listed in order in their [index](procedures/README.md). The latest is [m3a-day8.md](procedures/m3a-day8.md); each run needs its own approval on the day. Please do not improvise on a Mac you care about.
 
 ## 7. Does it contain Microsoft code? What about licenses?
 
@@ -47,7 +47,7 @@ Yes. Marco and Flavio build it with AI agents doing much of the research and imp
 
 ## 10. How can I help?
 
-Most useful right now, from the current phase ([STATUS.md](STATUS.md)): **why the USB port sees no device** ([F-56](FAILURES.md)), then **DART/IOMMU** for USB DMA (gate G3), and the **EL2 layer** itself. Design: [design/watari-usb/](design/watari-usb/), [design/watari-el2/](design/watari-el2/). Also welcome: reading and challenging our "hypothesis" claims, and sharing dead ends in [FAILURES.md](FAILURES.md).
+Most useful right now, from the current phase ([STATUS.md](STATUS.md)): the **internal keyboard and trackpad in Windows** ([F-61 to F-63](FAILURES.md), [#126](https://github.com/ZonatedCord/WatariBoot/issues/126)), then a dedicated **DART/IOMMU** driver and the **internal SSD** ([#48](https://github.com/ZonatedCord/WatariBoot/issues/48)), and the **EL2 layer** itself. Design: [design/watari-usb/](design/watari-usb/), [design/watari-el2/](design/watari-el2/). Also welcome: reading and challenging our "hypothesis" claims, and sharing dead ends in [FAILURES.md](FAILURES.md).
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before your first pull request.
 - Bug reports and hardware reports: the issue forms in `.github/ISSUE_TEMPLATE/` (including a form for results from a real Mac).

@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: MIT -->
 # G1 day: read-only measurement for the internal keyboard (ADT and PMGR, `ehw4.py`)
 
-Status: **prepared 2026-12-14, never run on hardware.** Gate **G1** of `docs/design/watari-spi-kbd/` (PRD FR-1, DESIGN-IN-THE-SMALL 2.8, TASKS K-11). Writing this approves nothing: **Marco's go of the day is required.** Facts are tagged **[verified: source]** or **[hypothesis]**. Repository text is English; talk to Marco in Italian.
+> **Run on 2026-12-22** (`docs/sessions/2026-12-22-marco-01.md`). Kept for the record.
+
+Status (as written before the run): **prepared 2026-12-14, never run on hardware.** Gate **G1** of `docs/design/watari-spi-kbd/` (PRD FR-1, DESIGN-IN-THE-SMALL 2.8, TASKS K-11). Writing this approves nothing: **Marco's go of the day is required.** Facts are tagged **[verified: source]** or **[hypothesis]**. Repository text is English; talk to Marco in Italian.
 
 ## What this step does and does not do
 - The host Mac runs `tools/m3a/ehw4.py` over the m1n1 proxy. The target stays in m1n1: **no jump**, no firmware, no layer.

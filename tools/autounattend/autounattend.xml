@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT -->
 <!-- Watari Boot: installazione automatica Windows 11 ARM64 (it-IT) per la VM di test QEMU.
      Riferimento: learn.microsoft.com/windows-hardware/customize/desktop/unattend/
      Le scelte non documentate sono marcate IPOTESI. -->

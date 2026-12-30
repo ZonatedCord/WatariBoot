@@ -149,14 +149,14 @@ static void t_intr_row(void)
 	struct wel2_intr_sum s = { 0 };
 
 	wel2_intr_format_row(b, sizeof(b), &s);
-	CHECK(!strcmp(b, "IRQ TV=0 TP=0 SGI=0 INJ=0 EV=0 UF=0 MT=0 SP=0 UX=0"));
-	s = (struct wel2_intr_sum){ 1234, 5, 678, 9012, 3, 2, 11, 4, 1 };
+	CHECK(!strcmp(b, "IRQ DV=0 TV=0 TP=0 SGI=0 INJ=0 EV=0 UF=0 MT=0 SP=0 UX=0"));
+	s = (struct wel2_intr_sum){ 1234, 5, 678, 9012, 3, 2, 11, 4, 1, 77 };
 	wel2_intr_format_row(b, sizeof(b), &s);
-	CHECK(!strcmp(b, "IRQ TV=1234 TP=5 SGI=678 INJ=9012 EV=3 UF=2 MT=11 SP=4 UX=1"));
+	CHECK(!strcmp(b, "IRQ DV=77 TV=1234 TP=5 SGI=678 INJ=9012 EV=3 UF=2 MT=11 SP=4 UX=1"));
 	s = (struct wel2_intr_sum){ 9999999999ull, 9999999999ull, 9999999999ull, 9999999999ull, 9999999999ull, 9999999999ull,
-	                            9999999999ull, 9999999999ull, 9999999999ull };
+	                            9999999999ull, 9999999999ull, 9999999999ull, 9999999999ull };
 	CHECK(wel2_intr_format_row(b, sizeof(b), &s) < sizeof(b));
-	CHECK_EQ(strlen(b), strlen("IRQ TV=9999999999 TP=9999999999 SGI=9999999999 INJ=9999999999 EV=9999999999 UF=9999999999 MT=9999999999 SP=9999999999 UX=9999999999") > 95 ? 95 : 0);
+	CHECK_EQ(strlen(b), strlen("IRQ DV=9999999999 TV=9999999999 TP=9999999999 SGI=9999999999 INJ=9999999999 EV=9999999999 UF=9999999999 MT=9999999999 SP=9999999999 UX=9999999999") > 95 ? 95 : 0);
 }
 
 /* The panel: the two rows are part of the catch area, drawn by the same repaint, and cost WEL2_FB_CATCH_ROWS rows. */

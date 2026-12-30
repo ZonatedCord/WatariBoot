@@ -4,7 +4,7 @@
   WusDecide     the approval rule. The SSDT is installed only when the disk guard's approved protocol exists AND its StillApproved says yes at
                 install time; otherwise no table (G5-ARCHITECTURE 2.3, 4.1; DESIGN-STATUS U-34 note: Decide() has run before the SSDT in every usbboot boot).
   WusBuildSsdt  the AML of AcpiTables/WatariUsbSsdt.asl.template for controller 0 (ATC0, window 0x382280000 + 0x8000, GSIV 809) or 1 (ATC1,
-                0x502280000, GSIV 889), with the two build inputs patched in: _CID (PNP0D10 or PNP0D15) and _CCA (0 or 1). The base image is the iasl output of the filled template; the host
+                0x502280000, GSIV 889), with the two build inputs patched in: _HID (PNP0D10 or PNP0D15; never as _CID of a private _HID, F-60) and _CCA (0 or 1). The base image is the iasl output of the filled template; the host
                 tests recompile the template for every (CID, CCA) pair and compare byte for byte (checksum and compiler fields masked).
 
   Copyright (c) 2026, the Watari Boot authors. All rights reserved.<BR>
@@ -13,9 +13,9 @@
 #ifndef WATARI_USB_SSDT_CORE_H_
 #define WATARI_USB_SSDT_CORE_H_
 
-#define WUS_SSDT_LEN  178u
+#define WUS_SSDT_LEN  163u
 
-/* _CID build input: the last byte of the EISAID dword ("PNP0D10" -> 0x10 = xHCI with debug capability, "PNP0D15" -> 0x15 = without). */
+/* _HID build input (still named CID): the last byte of the EISAID dword ("PNP0D10" -> 0x10 = xHCI with debug capability, "PNP0D15" -> 0x15 = without). */
 #define WUS_CID_PNP0D10  0x10u
 #define WUS_CID_PNP0D15  0x15u
 

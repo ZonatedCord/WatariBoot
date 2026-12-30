@@ -62,7 +62,17 @@ static void CopyIdent (WGC_IDENT *To, const WGC_IDENT *From)
 
 static int HubOnly (const WGC_DEV *D)
 {
-  return D->HubMask != 0 && D->MassMask == 0 && D->OtherMask == 0 && D->UnitCount == 0;
+  return D->HubMask != 0 && D->MassMask == 0 && D->OtherMask == 0 && D->BillMask == 0 && D->UnitCount == 0;
+}
+
+static int BillboardOnly (const WGC_DEV *D)
+{
+  return D->BillMask != 0 && D->MassMask == 0 && D->OtherMask == 0 && D->HubMask == 0 && D->UnitCount == 0;
+}
+
+static int PassedOver (const WGC_GUARD *G, const WGC_DEV *D)
+{
+  return G->AllowHubs && (HubOnly (D) || BillboardOnly (D));
 }
 
 void WgcGuardInit (WGC_GUARD *G)
@@ -82,7 +92,7 @@ int WgcGuardHasCandidate (const WGC_GUARD *G)
   WDC_U32  I;
 
   for (I = 0; I < WGC_MAX_HUBBED; I++) {
-    if (G->Dev[I].Used && !HubOnly (&G->Dev[I])) {
+    if (G->Dev[I].Used && !HubOnly (&G->Dev[I]) && !BillboardOnly (&G->Dev[I])) {
       return 1;
     }
   }
@@ -171,16 +181,20 @@ void WgcGuardInterfaceP (WGC_GUARD *G, WDC_U64 Key, const WDC_U8 *KeyPath, WDC_U
     return;
   }
 
+  if (Class == WgcIfBillboard && !G->AllowHubs) {
+    Class = WgcIfOther;   /* default build: any class but mass storage refuses */
+  }
+
   D = Find (G, Key);
   if (D == 0) {
-    if (G->State != WgcCollecting) {
+    if (G->State != WgcCollecting && Class != WgcIfBillboard) {
       Late (G, WgcrLateDevice);
       return;
     }
 
     D = Add (G, Key);
     if (D == 0) {
-      Refuse (G, WgcrTooManyDevices);   /* the table is full: more than one device anyway */
+      Late (G, WgcrTooManyDevices);   /* the table is full: more than one device anyway */
       return;
     }
 
@@ -197,13 +211,13 @@ void WgcGuardInterfaceP (WGC_GUARD *G, WDC_U64 Key, const WDC_U8 *KeyPath, WDC_U
   }
 
   Bit  = 1u << IfNum;
-  Mask = (Class == WgcIfMass) ? &D->MassMask : (Class == WgcIfHub) ? &D->HubMask : &D->OtherMask;
+  Mask = (Class == WgcIfMass) ? &D->MassMask : (Class == WgcIfHub) ? &D->HubMask : (Class == WgcIfBillboard) ? &D->BillMask : &D->OtherMask;
   if ((*Mask & Bit) != 0) {
     return;   /* idempotent */
   }
 
   *Mask |= Bit;
-  if (G->State != WgcCollecting) {
+  if (G->State != WgcCollecting && !BillboardOnly (D)) {
     Late (G, WgcrLateDevice);   /* a new interface of a known device after the decision */
   }
 }
@@ -299,7 +313,7 @@ void WgcGuardPrune (WGC_GUARD *G, const WDC_U64 *Keys, WDC_U32 N)
 
     if (!Present) {
       G->Dev[I].Used = 0;
-      if (G->State != WgcCollecting) {
+      if (G->State != WgcCollecting && !(G->AllowHubs && BillboardOnly (&G->Dev[I]))) {
         Late (G, WgcrDeviceRemoved);
       }
     }
@@ -333,7 +347,7 @@ WGC_STATE WgcGuardDecide (WGC_GUARD *G, int Settled)
   }
 
   for (I = 0; I < WGC_MAX_HUBBED; I++) {
-    if (G->Dev[I].Used && !(G->AllowHubs && HubOnly (&G->Dev[I]))) {
+    if (G->Dev[I].Used && !PassedOver (G, &G->Dev[I])) {
       N++;
       D = &G->Dev[I];
     }
@@ -345,7 +359,7 @@ WGC_STATE WgcGuardDecide (WGC_GUARD *G, int Settled)
     Refuse (G, WgcrTooManyDevices);
   } else if (D->HubMask != 0) {
     Refuse (G, WgcrHub);
-  } else if (D->OtherMask != 0 || Pop (D->MassMask) != 1) {
+  } else if (D->OtherMask != 0 || D->BillMask != 0 || Pop (D->MassMask) != 1) {
     Refuse (G, WgcrNotMassStorage);
   } else if (D->UnitCount == 0) {
     Refuse (G, WgcrNoUnit);

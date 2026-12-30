@@ -184,6 +184,8 @@ wsh_err wsh_hid_desc_check(const uint8_t *d, uint32_t len, wsh_hid_summary *out)
         uint32_t bytes = (p.rep[i].bits[0] + 7u) / 8u;
         if (bytes > p.s.max_input_bytes)
             p.s.max_input_bytes = bytes;
+        if (p.rep[i].id != 0 && p.rep[i].bits[0] != 0)
+            p.s.input_ids[p.s.n_input_ids++] = (uint8_t)p.rep[i].id;    /* n_ids <= WSH_HID_IDS_MAX */
     }
     wsh_copy(out, &p.s, sizeof *out);
     return WSH_OK;

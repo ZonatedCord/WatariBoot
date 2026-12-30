@@ -64,7 +64,7 @@ S1, S2 and S6 run side by side; S3 follows S1 and S2; the documents (ADR updates
 | K-18 | **G2/G3 day(s):** EDK2 test build in mode `poll`; one step per power cycle; raw packets printed | S8 | day | **G2, G3** | log, photo |
 | K-19 | **G4 day:** production firmware with the SSDT, RAM-disk image with the driver, Setup on the real M1 | S9 | day | **G4** | log, photo |
 | K-20 | Interrupt mode: `irq` rows in the layer, driver interrupt path, bench S8 | S10 | 8 h | **G5** | code, tests |
-| K-21 | Trackpad: `spihid-touch` (decode, enable report), second VHF child, relative pointer | S10 | 10 h | **G6** | module, tests |
+| K-21 | (stage 2a, the trackpad as a relative mouse, written 2026-12-30, not run on the M1) Trackpad: `spihid-touch` (decode, enable report), second VHF child, relative pointer | S10 | 10 h | **G6** | module, tests |
 | K-22 | EDK2 ConIn driver over the libraries (only if Q-2 says yes) | S10 | 8 h | **G8** | driver |
 | K-23 | End of session documentation: diary, `docs/STATUS.md`, ADR numbering at merge, `docs/INSTALLED.md` updated if anything was installed | each | 1 h | no | docs |
 

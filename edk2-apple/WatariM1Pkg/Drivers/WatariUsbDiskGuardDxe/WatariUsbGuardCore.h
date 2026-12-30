@@ -67,7 +67,8 @@ typedef enum {
 typedef enum {
   WgcIfMass,
   WgcIfHub,
-  WgcIfOther
+  WgcIfOther,
+  WgcIfBillboard   /* USB-C billboard (class 0x11) WITHOUT endpoints: text descriptors only, it can carry no data */
 } WGC_IF_CLASS;
 
 typedef struct {
@@ -78,6 +79,7 @@ typedef struct {
   WDC_U32              MassMask;     /* interface numbers seen, by class */
   WDC_U32              HubMask;
   WDC_U32              OtherMask;
+  WDC_U32              BillMask;
   WDC_U32              UnitCount;
   WATARI_DISK_VERDICT  UnitVerdict;  /* of the first unit */
   WGC_IDENT            UnitIdent;
@@ -89,16 +91,19 @@ typedef struct {
   WGC_REASON  Reason;
   WGC_DEV     Dev[WGC_MAX_HUBBED];
   WGC_IDENT   Approved;   /* valid only while State == WgcApproved */
-  WDC_U8      AllowHubs;  /* 0 (default): a hub refuses. 1: a device whose every interface is a hub is passed over */
+  WDC_U8      AllowHubs;  /* 0 (default): a hub refuses. 1: a device whose every interface is a hub, or a billboard, is passed over */
 } WGC_GUARD;
 
 void WgcGuardInit (WGC_GUARD *G);
 
 /* Build setting, default off, to be called right after WgcGuardInit: pass over devices that are only hubs. Nothing else changes: a
-   device with a hub interface AND another one is still refused, and every arrival or removal after the decision still revokes. */
+   device with a hub interface AND another one is still refused, and every arrival or removal after the decision still revokes.
+   Same setting, for the USB-C adapters that hold the hubs: a device whose every interface is a billboard (WgcIfBillboard) is passed over
+   too, and it alone may come or go after the decision (no data path, no disk behind it). The moment it shows any other interface or a
+   disk unit it counts like any device: refused before the decision, revoked after it. Without the setting a billboard is WgcIfOther. */
 void WgcGuardAllowHubs (WGC_GUARD *G);
 
-/* 1 if a device that is not only a hub is in the table: with hubs allowed the glue waits for one before it decides. */
+/* 1 if a device that is not passed over (hub or billboard) is in the table: with hubs allowed the glue waits for one before it decides. */
 int WgcGuardHasCandidate (const WGC_GUARD *G);
 
 /* One USB interface seen (idempotent per Key + IfNum + class). Before the decision: recorded. After it: a new device or interface

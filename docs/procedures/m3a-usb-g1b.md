@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: MIT -->
 # G1b day: `wel2.usb=probe` on the M1 (USB windows read-only, DART verdict on the screen)
 
-Status: **prepared, not run on hardware.** Written 2026-11-29 for gate **G1b** of `docs/design/watari-usb/` (TASKS U-13b, TEST-STRATEGY section 7 row G1b). Nothing in this procedure is approved by being written: **Marco's go of the day is required**, and so is the G1 read-only day (stage S3) before it.
+> **Run on 2026-12-11 and 2026-12-22** (`docs/STATUS.md`). Kept for the record.
+
+Status (as written before the run): **prepared, not run on hardware.** Written 2026-11-29 for gate **G1b** of `docs/design/watari-usb/` (TASKS U-13b, TEST-STRATEGY section 7 row G1b). Nothing in this procedure is approved by being written: **Marco's go of the day is required**, and so is the G1 read-only day (stage S3) before it.
 Facts and tags: **[verified: source]** / **[hypothesis]**. What the bench shows is "bench-consistent", never "works on the M1".
 
 **Day 6 (2026-12-22):** do not build anything and do not use `m3a-payload-g1b` (arm64-only host tools, F-47). The bundle is `day6b-usbprobe` and the commands are those of `m3a-day6.md` section 3; the Build and Dry-run sections below are history.

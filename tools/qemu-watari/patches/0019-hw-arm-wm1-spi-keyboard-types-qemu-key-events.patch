@@ -1,0 +1,114 @@
+Subject: [PATCH 19] hw/arm: wm1: the fake SPI keyboard types the key events of QEMU (monitor command sendkey)
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/include/hw/arm/watari_m1_spi.h
++++ b/include/hw/arm/watari_m1_spi.h
+@@ -94,6 +94,7 @@
+     unsigned type_pos, type_n, type_len;
+     uint8_t type_ev[64][9];
+     QEMUTimer *boot_timer, *ready_timer, *type_timer;
++    uint8_t live_mod, live_key[6];      /* keys held through QEMU's input layer (monitor command sendkey) */
+     uint8_t out_id;
+ 
+     /* S8 stress (HF-64, HF-70): property 'stress' drives the SPI3 line and group line 0 of both pin controllers high and low 10000 times, then holds them high */
+--- a/hw/arm/watari_m1_spi.c
++++ b/hw/arm/watari_m1_spi.c
+@@ -22,6 +22,7 @@
+ #include "hw/core/qdev-properties.h"
+ #include "qemu/module.h"
+ #include "qemu/timer.h"
++#include "ui/input.h"
+ 
+ #define PIN_ENABLE        195          /* pinctrl_ap (HF-72) */
+ #define PIN_READY         13           /* pinctrl_nub (HF-73) */
+@@ -666,6 +667,8 @@
+     s->bad_crc_done = false;
+     s->kbd_served = s->tp_served = s->typing = false;
+     s->type_pos = 0;
++    s->live_mod = 0;
++    memset(s->live_key, 0, sizeof(s->live_key));
+     s->hold_until = 0;
+     s->out_id = 0;
+     timer_del(s->boot_timer);
+@@ -718,10 +721,72 @@
+         dev_update_ready(s);
+         if (s->type_pos < s->type_n) {
+             timer_mod(s->type_timer, vnow() + 5 * MS * t_mult());
++        }
++    }
++}
++
++/*
++ * Keys on demand: a key event of QEMU's input layer (monitor command sendkey) becomes one input report of the fake keyboard, in
++ * the layout of the phrase (HF-78). Events before the keyboard descriptor was served, or with the device off, are dropped.
++ */
++static void live_key_event(DeviceState *dev, QemuConsole *src, QemuInputEvent *evt)
++{
++    WM1SpiState *s = WM1_SPI(dev);
++    unsigned o = s->type_len - 8, usage = 0;
++    uint8_t r[9] = { 0 };
++
++    for (unsigned i = 0; i < qemu_input_map_usb_to_linux_len; i++) {
++        if (qemu_input_map_usb_to_linux[i] == evt->key.key) {
++            usage = i;
++            break;
++        }
++    }
++    if (!usage || usage > 0xe7) {
++        return;
++    }
++    if (usage >= 0xe0) {
++        uint8_t bit = 1u << (usage - 0xe0);
++
++        s->live_mod = evt->key.down ? s->live_mod | bit : s->live_mod & ~bit;
++    } else {
++        int at = -1;
++
++        for (int i = 0; i < 6; i++) {
++            if (s->live_key[i] == usage) {
++                at = i;
++                break;
++            }
++            if (!s->live_key[i] && at < 0 && evt->key.down) {
++                at = i;
++            }
+         }
++        if (at < 0) {
++            return;
++        }
++        s->live_key[at] = evt->key.down ? usage : 0;
++    }
++    if (!s->powered || !s->kbd_served) {
++        ev("key 0x%02x %s dropped: keyboard not in use", usage, evt->key.down ? "down" : "up");
++        return;
++    }
++    if (o) {
++        r[0] = 1;
+     }
++    r[o] = s->live_mod;
++    memcpy(r + o + 2, s->live_key, 6);
++    ev("key 0x%02x %s", usage, evt->key.down ? "down" : "up");
++    dev_put_msg(s, 0x20, 1, 0x10, 0x01, 0x00, s->out_id++, 0, r, s->type_len, false);
++    s->n_keys++;
++    s->hold_until = vnow();
++    dev_update_ready(s);
+ }
+ 
++static const QemuInputHandler live_key_handler = {
++    .name = "Watari SPI bench keyboard",
++    .mask = INPUT_EVENT_MASK_KEY,
++    .event = live_key_event,
++};
++
+ static void build_phrase(WM1SpiState *s)
+ {
+     static const char phrase[] = "watari boot";
+@@ -1450,6 +1515,7 @@
+     s->type_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, type_cb, s);
+     s->stress_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, stress_cb, s);
+     build_phrase(s);
++    qemu_input_handler_activate(qemu_input_handler_register(dev, &live_key_handler));
+     memory_region_init_io(&s->iomem, OBJECT(dev), &wm1_spi_ops, s, "watari-spi3", WM1_SPI_SIZE);
+     sysbus_init_mmio(sbd, &s->iomem);
+     sysbus_init_irq(sbd, &s->irq);

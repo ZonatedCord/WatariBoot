@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: MIT -->
 # M3a day 5: colours + 8-core stability, USB G1 (read-only), G1b (in-guest read-only probe)
 
-Status: **prepared 2026-11-29, never run on hardware.** Marco's M1 (13", j293) is the target, **Ciani's Mac drives m1n1 over USB** and is only the host. Repository text is English; **talk to Marco and Ciani in Italian.** Claims are tagged **[verified: source]**, **[hypothesis]** or **[check]** (a command or name taken from a document that was not run, to confirm on the day). Where this text disagrees with `docs/procedures/m3a-monday-runbook.md` or `m3a-day4-windows-ramdisk.md`, those win for the rungs they describe.
+> **Run on 2026-12-11** (`docs/sessions/2026-12-11-ciani-01.md`); the soak was not completed. Kept for the record.
+
+Status (as written before the run): **prepared 2026-11-29, never run on hardware.** Marco's M1 (13", j293) is the target, **Ciani's Mac drives m1n1 over USB** and is only the host. Repository text is English; **talk to Marco and Ciani in Italian.** Claims are tagged **[verified: source]**, **[hypothesis]** or **[check]** (a command or name taken from a document that was not run, to confirm on the day). Where this text disagrees with `docs/procedures/m3a-monday-runbook.md` or `m3a-day4-windows-ramdisk.md`, those win for the rungs they describe.
 
 Sources: `docs/procedures/m3a-monday-runbook.md`, `m3a-day4-windows-ramdisk.md`, `m3a-2026-11-24-handoff.md`, `docs/sessions/2026-11-24-ciani-01.md` and `-marco-02.md`, `docs/design/watari-el2/fb-shadow.md`, `tools/m3a/README.md` (ehw3), `tools/m3a/README-m1-payload.md`, and `docs/procedures/m3a-usb-g1b.md` (merged; it wins for step 3).
 

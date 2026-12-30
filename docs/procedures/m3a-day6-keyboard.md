@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Day 6, keyboard blocks: how the internal-keyboard steps fit into `m3a-day6.md` (task N-9)
 
-Status: **prepared 2026-12-16, bundles rebuilt 2026-12-21, NEVER RUN ON HARDWARE, nothing in it is approved.** This file is an addendum to `m3a-day6.md`; where they differ for a USB step, `m3a-day6.md` wins, and for a keyboard step the keyboard procedures win (`m3a-spikbd-g1-readonly.md`, `m3a-spikbd-g1b.md`, `m3a-spikbd-g2.md`). **Marco decides on the day whether any keyboard block is added.** Keyboard **G2 and G3 are NOT part of this day**: they need Marco's separate scope decision (`m3a-spikbd-g2.md`). Facts are tagged **[verified: source]** or **[hypothesis]**. Talk to Marco in Italian. Time estimates are **[hypothesis]**: they are not measured.
+> **Run on 2026-12-22** (`docs/sessions/2026-12-22-marco-01.md`). Kept for the record.
+
+Status (as written before the run): **prepared 2026-12-16, bundles rebuilt 2026-12-21, NEVER RUN ON HARDWARE, nothing in it is approved.** This file is an addendum to `m3a-day6.md`; where they differ for a USB step, `m3a-day6.md` wins, and for a keyboard step the keyboard procedures win (`m3a-spikbd-g1-readonly.md`, `m3a-spikbd-g1b.md`, `m3a-spikbd-g2.md`). **Marco decides on the day whether any keyboard block is added.** Keyboard **G2 and G3 are NOT part of this day**: they need Marco's separate scope decision (`m3a-spikbd-g2.md`). Facts are tagged **[verified: source]** or **[hypothesis]**. Talk to Marco in Italian. Time estimates are **[hypothesis]**: they are not measured.
 
 ## What the keyboard adds, and what it does not
 | Block | What it does | Jump? | Writes to the Mac? | Own procedure |

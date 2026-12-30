@@ -9,7 +9,7 @@ set -euo pipefail
 usage() {
     cat <<USAGE
 Usage: $0 --driver DIR --out DIR [--image IMG] [--bcd FILE] [--force] [--dry-run]
-  --driver DIR  driver package folder: WatariSpiHid.sys, .inf, .cer and watarispihid.cat (the build output, K-13)
+  --driver DIR  driver package folder: WatariSpiHid.sys, .inf, .cer, watarispihid.cat and WatariVhfChild.inf (the build output, K-13)
   --out DIR     output folder (new or empty; must be under \$WATARI_DATA, e.g. \$WATARI_DATA/setup-media-n8/)
   --image IMG   winram image to COPY (default: \$WATARI_DATA/winram/winram.img); it is never modified
   --bcd FILE    a BCD store you edited inside the build VM (testsigning on); replaces \efi\microsoft\boot\bcd on the copy
@@ -45,7 +45,7 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 [ -d "$DRIVER" ] || die "driver folder not found: $DRIVER"
 DRIVER="$(cd "$DRIVER" && pwd -P)"
 # The whole package by name (load.cmd names the .inf), each file there and not empty.
-PKG_FILES="WatariSpiHid.sys WatariSpiHid.inf watarispihid.cat WatariSpiHid.cer"
+PKG_FILES="WatariSpiHid.sys WatariSpiHid.inf watarispihid.cat WatariSpiHid.cer WatariVhfChild.inf"
 missing=""
 for f in $PKG_FILES; do
     [ -s "$DRIVER/$f" ] || missing="$missing $f"
@@ -108,6 +108,9 @@ set D=%~dp0$DRVNAME
 echo WATARI: loading $DRVNAME from %D%
 drvload "%D%\\$DRVNAME.inf"
 echo WATARI: drvload exit %errorlevel%
+ping -n 5 127.0.0.1 >nul
+drvload "%D%\\WatariVhfChild.inf"
+echo WATARI: virtual keyboard driver exit %errorlevel%
 echo WATARI: the next window reports the device and stays open: type on the internal keyboard there.
 ping -n 5 127.0.0.1 >nul
 start "Watari: type here" cmd /k "pnputil /enum-devices /deviceid ACPI\\WBHI0001 & echo WATARI type here"

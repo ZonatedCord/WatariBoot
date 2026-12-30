@@ -163,13 +163,18 @@ static bool fifo_note(wsh_ctrl *c)
  * or stalls 1 us (at most timeout_us passes, even if now_us does not move).
  * Done = len bytes received (got <= sent, so all were queued and shifted). The XFER
  * flags are not waited for [hypothesis: they may not latch with the interrupts masked].
+ * The timeout is time without progress: a pass that moves a byte costs nothing (there are at most 2 * len of them), and any
+ * other pass counts for at most 1/16 of the timeout. A caller that is suspended or slowed down in the middle of a transfer (a
+ * Windows thread on a busy machine, F-61) finds its data in the FIFO when it runs again and must not drop the packet. A dead
+ * controller still ends after timeout_us of polling.
  */
 static wsh_err pump(wsh_ctrl *c, const uint8_t *tx, uint8_t *rx, uint32_t len,
                     uint32_t timeout_us, bool *fifo_err)
 {
     const wsh_regmap *rm = c->rm;
     const uint32_t depth = rm->fifo_depth;
-    const uint64_t start = c->io.now_us(c->io.ctx);
+    const uint32_t pass_max = timeout_us >= 16u ? timeout_us / 16u : 1u;
+    uint64_t last = c->io.now_us(c->io.ctx), used = 0;
     uint32_t sent = 0, got = 0, stalls = 0;
 
     /* fill before the run bit, so the engine does not start on an empty FIFO */
@@ -206,10 +211,13 @@ static wsh_err pump(wsh_ctrl *c, const uint8_t *tx, uint8_t *rx, uint32_t len,
             moved = true;
         }
 
-        if (c->io.now_us(c->io.ctx) - start >= timeout_us)
-            return WSH_E_TIMEOUT;
+        const uint64_t now = c->io.now_us(c->io.ctx);
+        const uint64_t pass = now > last ? now - last : 0;
+
+        last = now;
         if (!moved) {
-            if (stalls >= timeout_us)
+            used += pass < pass_max ? pass : pass_max;
+            if (used >= timeout_us || stalls >= timeout_us)
                 return WSH_E_TIMEOUT;
             c->io.stall_us(c->io.ctx, 1);
             stalls++;

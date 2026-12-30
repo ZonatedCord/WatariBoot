@@ -1,12 +1,14 @@
 <!-- SPDX-License-Identifier: MIT -->
 # WatariSpiHid.sys (task K-13)
 
-**Builds and loads; never run on the M1.** Built and test-signed in Windows PE on 2026-12-28 (`build-pe.cmd`, EWDK 28000, KMDF 1.33,
+**Loads on the M1, does not type there yet.** On 2026-12-30 it started in Windows Setup on the real M1, but no typed key reached Windows (F-61). F-61, F-62 and F-63 are fixed and pass on the QEMU bench; that version has not run on the M1 (`docs/sessions/2026-12-30-marco-01.md`).
+
+ Built and test-signed in Windows PE on 2026-12-28 (`build-pe.cmd`, EWDK 28000, KMDF 1.33,
 `WatariSpiHid.sys` 58,784 bytes). Rehearsed in QEMU virt: `drvload` succeeds with testsigning on, and a stand-in device without
 resources ends in Code 10 (0xC0000182) [verified: run of 2026-12-28; `tools/spi-kbd/README.md`]. Code Analysis last ran on the
-2026-12-21 source; Driver Verifier never. Its behaviour against the keyboard is [hypothesis].
+2026-12-21 source; Driver Verifier never. Its behaviour against the real keyboard is measured only as far as the run of 2026-12-30.
 
-**Never run on the M1: everything in `wshdrv_glue.c`** (reset pulse, chip-select timing, discovery loop, poll tick, releases,
+**Not proven on the M1: `wshdrv_glue.c`** (reset pulse, chip-select timing, discovery loop, poll tick, releases,
 backoff) and the Windows files around it. G2 ran the libraries of `drivers/spi-hid` under the EDK2 probe driver, which has its own
 loop and timing.
 
@@ -32,16 +34,33 @@ logic is in `drivers/spi-hid` (not edited here), the rest of the logic that is n
    (`wsh_disc_step` driven by `wshdrv_discover`), pick the keyboard interface, `wsh_hid_desc_check` on its descriptor, keep only its first top-level collection, `VhfCreate` + `VhfStart`,
    start the poll timer. Every failure names its step (`SPIKBD: discovery: timeout at <row>`), maps the library error to an NTSTATUS and fails D0 entry:
    no retry loop (Device Manager shows a problem code).
+   A discovery request whose reply is damaged or late is sent again, up to 2 times, without cycling the power: 250 ms per
+   copy, and the last copy of a request whose answer is used waits the full 1 s. A boot packet with a bad checksum, or none
+   within 1 s, does not stop discovery either: the first request is sent and its answer decides (a later boot packet is
+   dropped). Longest D0 entry, computed from the waits: about 2.5 s for a dead device, about 8 s in the worst partial case
+   (7 s before). [hypothesis: the real device answers a request after a lost boot packet; the bench model does]
+   [verified: host tests; not yet run in Windows]
 3. Poll (mode `poll`): WDF periodic timer, 8 ms, at DISPATCH only enqueues a passive work item. The work item takes the bus wait lock
-   and runs one tick of the glue (`wshdrv_poll_tick`): while the ready pin is asserted, up to 4 packets are clocked in, fed to
+   and runs one tick of the glue (`wshdrv_poll_tick`): while the ready pin is asserted, up to 8 packets are clocked in, fed to
    `wsh_input_feed`, checked against the descriptor (`wshdrv_frame_report`) and submitted with `VhfReadReportSubmit`.
+   The burst is 8 packets (4 bad ones) so that trackpad reports do not queue a key report behind them.
    - **Lost reports.** After a bus or packet error, a dropped report or a refused submit, an all-keys-released report is sent at once
      (retried every tick until VHF takes it); no key report passes before it; the next one read resynchronises, since a keyboard
      report carries the whole key state.
-   - **Dead controller.** A transfer is bounded to 20 ms. After 3 errors in a row ticks are skipped (1, 2, 4 .. 128); after 32 the
-     driver releases the keys and marks the device failed (`WdfDeviceSetFailed`, visible in Device Manager and `pnputil`). A good
-     packet clears the count. The ready wait of discovery sleeps after 2 ms instead of spinning.
+   - **Failing bus.** A transfer is bounded to 20 ms. After 3 errors in a row ticks are skipped (1, 2, 4 .. 32, about 256 ms).
+     The driver never gives up and never marks the device failed: it keeps retrying at that pause, and the first good packet
+     (or 4 polled ticks with an idle line and no error) restores full speed. Owed releases go out before any new report. The log
+     has the 1st, 2nd, 4th .. error in a row and one line on recovery. The ready wait of discovery sleeps after 2 ms instead
+     of spinning. [hypothesis: the controller itself recovers without a new bring-up; on the bench only the ready line was stuck]
 4. `D0Exit`: flag cleared, timer stopped and work item flushed, all keys released (same report as above), `VhfDelete`, chip select off.
+
+## Trackpad as a mouse (task K-21, stage 2a; QEMU bench only)
+If interface 2 gave a descriptor whose first collection is Generic Desktop / Mouse, a second VHF child is created with that
+collection and the trackpad's input reports are forwarded unchanged. Nothing new is sent to the hardware.
+[hypothesis: before multitouch is enabled the trackpad reports as a relative mouse; to be measured on the M1. The QEMU model
+does so.] [hypothesis: VHF accepts two children of one device.] The pointer is optional: no interface, another kind of
+descriptor, a failed `VhfCreate`/`VhfStart`, a refused submit or a report that does not fit the descriptor cost only the
+pointer (one log line), never the keyboard or D0 entry. A bus or packet error releases both children.
 
 ## Safety
 - The driver never touches PMGR, DART or DMA; it has no code for them. Registers are written only through `wsh_io` by the libraries: the SPI
@@ -95,7 +114,7 @@ The way used now: no login, no msbuild. See `tools/spi-kbd/README.md` ("Driver p
 - Host (clang, ASan/UBSan, virtual time): `make -C drivers/windows/WatariSpiHid test` builds `wshdrv_glue.c` with the libraries and runs `tests/test_glue.c`:
   mode gate (every mode, missing property, bad values), error mapping, reset pulse with the minimum margin, chip-select setup/inactive timing and release on
   error, discovery against a silent device (named step, nothing clocked), poll step (idle line, keyboard packet, bad CRC, bus error, other device), poll tick
-  (lost key-up, lost key-down, refused submit, repeated errors and giving up), report framing.
+  (lost key-up, lost key-down, refused submit, repeated errors, a long failure and recovery), report framing.
   `make -C drivers/spi-hid test` stays green (the libraries are unchanged).
 - **Code Analysis** (`/analyze` through the WDK `RunCodeAnalysis` property, driver rule set) ran on 2026-12-21 (result at the top).
 - Planned on the bench VM: **Driver Verifier** (standard settings plus pool tracking, IRQL checking, I/O verification,
@@ -105,4 +124,4 @@ The way used now: no login, no msbuild. See `tools/spi-kbd/README.md` ("Driver p
 
 ## Design points not covered yet (deliberate)
 `GetFeature` / `SetFeature` / `WriteReport` are refused with `STATUS_NOT_SUPPORTED` (design 2.6 forwards the feature reports later; the keyboard LEDs are not driven).
-One keyboard child only; the trackpad is a second child later (ARCHITECTURE 7). No interrupt mode. No power management beyond re-initialising at every D0 entry.
+No multitouch enable for the trackpad (nothing is sent to it); gestures and Precision Touchpad are later steps. No interrupt mode. No power management beyond re-initialising at every D0 entry.

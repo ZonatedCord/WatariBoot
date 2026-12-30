@@ -1,0 +1,58 @@
+Subject: [PATCH 22] hw/arm: wm1: IPI_RR_GLOBAL_EL1 raises the fast IPI of the target core
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/hw/arm/watari_m1_sysregs.c
++++ b/hw/arm/watari_m1_sysregs.c
+@@ -70,8 +70,7 @@
+  * Everything else (reset values, which bits are writable, the access level, how PMC0 counts) is
+  * ASM and modelled conservatively: plain read/write storage that resets to 0, except UPMSR
+  * (read-as-zero, write-ignored: no uncore event is modelled, so IACT never rises) and
+- * IPI_SR (write 1 to bit 0 clears it; nothing in this part sets it, because the fast-IPI sender
+- * IPI_RR_* is not modelled yet).
++ * IPI_SR (write 1 to bit 0 clears it; a write to IPI_RR_GLOBAL_EL1 of any core sets it on the target).
+  * Only PMCR0, UPMCR0 and IPI_SR feed the FIQ hub (see the *_fiq_level functions).
+  */
+ #define WM1_PMC0_CYCLES_PER_NS 3   /* HF-25 ASM: a 3 GHz-ish clock on the virtual timeline */
+@@ -228,6 +227,32 @@
+ WM1_APPLE_FNS(upmsr, WM1_REG_UPMSR)
+ WM1_APPLE_FNS(ipi_sr, WM1_REG_IPI_SR)
+ 
++/*
++ * HF-21 IPI_RR_GLOBAL_EL1 S3_5_C15_C0_1, write only: [7:0] core in the cluster, [23:16] cluster. The request type [29:28] is not
++ * modelled: every request is immediate. The BQL is held (ARM_CP_IO), so the target's state and line are changed from here.
++ */
++static void wm1_ipi_rr_global_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
++{
++    unsigned cluster = extract64(value, 16, 8), cpu = extract64(value, 0, 8), target = cluster * 4 + cpu;
++    WM1Bank *b;
++
++    WM1_FACT("HF-21");
++    if (cluster > 1 || cpu > 3 || target >= WM1_MAX_CORES || !wm1_banks[target].st) {
++        return;                            /* no such core */
++    }
++    b = &wm1_banks[target];
++    b->st->ipi_sr |= 1;
++    if (b->hooks && b->hooks->on_write) {
++        b->hooks->on_write(b->owner, b->core, WM1_REG_IPI_SR, 1);
++    }
++}
++
++static const ARMCPRegInfo wm1_ipi_rr_global_reg = {
++    .name = "WM1_IPI_RR_GLOBAL_EL1", .state = ARM_CP_STATE_AA64,
++    .opc0 = 3, .opc1 = 5, .crn = 15, .crm = 0, .opc2 = 1,
++    .access = PL2_W, .type = ARM_CP_IO | ARM_CP_NO_RAW, .writefn = wm1_ipi_rr_global_write,
++};
++
+ /* ARM_CP_OVERRIDE: the A57 base CPU defines S3_1_C15_C0_0 (L2ACTLR_EL1), which the M1 does not have (HF-24 owns that encoding).
+  * Register template for the HF-21 HF-24 HF-25 HF-40 registers below (access level: HF-41). */
+ #define WM1_APPLE_REG(nm, tag, o1, cn, cm, o2, acc)                         \
+@@ -367,6 +392,8 @@
+         define_one_arm_cp_reg(cpu, &r);
+     }
+ 
++    define_one_arm_cp_reg(cpu, &wm1_ipi_rr_global_reg);
++
+     WM1_FACT("HF-05");
+     if (wm1_var("HF-05") == 1) {
+         wm1_hyp("HF-05");

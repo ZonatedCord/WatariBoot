@@ -145,7 +145,12 @@ def load_cmd():
         "set WATARI_DRVLOAD=%errorlevel%",
         "echo WATARI: drvload exit %WATARI_DRVLOAD%",
         "ping -n 5 127.0.0.1 >nul",
-        'start "Watari: checks, then type here" cmd /k "%~dp0checks.cmd"',
+        "rem Windows PE does not install the virtual HID device by itself (F-61)",
+        'drvload "%~dp0WatariSpiHid\\WatariVhfChild.inf"',
+        "echo WATARI: virtual keyboard driver exit %errorlevel%",
+        "ping -n 5 127.0.0.1 >nul",
+        "rem /wait: Setup opens its own window only afterwards. Side by side, Setup's window took the keys from behind (F-61)",
+        'start "Watari: checks, then type here" /wait cmd /c "%~dp0checks.cmd"',
     ])
 
 
@@ -154,7 +159,8 @@ def checks_cmd(sha):
     return crlf([
         "@echo off",
         "rem SPDX-License-Identifier: MIT",
-        "mode con cols=100 lines=60",
+        "setlocal EnableDelayedExpansion",
+        "mode con cols=100 lines=40",
         "echo ==== WATARI USB CHECK (read only) ====",
         '>"%TEMP%\\wlist.txt" echo list disk',
         '>>"%TEMP%\\wlist.txt" echo list volume',
@@ -165,8 +171,35 @@ def checks_cmd(sha):
         "echo ==== WATARI KEYBOARD DEVICE ====",
         "echo WATARI: drvload exit %WATARI_DRVLOAD%",
         "pnputil /enum-devices /deviceid ACPI\\WBHI0001",
+        "rem the details stay for a photo, then an empty page: the prompt must never end below the screen (F-61)",
+        "ping -n 11 127.0.0.1 >nul",
+        "cls",
+        "mode con cols=100 lines=30",
+        "pnputil /enum-devices /class Keyboard",
         "echo WATARI USB READ: %WRESULT% (check.bin on %~d0 against its SHA-256)",
+        "echo.",
+        "echo  ############################################",
+        "echo  ##   SCRIVI QUI: watari boot, poi Invio   ##",
+        "echo  ############################################",
         "echo WATARI type here",
+        "echo  Se scrivi e non compare niente: fai una foto e spegni. L'installazione non si apre.",
+        "set WATARI_TYPED=",
+        ":ask",
+        "set /p WATARI_TYPED=^> ",
+        "if not defined WATARI_TYPED goto ask",
+        "cls",
+        "echo WATARI USB READ: %WRESULT%",
+        "echo WATARI KEYBOARD: you typed:",
+        "set WATARI_TYPED",
+        "pnputil /enum-devices /class Mouse",
+        "echo.",
+        "echo  Fai una foto. Muovi il dito sul trackpad: la freccia si muove?",
+        "echo  Poi scrivi  setup  e premi Invio: si apre l'installazione di Windows.",
+        ":wait",
+        "set WATARI_GO=",
+        "set /p WATARI_GO=^> ",
+        "rem !..!: a typed quote or & must not be read as a command",
+        'if /i not "!WATARI_GO!"=="setup" goto wait',
     ])
 
 
@@ -246,7 +279,7 @@ def driver_files(pkg):
     if not os.path.isdir(pkg):
         raise ValueError("no such driver package directory: " + pkg)
     files = {n: os.path.join(pkg, n) for n in sorted(os.listdir(pkg)) if not n.startswith(".") and os.path.isfile(os.path.join(pkg, n))}
-    missing = [n for n in ("WatariSpiHid.inf", "WatariSpiHid.sys", "WatariSpiHid.cat") if n.lower() not in {f.lower() for f in files}]
+    missing = [n for n in ("WatariSpiHid.inf", "WatariSpiHid.sys", "WatariSpiHid.cat", "WatariVhfChild.inf") if n.lower() not in {f.lower() for f in files}]
     if missing:
         raise ValueError("the driver package %s lacks %s" % (pkg, ", ".join(missing)))
     return files

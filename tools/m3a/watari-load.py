@@ -250,7 +250,7 @@ def usb_hubs_line(data):
     """The plan line for the disk guard's hub setting (manifest field usb_hubs=). Informative: the firmware decides."""
     vals = [s.strip() for s in data.decode("utf-8", "replace").splitlines() if s.strip().startswith("usb_hubs=")]
     if vals == ["usb_hubs=1"]:
-        return "USB hubs: ALLOWED by this test firmware (the disk guard passes over hubs; disk, tag and late-arrival rules unchanged)"
+        return "USB hubs: ALLOWED by this test firmware (the disk guard passes over hubs, and over USB-C billboards since F-59; disk, tag and late-arrival rules unchanged)"
     if vals in ([], ["usb_hubs=0"]):
         return "USB hubs: refused (a disk behind a hub halts the guard)"
     return "USB hubs: unknown (bad usb_hubs field in the manifest)"

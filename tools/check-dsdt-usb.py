@@ -12,7 +12,7 @@ Exit codes: 0 ok, 1 a check failed, 2 usage error or unreadable file.
 Rules and their source [verified: docs/adr/draft-usb-acpi-xhci-node.md, docs/design/watari-usb/ARCHITECTURE.md 4,
 TEST-STRATEGY 4.5; the 16 KB / window facts]:
   - exactly one controller device (XHC<n>) and at most one RHUB child; no other Device
-  - _HID: "WTRI0001" (ADR) or PNP0D10/PNP0D15 (the DESIGN-STATUS Q-3 wording) or @@HID_Q3@@; _CID: PNP0D10/PNP0D15 or @@CID_Q3@@
+  - _HID: PNP0D10/PNP0D15 or @@CID_Q3@@ (never a private ID: F-60); _CID: absent, or PNP0D10/PNP0D15
   - _UID present (integer or @@CTL@@); _CCA present as 0, 1 or @@CCA_Q4@@
   - _CRS: exactly one memory window (QWordMemory or Memory32Fixed) and exactly one Interrupt
   - window: base exactly a controller window start (ATC0 0x3_8228_0000 or ATC1 0x5_0228_0000), 16 KB aligned,
@@ -26,16 +26,16 @@ import argparse
 import re
 import sys
 
-KNOWN_TOKENS = {"CTL", "BASE", "END", "LEN", "GSIV", "CID_Q3", "CCA_Q4", "HID_Q3"}
-OPEN_DECISIONS = {"CID_Q3", "CCA_Q4", "HID_Q3"}   # Q-3, Q-4: allowed in template mode only
+KNOWN_TOKENS = {"CTL", "BASE", "END", "LEN", "GSIV", "CID_Q3", "CCA_Q4"}
+OPEN_DECISIONS = {"CID_Q3", "CCA_Q4"}   # Q-3, Q-4: allowed in template mode only
 DWC3_WINDOWS = [(0x382280000, 0x10000), (0x502280000, 0x10000)]   # ATC0, ATC1 [verified: ARCHITECTURE 4]
 # Controller map: window start -> (GSIV, _UID). GSIV = AIC hwirq + 32: ATC0 777 -> 809, ATC1 857 -> 889
 # [verified: el2/vgic/intr_map.c rows dwc3_0/dwc3_1; ARCHITECTURE 4 for 809; 889 = 857 + 32, same rule].
 CONTROLLERS = {0x382280000: (809, 0), 0x502280000: (889, 1)}
 MAX_LEN = 0x8000
 FORBIDDEN = ["_DMA", "_PRW", "_PS0", "_PS1", "_PS2", "_PS3", "_PSC", "_PR0", "_PR1", "_PR2", "_PR3", "_DSM"]
-# "WTRI0001": ADR draft-usb-acpi-xhci-node decision 2, status proposed (not a registered vendor ID).
-HID_OK = {"WTRI0001", "PNP0D10", "PNP0D15"}
+# The _HID must be the standard ID itself: with a private _HID and the standard ID in _CID, Windows binds no driver (F-60).
+HID_OK = {"PNP0D10", "PNP0D15"}
 CID_OK = {"PNP0D10", "PNP0D15"}
 TOKEN_RE = re.compile(r"@@([A-Za-z0-9_]*)@@")
 
@@ -95,7 +95,7 @@ def check(text, filled, base, length, gsiv, uid):
         t = m.group(1)
         if filled:
             f.append("leftover placeholder @@%s@@ in a filled SSDT%s" %
-                     (t, " (open decision " + ("Q-3" if t in ("CID_Q3", "HID_Q3") else "Q-4") + ")" if t in OPEN_DECISIONS else ""))
+                     (t, " (open decision " + ("Q-3" if t == "CID_Q3" else "Q-4") + ")" if t in OPEN_DECISIONS else ""))
         elif t not in KNOWN_TOKENS:
             f.append("unknown placeholder @@%s@@" % t)
 
@@ -136,15 +136,10 @@ def check(text, filled, base, length, gsiv, uid):
         f.append("_HID missing")
     else:
         h = pnp(hid)
-        if h not in HID_OK and not (not filled and h == "@@HID_Q3@@"):
+        if h not in HID_OK and not (not filled and h == "@@CID_Q3@@"):
             f.append("_HID %s is not one of %s (or the Q-3 placeholder in template mode)" % (hid, sorted(HID_OK)))
-    if cid is None:
-        if not (hid is not None and pnp(hid) in CID_OK):
-            f.append("_CID missing (needed unless _HID is itself PNP0D10/PNP0D15)")
-    else:
-        c = pnp(cid)
-        if c not in CID_OK and not (not filled and c == "@@CID_Q3@@"):
-            f.append("_CID %s is not PNP0D10 or PNP0D15 (or the Q-3 placeholder in template mode)" % cid)
+    if cid is not None and pnp(cid) not in CID_OK and not (not filled and pnp(cid) == "@@CID_Q3@@"):
+        f.append("_CID %s is not PNP0D10 or PNP0D15 (or the Q-3 placeholder in template mode)" % cid)
 
     # _UID, _CCA
     u = name_value(body, "_UID")

@@ -176,7 +176,7 @@ if [ "${WATARI_NO_EDK2:-0}" != 1 ]; then
         fi
         if [ "$(mval usb_hubs)" = 1 ]; then
             [ "$(mval usbboot)" = 1 ] || die "firmware manifest says usb_hubs=1 without usbboot=1 ($MANIFEST): inconsistent"
-            echo "  NOTE: hubs ALLOWED (usb_hubs=1): the disk guard of this TEST firmware passes over hubs; only the tagged disk may be behind them"
+            echo "  NOTE: hubs ALLOWED (usb_hubs=1): the disk guard of this TEST firmware passes over hubs and USB-C billboards; only the tagged disk may be behind them"
         fi
         # The clock-input rule of every run in which Windows drives the keyboard (G4 and G5K): one place to change.
         spikbd_inputs_ok() { [ "$(mval spikbd_inputs)" = measured ] || { [ "$(mval spikbd_inputs)" = g2-proven ] && [ "$(mval spikbd_refclk_hz)" = 120000000 ] && [ "$(mval spikbd_bus_hz)" = 8000000 ]; }; }

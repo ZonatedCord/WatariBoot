@@ -4,7 +4,7 @@ rem Build and test-sign WatariSpiHid without msbuild and without a Windows login
 rem Windows PE / Setup (Shift+F10), with the EWDK CD, the source CD made by stage.sh and a FAT32 output disk that holds
 rem the file watari-out.tag. All tools used are the native ARM64 ones of the EWDK. If the output disk also holds a BCD
 rem store named bcd, testsigning is turned on in it (the copy for the Setup image).
-rem Result: <out>\pkg (sys, inf, cat, cer), <out>\build.log (last line BUILD-RESULT: OK or FAIL).
+rem Result: <out>\pkg (sys, two inf, cat, cer), <out>\build.log (last line BUILD-RESULT: OK or FAIL).
 setlocal enabledelayedexpansion
 set SRC=%~dp0
 set EW=
@@ -45,6 +45,10 @@ copy /y "%G%\WatariSpiHid.inf" %W%\WatariSpiHid.inf >nul
 if errorlevel 1 goto fail
 stampinf -f WatariSpiHid.inf -d * -v 1.0.0.1 -a arm64 -k 1.33 >> %LOG% 2>&1
 if errorlevel 1 goto fail
+copy /y "%G%\WatariVhfChild.inf" %W%\WatariVhfChild.inf >nul
+if errorlevel 1 goto fail
+stampinf -f WatariVhfChild.inf -d * -v 1.0.0.1 -a arm64 >> %LOG% 2>&1
+if errorlevel 1 goto fail
 (
   echo [CatalogHeader]
   echo Name=watarispihid.cat
@@ -56,6 +60,7 @@ if errorlevel 1 goto fail
   echo [CatalogFiles]
   echo ^<hash^>WatariSpiHid.sys=WatariSpiHid.sys
   echo ^<hash^>WatariSpiHid.inf=WatariSpiHid.inf
+  echo ^<hash^>WatariVhfChild.inf=WatariVhfChild.inf
 ) > pkg.cdf
 rem a throw-away test certificate: its private key lives only in this PE session, which keeps nothing
 makecert -r -pe -ss My -n "CN=Watari Boot test" -eku 1.3.6.1.5.5.7.3.3 -a sha256 -len 2048 WatariSpiHid.cer >> %LOG% 2>&1
@@ -67,7 +72,7 @@ if errorlevel 1 goto fail
 signtool sign /fd sha256 /s My /n "Watari Boot test" watarispihid.cat >> %LOG% 2>&1
 if errorlevel 1 goto fail
 rem the whole package or nothing: every file copied (verified write) and of the same, non-zero size on the output disk
-for %%f in (WatariSpiHid.sys WatariSpiHid.inf watarispihid.cat WatariSpiHid.cer) do (
+for %%f in (WatariSpiHid.sys WatariSpiHid.inf WatariVhfChild.inf watarispihid.cat WatariSpiHid.cer) do (
   call :put %%f
   if errorlevel 1 goto fail
 )

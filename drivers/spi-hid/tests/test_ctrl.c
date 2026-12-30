@@ -449,14 +449,36 @@ static void test_peek(void)
     CHECK(wsh_ctrl_peek(&io, &t, FM_CFG, WSH_MODE_POLL, &v) == WSH_OK);
 }
 
-/* Bytes keep moving but the time is up: the clock alone must end the transfer. */
-static void test_timeout_while_moving(void)
+/* Bytes keep moving, far slower than the timeout: a transfer that makes progress is not given up (8 busy cores, F-61). */
+static void test_slow_but_moving(void)
 {
+    uint8_t rx[64];
     wsh_ctrl c = ready();
     m.rate = 1;
     m.clock_step = 100;
-    failed_xfer(&c, WSH_E_TIMEOUT, 500);
-    CHECK(m.nmosi < 16);
+    CHECK(wsh_ctrl_xfer(&c, NULL, rx, sizeof rx, 500) == WSH_OK);
+    CHECK(m.nmosi == sizeof rx);
+}
+
+/* The caller is suspended for longer than the timeout in the middle of a transfer (F-61): the packet is not lost. */
+static void test_suspended_caller(void)
+{
+    for (uint32_t every = 1; every <= 60; every++) {
+        uint8_t tx[256], rx[256];
+        wsh_ctrl c = ready();
+        for (unsigned i = 0; i < sizeof tx; i++)
+            tx[i] = (uint8_t)(i * 7u);
+        m.jump_every = every;
+        m.jump_us = 500000;
+        CHECK(wsh_ctrl_xfer(&c, tx, rx, sizeof rx, 20000) == WSH_OK);
+        for (unsigned i = 0; i < sizeof rx; i++)
+            CHECK(rx[i] == (uint8_t)(tx[i] ^ FM_XOR));
+    }
+    wsh_ctrl c = ready();                      /* suspensions do not keep a dead controller alive */
+    m.stuck = true;
+    m.jump_every = 3;
+    m.jump_us = 500000;
+    failed_xfer(&c, WSH_E_TIMEOUT, 20000);
 }
 
 /* Leftovers of an earlier user of the block are flushed before a transfer. */
@@ -521,7 +543,8 @@ int main(void)
     test_xfer_bursty_shifter();
     test_xfer_null_buffers();
     test_timeout();
-    test_timeout_while_moving();
+    test_slow_but_moving();
+    test_suspended_caller();
     test_stale_state();
     test_completion();
     test_usable_cleared_after_init();

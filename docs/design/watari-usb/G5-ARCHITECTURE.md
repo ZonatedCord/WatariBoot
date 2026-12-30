@@ -46,16 +46,16 @@ flowchart LR
 - `_CCA` is mandatory on Arm in practice (Linux treats it so [verified: https://docs.kernel.org/arch/arm64/acpi_object_usage.html]); what Windows ARM64 does with `_CCA 0` for USBXHCI was not found in any Microsoft page [hypothesis]. The bench cannot test it (no cache model).
 
 ### 2.3 SSDT: `_CCA`, `_HID`/`_CID` (Q-3, Q-4)
-- The template already exists with `_HID "WTRI0001"` and two open tokens, `@@CID_Q3@@` and `@@CCA_Q4@@` [verified: R: `edk2-apple/WatariM1Pkg/AcpiTables/WatariUsbSsdt.asl.template`].
+- The template has two open tokens: `@@CID_Q3@@`, which is the `_HID` since F-60 (the private `_HID "WTRI0001"` is gone), and `@@CCA_Q4@@` [verified: R: `edk2-apple/WatariM1Pkg/AcpiTables/WatariUsbSsdt.asl.template`].
 - G5 does not choose them. It adds a rule: a G5 build takes both as **explicit build inputs** and fails without them; G5b may start only when both come from measurement (M4 debug capability walk; coherency probe). The bench uses `PNP0D10` and `_CCA 1`, labelled bench-only.
-- New for boot: a wrong `_CCA` now damages a file system, not one test file. A wrong `_CID` only changes the debug-capability claim [hypothesis].
+- New for boot: a wrong `_CCA` now damages a file system, not one test file. A wrong choice between `PNP0D10` and `PNP0D15` in `_HID` only changes the debug-capability claim [hypothesis].
 - Root-hub ports are not described yet (`_UPC`/`_PLD`). If Windows treats the disk differently because the port is undescribed (removable, ejectable), add them; the bench cannot fully tell [hypothesis].
 - The install needs no `_DMA` and no IORT entry [hypothesis, unchanged from ADR xhci-node decision 4].
 
 ### 2.4 Inbox drivers
 | Driver | Needed for | Facts |
 |---|---|---|
-| `usbxhci` + `ucx01000` | the controller | binds by `_CID PNP0D10` [verified: R: `re/usb-route.md` 4.1]; binding to **this** core is unproven |
+| `usbxhci` + `ucx01000` | the controller | binds by `_HID PNP0D10` [verified: M1-like bench, F-60]; binding to the **real** core is unproven |
 | `usbhub3` | the root hub | inbox |
 | `usbstor` | BOT sticks and enclosures, all speeds [verified: https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/usb-faq--introductory-level] | |
 | `uaspstor` | UAS devices; the same page says it also loads for high-speed devices (software streams) and falls back to BOT when a device or controller has known problems [verified: same page] | so a UAS SSD on our USB 2.0 port likely uses it |

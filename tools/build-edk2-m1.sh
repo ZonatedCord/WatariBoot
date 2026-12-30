@@ -69,7 +69,7 @@
 #              "-usbkbd"; manifest usbkbd=1 with usbboot=1 and spikbd_win=1 (usbkbd=0 in EVERY other build); build-m1-payload.sh needs
 #              WATARI_M1_USBKBD_OK=1 and spikbd_inputs=measured (or g2-proven).
 #   --usb-hubs (only with --usbboot or --usbboot-spikbd-win), TEST BUILD ONLY, default OFF: the disk guard passes over devices that are only
-#              hubs, and waits longer for the bus (-D WATARI_M1_USB_HUBS=TRUE). Everything else stays as strict. Suffix "-hubs", manifest
+#              hubs or only USB-C billboards without endpoints (F-59), and waits longer for the bus (-D WATARI_M1_USB_HUBS=TRUE). Everything else stays as strict. Suffix "-hubs", manifest
 #              usb_hubs=1 (usb_hubs=0 in every other build); the loader's plan says so.
 #   --bgr8     -D WATARI_FB_REPORT_BGR8=TRUE (E11): the 10-bit panel is reported as 8-bit BGR GOP (untruthful,
 #              DESIGN 8.5 stage 2). Output name gets "-bgr8", separate WORKSPACE.
@@ -216,6 +216,7 @@ TAGSUF=""
 if [ -n "${WATARI_M1_BUILD_TAG:-}" ]; then
     case "$WATARI_M1_BUILD_TAG" in *[!A-Za-z0-9_-]*) echo "ERROR: WATARI_M1_BUILD_TAG may hold letters, digits, - and _ only" >&2; exit 2 ;; esac
     TAGSUF="-$WATARI_M1_BUILD_TAG"
+    echo "NOTE: build tag '$WATARI_M1_BUILD_TAG': for the bench only, build-m1-payload.sh will refuse this firmware. For an M1 bundle, build without a tag from a clean commit" >&2
 fi
 OUTSUF=""; OUTSUB=""
 if [ -n "${WATARI_M1_OUT_NAME:-}" ]; then

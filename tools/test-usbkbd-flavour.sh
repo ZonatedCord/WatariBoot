@@ -71,11 +71,11 @@ for text, ctls in ((dsdt, [None]), (usb, ["0", "1"]), (kbd, [None])):
             pass
         for body in re.split(r"(?=Device\s*\()", t)[1:]:
             name = re.match(r"Device\s*\(\s*(\w+)", body).group(1)
-            hid = re.search(r'_HID,\s*"(\w+)"', body); uid = re.search(r"_UID,\s*(\w+)", body)
+            hid = re.search(r'_HID,\s*(?:"(\w+)"|(@@CID_Q3@@))', body); uid = re.search(r"_UID,\s*([\w@]+)", body)
             if name != "RHUB":
                 devices.append(name)
                 if hid and uid:
-                    ids.append((hid.group(1), uid.group(1)))
+                    ids.append((hid.group(1) or hid.group(2), uid.group(1).replace('@@CTL@@', c or '')))
 assert len(tables) == 4 and len(set(tables)) == 4, tables
 assert len(set(devices)) == len(devices), devices
 assert len(set(ids)) == len(ids), ids

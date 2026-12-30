@@ -1,0 +1,39 @@
+; SPDX-License-Identifier: MIT
+; WatariVhfChild: gives the virtual HID device of WatariSpiHid its function driver, Microsoft's mshidkmdf, in Windows PE (F-61).
+; Windows PE lists the device (VHF\HID_DEVICE_SYSTEM_VHF) but its own hidvhf.inf does not install there (error 0xE0000219), so the
+; device stays at Code 1 and no keyboard appears. This INF copies no file: mshidkmdf.sys is already in the image.
+; For the Setup stick only (load.cmd). An installed Windows binds the device by itself and must not be given this file.
+[Version]
+Signature="$WINDOWS NT$"
+Class=HIDClass
+ClassGuid={745A17A0-74D3-11D0-B6FE-00A0C90F57DA}
+Provider=%ProviderName%
+CatalogFile=WatariSpiHid.cat
+DriverVer=
+PnpLockdown=1
+
+[Manufacturer]
+%ProviderName%=Standard,NTarm64.10.0...16299
+
+[Standard.NTarm64.10.0...16299]
+%DeviceDesc%=Child, VHF\HID_DEVICE_SYSTEM_VHF
+%DeviceDesc%=Child, HID_DEVICE_SYSTEM_VHF
+
+[Child.NT]
+; nothing to copy
+
+[Child.NT.Services]
+AddService=mshidkmdf,0x00000002,Child_Service
+
+[Child_Service]
+DisplayName    = %ServiceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 0
+LoadOrderGroup = Base
+ServiceBinary  = %12%\mshidkmdf.sys
+
+[Strings]
+ProviderName = "Watari Boot"
+DeviceDesc = "Watari virtual HID device"
+ServiceDesc = "Pass-through HID to KMDF driver"

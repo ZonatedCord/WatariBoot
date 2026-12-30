@@ -76,11 +76,17 @@ class TestCheckDsdtUsb(unittest.TestCase):
         self.assertEqual(run(fill(template()) + "\n// _DMA _PRW\n/* _PS3 */", True), [])
 
     def test_bad_hid(self):
-        t = fill(template()).replace('"WTRI0001"', '"ACPI0007"')
+        t = fill(template(), '"ACPI0007"')
+        self.has(run(t, True), "_HID")
+
+    def test_private_hid_with_standard_cid_is_refused(self):
+        # F-60: the table of 2026-12-29; Windows listed the device and bound no driver
+        t = fill(template(), '"WTRI0001"').replace('Name (_HID, "WTRI0001")', 'Name (_HID, "WTRI0001")\n      Name (_CID, EISAID ("PNP0D10"))')
         self.has(run(t, True), "_HID")
 
     def test_bad_cid(self):
-        self.has(run(fill(template(), 'EISAID ("PNP0A08")'), True), "_CID")
+        t = fill(template()).replace("Name (_UID, 0)", 'Name (_UID, 0)\n      Name (_CID, EISAID ("PNP0A08"))')
+        self.has(run(t, True), "_CID")
 
     def test_bad_cca(self):
         self.has(run(fill(template(), cca="2"), True), "_CCA 2 is not 0 or 1")

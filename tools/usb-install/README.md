@@ -37,8 +37,9 @@ under `$WATARI_DATA`. Decision and risks: `docs/adr/draft-usb-keyboard-combined-
     python3 -I tools/usb-install/test_make_setup_stick.py
 
 Writing it to the stick is a separate, manual step on the real device (`write-image.py`, dry run first). The stick then goes on the Mac's
-port through a passive adapter, or behind hubs only with a `--usb-hubs` firmware (default off: the disk guard refuses a hub). A card
-reader, keyboard, network or billboard function of an adapter refuses the disk in both cases.
+port through a passive adapter, or behind hubs only with a `--usb-hubs` firmware (default off: the disk guard refuses a hub). The same
+firmware passes over a USB-C billboard function without endpoints (F-59). A card reader, keyboard or network function of an adapter
+refuses the disk in both cases.
 
 The day: first the coherency line with the ladder firmware (`--bgr8 --usbg3-ladder`, `WATARI_M1_USBG3_OK=1`; it must say
 `USB: coherency coherent ... PASS`), then the combined firmware.

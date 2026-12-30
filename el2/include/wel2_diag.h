@@ -61,8 +61,9 @@ struct wel2_intr_sum {
 	uint64_t maint;              /* all maintenance events */
 	uint64_t spurious;           /* M1: FIQs with no source found */
 	uint64_t unexpected;         /* physical interrupts nobody expected (INTID, AIC IPI / bad) */
+	uint64_t device;             /* AIC device interrupts taken (F-60): on the M1 with USB, the xHCI is the only source Windows enables */
 };
-/* "IRQ TV=<n> TP=<n> SGI=<n> INJ=<n> EV=<n> UF=<n> MT=<n> SP=<n> UX=<n>"; returns the length. */
+/* "IRQ DV=<n> TV=<n> TP=<n> SGI=<n> INJ=<n> EV=<n> UF=<n> MT=<n> SP=<n> UX=<n>"; returns the length. */
 unsigned wel2_intr_format_row(char *buf, unsigned cap, const struct wel2_intr_sum *s);
 
 #endif
