@@ -441,3 +441,8 @@ First boot ever of the `--usbboot` test firmware (QEMU, bench B, task U-39; issu
 - **Fix:** the poll never gives up. It retries at a pause of at most 32 ticks (about 256 ms) and returns to full speed at the first good packet. New host tests fail on the old code.
 - **Not covered:** a controller that needs a new bring-up after a fault. Nothing re-initialises it while Windows runs.
 - **Lesson:** normal typing tests never reach the error paths. QEMU patch 0021 makes the device misbehave on demand while Windows runs; use it before an M1 day.
+
+## F-63 · One bad reply at power-on and the keyboard driver never starts (2026-12-30, bench only; renumber at merge if the number is taken)
+- **What happened:** the simulated keyboard answered the first question after each power-on with a wrong checksum, and ten times slower than usual. `WatariSpiHid` switched it off and on again, met the same fault seven times, and Windows had no keyboard. The check window said so and the USB check still passed [verified: screenshot and trace, `run-8d`].
+- **Cause:** discovery never repeats a question inside one power cycle.
+- **Fix:** in progress when this was written; see the diary of the day.
