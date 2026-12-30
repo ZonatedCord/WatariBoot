@@ -145,6 +145,10 @@ def load_cmd():
         "set WATARI_DRVLOAD=%errorlevel%",
         "echo WATARI: drvload exit %WATARI_DRVLOAD%",
         "ping -n 5 127.0.0.1 >nul",
+        "rem Windows PE does not install the virtual HID device by itself (F-61)",
+        'if exist "%~dp0WatariSpiHid\\WatariVhfChild.inf" drvload "%~dp0WatariSpiHid\\WatariVhfChild.inf"',
+        "echo WATARI: virtual keyboard driver exit %errorlevel%",
+        "ping -n 5 127.0.0.1 >nul",
         'start "Watari: checks, then type here" cmd /k "%~dp0checks.cmd"',
     ])
 
@@ -154,7 +158,7 @@ def checks_cmd(sha):
     return crlf([
         "@echo off",
         "rem SPDX-License-Identifier: MIT",
-        "mode con cols=100 lines=60",
+        "mode con cols=100 lines=40",
         "echo ==== WATARI USB CHECK (read only) ====",
         '>"%TEMP%\\wlist.txt" echo list disk',
         '>>"%TEMP%\\wlist.txt" echo list volume',
@@ -165,8 +169,20 @@ def checks_cmd(sha):
         "echo ==== WATARI KEYBOARD DEVICE ====",
         "echo WATARI: drvload exit %WATARI_DRVLOAD%",
         "pnputil /enum-devices /deviceid ACPI\\WBHI0001",
+        "rem the details stay for a photo, then an empty page: the prompt must never end below the screen (F-61)",
+        "ping -n 11 127.0.0.1 >nul",
+        "cls",
+        "mode con cols=100 lines=30",
+        "pnputil /enum-devices /class Keyboard",
         "echo WATARI USB READ: %WRESULT% (check.bin on %~d0 against its SHA-256)",
+        "echo.",
+        "echo  ############################################",
+        "echo  ##   SCRIVI QUI: watari boot, poi Invio   ##",
+        "echo  ############################################",
         "echo WATARI type here",
+        "set WATARI_TYPED=",
+        "set /p WATARI_TYPED=^> ",
+        "echo WATARI KEYBOARD: you typed [%WATARI_TYPED%]",
     ])
 
 
