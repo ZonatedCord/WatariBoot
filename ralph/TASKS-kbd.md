@@ -39,4 +39,4 @@ Macro features one at a time: **A** H-1, N-9 (keyboard part, then USB part), H-2
 - [ ] **B-7. Install path rehearsal on the bench:** Windows Setup from the winram image with the keyboard driver folder and an answer file installs onto a virtual 64 GB target disk on the bench (QEMU), as close as possible to the M1 flow (j293 tables, layer). Criterion: Setup reaches the first reboot or a documented stop with F-NN.
 
 ## Not in this night (need Marco or hardware)
-The next hardware day is expected on Sunday (Marco's sister's Mac as host); tonight writes as much code as possible so that day tests more. Any hardware gate (G1..G8, USB G2..G5 on the M1); enabling the canary or pirq-guard on the M1; the DART driver location; powering SPI3 domains on hardware (Q-4 is its own gate on a hardware day); merging PRs.
+The next hardware day is expected on Sunday (a borrowed Mac as host); tonight writes as much code as possible so that day tests more. Any hardware gate (G1..G8, USB G2..G5 on the M1); enabling the canary or pirq-guard on the M1; the DART driver location; powering SPI3 domains on hardware (Q-4 is its own gate on a hardware day); merging PRs.

@@ -1,12 +1,14 @@
 <!-- SPDX-License-Identifier: MIT -->
 # WatariSpiHid.sys (task K-13)
 
-**Builds and loads; never run on the M1.** Built and test-signed in Windows PE on 2026-12-28 (`build-pe.cmd`, EWDK 28000, KMDF 1.33,
+**Loads on the M1, does not type there yet.** On 2026-12-30 it started in Windows Setup on the real M1, but no typed key reached Windows (F-61). F-61, F-62 and F-63 are fixed and pass on the QEMU bench; that version has not run on the M1 (`docs/sessions/2026-12-30-marco-01.md`).
+
+ Built and test-signed in Windows PE on 2026-12-28 (`build-pe.cmd`, EWDK 28000, KMDF 1.33,
 `WatariSpiHid.sys` 58,784 bytes). Rehearsed in QEMU virt: `drvload` succeeds with testsigning on, and a stand-in device without
 resources ends in Code 10 (0xC0000182) [verified: run of 2026-12-28; `tools/spi-kbd/README.md`]. Code Analysis last ran on the
-2026-12-21 source; Driver Verifier never. Its behaviour against the keyboard is [hypothesis].
+2026-12-21 source; Driver Verifier never. Its behaviour against the real keyboard is measured only as far as the run of 2026-12-30.
 
-**Never run on the M1: everything in `wshdrv_glue.c`** (reset pulse, chip-select timing, discovery loop, poll tick, releases,
+**Not proven on the M1: `wshdrv_glue.c`** (reset pulse, chip-select timing, discovery loop, poll tick, releases,
 backoff) and the Windows files around it. G2 ran the libraries of `drivers/spi-hid` under the EDK2 probe driver, which has its own
 loop and timing.
 
@@ -52,7 +54,7 @@ logic is in `drivers/spi-hid` (not edited here), the rest of the logic that is n
      of spinning. [hypothesis: the controller itself recovers without a new bring-up; on the bench only the ready line was stuck]
 4. `D0Exit`: flag cleared, timer stopped and work item flushed, all keys released (same report as above), `VhfDelete`, chip select off.
 
-## Trackpad as a mouse (task K-21, stage 2a; never run)
+## Trackpad as a mouse (task K-21, stage 2a; QEMU bench only)
 If interface 2 gave a descriptor whose first collection is Generic Desktop / Mouse, a second VHF child is created with that
 collection and the trackpad's input reports are forwarded unchanged. Nothing new is sent to the hardware.
 [hypothesis: before multitouch is enabled the trackpad reports as a relative mouse; to be measured on the M1. The QEMU model

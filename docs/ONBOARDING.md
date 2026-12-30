@@ -1,7 +1,7 @@
 # Onboarding for Ciani (and for their Claude)
 
 ## 1. Access
-- Marco adds Ciani as a collaborator on the private repo `ZonatedCord/WatariBoot`, then Ciani accepts the invitation from email or from GitHub.
+- Marco adds Ciani as a collaborator on the repo `ZonatedCord/WatariBoot`, then Ciani accepts the invitation from email or from GitHub.
 
 ## 2. One-time setup
 ```sh

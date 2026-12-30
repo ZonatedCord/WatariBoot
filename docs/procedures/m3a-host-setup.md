@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # M3a: set up a new Intel Mac as the m1n1 host (`~/WatariBoot-host`)
 
-Status: **written 2026-12-21, never run.** Target of this text: the Intel MacBook Air of Marco's sister ("the owner" below), macOS version and model **unknown**, assumed never used as a host. Use it the evening before `m3a-day6.md`. Repository text is English; **talk to Marco in Italian.** Claims are tagged **[verified: source]**, **[hypothesis]** or **[check]**.
+Status: **written 2026-12-21, never run.** Target of this text: a borrowed Intel MacBook Air (its owner is "the owner" below), macOS version and model **unknown**, assumed never used as a host. Use it the evening before `m3a-day6.md`. Repository text is English; **talk to Marco in Italian.** Claims are tagged **[verified: source]**, **[hypothesis]** or **[check]**.
 
 To use an Arduino UNO Q (Linux) as the host instead, see `m3a-host-unoq.md`.
 

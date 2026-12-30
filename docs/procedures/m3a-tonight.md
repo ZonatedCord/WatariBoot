@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: MIT -->
 # M3a: the evening run (USB first, then keyboard)
 
+> **Done on 2026-12-27** (`docs/sessions/2026-12-27-marco-01.md`). Kept for the record.
+
 Written 2026-12-27. Marco's order for this run: **USB, then keyboard**; no Windows step, so the `day7b-j293` bundle is not needed. This page only gives the order. The rules, the lines to read out and the stops are in `m3a-board-claude-brief.md`, which wins over this page.
 
 Board: `BOARD READY`; host tests, native tools (same output as the Mac's) and the ladder dry run passed on it on 2026-12-27.

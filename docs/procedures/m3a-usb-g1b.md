@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: MIT -->
 # G1b day: `wel2.usb=probe` on the M1 (USB windows read-only, DART verdict on the screen)
 
+> **Run on 2026-12-11 and 2026-12-22** (`docs/STATUS.md`). Kept for the record.
+
 Status: **prepared, not run on hardware.** Written 2026-11-29 for gate **G1b** of `docs/design/watari-usb/` (TASKS U-13b, TEST-STRATEGY section 7 row G1b). Nothing in this procedure is approved by being written: **Marco's go of the day is required**, and so is the G1 read-only day (stage S3) before it.
 Facts and tags: **[verified: source]** / **[hypothesis]**. What the bench shows is "bench-consistent", never "works on the M1".
 

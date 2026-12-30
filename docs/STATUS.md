@@ -1,6 +1,6 @@
 # Project status
 
-**Updated:** 2026-12-30. Latest hardware day: 2026-12-30 (`docs/sessions/2026-12-30-marco-01.md`). Next: `docs/procedures/m3a-day8.md`, section 2, with a new Setup stick.
+**Updated:** 2026-12-30. Latest hardware day: 2026-12-30 (`docs/sessions/2026-12-30-marco-01.md`). Next: `docs/procedures/m3a-day8.md`, section 2, with the Setup stick written on 2026-12-30.
 
 > **Public announcement:** the project owner decided on 2026-12-14 to announce the project broadly only after milestone M3b (Windows on the real M1 to the lock screen; `docs/PLAN.md`, M3b row; it needs USB input and storage working on the M1, see `README.md`). Reasoning and review dates: `docs/sessions/2026-12-14-marco-01.md`. Until then this repository is public but not advertised. New here? Read the [FAQ](FAQ.md) first.
 
@@ -18,7 +18,7 @@ M3a on the real M1 (13" MacBook Pro, j293), tethered to a second Mac through m1n
 - **Preparation for day 7 (2026-12-22, QEMU only):** Setup gets **past the driver page** in QEMU: it looks for `sources\SetupHost.exe` on the media, and our image did not have it (`re/driver-page-tests.md`; repeated by a second agent with the old image as control). Not tried on the M1, and nothing can be installed from that image. The G2 firmware reads the USB port again during the whole hold, and an opt-in variant clears the PHY suspend bit once. New port reader `tools/m3a/usbport.py`: it changes no USB or PHY setting; its optional USB-C chip read does write the I2C controller. Never run on the M1. A firmware flavour that shows the internal keyboard to Windows exists and has not been started.
 - **New test tool (2026-12-26):** an Arduino UNO Q works as a logging USB device that disconnects on command (`docs/procedures/unoq-usb-probe.md`), rehearsed on a Mac, not on the M1. Optional step 6c of day 7, for F-56.
 - **USB, one firmware for three ways (2026-12-27, QEMU only):** a test build runs the USB controller and tries the U-Boot order, ours plus Linux extras, and the same after a USB2 PHY power cycle, stopping at the first that shows a device (`docs/procedures/m3a-usb-ladder.md`). The Arduino UNO Q is prepared to replace the second Mac as host (`docs/procedures/m3a-host-unoq.md`); not tried yet.
-- **Next, in order:** (1) repeat section 2 of `docs/procedures/m3a-day8.md` with the same bundle `m3a-g5k-1229b` and the **new Setup stick** (`usb-stick-final-1230d`, fixes F-61 to F-63); it needs the owner's yes of that day and a fresh backup. The 20-minute soak is still open. (2) Keyboard interrupt route (G5). (3) **M3b:** Windows to the lock screen with a keyboard.
+- **Next, in order:** (1) repeat section 2 of `docs/procedures/m3a-day8.md` with the same bundle `m3a-g5k-1229b` and the **Setup stick written on 2026-12-30** (`usb-stick-final-1230d`, fixes F-61 to F-63); it needs the owner's yes of that day and a fresh backup. The 20-minute soak is still open. (2) Keyboard interrupt route (G5). (3) **M3b:** Windows to the lock screen with a keyboard.
 - There is no date for any of this. A usable Windows on the M1 is, in the README's words, months away, not weeks.
 
 **Strategy (2026-10-14):** **Plan B adopted**, Windows dual boot on top of a minimal EL2 layer (`docs/adr/draft-plan-b-el2-layer.md`, `re/planB-feasibility.md`). The pure native route is closed: GIC mandatory (V2), parking in deadlock (V3, F-15).
@@ -28,7 +28,7 @@ M3a on the real M1 (13" MacBook Pro, j293), tethered to a second Mac through m1n
 **M1.5 hardening (2026-10-20):** ✅ LR overflow (#54), EL2 stage-1 map with caches on (#53), TRAP_EMULATE ICC path (#52, logic only: QEMU SEIS=0), acpigen layouts verified (#44), VM testsigning + serial kernel debug verified (#45). `el2/boot/run-all.sh`: 15/15 PASS in both modes.
 
 ## Where to resume
-- **Start here:** `docs/procedures/m3a-day8.md` (the next M1 day) and `docs/sessions/2026-12-28-marco-01.md` (its open TODOs). Last M1 results: `docs/sessions/2026-12-27-marco-01.md`. Bench and keyboard work left from the nights: `ralph/PROGRESS-kbd.md`, Final summary.
+- **Start here:** `docs/procedures/m3a-day8.md` (the next M1 day) and `docs/sessions/2026-12-30-marco-01.md` (last M1 results, bench tests and open points). Bench and keyboard work left from the nights: `ralph/PROGRESS-kbd.md`, Final summary.
 - The night work (G2, G3 preparation, keyboard, G5 test code; PRs 104, 105, 108, 110) and the day-7 preparation (PR 121) are on `main` since 2026-12-22. The seven `day7-*` bundles are built; the M1 days of 2026-12-22 and 2026-12-27 used them or their successors (issue #119).
 - Tests to run first: `make -C el2 test`, `el2/boot/run-all.sh` (or `SKIP_M14=1`), `make -C tools/acpigen test`.
 - Failures and lessons learned: `docs/FAILURES.md` (read by all sessions).
@@ -64,7 +64,7 @@ M3a on the real M1 (13" MacBook Pro, j293), tethered to a second Mac through m1n
 ## Open tasks for contributors
 Open work anyone can pick up; see `docs/CONTRIBUTING.md` for branches and PRs. Pick one, work on your own branch and open a single PR at the end (one task = one branch = one PR). Please do not open issues just to announce you are working on something.
 1. **Study of `halextbcm2709`** (read-only on GitHub): how it registers the interrupt controller in NT's HAL (callbacks, structures, IPI). Output: a section in `re/f0-nthalexts-lead.md` (today the file only has the README-level lead, no code study).
-2. **Hardware and bench work** in the current phase: USB in Windows with the U-Boot order (F-56), DART/IOMMU for USB DMA (G3), EL2 layer. Start from `docs/design/watari-usb/` and `docs/procedures/m3a-day7.md`.
+2. **Hardware and bench work** in the current phase: internal keyboard and trackpad in Windows (F-61 to F-63, #126), a dedicated DART driver, internal SSD (#48), EL2 layer. Start from `docs/design/watari-spi-kbd/`, `docs/design/watari-usb/` and `docs/procedures/README.md`.
 
 ## To decide (non-blocking)
 - **GitHub organization:** the name is **reserved**: the organization [`watariboot`](https://github.com/watariboot) was created on 2026-12-14 (owner: the project owner; Ciani invited). The repository stays under `ZonatedCord` for now; a transfer is optional and can be decided later (history is preserved and the old address is redirected). **Before the public announcement** (planned after M3b) everything has to be put in order and made publishable: repository location and links, README, STATUS, FAQ, and the organization's own profile page.

@@ -11,7 +11,7 @@ Legend: **code used** = the project's code or binaries are built, run or applied
 | Project | How it helped us | Use |
 |---|---|---|
 | [TianoCore EDK2](https://github.com/tianocore/edk2) | UEFI firmware base. We build `ArmVirtPkg/ArmVirtQemu` and apply a small patch (`tools/edk2-hvf-gicv3.patch`). BSD-2-Clause-Patent. | code used |
-| [QEMU](https://github.com/qemu/qemu) | Our test bench: `virt` machine, ACPI table generation (`hw/arm/virt-acpi-build.c` read as reference), TCG/HVF. | code used (as a tool) |
+| [QEMU](https://github.com/qemu/qemu) | Our test bench: `virt` machine, ACPI table generation (`hw/arm/virt-acpi-build.c` read as reference), TCG/HVF. For the M1-like bench we patch it (`tools/qemu-watari/patches/`, GPL-2.0-or-later). | code used (as a tool, patched) |
 | LLVM / clang / lld | Compiler and linker for the host tools and unit tests. | code used (as a tool) |
 | ACPICA `iasl` | ASL compiler and ACPI table disassembly. | code used (as a tool) |
 

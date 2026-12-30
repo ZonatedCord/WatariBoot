@@ -4,7 +4,7 @@ Three "authors" work on the same repo: **Marco**, **Ciani** and **Ralph** (Claud
 
 ## 1. `main` is sacred
 - Nobody pushes directly to `main`: everything goes through a **branch + Pull Request**, merged with **squash**.
-- GitHub's free plan does not allow protecting branches on private repos, so the rule is enforced locally by a hook. After cloning, run once:
+- The rule is enforced locally by a hook. After cloning, run once:
   ```sh
   ./tools/install-hooks.sh
   ```

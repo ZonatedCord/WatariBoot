@@ -1,3 +1,4 @@
 #!/bin/sh
-# Da eseguire una volta dopo il clone: attiva gli hook versionati del progetto.
-git config core.hooksPath .githooks && echo "Hook attivati (.githooks)."
+# SPDX-License-Identifier: MIT
+# Run once after cloning: enables the versioned git hooks of the project.
+git config core.hooksPath .githooks && echo "Hooks enabled (.githooks)."
