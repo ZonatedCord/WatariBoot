@@ -49,7 +49,11 @@ for n in m3a-usbladder-final-1228 m3a-g5k-1229b; do
   ( cd "$HOSTDIR/work/$n" && sha256sum --quiet -c SHA256SUMS && sha256sum SHA256SUMS )
 done
 ```
-The two printed hashes must equal the table. The ladder bundle is already on the board and serves G1 only. The dump tools built on 2026-12-29 stay valid: `fdt-dump-src` is the same in both G5K bundles [verified: file comparison].
+The two printed hashes must equal the table. The ladder bundle is already on the board and serves G1 only. **Rebuild the dump tools** after copying this bundle: `wel2_diag.h` changed (`DV=`), so the loader refuses the tools built on 2026-12-29 [verified: dry run on the board, 2026-12-30]. On the board:
+```sh
+cd "$HOSTDIR/work/m3a-g5k-1229b" && sh fdt-dump-src/build.sh "$WATARI_HOST_TOOLS"
+```
+Then run the `--dry-run` line of section 2: it must end without `ERROR`.
 
 ### 0.5 The stick (the owner only, at their own keyboard)
 The image is `$WATARI_DATA/usb-stick-g5k-final-1228` (1 GiB), SHA-256 `be28a0ef2320727b873b1460cad9509441ca510bf31cc0bae827e515cca3d096` [verified: file, manifest and sidecar, 2026-12-28]. It erases nothing by being on disk; writing it **destroys what is on the stick**.
