@@ -564,6 +564,8 @@ static void ptr_setup(bool attach)
     memset(&P, 0, sizeof P);
     P.s.uses_report_ids = true;
     P.s.max_input_bytes = 3;
+    P.s.n_input_ids = 1;
+    P.s.input_ids[0] = 2;
     CHECK(wsh_input_init_dev(&P.in, WSH_DEV_TRACKPAD) == WSH_OK);
     if (attach)
         wshdrv_poll_pointer(&T.p, &P.in, &P.s, f_submit_ptr, &P.k);
@@ -804,6 +806,62 @@ static void test_releases_per_sink(void)
     PSENT(1, STILL);
 }
 
+static wsh_err f_submit_count(void *c, uint8_t *buf, uint32_t len, uint8_t id)
+{
+    CHECK(len == 4 && id == 0 && buf[0] == 0x31);
+    ((psink *)c)->calls++;
+    return WSH_OK;
+}
+
+/* reports of a collection the child does not have: ignored, neither released nor submitted */
+static void test_pointer_foreign_ids(void)
+{
+    static const uint8_t two[] = {
+        0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x85, 0x02, 0x75, 0x08, 0x95, 0x03, 0x81, 0x06,         /* mouse, id 2 */
+        0x85, 0x07, 0x95, 0x01, 0xb1, 0x02, 0xc0,                                                   /* feature id 7 */
+        0x06, 0x00, 0xff, 0x09, 0x01, 0xa1, 0x01, 0x85, 0x31, 0x75, 0x08, 0x95, 0x10, 0x81, 0x02, 0xc0,   /* vendor */
+    };
+    static const uint8_t plain[] = { 0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x75, 0x08, 0x95, 0x04, 0x81, 0x06, 0xc0 };
+    static const uint8_t foreign_long[12] = { 0x31, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+    static const uint8_t foreign_short[4] = { 0x31, 1, 2, 3 };
+    static const uint8_t feature_id[4] = { 7, 1, 2, 3 };
+    static const uint8_t right_long[12] = { 2, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+    wsh_hid_summary s;
+    uint32_t cut;
+
+    /* only Input report IDs of the descriptor given */
+    CHECK(wsh_hid_desc_check(two, sizeof two, &s) == WSH_OK);
+    CHECK(s.n_input_ids == 2 && s.input_ids[0] == 2 && s.input_ids[1] == 0x31);
+    cut = wshdrv_first_collection_len(two, sizeof two);
+    CHECK(wsh_hid_desc_check(two, cut, &s) == WSH_OK && s.n_input_ids == 1 && s.input_ids[0] == 2);
+
+    ptr_setup(true);
+    P.s = s;
+    CHECK(tick_packet(ENTER, false));
+    queue_report(WSH_DEV_TRACKPAD, MOVE, 4);                         /* the button goes down and stays */
+    CHECK(tick_queue() && P.k.n == 1);
+    queue_reset();
+    queue_report(WSH_DEV_TRACKPAD, foreign_long, sizeof foreign_long);
+    queue_report(WSH_DEV_TRACKPAD, foreign_short, sizeof foreign_short);
+    queue_report(WSH_DEV_TRACKPAD, feature_id, sizeof feature_id);
+    CHECK(tick_queue() && P.k.calls == 1 && T.p.ptr.ignored == 3);    /* no release, no submit */
+    CHECK(T.p.ptr.dropped == 0 && T.p.ptr.discarded == 0 && T.p.ptr.submit_failed == 0);
+    CHECK(T.k.n == 1);
+    check_keyboard_unharmed(1);
+    /* the right ID, too long: dropped and released, as before */
+    queue_reset();
+    queue_report(WSH_DEV_TRACKPAD, right_long, sizeof right_long);
+    CHECK(tick_queue() && T.p.ptr.dropped == 1 && P.k.n == 2);
+    PSENT(1, STILL);
+
+    /* without Report IDs the first byte is data: nothing is ignored */
+    ptr_setup(false);
+    CHECK(wsh_hid_desc_check(plain, sizeof plain, &P.s) == WSH_OK && P.s.n_input_ids == 0);
+    wshdrv_poll_pointer(&T.p, &P.in, &P.s, f_submit_count, &P.k);
+    queue_report(WSH_DEV_TRACKPAD, foreign_short, sizeof foreign_short);
+    CHECK(tick_queue() && T.p.ptr.ignored == 0 && T.p.ptr.submitted == 1 && P.k.calls == 1);
+}
+
 static void test_flood(void)
 {
     uint32_t keys = 0;
@@ -844,6 +902,7 @@ int main(void)
     test_pointer_long_reports();
     test_pointer_submit_fails();
     test_releases_per_sink();
+    test_pointer_foreign_ids();
     test_flood();
     test_lost_key_up();
     test_lost_key_down();

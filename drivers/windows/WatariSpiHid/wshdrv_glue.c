@@ -631,6 +631,20 @@ static void deliver(wshdrv_poll *p, wshdrv_sink *k, const wsh_hid_summary *s, co
     }
 }
 
+/*
+ * The pointer's child has the first collection only: a report of another one is not its input. It is not a lost report
+ * either, so nothing is released (a held button stays held).
+ */
+static bool foreign_report(const wsh_hid_summary *s, const uint8_t *rep, uint32_t len)
+{
+    if (!s->uses_report_ids || len == 0)
+        return false;
+    for (uint32_t i = 0; i < s->n_input_ids; i++)
+        if (s->input_ids[i] == rep[0])
+            return false;
+    return true;
+}
+
 void wshdrv_poll_pointer(wshdrv_poll *p, wsh_input *in, const wsh_hid_summary *s, wshdrv_submit_fn submit, void *ctx)
 {
     const bool on = in != NULL && s != NULL && submit != NULL;
@@ -695,6 +709,8 @@ bool wshdrv_poll_tick(wshdrv_poll *p, wshdrv_link *l, wsh_input *in, const wsh_h
                 if (e != WSH_OK) {
                     p->ptr.bad_msg++;
                     lost(p, &p->ptr, p->ptr_submit, p->ptr_ctx);
+                } else if (rep != NULL && foreign_report(p->ptr_summary, rep, len)) {
+                    p->ptr.ignored++;
                 } else if (rep != NULL) {
                     deliver(p, &p->ptr, p->ptr_summary, rep, len, frame, cap, p->ptr_submit, p->ptr_ctx);
                 }

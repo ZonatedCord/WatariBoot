@@ -32,6 +32,8 @@ typedef struct wsh_hid_summary {
     uint32_t      max_input_bytes;       /* largest input report, Report ID byte not counted */
     uint32_t      n_top;
     wsh_hid_usage top[WSH_HID_TOP_MAX];  /* usage of each top-level collection, in order */
+    uint32_t      n_input_ids;           /* Report IDs that have an Input item; 0 without Report IDs */
+    uint8_t       input_ids[WSH_HID_IDS_MAX];
 } wsh_hid_summary;
 
 /*

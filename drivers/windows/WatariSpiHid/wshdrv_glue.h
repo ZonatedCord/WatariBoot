@@ -213,6 +213,7 @@ typedef struct wshdrv_sink {
     struct { uint32_t len; uint8_t id; bool due; } sent[WSHDRV_REL_IDS];  /* len 0: slot free */
     uint32_t submitted, submit_failed, dropped, discarded;
     uint32_t bad_msg;                  /* pointer only: messages the pump refused */
+    uint32_t ignored;                  /* pointer only: reports with an ID the child's descriptor does not declare */
 } wshdrv_sink;
 
 typedef struct wshdrv_poll {

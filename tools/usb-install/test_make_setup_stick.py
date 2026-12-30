@@ -99,6 +99,14 @@ check(all('%TEMP%' in l for l in text.split("\r\n") if l.startswith(">") or " >\
 check("\r\n" in text and b"checks.cmd" in ms.load_cmd() and b"drvload" in ms.load_cmd(), "load.cmd loads the driver, then opens the window")
 check(b"set WATARI_DRVLOAD=%errorlevel%" in ms.load_cmd() and "drvload exit %WATARI_DRVLOAD%" in text and
       text.index("drvload exit %WATARI_DRVLOAD%") > text.index("WATARI KEYBOARD DEVICE"), "the check window repeats the drvload exit code")
+load = ms.load_cmd().decode("ascii").split("\r\n")
+lines = text.split("\r\n")
+check(load.index('drvload "%~dp0WatariSpiHid\\WatariSpiHid.inf"') < load.index('drvload "%~dp0WatariSpiHid\\WatariVhfChild.inf"') <
+      load.index('start "Watari: checks, then type here" /wait cmd /c "%~dp0checks.cmd"'), "both drivers are loaded, then Setup waits for the window")
+check(lines.index("if not defined WATARI_TYPED goto ask") > lines.index(":ask") > 0 and
+      lines.index('if /i not "!WATARI_GO!"=="setup" goto wait') > lines.index(":wait") > 0 and
+      "setlocal EnableDelayedExpansion" in lines and "%WATARI_GO%" not in text and "%WATARI_TYPED%" not in text,
+      "an empty line asks again, Setup opens on the word setup, typed text is never expanded early")
 check(len(ms.check_bytes(1)) == ms.MIB and ms.check_bytes(1) == ms.check_bytes(1), "check.bin is deterministic")
 
 with tempfile.TemporaryDirectory() as tmp:

@@ -130,10 +130,12 @@ logged day8-g5k python3 watari-load.py $K --go --args wel2.hold=1
 | b | disk approved | `USB: hubs allowed by this TEST build (...)`, about 8 s of silence, `USB: disk approved`, then `BOOT: no RAM disk, source approved USB disk` | **yes** |
 | c | ACPI tables | `USB: ssdt installed for Windows (ctl 1, PNP0D10)` (on the screen since 2026-12-29); `USB: ssdt installed (... ctl 1, ...)`, `SPIKBD: ssdt installed (..., mode poll, ...)` **[hypothesis: debug lines, they may not show; not a PASS condition]**. A line with `ssdt skipped` or `FAIL` is a finding | if seen |
 | d | Windows boot | Windows logo; band rows `CATCH <n>` growing, `GUEST EXCEPTION: NONE`, `LAST ERROR: NONE`, `CPU_ON OK 7 REF 0 UP 01234567`, row `IRQ DV=<n>`: AIC device interrupts, **must grow once Windows uses the stick** | each change |
-| e | script | `WATARI: loading WatariSpiHid`, `WATARI: drvload exit 0` | yes |
-| f | check window | title "Watari: checks, then type here": `==== WATARI USB CHECK (read only) ====`, disk and volume list, `expected <hex>`, `read     <hex>`, then `==== WATARI KEYBOARD DEVICE ====`, the `drvload exit` line again, the device report | **the whole window** |
-| g | result | `WATARI USB READ: PASS (check.bin on <letter>: against its SHA-256)`, `WATARI type here` | **yes** |
-| h | keyboard | type `watari boot`; the letters appear once each, and no key stays stuck | video |
+| e | script | `WATARI: loading WatariSpiHid`, `WATARI: drvload exit 0`, `WATARI: virtual keyboard driver exit 0` | yes |
+| f | check window | title "Watari: checks, then type here": `==== WATARI USB CHECK (read only) ====`, disk and volume list, `expected <hex>`, `read     <hex>`, then `==== WATARI KEYBOARD DEVICE ====`, the `drvload exit` line again, the device report. It stays about 10 s, then the page is emptied | **the whole window, at once** |
+| g | result | a keyboard of class `Keyboard`, started; `WATARI USB READ: PASS (check.bin on <letter>: against its SHA-256)`; the box `SCRIVI QUI` | **yes** |
+| h | keyboard | type `watari boot`, then Enter; the letters appear once each, no key stays stuck, and the window shows the text back | video |
+| i | trackpad | move a finger: does the arrow move? Then press the trackpad. **[hypothesis]** that it moves at all: the real report format is unmeasured. A trackpad that does nothing is a finding, not a FAIL of the day | video |
+| j | Setup | type `setup`, Enter: only now does Windows Setup open its window. If the keyboard is dead Setup does not open: photograph and power off | yes |
 
 The expected hash begins `87b4815e` [verified: stick manifest].
 
@@ -158,7 +160,7 @@ The expected hash begins `87b4815e` [verified: stick manifest].
 | `sha256chk: cannot read the file`, then `FAIL` | the file could not be read | same caution as above |
 | `drvload exit` not 0 | the driver was not loaded (signature or package) | photo of the number; check the image's testsigning BCD |
 | Report shows a problem, **Code 10** | the driver refused to start. `0xC0000182` = configuration: `_DSD`, pins or register map [verified: `tools/spi-kbd/README.md` for the code] | photograph the status number |
-| Device report fine, no letters | started but no reports | check that the check window is in front (there is no mouse); photo; then G4 |
+| Device report fine, no letters | F-61, or no reports from the keyboard | photo of the page with the `Keyboard` class list: an empty list means the virtual device has no driver; then G4 |
 | Letters repeat or stick | a lost release | video; power off |
 
 **Splitting a failure.** The plan of the ADR is to repeat with one feature at a time. **Fallback for the keyboard: gate G4**, Windows from a RAM disk with `--spi poll --gate G4` and no USB. **Its bundle is not built**, there is no step list for it, and it does not run today. The single-USB G5 bundle for this commit is not built either.
