@@ -1,0 +1,132 @@
+Subject: [PATCH 21] hw/arm: wm1: faults of the fake SPI keyboard and trackpad on demand, while the guest runs
+
+SPDX-License-Identifier: GPL-2.0-or-later
+---
+--- a/include/hw/arm/watari_m1_spi.h
++++ b/include/hw/arm/watari_m1_spi.h
+@@ -97,6 +97,8 @@
+     int tp_dx, tp_dy;                   /* trackpad in mouse mode: motion not yet reported */
+     uint8_t tp_btn;
+     bool tp_dirty;
++    unsigned f_crc, f_msgcrc;           /* faults on demand (property "fault"): messages still to spoil */
++    int64_t f_ready_until;              /* the ready line stays asserted with nothing to say */
+     uint8_t live_mod, live_key[6];      /* keys held through QEMU's input layer (monitor command sendkey) */
+     uint8_t out_id;
+ 
+--- a/hw/arm/watari_m1_spi.c
++++ b/hw/arm/watari_m1_spi.c
+@@ -384,6 +384,8 @@
+ {
+     int64_t now = vnow();
+     bool asserted = s->powered && s->q_len > 0 && !(s->cs && s->cur_valid) && now >= s->hold_until;
++
++    asserted = asserted || (s->powered && now < s->f_ready_until);
+ 
+     WM1_FACT("HF-73");
+     wm1_hyp("HF-73");
+@@ -437,6 +439,16 @@
+     put16(m + 6, plen);
+     memcpy(m + 8, payload, plen);
+     put16(m + 8 + plen, wm1_crc16(m, 8 + plen));
++    if (s->kbd_served && s->f_msgcrc) {
++        s->f_msgcrc--;
++        m[8 + plen] ^= 0x01;
++        ev("fault: message crc spoiled, device %u", device);
++    }
++    if (s->kbd_served && s->f_crc) {
++        s->f_crc--;
++        corrupt = true;
++        ev("fault: packet crc spoiled, device %u", device);
++    }
+     for (unsigned off = 0; off < total;) {
+         unsigned n = MIN(total - off, 246u);
+ 
+@@ -847,6 +859,80 @@
+     .sync = live_tp_sync,
+ };
+ 
++/*
++ * Faults on demand, while the guest runs: "qom-set <path of the device> fault <name>:<count>" on the monitor. Shapes are invented
++ * to be hostile, they are not measurements of the real device.
++ */
++static void wm1_spi_set_fault(Object *obj, const char *value, Error **errp)
++{
++    WM1SpiState *s = WM1_SPI(obj);
++    g_auto(GStrv) f = g_strsplit(value, ":", 2);
++    unsigned n = f[0] && f[1] ? strtoul(f[1], NULL, 0) : 1;
++    uint8_t r[1000];
++
++    if (!f[0]) {
++        error_setg(errp, "empty fault");
++        return;
++    }
++    ev("fault %s:%u", f[0], n);
++    if (!strcmp(f[0], "crc")) {
++        s->f_crc = n;
++        return;
++    } else if (!strcmp(f[0], "msgcrc")) {
++        s->f_msgcrc = n;
++        return;
++    } else if (!strcmp(f[0], "ready")) {            /* n ms */
++        s->f_ready_until = vnow() + n * MS;
++        timer_mod(s->ready_timer, s->f_ready_until);
++    } else if (!strcmp(f[0], "busy")) {             /* n ms without a ready line, packets wait */
++        s->hold_until = vnow() + n * MS;
++    } else if (!strcmp(f[0], "restart")) {          /* the device restarts by itself: queue lost, a boot packet */
++        static const uint8_t boot[4] = { 0xa0, 0x80, 0x00, 0x00 };
++
++        s->q_len = 0;
++        dev_put_packet(s, 0x20, 0, 0, 0, boot, 4, false);
++    } else if (!strcmp(f[0], "noise")) {
++        for (unsigned i = 0; i < n && s->q_len < WM1_SPI_Q_MAX; i++) {
++            WM1SpiPkt *p = &s->q[(s->q_head + s->q_len++) % WM1_SPI_Q_MAX];
++
++            for (unsigned j = 0; j < sizeof(p->b); j++) {
++                p->b[j] = g_random_int();
++            }
++        }
++    } else {
++        for (unsigned i = 0; i < sizeof(r); i++) {
++            r[i] = g_random_int();
++        }
++        for (unsigned i = 0; i < n; i++) {
++            unsigned fingers = 1 + i % 5;
++
++            if (!strcmp(f[0], "tpmt")) {            /* multitouch size, the mouse's own report id */
++                r[0] = 2;
++                dev_put_msg(s, 0x20, 2, 0x10, 0x02, 0x00, s->out_id++, 0, r, 46 + 30 * fingers, false);
++            } else if (!strcmp(f[0], "tpid")) {     /* a report id the descriptor does not have, long or short */
++                r[0] = 0x44;
++                dev_put_msg(s, 0x20, 2, 0x10, 0x02, 0x00, s->out_id++, 0, r, i & 1 ? 4 : 300, false);
++            } else if (!strcmp(f[0], "tpshort")) {  /* cut after the buttons */
++                r[0] = 2;
++                r[1] = 0;
++                dev_put_msg(s, 0x20, 2, 0x10, 0x02, 0x00, s->out_id++, 0, r, 2, false);
++            } else if (!strcmp(f[0], "tpflood")) {  /* small motions, right and back */
++                uint8_t m[4] = { 2, s->tp_btn, i & 1 ? 0xfd : 3, 0 };
++
++                dev_put_msg(s, 0x20, 2, 0x10, 0x02, 0x00, s->out_id++, 0, m, 4, false);
++            } else if (!strcmp(f[0], "fragment")) { /* first part of a long message, the rest never comes */
++                dev_put_packet(s, 0x20, 1, 0, 200, r, 246, false);
++            } else if (!strcmp(f[0], "alien")) {    /* a device nobody announced */
++                dev_put_msg(s, 0x20, 7, 0x10, 0x07, 0x00, s->out_id++, 0, r, 20, false);
++            } else {
++                error_setg(errp, "unknown fault '%s'", f[0]);
++                return;
++            }
++        }
++    }
++    dev_update_ready(s);
++}
++
+ static void build_phrase(WM1SpiState *s)
+ {
+     static const char phrase[] = "watari boot";
+@@ -1599,6 +1685,7 @@
+     dc->realize = wm1_spi_realize;
+     device_class_set_legacy_reset(dc, wm1_spi_reset);
+     device_class_set_props(dc, wm1_spi_properties);
++    object_class_property_add_str(klass, "fault", NULL, wm1_spi_set_fault);
+     dc->desc = "Watari Apple SPI3 with a fake SPI HID keyboard (m1-like bench)";
+     dc->user_creatable = false;
+ }
