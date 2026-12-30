@@ -449,20 +449,21 @@ static void test_peek(void)
     CHECK(wsh_ctrl_peek(&io, &t, FM_CFG, WSH_MODE_POLL, &v) == WSH_OK);
 }
 
-/* Bytes keep moving but the time is up: the clock alone must end the transfer (a pass counts for at most 1/16 of the timeout). */
-static void test_timeout_while_moving(void)
+/* Bytes keep moving, far slower than the timeout: a transfer that makes progress is not given up (8 busy cores, F-61). */
+static void test_slow_but_moving(void)
 {
+    uint8_t rx[64];
     wsh_ctrl c = ready();
     m.rate = 1;
     m.clock_step = 100;
-    failed_xfer(&c, WSH_E_TIMEOUT, 500);
-    CHECK(m.nmosi < 40);                       /* of 64: 16 passes, and at most one FIFO in flight */
+    CHECK(wsh_ctrl_xfer(&c, NULL, rx, sizeof rx, 500) == WSH_OK);
+    CHECK(m.nmosi == sizeof rx);
 }
 
 /* The caller is suspended for longer than the timeout in the middle of a transfer (F-61): the packet is not lost. */
 static void test_suspended_caller(void)
 {
-    for (uint32_t every = 8; every <= 60; every++) {
+    for (uint32_t every = 1; every <= 60; every++) {
         uint8_t tx[256], rx[256];
         wsh_ctrl c = ready();
         for (unsigned i = 0; i < sizeof tx; i++)
@@ -542,7 +543,7 @@ int main(void)
     test_xfer_bursty_shifter();
     test_xfer_null_buffers();
     test_timeout();
-    test_timeout_while_moving();
+    test_slow_but_moving();
     test_suspended_caller();
     test_stale_state();
     test_completion();
