@@ -60,7 +60,7 @@ The image is `$WATARI_DATA/usb-stick-final-1230d` (1 GiB), SHA-256 `60751372bb6f
 
 No write command is given here, on purpose. In words: the owner copies the image to the writing Mac's internal storage and checks its SHA-256, ejects the data disk, leaves the target stick as the only external disk, unmounts its volumes by hand, and writes it with `tools/usb-install/write-image.py`: **first without the write flag** (dry run), then, only if the dry run accepts the target and it is the right disk by size and model, with it. The tool asks to type the size and model back. It accepts only a blank stick or one with our tag; a refusal is final. Details and checks: `m3a-usb-g5.md` section 5.
 
-The stick written on 2026-12-28 holds the old keyboard driver (F-61): **it must be written again** with this image. It serves both runs: it holds the 0x55 block the ladder reads at LBA 2048 [verified: `make-setup-stick.py`].
+The stick of 2026-12-28 held the old keyboard driver (F-61): it **was written again** with this image on 2026-12-30 [verified: tool output, files compared]; do not rewrite it. It serves both runs: it holds the 0x55 block the ladder reads at LBA 2048 [verified: `make-setup-stick.py`].
 
 ### 0.6 Wiring and G1
 - Board's **blue USB-A** port, A-to-C data cable, M1 **left port nearest the hinge**. The stick goes in the **other left port, farther from the hinge** [verified: `iodev_whoami` = controller 0 with this wiring, M1, 2026-12-29].
