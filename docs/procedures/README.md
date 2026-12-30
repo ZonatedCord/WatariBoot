@@ -15,8 +15,6 @@ Step-by-step pages for the runs on the real M1. **Current page: [m3a-day8.md](m3
 | Page | What |
 |---|---|
 | [m3a-usb-g5.md](m3a-usb-g5.md) | Windows writes to and boots from a USB disk; blocked, see its section 1 |
-| [m3a-ehw2-rung.md](m3a-ehw2-rung.md) | optional read of the inherited state |
-| [m3a-spikbd-g1b.md](m3a-spikbd-g1b.md) | keyboard windows, read only |
 
 ## Done, kept for the record
 | Page | Run |
@@ -28,5 +26,7 @@ Step-by-step pages for the runs on the real M1. **Current page: [m3a-day8.md](m3
 | [m3a-day4-windows-ramdisk.md](m3a-day4-windows-ramdisk.md), [m3a-2026-11-24-handoff.md](m3a-2026-11-24-handoff.md) | 2026-11-24: Windows Setup's first page, from a RAM disk |
 | [m3a-day5-ciani.md](m3a-day5-ciani.md), [m3a-usb-g1b.md](m3a-usb-g1b.md) | 2026-12-11: colours, first USB reads |
 | [m3a-day6.md](m3a-day6.md), [m3a-day6-keyboard.md](m3a-day6-keyboard.md), [m3a-spikbd-g1-readonly.md](m3a-spikbd-g1-readonly.md) | 2026-12-22: USB host mode, first look at the keyboard |
+| [m3a-ehw2-rung.md](m3a-ehw2-rung.md) | 2026-11-16, 2026-11-24, 2026-12-11 and 2026-12-22: read of the inherited state |
+| [m3a-spikbd-g1b.md](m3a-spikbd-g1b.md) | 2026-12-22 (pins only) and 2026-12-27 (13 words): keyboard windows, read only |
 | [unoq-usb-probe.md](unoq-usb-probe.md) | 2026-12-26: the board as a USB probe, on a Mac only |
 | [m3a-day7.md](m3a-day7.md), [m3a-tonight.md](m3a-tonight.md), [m3a-usb-ladder.md](m3a-usb-ladder.md), [m3a-spikbd-g2.md](m3a-spikbd-g2.md) | 2026-12-27: the USB port sees devices, the keyboard answers our firmware |

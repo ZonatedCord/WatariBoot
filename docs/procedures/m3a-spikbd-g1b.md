@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: MIT -->
 # G1b day: `wel2.spi=probe` on the M1 (keyboard windows read-only)
 
-Status: **prepared 2026-12-14, commands completed 2026-12-16 (N-2, N-4, N-5 merged); NEVER RUN ON HARDWARE.** Gate **G1b** of `docs/design/watari-spi-kbd/` (TASKS section 1, K-16). Writing this approves nothing: **Marco's go of the day is required**, and the G1 day (`m3a-spikbd-g1-readonly.md`) must have passed. Facts are tagged **[verified: source]** or **[hypothesis]**. Talk to Marco in Italian.
+> **Run on 2026-12-22 (pins only) and 2026-12-27 (13 words), both passed** (`docs/sessions/`). Kept for the record.
+
+Status (as written before the run): **prepared 2026-12-14, commands completed 2026-12-16 (N-2, N-4, N-5 merged); NEVER RUN ON HARDWARE.** Gate **G1b** of `docs/design/watari-spi-kbd/` (TASKS section 1, K-16). Writing this approves nothing: **Marco's go of the day is required**, and the G1 day (`m3a-spikbd-g1-readonly.md`) must have passed. Facts are tagged **[verified: source]** or **[hypothesis]**. Talk to Marco in Italian.
 
 ## What exists now (checked 2026-12-16; re-check against the bundle on the day)
 | Piece | State |

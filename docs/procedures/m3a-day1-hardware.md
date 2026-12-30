@@ -2,7 +2,7 @@
 
 > **Run on 2026-11-10** (`docs/STATUS.md`, detailed log). Kept as the reference for a first setup.
 
-Status: procedure, never run yet. Written 2026-11-10. Repository text is English; Claude talks to the people in Italian.
+Status (as written before the run): procedure, never run yet. Written 2026-11-10. Repository text is English; Claude talks to the people in Italian.
 
 **People.** Marco owns the target: 13" MacBook Pro M1 (j293 / t8103). Ciani owns a second Mac (the "host Mac"): safety Mac for DFU revive and debug host for the m1n1 proxyclient.
 

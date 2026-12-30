@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: MIT -->
 # M3a: an Arduino UNO Q as the m1n1 host
 
-Status: **written 2026-12-27. Nothing has yet run from this board against m1n1.** The Linux changes of the host tools are tested on a Mac with the platform faked, not on the board. Repository text is English; **talk to Marco in Italian.** Claims are tagged **[verified: source]** or **[hypothesis]**. On the test day, the Claude session on the board reads `m3a-board-claude-brief.md` first.
+> **In use since 2026-12-27**: the board was the host of the M1 runs of 2026-12-27, 2026-12-29 and 2026-12-30.
+
+Status (as written before the run): **written 2026-12-27. Nothing has yet run from this board against m1n1.** The Linux changes of the host tools are tested on a Mac with the platform faked, not on the board. Repository text is English; **talk to Marco in Italian.** Claims are tagged **[verified: source]** or **[hypothesis]**. On the test day, the Claude session on the board reads `m3a-board-claude-brief.md` first.
 
 The board replaces the second Mac of `m3a-host-setup.md`. It runs Debian 13 and Python 3.13 (ARM64).
 

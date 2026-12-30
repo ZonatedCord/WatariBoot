@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: MIT -->
 # M3a Monday runbook: the single entry document for the Claude session on Ciani's Mac (T16i)
 
-Status: written 2026-11-15, **never run on the hardware**. **Marco's decisions of 2026-11-15 (pre-approvals, rung E mandatory, 15 min, 8 GB): `docs/decisions/2026-11-15-marco-monday.md`.** This is the order of the day and the glue; the detail, the expected screens and the FAIL tables stay in `docs/procedures/m3a-day3-hardware.md` ("day 3": the gate, rungs D0-D5) and `docs/procedures/m3a-day4-windows-ramdisk.md` ("day 4": W1a-W3, fallbacks). Where they disagree with this text, they win. Repository text is English; **you talk to Marco and Ciani in Italian**. Marking as there: **[verified: source]**, **[hypothesis]**, **[check]**.
+> **Run on 2026-11-16** (`docs/sessions/2026-11-16-ciani-01.md`). Kept for the record.
+
+Status (as written before the run): written 2026-11-15, **never run on the hardware**. **Marco's decisions of 2026-11-15 (pre-approvals, rung E mandatory, 15 min, 8 GB): `docs/decisions/2026-11-15-marco-monday.md`.** This is the order of the day and the glue; the detail, the expected screens and the FAIL tables stay in `docs/procedures/m3a-day3-hardware.md` ("day 3": the gate, rungs D0-D5) and `docs/procedures/m3a-day4-windows-ramdisk.md` ("day 4": W1a-W3, fallbacks). Where they disagree with this text, they win. Repository text is English; **you talk to Marco and Ciani in Italian**. Marking as there: **[verified: source]**, **[hypothesis]**, **[check]**.
 
 **Goal of the day.** Walk day 3 up to D4 (EDK2 on the layer, self-test, both cpuif configurations), then day 4: measure the proxy rate, transfer the Windows image, jump, and read the first Setup screen from photos. **Marco's M1** is the target (m1n1 proxy mode, USB-C); **Ciani's Mac** is only the host.
 
