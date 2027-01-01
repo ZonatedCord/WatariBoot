@@ -1,7 +1,7 @@
 @echo off
 rem SPDX-License-Identifier: MIT
 rem Runs inside Windows PE: format the prepared GPT disk, apply install.wim, bcdboot, first-boot answer file.
-rem @DISKGUID@ and @DISKGB@ are filled in by usbimage.py.
+rem @DISKGUID@, @DISKGB@ and @COMPACT@ are filled in by usbimage.py.
 setlocal enabledelayedexpansion
 set "SRC=%~dp0"
 set "LOG=X:\watari-apply.log"
@@ -71,7 +71,7 @@ if not defined PRO goto :fail_noindex
 set PRO=%PRO: =%
 call :say "image index=%PRO% from %WIM%"
 mkdir W:\scratch
-dism /English /Apply-Image /ImageFile:%WIM% /Index:%PRO% /ApplyDir:W:\ /ScratchDir:W:\scratch
+dism /English /Apply-Image /ImageFile:%WIM% /Index:%PRO% /ApplyDir:W:\ /ScratchDir:W:\scratch @COMPACT@
 if !errorlevel! neq 0 goto :fail_apply
 rmdir /s /q W:\scratch
 call :say "apply done"

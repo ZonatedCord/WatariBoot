@@ -189,12 +189,12 @@ class Qemu:
         self.log.close()
 
 
-def base_args(work):
+def base_args(work, mem="6G"):
     code, varsf = os.path.join(work, "efi.img"), os.path.join(work, "vars.img")
     for dst, src in ((code, "QEMU_EFI.fd"), (varsf, "QEMU_VARS.fd")):
         shutil.copyfile(os.path.join(FV, src), dst)
         os.truncate(dst, 64 * MIB)
-    return ["-M", "virt,gic-version=3", "-accel", "hvf", "-cpu", "host", "-smp", "4", "-m", "6G",
+    return ["-M", "virt,gic-version=3", "-accel", "hvf", "-cpu", "host", "-smp", "4", "-m", mem,
             "-drive", "if=pflash,format=raw,readonly=on,file=" + code,
             "-drive", "if=pflash,format=raw,file=" + varsf,
             "-device", "ramfb", "-device", "qemu-xhci,id=xhci", "-net", "none"]
@@ -255,12 +255,13 @@ def build(a):
     os.makedirs(work)
     if shutil.disk_usage(outdir).free < 60 * 1024 * MIB:
         raise SystemExit("less than 60 GiB free")
-    disk_guid = make_blank(a.out)
+    disk_guid = make_blank(a.out, a.size_gib * 1024)
     src = os.path.join(work, "cd")
     os.makedirs(src)
     for name in os.listdir(os.path.join(HERE, "winpe")):
         text = open(os.path.join(HERE, "winpe", name), encoding="utf-8").read()
-        text = text.replace("@DISKGUID@", disk_guid).replace("@DISKGB@", str(SIZE_GIB))
+        text = text.replace("@DISKGUID@", disk_guid).replace("@DISKGB@", str(a.size_gib))
+        text = text.replace("@COMPACT@", "/Compact" if a.compact else "")
         with open(os.path.join(src, name), "w", encoding="utf-8", newline="\r\n") as f:
             f.write(text)
     if a.bench_flow:
@@ -269,7 +270,7 @@ def build(a):
     cd = os.path.join(work, "watari-pe.iso")
     subprocess.run(["hdiutil", "makehybrid", "-iso", "-joliet", "-default-volume-name", "WATARIPE", "-o", cd, src],
                    check=True, capture_output=True)
-    args = base_args(spacefree(work))
+    args = base_args(spacefree(work), a.mem)
     args += ["-device", "usb-kbd,bus=xhci.0",
              "-drive", "if=none,id=cd0,format=raw,media=cdrom,readonly=on,file=" + spacefree(a.iso),
              "-device", "usb-storage,bus=xhci.0,drive=cd0,bootindex=0",
@@ -311,7 +312,7 @@ def build(a):
     git = lambda *x: subprocess.run(["git", "-C", REPO] + list(x), capture_output=True, text=True).stdout.strip()
     commit = git("rev-parse", "HEAD") + ("+dirty" if git("status", "--porcelain", "tools/usb-install") else "")
     lines = ["iso=" + os.path.basename(a.iso), "iso_sha256=" + a.iso_sha256, "image_index=" + index,
-             "apply_bus=nvme", "bench_flow=%d" % a.bench_flow,
+             "apply_bus=nvme", "bench_flow=%d" % a.bench_flow, "compact=%d" % a.compact,
              "disk_size_bytes=%d" % os.path.getsize(a.out), "disk_guid=" + disk_guid]
     lines += ["partition%d=%s type=%s start=%d end=%d name=%s" % (i + 1, e["guid"], e["type"], e["start"],
               e["end"], e["name"]) for i, e in enumerate(ents)]
@@ -332,7 +333,7 @@ def boot(a):
     overlay = os.path.join(run, "overlay.qcow2")
     subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", spacefree(image), "-F",
                     "qcow2" if image.endswith(".qcow2") else "raw", overlay], check=True)
-    args = base_args(spacefree(run))
+    args = base_args(spacefree(run), a.mem)
     if a.input:
         args += ["-device", "usb-kbd,bus=xhci.0", "-device", "usb-tablet,bus=xhci.0"]
     storage = {"driver": "usb-storage", "id": "disk", "bus": "xhci.0", "drive": "hd", "serial": "WATARITARGET",
@@ -434,6 +435,8 @@ def main(argv):
     b.add_argument("--iso-sha256", required=True)
     b.add_argument("--out", required=True)
     b.add_argument("--minutes", type=int, default=40)
+    b.add_argument("--size-gib", type=int, default=SIZE_GIB, help="disk size; must not be larger than the real stick")
+    b.add_argument("--compact", action="store_true", help="apply Windows with its system files compressed")
     b.add_argument("--bench-flow", action="store_true", help="the image restarts and shuts down by itself")
     c = s.add_parser("boot")
     c.add_argument("image")
@@ -443,7 +446,11 @@ def main(argv):
     c.add_argument("--minutes", type=int, default=20)
     c.add_argument("--every", type=int, default=30)
     c.add_argument("--uas-data", action="store_true", help="attach a second, empty disk on usb-uas")
+    for x in (b, c):
+        x.add_argument("--mem", default="6G", help="guest RAM")
     a = p.parse_args(argv)
+    if a.op == "build" and not 13 <= a.size_gib <= 1024:
+        p.error("--size-gib: 13 to 1024")
     signal.signal(signal.SIGTERM, _terminate)
     sys.exit((build if a.op == "build" else boot)(a))
 

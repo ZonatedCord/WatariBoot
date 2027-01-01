@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Build a bootable Windows 11 ARM64 USB disk image (task U-30/U-31): a blank file, then Windows PE from our ISO
 # applies install.wim to it in QEMU/HVF. Windows Setup is never run on the disk. No network, no downloads.
-# Usage: tools/usb-install/make-image.sh [--iso FILE] [--out FILE] [--bench-flow]
+# Usage: tools/usb-install/make-image.sh [--iso FILE] [--out FILE] [--bench-flow] [--size-gib N] [--compact] [--mem 4G] [--minutes N]
+# --size-gib: disk size (default 40); --compact: compressed system files, for small sticks.
 # --bench-flow: the image restarts after its first desktop and shuts down after the second (QEMU bench only).
 # Exit: 0 image built, 1 refused or failed, 2 usage.
 set -euo pipefail
@@ -19,8 +20,9 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --iso) [ $# -ge 2 ] || exit 2; ISO="$2"; shift ;;
         --out) [ $# -ge 2 ] || exit 2; OUT="$2"; shift ;;
-        --bench-flow) FLOW=(--bench-flow) ;;
-        *) echo "usage: make-image.sh [--iso FILE] [--out FILE] [--bench-flow]" >&2; exit 2 ;;
+        --bench-flow|--compact) FLOW+=("$1") ;;
+        --size-gib|--mem|--minutes) [ $# -ge 2 ] || exit 2; FLOW+=("$1" "$2"); shift ;;
+        *) echo "usage: make-image.sh [--iso FILE] [--out FILE] [--bench-flow] [--size-gib N] [--compact] [--mem 4G] [--minutes N]" >&2; exit 2 ;;
     esac
     shift
 done

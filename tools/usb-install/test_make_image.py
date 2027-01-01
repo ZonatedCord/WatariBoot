@@ -83,7 +83,7 @@ class NoQemu(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
         for name, new in (("Qemu", FakeQemu), ("link_data", lambda: None), ("DATA", self.d),
-                          ("base_args", lambda work: []), ("spacefree", lambda p: p)):
+                          ("base_args", lambda work, mem: []), ("spacefree", lambda p: p)):
             m = mock.patch.object(usbimage, name, new)
             m.start()
             self.addCleanup(m.stop)
@@ -91,7 +91,7 @@ class NoQemu(unittest.TestCase):
     def boot(self, mode):
         FakeQemu.mode = mode
         a = argparse.Namespace(image=os.path.join(self.d, "i.img"), case=mode, input=False, dev="storage",
-                               uas_data=False, minutes=1, every=30)
+                               uas_data=False, minutes=1, every=30, mem="6G")
         self.rc = None
         with mock.patch.object(usbimage.subprocess, "run"):
             try:
@@ -125,12 +125,12 @@ class NoQemu(unittest.TestCase):
         FakeQemu.mode = "exit"
         out = os.path.join(self.d, "o.img")
 
-        def bad_blank(path):
+        def bad_blank(path, size_mib):
             with open(path, "xb") as f:
                 f.truncate(1024 * 1024)
             return "0"
 
-        a = argparse.Namespace(out=out, iso="x.iso", iso_sha256="0", minutes=1, bench_flow=False)
+        a = argparse.Namespace(out=out, iso="x.iso", iso_sha256="0", minutes=1, bench_flow=False, size_gib=14, compact=True, mem="4G")
         ok = {"watari-apply-ok.txt": b"index=2"}
         with mock.patch.object(usbimage, "make_blank", bad_blank), \
                 mock.patch.object(usbimage, "esp_read", lambda image, names: ok), \
@@ -139,6 +139,19 @@ class NoQemu(unittest.TestCase):
                 self.assertRaisesRegex(SystemExit, "not approved"):
             usbimage.build(a)
         self.assertFalse(os.path.exists(out + ".manifest.txt"))
+
+
+class Small(unittest.TestCase):
+    def test_14_gib_disk(self):
+        p = os.path.join(tempfile.mkdtemp(), "s.img")
+        usbimage.make_blank(p, 14 * 1024)
+        self.assertEqual(os.path.getsize(p), 14 << 30)
+        self.assertEqual(usbimage.wtag.classify(p), (usbimage.wtag.APPROVED, "ok"))
+
+    def test_too_small_is_usage_error(self):
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit) as e:
+            usbimage.main(["build", "--iso", "i", "--iso-sha256", "0", "--out", "o", "--size-gib", "8"])
+        self.assertEqual(e.exception.code, 2)
 
 
 class Blank(unittest.TestCase):
