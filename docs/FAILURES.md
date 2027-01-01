@@ -434,6 +434,7 @@ First boot ever of the `--usbboot` test firmware (QEMU, bench B, task U-39; issu
 - **Also:** the "type here" line could end below the bottom of the screen. The check window now ends on an empty page with the result and a boxed `SCRIVI QUI`, and shows back what was typed.
 - **Why it was missed:** the bench test for exactly this (S11 of `docs/design/watari-spi-kbd/TEST-STRATEGY.md`, risk R-9) was written on paper and never run: the simulated keyboard could type only one phrase, long before Windows was up. QEMU patch 0019 lets the monitor type at any time.
 - **Lesson:** "driver started" is not "keyboard works". A driver goes to the M1 only after its function has been used in Windows on the bench.
+- **Confirmed on the real M1 (2027-01-01):** `watari boot` typed on the internal keyboard arrives exactly, and the trackpad moves the arrow [verified: photos, video; `docs/sessions/2027-01-01-marco-01.md`].
 
 ## F-62 · A stuck keyboard line killed the keyboard until reboot (2026-12-30, bench only; renumber at merge if the number is taken)
 - **What happened:** with the ready line of the simulated keyboard held asserted for 40 s and nothing to read, `WatariSpiHid` counted 32 failed reads, marked its device failed and never read again. The line recovered, the keyboard did not [verified: screenshot and the simulator's 32 counted reads]. 2 s of the same fault did no harm.
@@ -441,8 +442,10 @@ First boot ever of the `--usbboot` test firmware (QEMU, bench B, task U-39; issu
 - **Fix:** the poll never gives up. It retries at a pause of at most 32 ticks (about 256 ms) and returns to full speed at the first good packet. New host tests fail on the old code.
 - **Not covered:** a controller that needs a new bring-up after a fault. Nothing re-initialises it while Windows runs.
 - **Lesson:** normal typing tests never reach the error paths. QEMU patch 0021 makes the device misbehave on demand while Windows runs; use it before an M1 day.
+- **2027-01-01:** the driver with this fix ran on the real M1 without harm; the fault itself was not provoked there.
 
 ## F-63 · One bad reply at power-on and the keyboard driver never starts (2026-12-30, bench only; renumber at merge if the number is taken)
 - **What happened:** the simulated keyboard answered the first question after each power-on with a wrong checksum, and ten times slower than usual. `WatariSpiHid` switched it off and on again, met the same fault seven times, and Windows had no keyboard. The check window said so and the USB check still passed [verified: screenshot and trace, `run-8d`].
 - **Cause:** discovery never repeats a question inside one power cycle.
 - **Fix:** the Windows driver sends a request again, at most twice, when its reply is damaged or missing, and starts even when the boot packet is the damaged one. A completely dead device still fails within seconds. The slow answers alone were never the problem (host tests for each case).
+- **2027-01-01:** the driver with this fix ran on the real M1 without harm; the fault itself was not provoked there.
