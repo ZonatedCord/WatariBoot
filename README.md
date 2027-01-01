@@ -7,7 +7,7 @@
 > **Watari Boot: Native Windows on Apple Silicon**: an open research project to dual-boot Windows 11 ARM64 on Apple Silicon Macs, starting from the M1.
 
 > [!WARNING]
-> **Not usable yet.** Watari Boot is an early-stage research project. On a real M1, Windows Setup now starts from a USB stick on top of our layer, and Windows reads that stick (2026-12-30). The internal keyboard does not type in Windows on the M1 yet: the fix works on our QEMU bench and waits for the next run on the Mac. Nothing can be installed.
+> **Not usable yet.** Watari Boot is an early-stage research project. On a real M1, Windows Setup now starts from a USB stick on top of our layer, and the Mac's own keyboard and trackpad work in it (2027-01-01). Nothing can be installed yet: there is no driver for the internal SSD.
 >
 > The runs on the M1 need a second machine connected over USB as a debug host (another Mac or an Arduino UNO Q). They load into RAM and write nothing to the M1's disk; a one-time Asahi installer step on 2026-11-10 created a small m1n1 partition on the test Mac ([F-29](docs/FAILURES.md)). Everything you can try yourself runs in **QEMU** and never touches your Mac's disk or boot configuration.
 
@@ -42,19 +42,19 @@ Everything else stays native: cores, memory, and real peripherals (which still n
 
 ## Where we are
 
-As of 2026-12-30:
+As of 2027-01-01:
 
 | In Windows | QEMU bench | Real M1 |
 |---|---|---|
 | Windows Setup starts, eight cores | ✅ | ✅ |
 | Picture with the right colours | ✅ | ✅ |
 | USB stick: Setup starts from it and Windows reads it | ✅ | ✅ |
-| Internal keyboard | ✅ (simulated keyboard) | ❌ driver loads, no key arrives; the fix is not tried there yet |
-| Trackpad as a simple mouse | ✅ (simulated trackpad) | ❔ not tried |
+| Internal keyboard | ✅ (simulated keyboard) | ✅ short typing test |
+| Trackpad as a simple mouse | ✅ (simulated trackpad) | ✅ no gestures |
 | Internal SSD, Wi-Fi, audio, graphics acceleration | no driver | no driver |
 | Installing Windows | only on virtual disks | ❌ |
 
-**Next:** the corrected keyboard driver on the real M1 ([#126](https://github.com/ZonatedCord/WatariBoot/issues/126), [#127](https://github.com/ZonatedCord/WatariBoot/issues/127)). A usable Windows on a real M1 (desktop, storage, keyboard, USB) is months away, not weeks. Details: [docs/STATUS.md](docs/STATUS.md).
+**Next:** a 20-minute stability run ([#127](https://github.com/ZonatedCord/WatariBoot/issues/127)) and the choice of where Windows gets installed first ([#103](https://github.com/ZonatedCord/WatariBoot/issues/103)). A usable Windows on a real M1 (desktop, storage, keyboard, USB) is months away, not weeks. Details: [docs/STATUS.md](docs/STATUS.md).
 
 <details>
 <summary><b>All milestones, from the first study to today</b></summary>
@@ -86,6 +86,7 @@ As of 2026-12-30:
 | · **Windows Setup starts from a USB stick** on the real M1, on eight cores | ✅ 2026-12-29 |
 | · **Windows reads the USB stick** on the real M1 (a test file read with the right hash); our keyboard driver loads there, but no typed key arrives (F-61) | ✅ 2026-12-30 |
 | · keyboard and trackpad in Windows Setup **on the QEMU bench**, eight cores, also with injected faults (F-61 to F-63 fixed) | ✅ 2026-12-30, bench only |
+| · **keyboard and trackpad in Windows Setup on the real M1**, up to the product key page | ✅ 2027-01-01 |
 | Watari EL2: **M3b**: Windows on the real M1 to the lock screen (framebuffer, keyboard); needs input and storage in Windows on the M1. Next step: the corrected keyboard driver on the M1. DART bypass is the **provisional** route; the definitive one is a dedicated DART driver ([ADR](docs/adr/draft-usb-dma-route.md)) | ⏭️ next |
 
 </details>
@@ -135,16 +136,16 @@ Watari Boot is developed by **Marco** ([@ZonatedCord](https://github.com/Zonated
 
 ## Tokens and costs
 <!-- TOKEN-COUNTER:START -->
-**Total tokens: 4,777,863,032 · Estimated cost: $1628.85** (updated 2026-12-30; ciani: 15 sessions, $101.99, marco: 44 sessions, $1526.85)
+**Total tokens: 4,786,173,077 · Estimated cost: $1632.94** (updated 2027-01-01; ciani: 15 sessions, $101.99, marco: 44 sessions, $1530.95)
 
 | Model | Input | Output | Cache written | Cache read | Estimated cost |
 |---|---:|---:|---:|---:|---:|
 | `claude-fable-5-2` | 492 | 445,448 | 3,182,474 | 36,831,998 | $58.16 |
 | `claude-haiku-5-5` | 1,824 | 1,243,425 | 8,425,371 | 89,713,830 | $2.57 |
 | `claude-opus-5-5` | 14,376 | 4,403,612 | 42,100,375 | 1,741,427,340 | $772.36 |
-| `claude-opus-5-6` | 2,986 | 1,044,210 | 5,956,825 | 278,846,007 | $124.32 |
+| `claude-opus-5-6` | 3,088 | 1,077,740 | 6,142,277 | 286,084,748 | $127.92 |
 | `claude-sonnet-5-5` | 28,876 | 12,442,938 | 87,228,482 | 2,085,262,988 | $552.96 |
-| `claude-sonnet-5-6` | 3,876 | 2,463,549 | 23,394,256 | 353,397,474 | $118.47 |
+| `claude-sonnet-5-6` | 3,892 | 2,470,962 | 23,531,574 | 354,104,947 | $118.96 |
 
 <sub>Estimate at Anthropic API prices, computed from local Claude Code transcripts with `tools/token-usage.py`. With a subscription (Pro/Max) the real cost is the subscription fee: this is the equivalent pay-as-you-go cost. Subagent output may be under-reported in the logs.</sub>
 <!-- TOKEN-COUNTER:END -->

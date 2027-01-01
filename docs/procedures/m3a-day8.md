@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: MIT -->
 # M3a day 8: Windows Setup from the USB stick, with the internal keyboard
 
-Status: **first try 2026-12-29: section 1 PASS, section 2 stopped by our own disk guard before Windows (F-59, fixed). Second try 2026-12-29: Windows Setup starts, the stick is not seen (F-60, fixed). Third try 2026-12-30: Windows reads the stick, the keyboard does not type (F-61, fixed on the bench). Next: section 2 with the same bundle and the stick written on 2026-12-30.** Claims are tagged **[verified: source]** or **[hypothesis]**. Talk to the owner in Italian. Host: the Arduino UNO Q (`m3a-host-unoq.md`); for this day follow this page, not the day-7 table of `m3a-board-claude-brief.md`. The brief's role and consent rules still apply.
+Status: **first try 2026-12-29: section 1 PASS, section 2 stopped by our own disk guard before Windows (F-59, fixed). Second try 2026-12-29: Windows Setup starts, the stick is not seen (F-60, fixed). Third try 2026-12-30: Windows reads the stick, the keyboard does not type (F-61). Fourth try 2027-01-01: PASS, keyboard and trackpad work in Windows Setup (`docs/sessions/2027-01-01-marco-01.md`).** The soak is still open. Claims are tagged **[verified: source]** or **[hypothesis]**. Talk to the owner in Italian. Host: the Arduino UNO Q (`m3a-host-unoq.md`); for this day follow this page, not the day-7 table of `m3a-board-claude-brief.md`. The brief's role and consent rules still apply.
 
 **Goal:** (a) Windows Setup starts from the USB stick on the real M1, (b) Windows sees the stick, (c) the internal keyboard types.
 
-**What is new and never run on the M1:** the keyboard driver with the fixes F-61 to F-63, and the trackpad as a mouse [verified: `docs/sessions/2026-12-30-marco-01.md`].
+**What was new in the fourth try:** the keyboard driver with the fixes F-61 to F-63, and the trackpad as a mouse [verified: `docs/sessions/2026-12-30-marco-01.md`].
 
 **This run skips the earlier gate order.** `m3a-usb-g5.md` wants G4 and the G5a write proof before Windows uses a USB disk. Neither has run. Windows may write to the stick, over DMA that was never tested for writes. Treat the whole stick as disposable. The owner's yes of the day must say that they accept this.
 

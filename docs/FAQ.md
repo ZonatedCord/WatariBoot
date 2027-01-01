@@ -11,7 +11,7 @@ An open research project to run **Windows 11 ARM64 natively on Apple Silicon**, 
 
 **No.** What works now:
 - In **QEMU** (on a Mac, nothing touches your disk or boot setup), Windows 11 ARM64 boots on top of our layer to the lock screen.
-- On a **real M1**, **Windows Setup starts from a USB stick** on top of the layer, and Windows reads that stick (2026-12-30). The internal keyboard does not type in Windows there yet; the fix works on our QEMU bench, where the trackpad also works as a simple mouse. It needs a second machine as a tethered debug host, our layer and firmware run from RAM, and there is no driver for the internal SSD, so nothing can be installed.
+- On a **real M1**, **Windows Setup starts from a USB stick** on top of the layer, and the Mac's internal keyboard and trackpad (as a simple mouse) work in it (2027-01-01). It needs a second machine as a tethered debug host, our layer and firmware run from RAM, and there is no driver for the internal SSD, so nothing can be installed.
 
 Sources: milestone table in the [README](../README.md), [STATUS.md](STATUS.md).
 

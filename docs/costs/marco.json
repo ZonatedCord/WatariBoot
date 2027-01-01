@@ -648,18 +648,18 @@
           "output": 101375
         },
         "claude-opus-5-6": {
-          "cache_read": 118259977,
-          "cache_write_1h": 2527399,
+          "cache_read": 125498718,
+          "cache_write_1h": 2712851,
           "cache_write_5m": 0,
-          "input": 1274,
-          "output": 478087
+          "input": 1376,
+          "output": 511617
         },
         "claude-sonnet-5-6": {
-          "cache_read": 146523637,
+          "cache_read": 147231110,
           "cache_write_1h": 0,
-          "cache_write_5m": 9510604,
-          "input": 1482,
-          "output": 818941
+          "cache_write_5m": 9647922,
+          "input": 1498,
+          "output": 826354
         }
       }
     },
