@@ -68,7 +68,7 @@ Open work anyone can pick up; see `docs/CONTRIBUTING.md` for branches and PRs. P
 2. **Hardware and bench work** in the current phase: internal keyboard and trackpad in Windows (F-61 to F-63, #126), a dedicated DART driver, internal SSD (#48), EL2 layer. Start from `docs/design/watari-spi-kbd/`, `docs/design/watari-usb/` and `docs/procedures/README.md`.
 
 ## To decide (non-blocking)
-- **GitHub organization:** the name is **reserved**: the organization [`watariboot`](https://github.com/watariboot) was created on 2026-12-14 (owner: the project owner; Ciani invited). The repository stays under `ZonatedCord` for now; a transfer is optional and can be decided later (history is preserved and the old address is redirected). **Before the public announcement** (planned after M3b) everything has to be put in order and made publishable: repository location and links, README, STATUS, FAQ, and the organization's own profile page.
+- **GitHub organization:** the repository **moved to [`watariboot/WatariBoot`](https://github.com/watariboot/WatariBoot) on 2027-01-01**; the old address under `ZonatedCord` redirects (never create a repository with the old name there, it would break the redirect). Existing clones: `git remote set-url origin https://github.com/watariboot/WatariBoot.git`. The organization has its own profile page (repository `watariboot/.github`). Nothing has been announced.
 
 ## Detailed log (M2 to M3a)
 Per-session notes kept as written; newest items are in the diaries.
