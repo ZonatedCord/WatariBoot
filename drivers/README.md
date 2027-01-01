@@ -7,4 +7,4 @@
 | [windows/WatariSpiHid/](windows/WatariSpiHid/) | Windows driver on top of that library | keyboard and trackpad work in Windows Setup on the real M1 (2027-01-01, short test) and on the QEMU bench |
 | [ans-storport/](ans-storport/), [dart/](dart/), [pep/](pep/) | internal SSD, IOMMU, power management | empty placeholders |
 
-Host tests: `make -C drivers/spi-hid test` and `make -C drivers/windows/WatariSpiHid test`. Open work: [#48](https://github.com/ZonatedCord/WatariBoot/issues/48), [#126](https://github.com/ZonatedCord/WatariBoot/issues/126).
+Host tests: `make -C drivers/spi-hid test` and `make -C drivers/windows/WatariSpiHid test`. Open work: [#48](https://github.com/watariboot/WatariBoot/issues/48), [#126](https://github.com/watariboot/WatariBoot/issues/126).

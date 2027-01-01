@@ -54,7 +54,7 @@ As of 2027-01-01:
 | Internal SSD, Wi-Fi, audio, graphics acceleration | no driver | no driver |
 | Installing Windows | only on virtual disks | ❌ |
 
-**Next:** a 20-minute stability run ([#127](https://github.com/ZonatedCord/WatariBoot/issues/127)) and the choice of where Windows gets installed first ([#103](https://github.com/ZonatedCord/WatariBoot/issues/103)). A usable Windows on a real M1 (desktop, storage, keyboard, USB) is months away, not weeks. Details: [docs/STATUS.md](docs/STATUS.md).
+**Next:** a 20-minute stability run ([#127](https://github.com/watariboot/WatariBoot/issues/127)) and the choice of where Windows gets installed first ([#103](https://github.com/watariboot/WatariBoot/issues/103)). A usable Windows on a real M1 (desktop, storage, keyboard, USB) is months away, not weeks. Details: [docs/STATUS.md](docs/STATUS.md).
 
 <details>
 <summary><b>All milestones, from the first study to today</b></summary>

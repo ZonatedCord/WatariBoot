@@ -47,7 +47,7 @@ Yes. Marco and Flavio build it with AI agents doing much of the research and imp
 
 ## 10. How can I help?
 
-Most useful right now, from the current phase ([STATUS.md](STATUS.md)): the **internal keyboard and trackpad in Windows** ([F-61 to F-63](FAILURES.md), [#126](https://github.com/ZonatedCord/WatariBoot/issues/126)), then a dedicated **DART/IOMMU** driver and the **internal SSD** ([#48](https://github.com/ZonatedCord/WatariBoot/issues/48)), and the **EL2 layer** itself. Design: [design/watari-usb/](design/watari-usb/), [design/watari-el2/](design/watari-el2/). Also welcome: reading and challenging our "hypothesis" claims, and sharing dead ends in [FAILURES.md](FAILURES.md).
+Most useful right now, from the current phase ([STATUS.md](STATUS.md)): the **keyboard interrupt route** (keyboard and trackpad work, but are polled: [#126](https://github.com/watariboot/WatariBoot/issues/126)), then a dedicated **DART/IOMMU** driver and the **internal SSD** ([#48](https://github.com/watariboot/WatariBoot/issues/48)), and the **EL2 layer** itself. Design: [design/watari-usb/](design/watari-usb/), [design/watari-el2/](design/watari-el2/). Also welcome: reading and challenging our "hypothesis" claims, and sharing dead ends in [FAILURES.md](FAILURES.md).
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before your first pull request.
 - Bug reports and hardware reports: the issue forms in `.github/ISSUE_TEMPLATE/` (including a form for results from a real Mac).
